@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: security.md brought up to date (bead mairc-03f)
+
+[02-c4-context](02-c4-context.md) checked against
+`c3c3cfbbcf9b146b5f3163942ea142425e6e27aa`: `docs/security.md` now covers a spoke over HTTPS and names the beads of what
+was done (`mairc-dem`, `mairc-kpq`, `mairc-5hs`) and of what is still open; the 0.1.1 native mode is dropped.
+
 ## 2026-12-08: mairc tail --screen (bead mairc-tx3)
 
 [cmd-mairc](modules/cmd-mairc.md), [daemon](modules/daemon.md), [05-boundary-interfaces](05-boundary-interfaces.md), [tools](modules/tools.md) checked against

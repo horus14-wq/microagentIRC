@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: c3c3cfbbcf9b146b5f3163942ea142425e6e27aa
 last_checked_scope: cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/config/config.go, internal/hook/hook.go, internal/doctor/live.go, plugin.json, mcp.json, docs/multi-machine.md, docs/security.md, docs/protocol.md, .github/workflows/release.yml
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -102,7 +102,8 @@ reaches the hub in one of two ways:
 
 Each spoke uses its own machine token, made on the hub with `mairc token add <machine>`. The hub stores only its
 SHA-256 in `machines.json`.[^token][^tokens] Such a token may act only for seats on its own machine and cannot
-reload settings or tokens.[^tokens][^protocol] What each kind of token may do is tabled in `docs/security.md`.[^security]
+reload settings or tokens.[^tokens][^protocol] What each kind of token may do, the same over a forward and over HTTPS, is tabled in
+`docs/security.md`, with what is not protected and the hardening still open.[^security]
 
 ## Releases
 
