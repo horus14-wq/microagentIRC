@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -43,6 +43,9 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   - A name another live session holds (`Session.HeldByOther`) fails with `name taken`.
   - Otherwise it calls `chat.SetName` with the session's seat and sets `s.Name`.
 - **irc_send** answers `sent`. `to` is split on commas and whitespace, and an empty `to` means the room.[^tools]
+- **irc_send** checks the session's `Limit` before anything else, so a refused send stores nothing: `read only`;
+  for a send-to limit `room not allowed` (the room or `topic: true`) and `not allowed: bee,cat` (the
+  recipients not on the list, as given, compared ignoring case).[^tools]
 - **irc_send** answers `sent, not urgent: one urgent line per 10 minutes` when `Send` reports a `!` line
   demoted.[^tools]
 - **irc_send** with `topic: true` calls `chat.SetTopic` instead of `Send` and answers `topic set`, or

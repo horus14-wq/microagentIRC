@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -70,7 +70,10 @@ machine than this one, until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemo
 - `runToken`:[^token]
   - `rotate` writes a new hub token. Unless `--now` is given, the old one keeps working for this machine's own
     agents for 24 h (`previousTokenGrace`).
-  - `add` prints a machine token once.
+  - `add` prints a machine token once; `--read-only` or `--send-to <names>` gives it a mode, printed as
+    `mode: read` or `mode: send-to <names>`.
+  - `mode <machine> full|read|send-to <names>` changes a machine's mode and prints
+    `machine <m>, mode: <mode>`. `list` shows each machine's mode.
   - Every change is put in force by asking the daemon to reload.
 
 ```mermaid

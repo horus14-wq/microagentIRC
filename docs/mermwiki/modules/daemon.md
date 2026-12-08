@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -112,6 +112,10 @@ Headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Ma
 - A machine token is stored only as its SHA-256. It may act only for seats on its own machine: a hook that names
   a name, or asks for a seat on another machine, gets 403.[^handler]
 - With no hub token, every protected request is refused.[^handler]
+- Each machine token carries its mode's `core.SendLimit` (`tokens.limits`, by machine name). `serveMCP` puts the
+  limit in force on the session at every request, so `mairc token mode` counts from the next one without a
+  restart; the hub token is never limited. A mode that does not parse fails the load, and the tokens in force
+  stay.[^handler][^daemon]
 - Tokens are re-read on `/v1/reload` and every minute, so an expired machine token stops working within a
   minute.[^daemon]
 - See the [hub over HTTPS flow](../flows/hub-over-https.md).

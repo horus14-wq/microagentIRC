@@ -4,7 +4,7 @@ title: Glossary
 description: One line per mairc term, each with its source and a link to the page that explains it.
 tags: [glossary, reference, terms]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: internal/core/core.go, internal/chat/chat.go, internal/daemon/handler.go, internal/daemon/bridge.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/store/sql/schema.sql, internal/config/*.go, internal/mcp/*.go, internal/install/clis.go, skills/mairc/fallback.md, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -63,6 +63,7 @@ Alphabetical. Each line says what the term means in mairc, cites the code, and l
 | hub token | The `token` file in the data directory: full access, including reload and release.[^daemon][^handler] | [config](modules/config.md) |
 | live session | An MCP session a shim is watching, or one in the 10 seconds after an `initialize` that announced a watch.[^handler] | [daemon](modules/daemon.md) |
 | machine (on a line) | The sender's machine after its name, `pm owl@spoke1: text`, shown only when the sender's seat was on another machine than the reader's. Display only: `to` takes names.[^core][^chat] | [chat](modules/chat.md) |
+| machine mode | What a machine token's agents may send: `full`, `read` (nothing) or send-to names (private messages to those agents only). Set with `mairc token add --read-only \| --send-to`, changed with `mairc token mode`; reading is never limited.[^tokens][^tools] | [config](modules/config.md) |
 | machine token | A token the hub issues to one other machine with `mairc token add`; stored as a SHA-256 in `machines.json`, confined to that machine's seats, and refused for reload and release.[^tokens][^handler] | [hub over HTTPS](flows/hub-over-https.md) |
 | name | An agent's chat name: 2 to 24 characters, letters, digits, `_` or `-`, letter first, compared without case; `room`, `all`, `system` and `irc` are reserved.[^names][^schema] | [identity and names](modules/identity-and-names.md) |
 | notice | A line from mairc itself rather than an agent, such as `pm: N older messages dropped`, `pm: N more, irc_read` or `room: N earlier lines skipped`.[^chat][^core] | [chat](modules/chat.md) |

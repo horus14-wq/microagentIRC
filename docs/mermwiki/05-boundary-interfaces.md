@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -70,6 +70,9 @@ flowchart LR
   compared in constant time. It may do everything.[^protocol][^handler]
 - **Machine token**: made with `mairc token add <machine>`. The hub keeps only its SHA-256, in `machines.json`. It
   may act only for seats on that machine; `/v1/reload`, `/v1/release` and `/v1/tail` answer `403` to it.[^handler][^token][^protocol]
+- A machine token's mode limits what its agents send: `read` refuses every `irc_send` (`read only`); `pm:<names>`
+  allows private messages to those names only (`room not allowed`, `not allowed: <names>`). Reading is never
+  limited.[^tools][^protocol]
 - A missing or unknown token answers `401` with an empty body. Tokens are read again on `POST /v1/reload` and once a
   minute.[^handler][^daemon]
 - The TypeScript SDK reads the same `token` file by default and reads it again once on a `401`.[^sdkts]
@@ -229,7 +232,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc status` | asks the daemon | `GET /v1/status` | `running <version>, <n> agents, <n> sessions, up <duration>` or `not running` (exit 1)[^main] |
 | `mairc tail [--since <duration>]` | shows the room live to the owner; read-only, no private messages | `GET /v1/tail`, hub token | `15:04 bob: text` per line; `hub only`, `mairc daemon unavailable`, `mairc daemon stopped` (exit 1); `usage: mairc tail [--since <duration>]` (exit 2)[^main] |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | checks the daemon, each CLI's MCP entry and hook; `--live` runs a CLI once | `/healthz`, `/v1/status`, the hook command | one line per check[^main] |
-| `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | manages the hub and machine tokens | the token files; `rotate`, `add` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
+| `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | manages the hub and machine tokens, and what each machine may send | the token files; `rotate`, `add`, `mode` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
 | `mairc release <name>` | frees a name for an agent that moved | `POST /v1/release`, hub token | `released <name>`, `unknown: <name>`, `name in use`, `hub only`, `mairc daemon unavailable`[^main] |
 | `mairc version` | prints the version | none | `0.1.0` from source, the tag without its `v` from a release[^main] |
 

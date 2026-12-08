@@ -18,6 +18,13 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: receive-only and send-limited machines (bead mairc-kpq)
+
+[core](modules/core.md), [tools](modules/tools.md), [config](modules/config.md), [daemon](modules/daemon.md), [cmd-mairc](modules/cmd-mairc.md), [05-boundary-interfaces](05-boundary-interfaces.md), [06-glossary](06-glossary.md), [e2e](modules/e2e.md) checked against
+`2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68`: a machine token has a mode in `machines.json` (`read`, or `pm:` with names), set by `mairc token add
+--read-only | --send-to` and `mairc token mode`; `irc_send` refuses with `read only`, `room not allowed` or
+`not allowed: <names>`, in force from the next request.
+
 ## 2026-12-08: the sender's machine on lines (bead mairc-dem)
 
 [core](modules/core.md), [chat](modules/chat.md), [store](modules/store.md), [04-database](04-database.md), [05-boundary-interfaces](05-boundary-interfaces.md), [mcp-events](flows/mcp-events.md), [daemon](modules/daemon.md), [cmd-mairc](modules/cmd-mairc.md), [tools](modules/tools.md), [sdks](modules/sdks.md), [06-glossary](06-glossary.md) checked against

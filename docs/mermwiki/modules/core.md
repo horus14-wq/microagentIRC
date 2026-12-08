@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -77,6 +77,10 @@ The ranges of these values are checked in [config](config.md), not here.
     the agent's name and may not change it.
   - `HeldByOther func(name) bool` reports whether another live session holds the name. `nil` means no session
     is known to hold it.
+  - `Limit SendLimit` is what the session may send, from the mode of the machine token it came with. The daemon
+    sets it on every request, so a changed mode counts from the next one.
+- `SendLimit` has `ReadOnly` (every send refused) and `To` (private messages to these names only, the room
+  refused). The zero value limits nothing; reading is never limited.[^core]
 - `ToolResult` has `Text` and `IsError`.[^core]
 - `Tool` has `Name`, `Description`, `InputSchema` (compact JSON) and
   `Call func(ctx, *Session, args []byte) ToolResult`. `Call` may change `s.Name`, and `irc_name` does.[^core]
@@ -216,6 +220,7 @@ classDiagram
     +Seat
     +Acting
     +HeldByOther()
+    +Limit
   }
   Chat ..> Store : "chat.Service uses"
   Tool ..> Chat : "tools.All wraps"

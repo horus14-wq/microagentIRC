@@ -4,7 +4,7 @@ title: internal/config
 description: Where mairc keeps its files, the settings file with its ranges, the mairc config command, and the hub and machine tokens behind mairc token.
 tags: [config, settings, paths, tokens]
 status: draft
-last_checked_commit: fbee2ec03d3b3ced1bc8328286a65a0b8ad5d921
+last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
 last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -92,10 +92,15 @@ A value out of range fails with `<key>: must be between N and M`.[^config]
 `tokens.go` keeps the tokens of machines that join a hub. A machine token exists only on the machine it was
 made for. The hub keeps only its SHA-256, in `machines.json` beside the token file.[^tokens]
 
-- `Machine{SHA256, Created, Until}`, with `Live(now)`.
+- `Machine{SHA256, Created, Until, Mode}`, with `Live(now)` and `Limit()`.
+- `Mode` is what the machine's agents may send: none (`full`), `read`, or `pm:` and comma-separated names.
+  `ParseMode` checks one and returns the stored form and the `core.SendLimit`; an unknown mode is
+  `mode: full, read or send-to <names>`, a recipient that cannot be a name `bad name: ...: <name>`.
+  `Limit()` fails on a mode that does not parse, so a hand-edited file never loosens a limit.[^tokens]
 - `NewToken()` makes 32 random bytes as 64 hex characters. `HashToken` hashes one.
 - `WriteToken` writes `<path>.new`, then renames it, with mode 0600.
-- `ValidMachine`, `LoadMachines`, `SaveMachines` (sorted), `AddMachine` and `RevokeMachine` manage the file.
+- `ValidMachine`, `LoadMachines`, `SaveMachines` (sorted), `AddMachine` (with a mode), `SetMode` and
+  `RevokeMachine` manage the file.
   `AddMachine` refuses a machine that already has one: `machine X already has a token: revoke it first`.
 - `KeepPrevious` lets a rotated hub token keep working for this machine's own agents until a given time.
   [cmd/mairc](cmd-mairc.md) uses 24 h.[^token-cmd]
