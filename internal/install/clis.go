@@ -292,8 +292,8 @@ func primeAgent() cliSpec {
 		name:     "prime-agent",
 		binaries: []string{"prime-agent"},
 		dirs:     []string{filepath.Join(".prime", "agent")},
-		// mairc-byd: the daemon hands each named Prime Agent agent its chat with `prime-agent send --follow-up`.
-		bridge: "the daemon's bridge (prime-agent send --follow-up)",
+		// mairc-byd: the daemon hands each named Prime Agent agent its chat with `prime-agent send`.
+		bridge: "the daemon's bridge (prime-agent send)",
 		files: func(scope string, o Options) []fileSpec {
 			base := o.Home
 			if scope == "project" {

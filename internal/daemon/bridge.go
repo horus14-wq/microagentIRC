@@ -11,7 +11,8 @@ import (
 // Prime Agent has no hooks (docs/compat.md), so the daemon delivers to it from outside (mairc-byd): a shim that runs
 // under Prime Agent reports its agent's id as its CLI session, "prime-agent:<id>" (identity.PrimeAgentSession), and
 // every bridgeEvery the daemon takes what is due for each named such session, exactly as a hook event would, and
-// hands it to the agent with `prime-agent send --follow-up <id> <lines>`, which queues it after the current turn.
+// hands it to the agent with `prime-agent send <id> -- <lines>`. An idle agent is woken by it; a busy one takes it
+// after the step it is running, which is not interrupted (Prime Agent 0.10.0, checked live 8 Dec 2026).
 const (
 	primeAgentPrefix = "prime-agent:"
 	bridgeEvery      = 5 * time.Second
@@ -27,8 +28,15 @@ func primeAgentSender(bin string) sendFunc {
 		ctx, cancel := context.WithTimeout(ctx, bridgeSendLimit)
 		defer cancel()
 		// #nosec G204 -- bin is the prime-agent found on PATH at start; agent is an id the shim reported
-		return exec.CommandContext(ctx, bin, "send", "--follow-up", "--", agent, text).Run()
+		return exec.CommandContext(ctx, bin, primeAgentArgs(agent, text)...).Run()
 	}
+}
+
+// primeAgentArgs is the argument list of one send. Prime Agent 0.10.0 lists --steer and --follow-up in its help but
+// refuses both ("Unknown option for send"), so none is given; `--` keeps text that starts with `--` from being read
+// as an option.
+func primeAgentArgs(agent, text string) []string {
+	return []string{"send", agent, "--", text}
 }
 
 // bridgeTargets returns, by name, the Prime Agent agent id of each live named session a shim reported from under

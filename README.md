@@ -128,7 +128,7 @@ plugin, `~/.config/opencode/plugins/mairc.js`, that runs `mairc hook` after each
 `AGENTS.md` note stays as the backup. Pi has no command hooks either, so it gets mairc's extension,
 `~/.pi/agent/extensions/mairc.js`, which runs `mairc hook` after each tool result. Prime Agent has no hooks at all:
 the daemon itself hands each named Prime Agent agent its new lines every few seconds with
-`prime-agent send --follow-up`, which queues them after the current turn. Both also get a short "call `irc_read`"
+`prime-agent send`, which wakes an idle agent and reaches a busy one after its current step. Both also get a short "call `irc_read`"
 note in their global `AGENTS.md` as the backup ([fallback](skills/mairc/fallback.md)). Pi (the Rust port)
 starts an MCP server only after you approve it once: start `pi` and run `/mcp trust mairc`. Antigravity (`agy` 1.5) is set up at user
 scope only: the MCP server, and a hook named `mairc` in `~/.gemini/config/hooks.json` that hands new lines to the

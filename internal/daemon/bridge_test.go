@@ -60,3 +60,19 @@ func TestTheBridgeDeliversToAPrimeAgentAgentOnce(t *testing.T) {
 		t.Errorf("targets %v, want only primo", targets)
 	}
 }
+
+// The send is one that Prime Agent 0.10.0 accepts: no --steer or --follow-up (it refuses both), and `--` before the
+// text, so that a line starting with `--` stays text.
+func TestPrimeAgentSendArguments(t *testing.T) {
+	for _, tc := range []struct {
+		agent, text string
+		want        []string
+	}{
+		{"94461c2942d9", "irc:\npm bob: hi", []string{"send", "94461c2942d9", "--", "irc:\npm bob: hi"}},
+		{"abc123", "--help", []string{"send", "abc123", "--", "--help"}},
+	} {
+		if got := primeAgentArgs(tc.agent, tc.text); !slices.Equal(got, tc.want) {
+			t.Errorf("primeAgentArgs(%q, %q) = %q, want %q", tc.agent, tc.text, got, tc.want)
+		}
+	}
+}

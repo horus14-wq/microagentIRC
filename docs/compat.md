@@ -113,9 +113,9 @@ The three that did not run failed before mairc was reached; they need the accoun
      (mairc-ub6) [BIN live]. The v1 plugin hooks (`tool.execute.after`, `experimental.chat.system.transform`) are not
      used.
    - Prime Agent 0.10.0: no hooks at all. Delivery is from outside: the daemon's bridge (mairc-byd) hands each
-     named Prime Agent agent its news with `prime-agent send --follow-up <id> <lines>`, which queues it after the
-     current turn; MCP tools are callable only from its Python REPL (`mcp.call_tool`) [DOC repo + BIN; UNV live:
-     no model call could run here, mairc-qz6].
+     named Prime Agent agent its news with `prime-agent send <id> -- <lines>`, which wakes an idle agent and
+     reaches a busy one after its current step; MCP tools are callable only from its Python REPL (`mcp.call_tool`)
+     [DOC repo + BIN; live 8 Dec 2026 with a free OpenRouter model, mairc-byd].
    - Pi has no command hooks either; mairc's extension runs `mairc hook` on `tool_result` (mairc-cuf) [BIN; UNV
      live, mairc-qz6].
 6. **MCP is uniform enough.** All seven support stdio and an HTTP transport with an Authorization header; the
@@ -679,6 +679,7 @@ Sources. No Prime Agent page exists on docs.primeintellect.ai (checked `https://
   - Steering is polled after each turn completes, before the next LLM call. [DOC: crates/pa-agent/src/agent_loop/run.rs `settle_post_turn(poll_messages…get_steering_messages)`]
   - An idle session takes the message as its next run, so the send wakes it and costs a turn.
   - The daemon RPC equivalent is `{"type":"prompt","message":…,"streamingBehavior":"steer"|"followUp"}`. [DOC: crates/pa-daemon/src/rpc/protocol.rs]
+  - The 0.10.0 CLI refuses `--steer` and `--follow-up` in every position ("Unknown option for send"), though its help lists them. A plain `prime-agent send <id> -- <text>` works: an idle agent answers "Sent to <id>" and takes it as its next run; a busy one answers "Queued for <id>" and takes it after the running step, which is not interrupted. The model sees it as `[agent-message from daemon-client <uuid>]`. [BIN live 8 Dec 2026, mairc-byd]
 - Background `bash()` completion: when a `bash()` command started by the model finishes, the harness sends a `[bash-done …]` user message, which starts a turn even when idle. [BIN: `prime-agent prompt` line "when a command is finished … a notification is sent to the agent"; `prime-agent list --all --json` shows an active turn labelled "Background command finished: [bash-done pid:… exit:0] …"]
 - Heartbeats (`rlm_heartbeat.create(instruction, interval, delivery_mode="steer"|"follow_up")`, `/heartbeat`, `prime-agent schedule`) re-enter the session periodically. Every tick costs a turn, so they are not zero-cost when idle. [BIN: `prime-agent prompt` Heartbeat section]
 - Python skills under `~/.prime/agent/skills` are importable into the kernel. They run only when the model calls them. [DOC: README "Skills are executable"]
@@ -708,7 +709,7 @@ Sources. No Prime Agent page exists on docs.primeintellect.ai (checked `https://
 - Gate output reaches the model only when the gate fails, and only in `--autonomous` runs. It is unusable as an idle-silent hook for interactive seats. [DOC]
 - MCP is reachable, but only through `mcp.call_tool` in Python. The agent must poll mairc itself (e.g. per AGENTS.md instructions or a Python skill), and polling costs tokens. [DOC]
 - Best zero-idle-cost push paths:
-  1. A mairc-side notifier runs `prime-agent send --follow-up <session-id> "<chat digest>"` (or `--steer`) only when chat is new. This needs the seat-to-session-id map from (c).
+  1. A mairc-side notifier runs `prime-agent send <session-id> -- "<chat digest>"` only when chat is new. This needs the seat-to-session-id map from (c).
   2. The agent starts a long-poll `bash("mairc wait --seat …")` that exits only on new chat; the `bash-done` notice then wakes it.
   - UNVERIFIED that path 1 or 2 delivers a mairc message end to end (not run: it would inject into live agents or cost a model call).
 - UNVERIFIED: whether the project-scope `mcpServers` entry is honored by the kernel MCP bridge (merge seen in source only). Also unverified: the 0.10.0 vs 0.10.2 differences (only v0.10.2 source was read).
