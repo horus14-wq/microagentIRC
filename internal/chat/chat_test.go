@@ -55,26 +55,128 @@ type fakeStore struct {
 	counts   atomic.Int64   // RoomCountSince calls
 	// afterUnread runs once, after UnreadPMs has taken its messages and before it returns (a send racing a read).
 	afterUnread func()
-	topic       core.Topic
+	topics      map[string]core.Topic       // room key -> its topic
+	rooms       map[string]map[string]int64 // agent key -> room key -> cursor
 }
 
-func (f *fakeStore) Topic(context.Context) (core.Topic, error) {
+func (f *fakeStore) Topic(_ context.Context, room string) (core.Topic, error) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.topic, nil
+	return f.topics[room], nil
 }
 
-func (f *fakeStore) SetTopic(_ context.Context, t core.Topic) error {
+func (f *fakeStore) SetTopic(_ context.Context, room string, t core.Topic) error {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.topic = t
+	if t.Text == "" {
+		delete(f.topics, room)
+	} else {
+		f.topics[room] = t
+	}
 	return nil
 }
 
+// cursor is the agent's cursor in #all, 0 when it has none.
+func (f *fakeStore) cursor(name string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.rooms[names.Key(name)][core.AllRoom]
+}
+
+func (f *fakeStore) Rooms(_ context.Context, name string) ([]core.RoomCursor, error) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]core.RoomCursor, 0, len(f.rooms[names.Key(name)]))
+	for room, cursor := range f.rooms[names.Key(name)] {
+		out = append(out, core.RoomCursor{Room: room, Cursor: cursor})
+	}
+	slices.SortFunc(out, func(a, b core.RoomCursor) int {
+		if (a.Room == core.AllRoom) != (b.Room == core.AllRoom) {
+			if a.Room == core.AllRoom {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Room, b.Room)
+	})
+	return out, nil
+}
+
+func (f *fakeStore) Join(_ context.Context, name, room string, cursor int64) error {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if in, ok := f.rooms[names.Key(name)]; ok {
+		if _, already := in[room]; !already {
+			in[room] = cursor
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) Leave(_ context.Context, name, room string) error {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.rooms[names.Key(name)], room)
+	return nil
+}
+
+func (f *fakeStore) RoomList(_ context.Context, since time.Time) ([]core.RoomCount, error) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	members := map[string]int{}
+	for key, in := range f.rooms {
+		if a, ok := f.agents[key]; ok && !a.LastSeen.Before(since) {
+			for room := range in {
+				members[room]++
+			}
+		}
+	}
+	out := make([]core.RoomCount, 0, len(members))
+	for room, n := range members {
+		out = append(out, core.RoomCount{Room: room, Members: n})
+	}
+	slices.SortFunc(out, func(a, b core.RoomCount) int {
+		if (a.Room == core.AllRoom) != (b.Room == core.AllRoom) {
+			if a.Room == core.AllRoom {
+				return -1
+			}
+			return 1
+		}
+		if a.Members != b.Members {
+			return b.Members - a.Members
+		}
+		return strings.Compare(a.Room, b.Room)
+	})
+	return out, nil
+}
+
+func (f *fakeStore) RoomCount(context.Context) (int, error) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	held := map[string]bool{core.AllRoom: true}
+	for _, in := range f.rooms {
+		for room := range in {
+			held[room] = true
+		}
+	}
+	for _, m := range f.room {
+		held[m.Room] = true
+	}
+	return len(held), nil
+}
+
 func newFakeStore() *fakeStore {
-	return &fakeStore{agents: map[string]*core.Agent{}, unread: map[string][]int64{}, dropped: map[string]int{}}
+	return &fakeStore{
+		agents: map[string]*core.Agent{}, unread: map[string][]int64{}, dropped: map[string]int{},
+		topics: map[string]core.Topic{}, rooms: map[string]map[string]int64{},
+	}
 }
 
 func (f *fakeStore) hit() { f.calls.Add(1) }
@@ -91,6 +193,7 @@ func (f *fakeStore) UpsertAgent(_ context.Context, name, seat string, now time.T
 		return nil
 	}
 	f.agents[names.Key(name)] = &core.Agent{Name: name, Seat: seat, Machine: seatMachine(seat), LastSeen: now}
+	f.rooms[names.Key(name)] = map[string]int64{core.AllRoom: 0}
 	return nil
 }
 
@@ -141,27 +244,33 @@ func (f *fakeStore) AgentBySeat(_ context.Context, seat string) (core.Agent, boo
 	return *best, true, nil
 }
 
-func (f *fakeStore) Agents(_ context.Context, since time.Time, prefix string, limit int) ([]core.Agent, error) {
+func (f *fakeStore) Agents(_ context.Context, room string, since time.Time, prefix string, limit int) (
+	[]core.Agent, error,
+) {
 	f.hit()
-	out := f.agentsSeen(since, prefix)
+	out := f.agentsSeen(room, since, prefix)
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
 }
 
-func (f *fakeStore) AgentCount(_ context.Context, since time.Time, prefix string) (int, error) {
+func (f *fakeStore) AgentCount(_ context.Context, room string, since time.Time, prefix string) (int, error) {
 	f.hit()
 	f.counts.Add(1)
-	return len(f.agentsSeen(since, prefix)), nil
+	return len(f.agentsSeen(room, since, prefix)), nil
 }
 
-// agentsSeen is every agent seen at or after since whose name starts with prefix, ignoring case, newest first.
-func (f *fakeStore) agentsSeen(since time.Time, prefix string) []core.Agent {
+// agentsSeen is every agent seen at or after since whose name starts with prefix, ignoring case, newest first; with
+// a room key, only that room's members.
+func (f *fakeStore) agentsSeen(room string, since time.Time, prefix string) []core.Agent {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []core.Agent
-	for _, a := range f.agents {
+	for key, a := range f.agents {
+		if _, in := f.rooms[key][room]; room != "" && !in {
+			continue
+		}
 		if !a.LastSeen.Before(since) && strings.HasPrefix(names.Key(a.Name), names.Key(prefix)) {
 			out = append(out, *a)
 		}
@@ -199,12 +308,14 @@ func (f *fakeStore) SetDoing(_ context.Context, name, doing string, now time.Tim
 	return nil
 }
 
-func (f *fakeStore) InsertRoom(_ context.Context, sender, body string, now time.Time) (core.Message, error) {
+func (f *fakeStore) InsertRoom(_ context.Context, room, sender, body string, now time.Time) (core.Message, error) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
-	m := core.Message{ID: f.nextID, At: now, Sender: sender, Machine: f.machineOf(sender), Kind: core.KindRoom, Body: body}
+	m := core.Message{
+		ID: f.nextID, At: now, Sender: sender, Machine: f.machineOf(sender), Kind: core.KindRoom, Room: room, Body: body,
+	}
 	f.room = append(f.room, m)
 	if a, ok := f.agents[names.Key(sender)]; ok {
 		a.LastPublicAt = now
@@ -295,21 +406,35 @@ func (f *fakeStore) HasUnreadPM(_ context.Context, recipient string) (bool, erro
 	return len(f.unread[names.Key(recipient)]) > 0, nil
 }
 
-func (f *fakeStore) RoomTail(_ context.Context, limit, skip int) ([]core.Message, error) {
+// lines is the room's stored lines, oldest first. The caller holds f.mu.
+func (f *fakeStore) lines(room string) []core.Message {
+	var out []core.Message
+	for _, m := range f.room {
+		if m.Room == room {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (f *fakeStore) RoomTail(_ context.Context, room string, limit, skip int) ([]core.Message, error) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	end := max(0, len(f.room)-max(skip, 0))
+	lines := f.lines(room)
+	end := max(0, len(lines)-max(skip, 0))
 	start := max(0, end-limit)
-	return slices.Clone(f.room[start:end]), nil
+	return slices.Clone(lines[start:end]), nil
 }
 
-func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, limit int) ([]core.Message, error) {
+func (f *fakeStore) RoomSince(_ context.Context, room string, after int64, exclude string, limit int) (
+	[]core.Message, error,
+) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []core.Message
-	for _, m := range f.room {
+	for _, m := range f.lines(room) {
 		if m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(exclude) {
 			out = append(out, m)
 		}
@@ -320,15 +445,16 @@ func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, li
 	return out, nil
 }
 
-func (f *fakeStore) RoomBetween(_ context.Context, after, before int64, exclude string, limit int) (
+func (f *fakeStore) RoomBetween(_ context.Context, room string, after, before int64, exclude string, limit int) (
 	[]core.Message, error,
 ) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []core.Message
-	for i := len(f.room) - 1; i >= 0 && len(out) < limit; i-- {
-		m := f.room[i]
+	lines := f.lines(room)
+	for i := len(lines) - 1; i >= 0 && len(out) < limit; i-- {
+		m := lines[i]
 		if m.ID > after && m.ID < before && m.ID >= f.gone && names.Key(m.Sender) != names.Key(exclude) {
 			out = append(out, m)
 		}
@@ -336,13 +462,13 @@ func (f *fakeStore) RoomBetween(_ context.Context, after, before int64, exclude 
 	return out, nil
 }
 
-func (f *fakeStore) RoomCountSince(_ context.Context, after int64, exclude string) (int, error) {
+func (f *fakeStore) RoomCountSince(_ context.Context, room string, after int64, exclude string) (int, error) {
 	f.hit()
 	f.counts.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n := 0
-	for _, m := range f.room {
+	for _, m := range f.lines(room) {
 		if m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(exclude) {
 			n++
 		}
@@ -350,24 +476,27 @@ func (f *fakeStore) RoomCountSince(_ context.Context, after int64, exclude strin
 	return n, nil
 }
 
-func (f *fakeStore) SetRoomCursor(_ context.Context, name string, id int64) error {
+func (f *fakeStore) SetRoomCursor(_ context.Context, name, room string, id int64) error {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a, ok := f.agents[names.Key(name)]; ok {
-		a.RoomCursor = id
+	if in, ok := f.rooms[names.Key(name)]; ok {
+		if _, member := in[room]; member {
+			in[room] = id
+		}
 	}
 	return nil
 }
 
-func (f *fakeStore) MaxRoomID(context.Context) (int64, error) {
+func (f *fakeStore) MaxRoomID(_ context.Context, room string) (int64, error) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.room) == 0 {
+	lines := f.lines(room)
+	if len(lines) == 0 {
 		return 0, nil
 	}
-	return f.room[len(f.room)-1].ID, nil
+	return lines[len(lines)-1].ID, nil
 }
 
 func (f *fakeStore) Prune(context.Context, time.Time, int, int) (int, error) {
@@ -388,8 +517,9 @@ func (f *fakeStore) MessagesAfter(_ context.Context, kind core.Kind, name string
 	var out []core.Message
 	switch kind {
 	case core.KindRoom:
+		in := f.rooms[names.Key(name)]
 		for _, m := range f.room {
-			if m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(name) {
+			if _, member := in[m.Room]; (member || name == "") && m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(name) {
 				out = append(out, m)
 			}
 		}
@@ -690,8 +820,8 @@ func TestReadPrivateFirstThenRoomAndMovesCursor(t *testing.T) {
 	if len(got) != 11 || got[0].Line() != "pm bob: secret" || got[1].Body != "r2" || got[10].Body != "r11" {
 		t.Fatalf("read %v", bodies(got))
 	}
-	if st.agents["alice"].RoomCursor != 12 {
-		t.Fatalf("cursor %d", st.agents["alice"].RoomCursor)
+	if c := st.cursor("alice"); c != 12 {
+		t.Fatalf("cursor %d", c)
 	}
 	got, _ = s.Read(ctx, "alice", 2, 0)
 	if len(got) != 2 || got[0].Kind != core.KindRoom {
@@ -830,9 +960,7 @@ func TestReadSkipPagesBack(t *testing.T) {
 			if !slices.Equal(bodies(got), tc.want) {
 				t.Fatalf("got %q, want %q", bodies(got), tc.want)
 			}
-			st.mu.Lock()
-			cursor := st.agents["alice"].RoomCursor
-			st.mu.Unlock()
+			cursor := st.cursor("alice")
 			if moved := cursor != 0; moved != tc.moveCursor {
 				t.Fatalf("room cursor %d: moved %v, want %v", cursor, moved, tc.moveCursor)
 			}
@@ -1276,8 +1404,8 @@ func TestSetTopic(t *testing.T) {
 	if got, err := s.SetTopic(ctx, "bob", "  "); err != nil || got != "" {
 		t.Fatalf("clear = %q %v", got, err)
 	}
-	if tp, _ := s.Topic(ctx, "bob"); tp != (core.Topic{}) || st.topic != (core.Topic{}) || len(st.room) != lines {
-		t.Fatalf("cleared: %+v, stored %+v, %d room lines, want %d", tp, st.topic, len(st.room), lines)
+	if tp, _ := s.Topic(ctx, "bob"); tp != (core.Topic{}) || len(st.topics) != 0 || len(st.room) != lines {
+		t.Fatalf("cleared: %+v, stored %+v, %d room lines, want %d", tp, st.topics, len(st.room), lines)
 	}
 	if got, err := s.HookEvent(ctx, "bob", true); err != nil || topicLines(got) != nil {
 		t.Fatalf("cleared, session start = %+v %v", got, err)
@@ -1726,15 +1854,21 @@ func TestFeedAfter(t *testing.T) {
 	// ids 1..6: pm dog->fox, room owl, pm owl->fox,dog, room fox, pm dog->fox (old), room dog
 	insert := []func() (core.Message, error){
 		func() (core.Message, error) { return st.InsertPM(ctx, "dog", []string{"fox"}, "p1", t0) },
-		func() (core.Message, error) { return st.InsertRoom(ctx, "owl", "r2", t0.Add(time.Minute)) },
+		func() (core.Message, error) {
+			return st.InsertRoom(ctx, core.AllRoom, "owl", "r2", t0.Add(time.Minute))
+		},
 		func() (core.Message, error) {
 			return st.InsertPM(ctx, "owl", []string{"fox", "dog"}, "p3", t0.Add(2*time.Minute))
 		},
-		func() (core.Message, error) { return st.InsertRoom(ctx, "fox", "r4", t0.Add(3*time.Minute)) },
+		func() (core.Message, error) {
+			return st.InsertRoom(ctx, core.AllRoom, "fox", "r4", t0.Add(3*time.Minute))
+		},
 		func() (core.Message, error) {
 			return st.InsertPM(ctx, "dog", []string{"fox"}, "p5", t0.Add(4*time.Minute))
 		},
-		func() (core.Message, error) { return st.InsertRoom(ctx, "dog", "r6", t0.Add(5*time.Minute)) },
+		func() (core.Message, error) {
+			return st.InsertRoom(ctx, core.AllRoom, "dog", "r6", t0.Add(5*time.Minute))
+		},
 	}
 	for _, f := range insert {
 		if _, err := f(); err != nil {

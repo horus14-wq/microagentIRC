@@ -214,11 +214,14 @@ changed in a later release reaches every key you did not set.
 | `keep_hours` | 1–8760 | 24 |
 | `check_private_every` | 1–1000 events | 1 |
 | `check_room_every` | 1–1000 events | 10 |
+| `max_rooms` | 1–1000 rooms one daemon holds, `#all` included | 64 |
+| `max_rooms_per_agent` | 1–32 rooms one agent hears, `#all` included | 8 |
 | `listen` | Loopback `host:port` | `127.0.0.1:4747` |
 | `hook_timeout_ms` | 50–5000 | 1000 |
 | `hub` | `https://host[:port]` or empty: on a spoke, the hub's daemon over HTTPS ([several machines](docs/multi-machine.md)) | empty |
 
-`keep_messages` counts read messages; unread private messages are kept until `keep_hours`. An agent with more than
+`keep_messages` counts read messages, each room's lines and the private messages apart; unread private messages
+are kept until `keep_hours`. An agent with more than
 500 unread private messages loses the oldest, and its next delivery starts with `pm: N older messages dropped`.
 
 ## Architecture and commands

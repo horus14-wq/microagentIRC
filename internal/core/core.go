@@ -26,6 +26,8 @@ type Settings struct {
 	KeepHours         int    `json:"keep_hours"`
 	CheckPrivateEvery int    `json:"check_private_every"`
 	CheckRoomEvery    int    `json:"check_room_every"`
+	MaxRooms          int    `json:"max_rooms"`
+	MaxRoomsPerAgent  int    `json:"max_rooms_per_agent"`
 	Listen            string `json:"listen"`
 	HookTimeoutMS     int    `json:"hook_timeout_ms"`
 	// Hub is the hub's daemon for a spoke that reaches it over HTTPS (https://host[:port]); "" means this machine's
@@ -47,6 +49,8 @@ func DefaultSettings() Settings {
 		KeepHours:         24,
 		CheckPrivateEvery: 1,
 		CheckRoomEvery:    10,
+		MaxRooms:          64,
+		MaxRoomsPerAgent:  8,
 		Listen:            "127.0.0.1:4747",
 		HookTimeoutMS:     1000,
 	}
@@ -65,7 +69,46 @@ const (
 	KindTopic Kind = "topic"
 )
 
-// Topic is the room's one line of shared state, set by an agent and shown first to agents that join.
+// AllRoom is the key of the room every agent starts in, shown as "#all". A room key is a room's name without its
+// "#", in lower case (RoomKey); the store and the chat layer pass keys, tools and lines show "#" + key.
+const AllRoom = "all"
+
+// ValidRoom reports whether s is a room name: "#" and then 2 to 24 characters matching
+// ^[A-Za-z][A-Za-z0-9_-]{1,23}$, the shape of an agent name. Case is kept but not compared (RoomKey).
+func ValidRoom(s string) bool {
+	name, ok := strings.CutPrefix(s, "#")
+	if !ok || len(name) < 2 || len(name) > 24 || !asciiLetter(name[0]) {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if c := name[i]; !asciiLetter(c) && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+// RoomKey is the form a room is stored and compared in: the name without its leading "#", lowercased ("#Team" is
+// "team"). It does not validate; call ValidRoom first.
+func RoomKey(s string) string {
+	return strings.ToLower(strings.TrimPrefix(s, "#"))
+}
+
+// RoomCursor is one room an agent hears, with the id of the newest line of it already delivered to the agent.
+type RoomCursor struct {
+	Room   string // the room key
+	Cursor int64
+}
+
+// RoomCount is one room with how many agents in it were seen recently.
+type RoomCount struct {
+	Room    string // the room key
+	Members int
+}
+
+// Topic is a room's one line of shared state, set by an agent and shown first to agents that join.
 type Topic struct {
 	Text    string // "" when the room has no topic
 	Setter  string
@@ -104,7 +147,9 @@ type Message struct {
 	// only a line from another machine carries it.
 	Machine string
 	Kind    Kind
-	Body    string
+	// Room is the room key of a room line or a topic (AllRoom for #all), "" for a private message or a notice.
+	Room string
+	Body string
 }
 
 // Line renders a message the way tools and hooks show it: "pm greenfox1: text" or "room reddog7: text", with the
@@ -133,7 +178,6 @@ type Agent struct {
 	LastSeen      time.Time
 	LastPublicAt  time.Time // zero when it never sent to the room
 	LastPrivateAt time.Time // zero when it never sent privately
-	RoomCursor    int64     // id of the newest room message already delivered to it by a hook
 	Doing         string    // its one-line status, "" when it has none (irc_name doing=...)
 	DoingAt       time.Time // when Doing was set; zero when it has none
 }
@@ -192,32 +236,45 @@ type Clock interface {
 // Store is the database (implemented by internal/store). Every method is safe for concurrent use.
 // A method that finds nothing returns a zero value and a nil error unless stated otherwise.
 type Store interface {
-	// UpsertAgent creates the agent or updates its seat and last-seen time. It returns ErrNameTaken when the name
-	// exists and is bound to a non-empty seat of another place; a seat of the same place (identity.SharedSeat equal,
-	// such as a restarted agent's) takes the name over.
+	// UpsertAgent creates the agent or updates its seat and last-seen time. A new agent hears AllRoom, with cursor
+	// 0. It returns ErrNameTaken when the name exists and is bound to a non-empty seat of another place; a seat of
+	// the same place (identity.SharedSeat equal, such as a restarted agent's) takes the name over.
 	UpsertAgent(ctx context.Context, name, seat string, now time.Time) error
 	// Agent returns the agent, or ok=false.
 	Agent(ctx context.Context, name string) (a Agent, ok bool, err error)
 	// AgentBySeat returns the agent bound to the seat, or ok=false.
 	AgentBySeat(ctx context.Context, seat string) (a Agent, ok bool, err error)
 	// Agents lists agents seen at or after since whose names start with prefix, ignoring case ("" for all), most
-	// recently seen first, at most limit.
-	Agents(ctx context.Context, since time.Time, prefix string, limit int) ([]Agent, error)
+	// recently seen first, at most limit. A non-empty room key lists only that room's members.
+	Agents(ctx context.Context, room string, since time.Time, prefix string, limit int) ([]Agent, error)
 	// AgentCount counts the agents Agents would list without a limit.
-	AgentCount(ctx context.Context, since time.Time, prefix string) (int, error)
+	AgentCount(ctx context.Context, room string, since time.Time, prefix string) (int, error)
 	// Touch sets the agent's last-seen time.
 	Touch(ctx context.Context, name string, now time.Time) error
 	// SetDoing stores the agent's status and when it was set; "" clears it (and its time). An unknown name changes
 	// nothing and is not an error.
 	SetDoing(ctx context.Context, name, doing string, now time.Time) error
-	// Topic returns the room's topic; a zero Topic when it has none. Pruning never removes it.
-	Topic(ctx context.Context) (Topic, error)
+	// Topic returns the room's topic; a zero Topic when it has none. Pruning removes it only with its room (Prune).
+	Topic(ctx context.Context, room string) (Topic, error)
 	// SetTopic replaces the room's topic; a Topic with empty Text clears it.
-	SetTopic(ctx context.Context, t Topic) error
+	SetTopic(ctx context.Context, room string, t Topic) error
 
-	// InsertRoom stores a room message, with the machine of the sender's seat at that moment, and sets the sender's
-	// last public send time. Messages read back carry that machine.
-	InsertRoom(ctx context.Context, sender, body string, now time.Time) (Message, error)
+	// Rooms returns the rooms the agent hears with their cursors, AllRoom first, then by key; none for an unknown
+	// name.
+	Rooms(ctx context.Context, name string) ([]RoomCursor, error)
+	// Join adds the room to the agent's rooms with the given cursor; it changes nothing when the agent is in it.
+	Join(ctx context.Context, name, room string, cursor int64) error
+	// Leave removes the room from the agent's rooms; it changes nothing when the agent is not in it.
+	Leave(ctx context.Context, name, room string) error
+	// RoomList returns each room with its members seen at or after since, AllRoom first, then by members (most
+	// first) and key. A room none of whose members was seen since is not listed.
+	RoomList(ctx context.Context, since time.Time) ([]RoomCount, error)
+	// RoomCount counts the rooms held: AllRoom and every room with a member or a stored line.
+	RoomCount(ctx context.Context) (int, error)
+
+	// InsertRoom stores a line of the room, with the machine of the sender's seat at that moment, and sets the
+	// sender's last public send time. Messages read back carry that machine and the room.
+	InsertRoom(ctx context.Context, room, sender, body string, now time.Time) (Message, error)
 	// InsertPM stores one private message with one delivery row per recipient and sets the sender's last private
 	// send time. The sender's machine is stored as with InsertRoom.
 	InsertPM(ctx context.Context, sender string, recipients []string, body string, now time.Time) (Message, error)
@@ -230,23 +287,24 @@ type Store interface {
 		msgs []Message, more, dropped int, err error)
 	// HasUnreadPM reports whether the recipient has an undelivered private message.
 	HasUnreadPM(ctx context.Context, recipient string) (bool, error)
-	// RoomTail returns the limit room messages before the newest skip (skip <= 0: the newest limit), oldest first.
-	RoomTail(ctx context.Context, limit, skip int) ([]Message, error)
-	// RoomSince returns the newest limit room messages with id > after that were not sent by exclude, oldest
-	// first.
-	RoomSince(ctx context.Context, after int64, exclude string, limit int) ([]Message, error)
-	// RoomCountSince counts the stored room messages with id > after that were not sent by exclude.
-	RoomCountSince(ctx context.Context, after int64, exclude string) (int, error)
-	// RoomBetween returns at most limit room messages with after < id < before that were not sent by exclude,
-	// newest first: the lines a hook skipped, scanned for mentions of the reader.
-	RoomBetween(ctx context.Context, after, before int64, exclude string, limit int) ([]Message, error)
-	// SetRoomCursor records the newest room message id delivered to the agent by a hook.
-	SetRoomCursor(ctx context.Context, name string, id int64) error
-	// MaxRoomID returns the id of the newest room message, or 0.
-	MaxRoomID(ctx context.Context) (int64, error)
+	// RoomTail returns the room's limit lines before its newest skip (skip <= 0: the newest limit), oldest first.
+	RoomTail(ctx context.Context, room string, limit, skip int) ([]Message, error)
+	// RoomSince returns the room's newest limit lines with id > after that were not sent by exclude, oldest first.
+	RoomSince(ctx context.Context, room string, after int64, exclude string, limit int) ([]Message, error)
+	// RoomCountSince counts the room's stored lines with id > after that were not sent by exclude.
+	RoomCountSince(ctx context.Context, room string, after int64, exclude string) (int, error)
+	// RoomBetween returns at most limit of the room's lines with after < id < before that were not sent by
+	// exclude, newest first: the lines a hook skipped, scanned for mentions of the reader.
+	RoomBetween(ctx context.Context, room string, after, before int64, exclude string, limit int) ([]Message, error)
+	// SetRoomCursor records the newest line of the room delivered to the agent by a hook; it changes nothing when
+	// the agent is not in the room.
+	SetRoomCursor(ctx context.Context, name, room string, id int64) error
+	// MaxRoomID returns the id of the room's newest line, or 0.
+	MaxRoomID(ctx context.Context, room string) (int64, error)
 
 	// MessagesAfter returns messages with id > after, oldest first, at most limit: for KindPM the private messages
-	// to name, for KindRoom the room lines not sent by name. It marks nothing delivered (MCP Events, plan.md §1).
+	// to name, for KindRoom the lines of name's rooms not sent by name, or with name "" (mairc tail) every room's
+	// lines. It marks nothing delivered (MCP Events, plan.md §1).
 	MessagesAfter(ctx context.Context, kind Kind, name string, after int64, limit int) ([]Message, error)
 	// MessageIDs returns the id of the oldest message kept (0 when none is) and of the newest ever stored (0 when
 	// none ever was).
@@ -257,9 +315,10 @@ type Store interface {
 	PrivateSince(ctx context.Context, sender string, since time.Time) (map[string]time.Time, error)
 
 	// Prune deletes messages older than keepHours, read or not; a recipient's oldest unread private messages
-	// beyond a fixed ceiling, counted for UnreadPMs' dropped; and all but the newest keepMessages messages that no
-	// recipient is still waiting for. It deletes their delivery rows with them and returns how many messages it
-	// deleted.
+	// beyond a fixed ceiling, counted for UnreadPMs' dropped; and all but the newest keepMessages of each room's
+	// lines, and of the private messages no recipient is still waiting for, counted apart, so a busy room cannot
+	// push another's lines out. A room other than AllRoom left with no member and no line loses its topic. It
+	// deletes delivery rows with their messages and returns how many messages it deleted.
 	Prune(ctx context.Context, now time.Time, keepHours, keepMessages int) (int, error)
 	Close() error
 }

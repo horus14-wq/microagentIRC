@@ -14,17 +14,20 @@ INSERT INTO agent (name, seat, last_seen_ms) VALUES (?, NULLIF(?, ''), ?);
 UPDATE agent SET name = ?, last_seen_ms = ?, seat = COALESCE(NULLIF(?, ''), seat) WHERE name = ?;
 
 -- name: AgentByName
-SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor, doing, doing_ms FROM agent WHERE name = ?;
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, doing, doing_ms FROM agent WHERE name = ?;
 
 -- name: AgentBySeat
-SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor, doing, doing_ms FROM agent WHERE seat = ?;
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, doing, doing_ms FROM agent WHERE seat = ?;
 
 -- name: Agents
-SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor, doing, doing_ms FROM agent
-WHERE last_seen_ms >= ? AND name LIKE ? ESCAPE '\' ORDER BY last_seen_ms DESC, name LIMIT ?;
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, doing, doing_ms FROM agent
+WHERE last_seen_ms >= ?1 AND name LIKE ?2 ESCAPE '\'
+  AND (?3 = '' OR EXISTS (SELECT 1 FROM agent_room r WHERE r.name = agent.name AND r.room = ?3))
+ORDER BY last_seen_ms DESC, name LIMIT ?4;
 
 -- name: AgentCount
-SELECT COUNT(*) FROM agent WHERE last_seen_ms >= ? AND name LIKE ? ESCAPE '\';
+SELECT COUNT(*) FROM agent WHERE last_seen_ms >= ?1 AND name LIKE ?2 ESCAPE '\'
+  AND (?3 = '' OR EXISTS (SELECT 1 FROM agent_room r WHERE r.name = agent.name AND r.room = ?3));
 
 -- name: Touch
 UPDATE agent SET last_seen_ms = ? WHERE name = ?;
@@ -33,18 +36,49 @@ UPDATE agent SET last_seen_ms = ? WHERE name = ?;
 UPDATE agent SET doing = ?, doing_ms = ? WHERE name = ?;
 
 -- name: Topic
-SELECT text, setter, at_ms, machine FROM topic WHERE id = 1;
+SELECT text, setter, at_ms, machine FROM room_topic WHERE room = ?;
 
 -- name: SetTopic
-INSERT INTO topic (id, text, setter, at_ms, machine) VALUES (1, ?, ?, ?, ?)
-ON CONFLICT (id) DO UPDATE SET text = excluded.text, setter = excluded.setter, at_ms = excluded.at_ms,
+INSERT INTO room_topic (room, text, setter, at_ms, machine) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (room) DO UPDATE SET text = excluded.text, setter = excluded.setter, at_ms = excluded.at_ms,
   machine = excluded.machine;
 
 -- name: ClearTopic
-DELETE FROM topic;
+DELETE FROM room_topic WHERE room = ?;
+
+-- name: PruneTopics
+DELETE FROM room_topic
+WHERE room <> 'all'
+  AND NOT EXISTS (SELECT 1 FROM agent_room r WHERE r.room = room_topic.room)
+  AND NOT EXISTS (SELECT 1 FROM message m WHERE m.kind = 'room' AND m.room = room_topic.room);
+
+-- name: JoinAll
+INSERT OR IGNORE INTO agent_room (name, room, cursor) VALUES (?, 'all', 0);
+
+-- name: Rooms
+SELECT room, cursor FROM agent_room WHERE name = ? ORDER BY room <> 'all', room;
+
+-- name: Join
+INSERT OR IGNORE INTO agent_room (name, room, cursor)
+SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM agent WHERE name = ?1);
+
+-- name: Leave
+DELETE FROM agent_room WHERE name = ? AND room = ?;
+
+-- name: RoomList
+SELECT r.room, COUNT(*) FROM agent_room r JOIN agent a ON a.name = r.name
+WHERE a.last_seen_ms >= ? GROUP BY r.room ORDER BY r.room <> 'all', COUNT(*) DESC, r.room;
+
+-- name: RoomCount
+SELECT COUNT(*) FROM (
+  SELECT 'all' COLLATE NOCASE AS room UNION SELECT room FROM agent_room UNION SELECT room FROM message WHERE kind = 'room'
+);
+
+-- name: DropAgentRooms
+DELETE FROM agent_room WHERE name = ?;
 
 -- name: InsertMessage
-INSERT INTO message (at_ms, sender, kind, body, machine) VALUES (?, ?, ?, ?, ?);
+INSERT INTO message (at_ms, sender, kind, body, machine, room) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: SetLastPublic
 UPDATE agent SET last_public_ms = ? WHERE name = ?;
@@ -56,7 +90,7 @@ UPDATE agent SET last_private_ms = ? WHERE name = ?;
 INSERT OR IGNORE INTO delivery (message_id, recipient) VALUES (?, ?);
 
 -- name: UnreadPMs
-SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine FROM delivery d JOIN message m ON m.id = d.message_id
+SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine, m.room FROM delivery d JOIN message m ON m.id = d.message_id
 WHERE d.recipient = ? AND d.delivered_ms IS NULL ORDER BY m.id LIMIT ?;
 
 -- name: MarkDeliveredUpTo
@@ -69,40 +103,40 @@ SELECT COUNT(*) FROM delivery WHERE recipient = ? AND delivered_ms IS NULL;
 SELECT EXISTS (SELECT 1 FROM delivery WHERE recipient = ? AND delivered_ms IS NULL);
 
 -- name: RoomTail
-SELECT id, at_ms, sender, kind, body, machine FROM (
-  SELECT id, at_ms, sender, kind, body, machine FROM message WHERE kind = 'room' ORDER BY id DESC LIMIT ? OFFSET ?
+SELECT id, at_ms, sender, kind, body, machine, room FROM (
+  SELECT id, at_ms, sender, kind, body, machine, room FROM message WHERE kind = 'room' AND room = ?
+  ORDER BY id DESC LIMIT ? OFFSET ?
 ) ORDER BY id;
 
 -- name: RoomSince
-SELECT id, at_ms, sender, kind, body, machine FROM (
-  SELECT id, at_ms, sender, kind, body, machine FROM message
-  WHERE kind = 'room' AND id > ? AND sender <> ? ORDER BY id DESC LIMIT ?
+SELECT id, at_ms, sender, kind, body, machine, room FROM (
+  SELECT id, at_ms, sender, kind, body, machine, room FROM message
+  WHERE kind = 'room' AND room = ? AND id > ? AND sender <> ? ORDER BY id DESC LIMIT ?
 ) ORDER BY id;
 
 -- name: RoomCountSince
-SELECT COUNT(*) FROM message WHERE kind = 'room' AND id > ? AND sender <> ?;
+SELECT COUNT(*) FROM message WHERE kind = 'room' AND room = ? AND id > ? AND sender <> ?;
 
 -- name: RoomBetween
-SELECT id, at_ms, sender, kind, body, machine FROM message
-WHERE kind = 'room' AND id > ? AND id < ? AND sender <> ? ORDER BY id DESC LIMIT ?;
+SELECT id, at_ms, sender, kind, body, machine, room FROM message
+WHERE kind = 'room' AND room = ? AND id > ? AND id < ? AND sender <> ? ORDER BY id DESC LIMIT ?;
 
 -- name: SetRoomCursor
-UPDATE agent SET room_cursor = ? WHERE name = ?;
+UPDATE agent_room SET cursor = ? WHERE name = ? AND room = ?;
 
 -- name: MaxRoomID
-SELECT COALESCE(MAX(id), 0) FROM message WHERE kind = 'room';
+SELECT COALESCE(MAX(id), 0) FROM message WHERE kind = 'room' AND room = ?;
 
 -- name: PruneByAge
 DELETE FROM message WHERE at_ms < ?;
 
 -- name: PruneByCount
-DELETE FROM message
-WHERE NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = message.id AND d.delivered_ms IS NULL)
-  AND id < (
-    SELECT m.id FROM message m
+DELETE FROM message WHERE id IN (
+  SELECT id FROM (
+    SELECT m.id, ROW_NUMBER() OVER (PARTITION BY m.room ORDER BY m.id DESC) AS newer FROM message m
     WHERE NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = m.id AND d.delivered_ms IS NULL)
-    ORDER BY m.id DESC LIMIT 1 OFFSET ?
-  );
+  ) WHERE newer > ?
+);
 
 -- name: UnreadOverflow
 SELECT recipient, COUNT(*) - ? FROM delivery WHERE delivered_ms IS NULL GROUP BY recipient HAVING COUNT(*) > ?;
@@ -155,11 +189,14 @@ SELECT d.recipient, MAX(m.at_ms) FROM message m JOIN delivery d ON d.message_id 
 WHERE m.kind = 'pm' AND m.sender = ? AND m.at_ms >= ? GROUP BY d.recipient;
 
 -- name: PMsAfter
-SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine FROM delivery d JOIN message m ON m.id = d.message_id
+SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine, m.room FROM delivery d JOIN message m ON m.id = d.message_id
 WHERE d.recipient = ? AND m.id > ? ORDER BY m.id LIMIT ?;
 
 -- name: RoomAfter
-SELECT id, at_ms, sender, kind, body, machine FROM message WHERE kind = 'room' AND id > ? AND sender <> ? ORDER BY id LIMIT ?;
+SELECT id, at_ms, sender, kind, body, machine, room FROM message
+WHERE kind = 'room' AND id > ?2 AND sender <> ?1
+  AND (?1 = '' OR room IN (SELECT room FROM agent_room WHERE name = ?1))
+ORDER BY id LIMIT ?3;
 
 -- name: MessageIDs
 SELECT COALESCE((SELECT MIN(id) FROM message), 0),

@@ -100,6 +100,11 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	// Before caseless: its rebuild copies only the columns the new tables have, and would drop room_cursor unread.
+	if err := intoRooms(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("move to rooms: %w", err)
+	}
 	if err := caseless(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("compare names without case: %w", err)
@@ -109,12 +114,15 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		{"agent", "doing", "TEXT NOT NULL DEFAULT ''"},
 		{"agent", "doing_ms", "INTEGER NOT NULL DEFAULT 0"},
 		{"message", "machine", "TEXT NOT NULL DEFAULT ''"},
-		{"topic", "machine", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumn(ctx, db, c[0], c[1], c[2]); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("apply schema: %w", err)
 		}
+	}
+	if _, err := db.ExecContext(ctx, roomIndexSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 	queries, err := parseQueries(queriesSQL)
 	if err != nil {
@@ -245,13 +253,95 @@ func column(ctx context.Context, tx *sql.Tx, query string) ([]string, error) {
 	return out, rows.Err()
 }
 
+// roomIndexSQL indexes room lines by room and id. It runs after intoRooms, which gives an older message table its
+// room column, and after caseless, whose rebuild drops the indexes; message_room is the one-room index it replaces.
+const roomIndexSQL = `DROP INDEX IF EXISTS message_room;
+CREATE INDEX IF NOT EXISTS message_in_room ON message (room, id) WHERE kind = 'room';`
+
+// intoRooms moves, once and in one transaction, a database an older version made with a single room into the rooms
+// tables: its room lines become lines of 'all', each agent's room_cursor becomes its agent_room row for 'all' (and
+// the column goes), and the topic row becomes the topic of 'all' (and the topic table goes). Each step runs only
+// while its old shape is there, so a second open changes nothing.
+func intoRooms(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := moveToRooms(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// moveToRooms is intoRooms's transaction.
+func moveToRooms(ctx context.Context, tx *sql.Tx) error {
+	has, err := hasColumn(ctx, tx, "message", "room")
+	if err != nil {
+		return err
+	}
+	if !has {
+		for _, q := range []string{
+			"ALTER TABLE message ADD COLUMN room TEXT NOT NULL DEFAULT '' COLLATE NOCASE",
+			"UPDATE message SET room = 'all' WHERE kind = 'room'",
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+	}
+	if has, err = hasColumn(ctx, tx, "agent", "room_cursor"); err != nil {
+		return err
+	}
+	if has {
+		for _, q := range []string{
+			"INSERT OR IGNORE INTO agent_room (name, room, cursor) SELECT name, 'all', room_cursor FROM agent",
+			"ALTER TABLE agent DROP COLUMN room_cursor",
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+	}
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'topic')").
+		Scan(&has)
+	if err != nil || !has {
+		return err
+	}
+	// A topic table older than the setter's machine has no machine column.
+	machine := "''"
+	if has, err = hasColumn(ctx, tx, "topic", "machine"); err != nil {
+		return err
+	} else if has {
+		machine = "machine"
+	}
+	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO room_topic (room, text, setter, at_ms, machine) "+
+		"SELECT 'all', text, setter, at_ms, "+machine+" FROM topic WHERE id = 1") //nolint:gosec // constants
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "DROP TABLE topic")
+	return err
+}
+
+// querier is what hasColumn needs of a database or a transaction.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// hasColumn reports whether the table has the column; false when the table does not exist.
+func hasColumn(ctx context.Context, q querier, table, column string) (bool, error) {
+	var has bool
+	err := q.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)", table, column).
+		Scan(&has)
+	return has, err
+}
+
 // addColumn adds a column that schema.sql declares to a table an older version created without it. SQLite has no
 // ADD COLUMN IF NOT EXISTS, so it asks pragma table_info first. Table and column names are constants of this
 // package, never input.
 func addColumn(ctx context.Context, db *sql.DB, table, column, decl string) error {
-	var has bool
-	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)", table, column).
-		Scan(&has)
+	has, err := hasColumn(ctx, db, table, column)
 	if err != nil || has {
 		return err
 	}
@@ -369,7 +459,10 @@ func (s *Store) UpsertAgent(ctx context.Context, name, seat string, now time.Tim
 			}
 		}
 		if !exists {
-			_, err = s.exec(ctx, tx, "InsertAgent", name, seat, ms(now))
+			if _, err = s.exec(ctx, tx, "InsertAgent", name, seat, ms(now)); err != nil {
+				return err
+			}
+			_, err = s.exec(ctx, tx, "JoinAll", name)
 			return err
 		}
 		_, err = s.exec(ctx, tx, "UpdateAgent", name, ms(now), seat, name) // the spelling given replaces the stored one
@@ -383,12 +476,12 @@ type scanner interface {
 
 func scanAgent(row scanner) (core.Agent, error) {
 	var (
-		a                               core.Agent
-		seat                            sql.NullString
-		seen, public, private, cursorID int64
-		doingAt                         int64
+		a                     core.Agent
+		seat                  sql.NullString
+		seen, public, private int64
+		doingAt               int64
 	)
-	if err := row.Scan(&a.Name, &seat, &seen, &public, &private, &cursorID, &a.Doing, &doingAt); err != nil {
+	if err := row.Scan(&a.Name, &seat, &seen, &public, &private, &a.Doing, &doingAt); err != nil {
 		return core.Agent{}, err
 	}
 	a.DoingAt = at(doingAt)
@@ -397,7 +490,6 @@ func scanAgent(row scanner) (core.Agent, error) {
 	a.LastSeen = at(seen)
 	a.LastPublicAt = at(public)
 	a.LastPrivateAt = at(private)
-	a.RoomCursor = cursorID
 	return a, nil
 }
 
@@ -425,9 +517,10 @@ func (s *Store) AgentBySeat(ctx context.Context, seat string) (core.Agent, bool,
 	return s.oneAgent(ctx, "AgentBySeat", seat)
 }
 
-// Agents lists agents seen at or after since, most recently seen first (core.Store).
-func (s *Store) Agents(ctx context.Context, since time.Time, prefix string, limit int) ([]core.Agent, error) {
-	rows, err := s.stmts["Agents"].QueryContext(ctx, ms(since), startsWith(prefix), limit)
+// Agents lists agents seen at or after since, most recently seen first; with a room key, only its members
+// (core.Store).
+func (s *Store) Agents(ctx context.Context, room string, since time.Time, prefix string, limit int) ([]core.Agent, error) {
+	rows, err := s.stmts["Agents"].QueryContext(ctx, ms(since), startsWith(prefix), room, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -443,10 +536,11 @@ func (s *Store) Agents(ctx context.Context, since time.Time, prefix string, limi
 	return out, rows.Err()
 }
 
-// AgentCount counts the agents seen at or after since whose names start with prefix, ignoring case (core.Store).
-func (s *Store) AgentCount(ctx context.Context, since time.Time, prefix string) (int, error) {
+// AgentCount counts the agents seen at or after since whose names start with prefix, ignoring case; with a room
+// key, only its members (core.Store).
+func (s *Store) AgentCount(ctx context.Context, room string, since time.Time, prefix string) (int, error) {
 	var n int
-	err := s.stmts["AgentCount"].QueryRowContext(ctx, ms(since), startsWith(prefix)).Scan(&n)
+	err := s.stmts["AgentCount"].QueryRowContext(ctx, ms(since), startsWith(prefix), room).Scan(&n)
 	return n, err
 }
 
@@ -473,10 +567,10 @@ func (s *Store) SetDoing(ctx context.Context, name, doing string, now time.Time)
 }
 
 // Topic returns the room's topic, or a zero Topic when it has none (core.Store).
-func (s *Store) Topic(ctx context.Context) (core.Topic, error) {
+func (s *Store) Topic(ctx context.Context, room string) (core.Topic, error) {
 	var t core.Topic
 	var when int64
-	err := s.stmts["Topic"].QueryRowContext(ctx).Scan(&t.Text, &t.Setter, &when, &t.Machine)
+	err := s.stmts["Topic"].QueryRowContext(ctx, room).Scan(&t.Text, &t.Setter, &when, &t.Machine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return core.Topic{}, nil
 	}
@@ -488,32 +582,89 @@ func (s *Store) Topic(ctx context.Context) (core.Topic, error) {
 }
 
 // SetTopic replaces the room's topic; an empty Text clears it (core.Store).
-func (s *Store) SetTopic(ctx context.Context, t core.Topic) error {
+func (s *Store) SetTopic(ctx context.Context, room string, t core.Topic) error {
 	var err error
 	if t.Text == "" {
-		_, err = s.stmts["ClearTopic"].ExecContext(ctx)
+		_, err = s.stmts["ClearTopic"].ExecContext(ctx, room)
 	} else {
-		_, err = s.stmts["SetTopic"].ExecContext(ctx, t.Text, t.Setter, ms(t.At), t.Machine)
+		_, err = s.stmts["SetTopic"].ExecContext(ctx, room, t.Text, t.Setter, ms(t.At), t.Machine)
 	}
 	return err
 }
 
-// InsertRoom stores a room message and the sender's last public send time (core.Store).
-func (s *Store) InsertRoom(ctx context.Context, sender, body string, now time.Time) (core.Message, error) {
-	return s.insert(ctx, sender, core.KindRoom, nil, body, now)
+// Rooms returns the rooms the agent hears with their cursors, 'all' first, then by key (core.Store).
+func (s *Store) Rooms(ctx context.Context, name string) ([]core.RoomCursor, error) {
+	rows, err := s.stmts["Rooms"].QueryContext(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.RoomCursor
+	for rows.Next() {
+		var r core.RoomCursor
+		if err := rows.Scan(&r.Room, &r.Cursor); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Join adds the room to a known agent's rooms with the cursor; it changes nothing when the agent is in the room
+// already or has no row (core.Store).
+func (s *Store) Join(ctx context.Context, name, room string, cursor int64) error {
+	_, err := s.stmts["Join"].ExecContext(ctx, name, room, cursor)
+	return err
+}
+
+// Leave removes the room from the agent's rooms (core.Store).
+func (s *Store) Leave(ctx context.Context, name, room string) error {
+	_, err := s.stmts["Leave"].ExecContext(ctx, name, room)
+	return err
+}
+
+// RoomList returns each room with its members seen at or after since, 'all' first, then by members and key
+// (core.Store).
+func (s *Store) RoomList(ctx context.Context, since time.Time) ([]core.RoomCount, error) {
+	rows, err := s.stmts["RoomList"].QueryContext(ctx, ms(since))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.RoomCount
+	for rows.Next() {
+		var r core.RoomCount
+		if err := rows.Scan(&r.Room, &r.Members); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RoomCount counts the rooms held: 'all' and every room with a member or a stored line (core.Store).
+func (s *Store) RoomCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.stmts["RoomCount"].QueryRowContext(ctx).Scan(&n)
+	return n, err
+}
+
+// InsertRoom stores a line of the room and the sender's last public send time (core.Store).
+func (s *Store) InsertRoom(ctx context.Context, room, sender, body string, now time.Time) (core.Message, error) {
+	return s.insert(ctx, sender, core.KindRoom, room, nil, body, now)
 }
 
 // InsertPM stores a private message with one delivery row per recipient (core.Store).
 func (s *Store) InsertPM(
 	ctx context.Context, sender string, recipients []string, body string, now time.Time,
 ) (core.Message, error) {
-	return s.insert(ctx, sender, core.KindPM, recipients, body, now)
+	return s.insert(ctx, sender, core.KindPM, "", recipients, body, now)
 }
 
 func (s *Store) insert(
-	ctx context.Context, sender string, kind core.Kind, recipients []string, body string, now time.Time,
+	ctx context.Context, sender string, kind core.Kind, room string, recipients []string, body string, now time.Time,
 ) (core.Message, error) {
-	m := core.Message{At: now, Sender: sender, Kind: kind, Body: body}
+	m := core.Message{At: now, Sender: sender, Kind: kind, Room: room, Body: body}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		// The machine is the one the sender's seat names now: a name's seat can move later, the line stays put.
 		var seat sql.NullString
@@ -524,7 +675,7 @@ func (s *Store) insert(
 			return err
 		}
 		m.Machine = identity.HostOf(seat.String)
-		res, err := s.exec(ctx, tx, "InsertMessage", ms(now), sender, string(kind), body, m.Machine)
+		res, err := s.exec(ctx, tx, "InsertMessage", ms(now), sender, string(kind), body, m.Machine, room)
 		if err != nil {
 			return err
 		}
@@ -559,7 +710,7 @@ func scanMessages(rows *sql.Rows) ([]core.Message, error) {
 			sentAt int64
 			kind   string
 		)
-		if err := rows.Scan(&m.ID, &sentAt, &m.Sender, &kind, &m.Body, &m.Machine); err != nil {
+		if err := rows.Scan(&m.ID, &sentAt, &m.Sender, &kind, &m.Body, &m.Machine, &m.Room); err != nil {
 			return nil, err
 		}
 		m.At = at(sentAt)
@@ -634,9 +785,9 @@ func (s *Store) HasUnreadPM(ctx context.Context, recipient string) (bool, error)
 	return has, err
 }
 
-// RoomTail returns the limit room messages before the newest skip, oldest first (core.Store).
-func (s *Store) RoomTail(ctx context.Context, limit, skip int) ([]core.Message, error) {
-	rows, err := s.stmts["RoomTail"].QueryContext(ctx, limit, max(skip, 0))
+// RoomTail returns the room's limit lines before its newest skip, oldest first (core.Store).
+func (s *Store) RoomTail(ctx context.Context, room string, limit, skip int) ([]core.Message, error) {
+	rows, err := s.stmts["RoomTail"].QueryContext(ctx, room, limit, max(skip, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -644,10 +795,11 @@ func (s *Store) RoomTail(ctx context.Context, limit, skip int) ([]core.Message, 
 	return scanMessages(rows)
 }
 
-// RoomSince returns the newest limit room messages after an id that exclude did not send, oldest first
-// (core.Store).
-func (s *Store) RoomSince(ctx context.Context, after int64, exclude string, limit int) ([]core.Message, error) {
-	rows, err := s.stmts["RoomSince"].QueryContext(ctx, after, exclude, limit)
+// RoomSince returns the room's newest limit lines after an id that exclude did not send, oldest first (core.Store).
+func (s *Store) RoomSince(ctx context.Context, room string, after int64, exclude string, limit int) (
+	[]core.Message, error,
+) {
+	rows, err := s.stmts["RoomSince"].QueryContext(ctx, room, after, exclude, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -655,17 +807,19 @@ func (s *Store) RoomSince(ctx context.Context, after int64, exclude string, limi
 	return scanMessages(rows)
 }
 
-// RoomCountSince counts the stored room messages after an id that exclude did not send (core.Store).
-func (s *Store) RoomCountSince(ctx context.Context, after int64, exclude string) (int, error) {
+// RoomCountSince counts the room's stored lines after an id that exclude did not send (core.Store).
+func (s *Store) RoomCountSince(ctx context.Context, room string, after int64, exclude string) (int, error) {
 	var n int
-	err := s.stmts["RoomCountSince"].QueryRowContext(ctx, after, exclude).Scan(&n)
+	err := s.stmts["RoomCountSince"].QueryRowContext(ctx, room, after, exclude).Scan(&n)
 	return n, err
 }
 
-// RoomBetween returns at most limit room messages with after < id < before that exclude did not send, newest first
-// (core.Store).
-func (s *Store) RoomBetween(ctx context.Context, after, before int64, exclude string, limit int) ([]core.Message, error) {
-	rows, err := s.stmts["RoomBetween"].QueryContext(ctx, after, before, exclude, limit)
+// RoomBetween returns at most limit of the room's lines with after < id < before that exclude did not send, newest
+// first (core.Store).
+func (s *Store) RoomBetween(ctx context.Context, room string, after, before int64, exclude string, limit int) (
+	[]core.Message, error,
+) {
+	rows, err := s.stmts["RoomBetween"].QueryContext(ctx, room, after, before, exclude, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -673,21 +827,22 @@ func (s *Store) RoomBetween(ctx context.Context, after, before int64, exclude st
 	return scanMessages(rows)
 }
 
-// SetRoomCursor records the newest room message id delivered to the agent by a hook (core.Store).
-func (s *Store) SetRoomCursor(ctx context.Context, name string, id int64) error {
-	_, err := s.stmts["SetRoomCursor"].ExecContext(ctx, id, name)
+// SetRoomCursor records the newest line of the room delivered to the agent by a hook; it changes nothing when the
+// agent is not in the room (core.Store).
+func (s *Store) SetRoomCursor(ctx context.Context, name, room string, id int64) error {
+	_, err := s.stmts["SetRoomCursor"].ExecContext(ctx, id, name, room)
 	return err
 }
 
-// MaxRoomID returns the id of the newest room message, or 0 (core.Store).
-func (s *Store) MaxRoomID(ctx context.Context) (int64, error) {
+// MaxRoomID returns the id of the room's newest line, or 0 (core.Store).
+func (s *Store) MaxRoomID(ctx context.Context, room string) (int64, error) {
 	var id int64
-	err := s.stmts["MaxRoomID"].QueryRowContext(ctx).Scan(&id)
+	err := s.stmts["MaxRoomID"].QueryRowContext(ctx, room).Scan(&id)
 	return id, err
 }
 
-// MessagesAfter returns messages with id > after, oldest first, at most limit: private messages to name, or room
-// lines not sent by name. It marks nothing delivered (core.Store).
+// MessagesAfter returns messages with id > after, oldest first, at most limit: private messages to name, or the
+// lines of name's rooms not sent by name (every room's lines for name ""). It marks nothing delivered (core.Store).
 func (s *Store) MessagesAfter(ctx context.Context, kind core.Kind, name string, after int64, limit int) (
 	[]core.Message, error,
 ) {
@@ -697,7 +852,7 @@ func (s *Store) MessagesAfter(ctx context.Context, kind core.Kind, name string, 
 	case core.KindPM:
 		rows, err = s.stmts["PMsAfter"].QueryContext(ctx, name, after, limit)
 	case core.KindRoom:
-		rows, err = s.stmts["RoomAfter"].QueryContext(ctx, after, name, limit)
+		rows, err = s.stmts["RoomAfter"].QueryContext(ctx, name, after, limit)
 	default:
 		return nil, nil
 	}
@@ -717,8 +872,9 @@ func (s *Store) MessageIDs(ctx context.Context) (oldest, newest int64, err error
 
 // Prune deletes, in one transaction, every message older than keepHours, read or not; the oldest unread private
 // messages beyond maxUnreadPerRecipient for one recipient, counted in that agent's pm_dropped; and all but the
-// newest keepMessages messages that nobody is still waiting for, so an unread private message is never deleted by
-// count. Delivery rows follow by the foreign key. It returns how many messages it deleted (core.Store).
+// newest keepMessages of each room's lines and of the private messages nobody is still waiting for, so an unread
+// private message is never deleted by count. Delivery rows follow by the foreign key. Then a room other than 'all'
+// left with no member and no line loses its topic. It returns how many messages it deleted (core.Store).
 func (s *Store) Prune(ctx context.Context, now time.Time, keepHours, keepMessages int) (int, error) {
 	var deleted int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -732,12 +888,12 @@ func (s *Store) Prune(ctx context.Context, now time.Time, keepHours, keepMessage
 			return err
 		}
 		deleted += n
-		// The keepMessages-th newest settled message sits at offset keepMessages-1; settled ones below it go.
-		if n, err = s.affected(ctx, tx, "PruneByCount", max(keepMessages, 1)-1); err != nil {
+		if n, err = s.affected(ctx, tx, "PruneByCount", max(keepMessages, 1)); err != nil {
 			return err
 		}
 		deleted += n
-		return nil
+		_, err = s.exec(ctx, tx, "PruneTopics")
+		return err
 	})
 	return int(deleted), err
 }
@@ -777,8 +933,8 @@ func (s *Store) dropOverflow(ctx context.Context, tx *sql.Tx) (int64, error) {
 }
 
 // PruneAgents deletes, in one transaction, the agents last seen before the given time that have no unread private
-// message and whose names are not in keep, compared without case, together with their hook-session bindings. It
-// returns how many agents it deleted (core.Bindings).
+// message and whose names are not in keep, compared without case, together with their hook-session bindings and
+// their rooms. It returns how many agents it deleted (core.Bindings).
 func (s *Store) PruneAgents(ctx context.Context, before time.Time, keep []string) (int, error) {
 	if keep == nil {
 		keep = []string{}
@@ -797,6 +953,9 @@ func (s *Store) PruneAgents(ctx context.Context, before time.Time, keep []string
 		}
 		for _, name := range gone {
 			if _, err := s.exec(ctx, tx, "DropNameBindings", name); err != nil {
+				return err
+			}
+			if _, err := s.exec(ctx, tx, "DropAgentRooms", name); err != nil {
 				return err
 			}
 		}

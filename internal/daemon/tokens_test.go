@@ -233,7 +233,7 @@ func TestAMachineTokensModeLimitsItsSends(t *testing.T) {
 	}
 	room := func() int {
 		t.Helper()
-		lines, err := f.store.RoomTail(t.Context(), 100, 0)
+		lines, err := f.store.RoomTail(t.Context(), core.AllRoom, 100, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

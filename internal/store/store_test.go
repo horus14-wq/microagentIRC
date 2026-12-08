@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -74,7 +75,7 @@ func TestPrivateSince(t *testing.T) {
 	send("alice", []string{"bob", "carol"}, t0.Add(10*time.Second))
 	send("alice", []string{"dave"}, t0.Add(-time.Hour)) // before the window
 	send("bob", []string{"alice", "carol"}, t0.Add(20*time.Second))
-	_, err := s.InsertRoom(ctx, "alice", "room", t0.Add(30*time.Second))
+	_, err := s.InsertRoom(ctx, core.AllRoom, "alice", "room", t0.Add(30*time.Second))
 	must(t, err)
 
 	got, err := s.PrivateSince(ctx, "alice", t0.Add(-time.Minute))
@@ -380,17 +381,20 @@ func TestAgentLookupsAndTimes(t *testing.T) {
 	if !ok || a.Name != "fox" || !a.LastSeen.Equal(t0) {
 		t.Fatalf("by seat: %+v ok=%v", a, ok)
 	}
-	if !a.LastPublicAt.IsZero() || !a.LastPrivateAt.IsZero() || a.RoomCursor != 0 {
+	if !a.LastPublicAt.IsZero() || !a.LastPrivateAt.IsZero() {
 		t.Fatalf("a new agent has sent nothing: %+v", a)
+	}
+	if rooms, err := s.Rooms(ctx, "fox"); err != nil || !slices.Equal(rooms, []core.RoomCursor{{Room: core.AllRoom}}) {
+		t.Fatalf("a new agent hears #all from 0: %+v %v", rooms, err)
 	}
 
 	must(t, s.Touch(ctx, "fox", t0.Add(time.Minute)))
-	listed, err := s.Agents(ctx, t0.Add(-time.Hour), "", 10)
+	listed, err := s.Agents(ctx, "", t0.Add(-time.Hour), "", 10)
 	must(t, err)
 	if len(listed) != 2 || listed[0].Name != "fox" || listed[1].Name != "dog" {
 		t.Fatalf("agents since an hour ago, most recent first: %+v", listed)
 	}
-	limited, err := s.Agents(ctx, time.Time{}, "", 1)
+	limited, err := s.Agents(ctx, "", time.Time{}, "", 1)
 	must(t, err)
 	if len(limited) != 1 || limited[0].Name != "fox" {
 		t.Fatalf("limit 1: %+v", limited)
@@ -408,7 +412,7 @@ func TestAgentLookupsAndTimes(t *testing.T) {
 		{"d", []string{"dog"}},
 		{"z", nil},
 	} {
-		got, err := s.Agents(ctx, time.Time{}, c.prefix, 10)
+		got, err := s.Agents(ctx, "", time.Time{}, c.prefix, 10)
 		must(t, err)
 		gotNames := make([]string, 0, len(got))
 		for _, a := range got {
@@ -420,12 +424,12 @@ func TestAgentLookupsAndTimes(t *testing.T) {
 		if !slices.Equal(gotNames, want) {
 			t.Fatalf("Agents(prefix %q) = %v, want %v", c.prefix, gotNames, want)
 		}
-		if n, err := s.AgentCount(ctx, time.Time{}, c.prefix); err != nil || n != len(c.want) {
+		if n, err := s.AgentCount(ctx, "", time.Time{}, c.prefix); err != nil || n != len(c.want) {
 			t.Fatalf("AgentCount(prefix %q) = %d %v, want %d", c.prefix, n, err, len(c.want))
 		}
 	}
 
-	if _, err := s.InsertRoom(ctx, "fox", "hello", t0.Add(2*time.Minute)); err != nil {
+	if _, err := s.InsertRoom(ctx, core.AllRoom, "fox", "hello", t0.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.InsertPM(ctx, "fox", []string{"dog"}, "psst", t0.Add(3*time.Minute)); err != nil {
@@ -436,11 +440,9 @@ func TestAgentLookupsAndTimes(t *testing.T) {
 	if !a.LastPublicAt.Equal(t0.Add(2*time.Minute)) || !a.LastPrivateAt.Equal(t0.Add(3*time.Minute)) {
 		t.Fatalf("send times: %+v", a)
 	}
-	must(t, s.SetRoomCursor(ctx, "fox", 7))
-	a, _, err = s.Agent(ctx, "fox")
-	must(t, err)
-	if a.RoomCursor != 7 {
-		t.Fatalf("room cursor = %d, want 7", a.RoomCursor)
+	must(t, s.SetRoomCursor(ctx, "fox", core.AllRoom, 7))
+	if rooms, err := s.Rooms(ctx, "fox"); err != nil || !slices.Equal(rooms, []core.RoomCursor{{Room: core.AllRoom, Cursor: 7}}) {
+		t.Fatalf("room cursor: %+v %v, want 7", rooms, err)
 	}
 }
 
@@ -507,7 +509,7 @@ func TestRoomReads(t *testing.T) {
 	t0 := start()
 	s := memory(ctx, t)
 	agents(ctx, t, s, "fox", "dog")
-	if id, err := s.MaxRoomID(ctx); err != nil || id != 0 {
+	if id, err := s.MaxRoomID(ctx, core.AllRoom); err != nil || id != 0 {
 		t.Fatalf("empty room: id=%d err=%v", id, err)
 	}
 	ids := make([]int64, 0, 6)
@@ -516,7 +518,7 @@ func TestRoomReads(t *testing.T) {
 		if i%2 == 1 {
 			sender = "dog"
 		}
-		m, err := s.InsertRoom(ctx, sender, fmt.Sprintf("line %d", i), t0.Add(time.Duration(i)*time.Second))
+		m, err := s.InsertRoom(ctx, core.AllRoom, sender, fmt.Sprintf("line %d", i), t0.Add(time.Duration(i)*time.Second))
 		must(t, err)
 		ids = append(ids, m.ID)
 	}
@@ -524,16 +526,16 @@ func TestRoomReads(t *testing.T) {
 	if _, err := s.InsertPM(ctx, "fox", []string{"dog"}, "private", t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := s.MaxRoomID(ctx); err != nil || id != ids[5] {
+	if id, err := s.MaxRoomID(ctx, core.AllRoom); err != nil || id != ids[5] {
 		t.Fatalf("MaxRoomID = %d, want %d (err %v)", id, ids[5], err)
 	}
 
-	tail, err := s.RoomTail(ctx, 3, 0)
+	tail, err := s.RoomTail(ctx, core.AllRoom, 3, 0)
 	must(t, err)
 	if !equal(bodies(tail), []string{"line 3", "line 4", "line 5"}) || tail[0].Line() != "room dog: line 3" {
 		t.Fatalf("tail 3, oldest first: %v", bodies(tail))
 	}
-	all, err := s.RoomTail(ctx, 100, 0)
+	all, err := s.RoomTail(ctx, core.AllRoom, 100, 0)
 	must(t, err)
 	if len(all) != 6 {
 		t.Fatalf("tail 100 returned %d lines", len(all))
@@ -547,7 +549,7 @@ func TestRoomReads(t *testing.T) {
 		{3, 4, []string{"line 0", "line 1"}},
 		{3, 6, nil},
 	} {
-		page, err := s.RoomTail(ctx, c.limit, c.skip)
+		page, err := s.RoomTail(ctx, core.AllRoom, c.limit, c.skip)
 		must(t, err)
 		if !equal(bodies(page), c.want) {
 			t.Fatalf("RoomTail(%d, skip %d) = %v, want %v", c.limit, c.skip, bodies(page), c.want)
@@ -555,12 +557,12 @@ func TestRoomReads(t *testing.T) {
 	}
 
 	// More new lines than the limit: the newest ones, in ascending order, without the reader's own.
-	since, err := s.RoomSince(ctx, ids[0], "dog", 2)
+	since, err := s.RoomSince(ctx, core.AllRoom, ids[0], "dog", 2)
 	must(t, err)
 	if !equal(bodies(since), []string{"line 2", "line 4"}) {
 		t.Fatalf("since line 0, not dog's, newest 2: %v", bodies(since))
 	}
-	none, err := s.RoomSince(ctx, ids[5], "dog", 10)
+	none, err := s.RoomSince(ctx, core.AllRoom, ids[5], "dog", 10)
 	must(t, err)
 	if len(none) != 0 {
 		t.Fatalf("nothing is newer than the newest: %v", bodies(none))
@@ -576,7 +578,7 @@ func TestRoomReads(t *testing.T) {
 		{"fox", 10, []int64{ids[3]}},
 		{"nobody", 2, []int64{ids[4], ids[3]}},
 	} {
-		got, err := s.RoomBetween(ctx, ids[1], ids[5], c.exclude, c.limit)
+		got, err := s.RoomBetween(ctx, core.AllRoom, ids[1], ids[5], c.exclude, c.limit)
 		must(t, err)
 		gotIDs := make([]int64, 0, len(got))
 		for _, m := range got {
@@ -591,14 +593,14 @@ func TestRoomReads(t *testing.T) {
 		exclude string
 		want    int
 	}{{"dog", 2}, {"fox", 3}} {
-		if n, err := s.RoomCountSince(ctx, ids[0], c.exclude); err != nil || n != c.want {
+		if n, err := s.RoomCountSince(ctx, core.AllRoom, ids[0], c.exclude); err != nil || n != c.want {
 			t.Fatalf("RoomCountSince(line 0, not %s) = %d, want %d (err %v)", c.exclude, n, c.want, err)
 		}
 	}
 	if _, err := s.Prune(ctx, t0.Add(time.Hour+2500*time.Millisecond), 1, 1000); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.RoomCountSince(ctx, ids[0], "dog"); err != nil || n != 1 {
+	if n, err := s.RoomCountSince(ctx, core.AllRoom, ids[0], "dog"); err != nil || n != 1 {
 		t.Fatalf("after pruning lines 0-2, RoomCountSince = %d, want 1 (err %v)", n, err)
 	}
 }
@@ -665,11 +667,11 @@ func TestMessagesAfterAndMessageIDs(t *testing.T) {
 		must(t, err)
 		ids = append(ids, m.ID)
 	}
-	add(s.InsertRoom(ctx, "fox", "r0", t0))
+	add(s.InsertRoom(ctx, core.AllRoom, "fox", "r0", t0))
 	add(s.InsertPM(ctx, "fox", []string{"dog"}, "p1", t0.Add(time.Second)))
-	add(s.InsertRoom(ctx, "dog", "r2", t0.Add(2*time.Second)))
+	add(s.InsertRoom(ctx, core.AllRoom, "dog", "r2", t0.Add(2*time.Second)))
 	add(s.InsertPM(ctx, "owl", []string{"dog", "fox"}, "p3", t0.Add(3*time.Second)))
-	add(s.InsertRoom(ctx, "owl", "r4", t0.Add(4*time.Second)))
+	add(s.InsertRoom(ctx, core.AllRoom, "owl", "r4", t0.Add(4*time.Second)))
 	add(s.InsertPM(ctx, "dog", []string{"fox"}, "p5", t0.Add(5*time.Second)))
 
 	cases := []struct {
@@ -684,6 +686,7 @@ func TestMessagesAfterAndMessageIDs(t *testing.T) {
 		{core.KindPM, "fox", ids[3], 10, []string{"p5"}},
 		{core.KindPM, "owl", 0, 10, nil},
 		{core.KindRoom, "dog", 0, 10, []string{"r0", "r4"}},
+		{core.KindRoom, "", 0, 10, []string{"r0", "r2", "r4"}}, // mairc tail: every room's lines
 		{core.KindRoom, "fox", 0, 1, []string{"r2"}},
 		{core.KindRoom, "fox", ids[2], 10, []string{"r4"}},
 		{core.KindRoom, "fox", ids[5], 10, nil},
@@ -707,11 +710,12 @@ func TestMessagesAfterAndMessageIDs(t *testing.T) {
 	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != ids[0] || newest != ids[5] {
 		t.Fatalf("MessageIDs = %d %d %v, want %d %d", oldest, newest, err, ids[0], ids[5])
 	}
-	// After a prune the oldest moves up; after everything is gone the newest is still the newest ever stored.
+	// After a prune the oldest moves up (keeping r2, r4 and p3, p5: room lines and private messages are counted
+	// apart); after everything is gone the newest is still the newest ever stored.
 	_, err = s.Prune(ctx, t0.Add(time.Hour), 24, 2)
 	must(t, err)
-	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != ids[4] || newest != ids[5] {
-		t.Fatalf("after prune: %d %d %v, want %d %d", oldest, newest, err, ids[4], ids[5])
+	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != ids[2] || newest != ids[5] {
+		t.Fatalf("after prune: %d %d %v, want %d %d", oldest, newest, err, ids[2], ids[5])
 	}
 	_, err = s.Prune(ctx, t0.Add(48*time.Hour), 24, 2)
 	must(t, err)
@@ -729,7 +733,7 @@ func TestPrune(t *testing.T) {
 		for i := range 10 {
 			when := t0.Add(time.Duration(i) * time.Hour)
 			if i%2 == 0 {
-				_, err := s.InsertRoom(ctx, "fox", fmt.Sprintf("m%d", i), when)
+				_, err := s.InsertRoom(ctx, core.AllRoom, "fox", fmt.Sprintf("m%d", i), when)
 				must(t, err)
 			} else {
 				_, err := s.InsertPM(ctx, "fox", []string{"dog"}, fmt.Sprintf("m%d", i), when)
@@ -743,9 +747,9 @@ func TestPrune(t *testing.T) {
 		must(t, s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&n))
 		return n
 	}
-	// Ten messages an hour apart: room lines m0, m2, ..., m8 and private messages m1, m3, ..., m9 to dog. When dog
-	// has read, every message counts towards keepMessages; when not, the five private ones wait and only the room
-	// lines are counted and trimmed, while the age limit still takes everything older.
+	// Ten messages an hour apart: room lines m0, m2, ..., m8 and private messages m1, m3, ..., m9 to dog. keepMessages
+	// counts the room's lines and the private messages apart. When dog has read, both are trimmed; when not, the five
+	// private ones wait and only the room lines are trimmed, while the age limit still takes everything older.
 	tests := []struct {
 		name                      string
 		read                      bool
@@ -756,9 +760,9 @@ func TestPrune(t *testing.T) {
 	}{
 		{"read: nothing to do", true, t0.Add(9 * time.Hour), 24, 1000, 0, 10, 5},
 		{"read: by age, older than 4 hours at hour 9", true, t0.Add(9 * time.Hour), 4, 1000, 5, 5, 3},
-		{"read: by count, newest 3", true, t0.Add(9 * time.Hour), 24, 3, 7, 3, 2},
-		{"read: both, age leaves 5, count leaves 2", true, t0.Add(9 * time.Hour), 4, 2, 8, 2, 1},
-		{"read: count 1 keeps the newest", true, t0.Add(9 * time.Hour), 24, 1, 9, 1, 1},
+		{"read: by count, newest 3 of each", true, t0.Add(9 * time.Hour), 24, 3, 4, 6, 3},
+		{"read: both, age leaves 5, count leaves 2 of each", true, t0.Add(9 * time.Hour), 4, 2, 6, 4, 2},
+		{"read: count 1 keeps the newest of each", true, t0.Add(9 * time.Hour), 24, 1, 8, 2, 1},
 		{"unread: nothing to do", false, t0.Add(9 * time.Hour), 24, 1000, 0, 10, 5},
 		{"unread: the age limit takes unread ones too", false, t0.Add(9 * time.Hour), 4, 1000, 5, 5, 3},
 		{"unread: count trims room lines only", false, t0.Add(9 * time.Hour), 24, 3, 2, 8, 5},
@@ -825,7 +829,7 @@ func TestGroupMessageWaitsForEveryRecipient(t *testing.T) {
 	group, err := s.InsertPM(ctx, "fox", []string{"dog", "cat"}, "to both", t0)
 	must(t, err)
 	for i := range 3 {
-		_, err := s.InsertRoom(ctx, "fox", fmt.Sprintf("r%d", i), t0.Add(time.Duration(i+1)*time.Second))
+		_, err := s.InsertRoom(ctx, core.AllRoom, "fox", fmt.Sprintf("r%d", i), t0.Add(time.Duration(i+1)*time.Second))
 		must(t, err)
 	}
 	_, _, _, err = s.UnreadPMs(ctx, "dog", t0.Add(time.Minute), 0)
@@ -842,6 +846,11 @@ func TestGroupMessageWaitsForEveryRecipient(t *testing.T) {
 		t.Fatal("the group message went while cat had not read it")
 	}
 	_, _, _, err = s.UnreadPMs(ctx, "cat", t0.Add(time.Minute), 0)
+	must(t, err)
+	// Private messages are counted apart from room lines: a newer one, read, is the one keep_messages 1 keeps.
+	_, err = s.InsertPM(ctx, "fox", []string{"dog"}, "newer", t0.Add(4*time.Second))
+	must(t, err)
+	_, _, _, err = s.UnreadPMs(ctx, "dog", t0.Add(time.Minute), 0)
 	must(t, err)
 	_, err = s.Prune(ctx, t0.Add(time.Minute), 24, 1)
 	must(t, err)
@@ -942,17 +951,25 @@ INSERT INTO hook_session VALUES ('sess', 'dog', 1);`)
 		must(t, s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM agent), (SELECT COUNT(*) FROM message),
 			(SELECT COUNT(*) FROM delivery), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL)`).
 			Scan(&agentsN, &messages, &deliveries, &indexes))
-		if agentsN != 2 || messages != 3 || deliveries != 2 || indexes != 3 {
+		// message_at, delivery_unread, agent_room_room and message_in_room, which replaced message_room.
+		if agentsN != 2 || messages != 3 || deliveries != 2 || indexes != 4 {
 			t.Fatalf("open %d: %d agents, %d messages, %d deliveries, %d indexes", open, agentsN, messages, deliveries, indexes)
 		}
-		if a, ok, err := s.Agent(ctx, "FOX"); err != nil || !ok || a.Name != "fox" || a.Seat != "s1" || a.RoomCursor != 1 {
+		if a, ok, err := s.Agent(ctx, "FOX"); err != nil || !ok || a.Name != "fox" || a.Seat != "s1" {
 			t.Fatalf("open %d: Agent(FOX) = %+v %v %v", open, a, ok, err)
+		}
+		// The rooms move runs before the rebuild, which would otherwise drop room_cursor unread.
+		if rooms, err := s.Rooms(ctx, "FOX"); err != nil || !slices.Equal(rooms, []core.RoomCursor{{Room: core.AllRoom, Cursor: 1}}) {
+			t.Fatalf("open %d: Rooms(FOX) = %+v %v", open, rooms, err)
+		}
+		if tail, err := s.RoomTail(ctx, core.AllRoom, 10, 0); err != nil || len(tail) != 1 || tail[0].Body != "hello" || tail[0].Room != core.AllRoom {
+			t.Fatalf("open %d: #all = %+v %v", open, tail, err)
 		}
 		if has, err := s.HasUnreadPM(ctx, "Dog"); err != nil || !has {
 			t.Fatalf("open %d: HasUnreadPM(Dog) = %v %v", open, has, err)
 		}
 		if open == 2 {
-			m, err := s.InsertRoom(ctx, "Fox", "new", start())
+			m, err := s.InsertRoom(ctx, core.AllRoom, "Fox", "new", start())
 			must(t, err)
 			if m.ID != 5 {
 				t.Fatalf("next message id %d, want 5: an id was reused", m.ID)
@@ -1023,11 +1040,11 @@ INSERT INTO message (at_ms, sender, kind, body) VALUES (1, 'gone', 'room', 'befo
 	if a, _, err := s.Agent(ctx, "owl"); err != nil || a.Machine != "spoke1" {
 		t.Fatalf("Agent(owl) = %+v %v", a, err)
 	}
-	m, err := s.InsertRoom(ctx, "owl", "from the spoke", now)
+	m, err := s.InsertRoom(ctx, core.AllRoom, "owl", "from the spoke", now)
 	if err != nil || m.Machine != "spoke1" {
 		t.Fatalf("InsertRoom = %+v %v", m, err)
 	}
-	_, err = s.InsertRoom(ctx, "old", "no host", now)
+	_, err = s.InsertRoom(ctx, core.AllRoom, "old", "no host", now)
 	must(t, err)
 	_, err = s.InsertPM(ctx, "owl", []string{"bob"}, "psst", now)
 	must(t, err)
@@ -1040,15 +1057,15 @@ INSERT INTO message (at_ms, sender, kind, body) VALUES (1, 'gone', 'room', 'befo
 		}
 		return b.String()
 	}
-	tail, err := s.RoomTail(ctx, 10, 0)
+	tail, err := s.RoomTail(ctx, core.AllRoom, 10, 0)
 	if err != nil || lines(tail) != "room gone: before|room owl@spoke1: from the spoke|room old: no host|" {
 		t.Fatalf("RoomTail = %q %v", lines(tail), err)
 	}
-	since, err := s.RoomSince(ctx, 0, "bob", 10)
+	since, err := s.RoomSince(ctx, core.AllRoom, 0, "bob", 10)
 	if err != nil || lines(since) != lines(tail) {
 		t.Fatalf("RoomSince = %q %v", lines(since), err)
 	}
-	between, err := s.RoomBetween(ctx, 0, 3, "bob", 10)
+	between, err := s.RoomBetween(ctx, core.AllRoom, 0, 3, "bob", 10)
 	if err != nil || lines(between) != "room owl@spoke1: from the spoke|room gone: before|" {
 		t.Fatalf("RoomBetween = %q %v", lines(between), err)
 	}
@@ -1061,8 +1078,8 @@ INSERT INTO message (at_ms, sender, kind, body) VALUES (1, 'gone', 'room', 'befo
 		t.Fatalf("UnreadPMs = %q %v", lines(pms), err)
 	}
 	want := core.Topic{Text: "goal", Setter: "owl", Machine: "spoke1", At: now}
-	must(t, s.SetTopic(ctx, want))
-	if got, err := s.Topic(ctx); err != nil || got != want {
+	must(t, s.SetTopic(ctx, core.AllRoom, want))
+	if got, err := s.Topic(ctx, core.AllRoom); err != nil || got != want {
 		t.Fatalf("Topic = %+v %v", got, err)
 	}
 }
@@ -1088,7 +1105,7 @@ func TestSetDoing(t *testing.T) {
 	if a, _, err := s.AgentBySeat(ctx, "s1"); err != nil || a.Doing != "store migration" || !a.DoingAt.Equal(want) {
 		t.Fatalf("AgentBySeat = %+v %v", a, err)
 	}
-	list, err := s.Agents(ctx, t0, "", 10)
+	list, err := s.Agents(ctx, "", t0, "", 10)
 	must(t, err)
 	if len(list) != 2 || list[0].Doing+list[1].Doing != "store migration" {
 		t.Fatalf("Agents = %+v", list)
@@ -1113,11 +1130,11 @@ func TestTopic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "topic.db")
 	s, err := Open(ctx, path)
 	must(t, err)
-	if got, err := s.Topic(ctx); err != nil || got != (core.Topic{}) {
+	if got, err := s.Topic(ctx, core.AllRoom); err != nil || got != (core.Topic{}) {
 		t.Fatalf("no topic yet = %+v %v", got, err)
 	}
-	must(t, s.SetTopic(ctx, core.Topic{Text: "goal: ship rc5", Setter: "Fox", At: t0}))
-	must(t, s.SetTopic(ctx, core.Topic{Text: "goal: ship rc6", Setter: "dog", At: t0.Add(time.Minute)}))
+	must(t, s.SetTopic(ctx, core.AllRoom, core.Topic{Text: "goal: ship rc5", Setter: "Fox", At: t0}))
+	must(t, s.SetTopic(ctx, core.AllRoom, core.Topic{Text: "goal: ship rc6", Setter: "dog", At: t0.Add(time.Minute)}))
 	// Pruning every message, by age and by count, leaves the topic.
 	_, err = s.Prune(ctx, t0.Add(1000*time.Hour), 1, 1)
 	must(t, err)
@@ -1127,12 +1144,318 @@ func TestTopic(t *testing.T) {
 	must(t, err)
 	defer func() { _ = s.Close() }()
 	want := core.Topic{Text: "goal: ship rc6", Setter: "dog", At: t0.Add(time.Minute)}
-	if got, err := s.Topic(ctx); err != nil || got.Text != want.Text || got.Setter != want.Setter || !got.At.Equal(want.At) {
+	if got, err := s.Topic(ctx, core.AllRoom); err != nil || got.Text != want.Text || got.Setter != want.Setter || !got.At.Equal(want.At) {
 		t.Fatalf("after reopen = %+v %v, want %+v", got, err, want)
 	}
-	must(t, s.SetTopic(ctx, core.Topic{Setter: "dog", At: t0.Add(2 * time.Minute)}))
-	if got, err := s.Topic(ctx); err != nil || got != (core.Topic{}) {
+	must(t, s.SetTopic(ctx, core.AllRoom, core.Topic{Setter: "dog", At: t0.Add(2 * time.Minute)}))
+	if got, err := s.Topic(ctx, core.AllRoom); err != nil || got != (core.Topic{}) {
 		t.Fatalf("cleared = %+v %v", got, err)
+	}
+}
+
+// Every room query reads one room: a line, a cursor, a topic or a member of one room never shows in another.
+func TestRoomsAreKeptApart(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	agents(ctx, t, s, "fox", "dog", "owl")
+	must(t, s.Join(ctx, "fox", "team", 0))
+	must(t, s.Join(ctx, "dog", "team", 0))
+	// ids 1-4: #all fox a1, #team dog t1, #all dog a2, #team fox t2.
+	for i, l := range []struct{ room, sender, body string }{
+		{core.AllRoom, "fox", "a1"}, {"team", "dog", "t1"}, {core.AllRoom, "dog", "a2"}, {"team", "fox", "t2"},
+	} {
+		m, err := s.InsertRoom(ctx, l.room, l.sender, l.body, t0.Add(time.Duration(i)*time.Second))
+		if err != nil || m.Room != l.room {
+			t.Fatalf("InsertRoom(%s) = %+v %v", l.room, m, err)
+		}
+	}
+	must(t, s.SetTopic(ctx, "team", core.Topic{Text: "goal: rooms", Setter: "fox", At: t0}))
+	must(t, s.SetRoomCursor(ctx, "fox", "team", 4))
+	must(t, s.SetRoomCursor(ctx, "owl", "team", 4)) // not a member: no row appears
+	read := func(msgs []core.Message, err error) []string {
+		must(t, err)
+		out := make([]string, len(msgs))
+		for i, m := range msgs {
+			out[i] = m.Room + ":" + m.Body
+		}
+		return out
+	}
+	number := func(n int64, err error) []string {
+		must(t, err)
+		return []string{strconv.FormatInt(n, 10)}
+	}
+	members := func(list []core.Agent, err error) []string {
+		must(t, err)
+		out := make([]string, len(list))
+		for i, a := range list {
+			out[i] = a.Name
+		}
+		slices.Sort(out)
+		return out
+	}
+	cursors := func(rooms []core.RoomCursor, err error) []string {
+		must(t, err)
+		out := make([]string, len(rooms))
+		for i, r := range rooms {
+			out[i] = r.Room + "@" + strconv.FormatInt(r.Cursor, 10)
+		}
+		return out
+	}
+	topic := func(tp core.Topic, err error) []string {
+		must(t, err)
+		return []string{tp.Text}
+	}
+	count := func(n int, err error) []string { return number(int64(n), err) }
+	for _, c := range []struct {
+		name string
+		got  func() []string
+		want []string
+	}{
+		{"RoomTail #all", func() []string { return read(s.RoomTail(ctx, core.AllRoom, 10, 0)) }, []string{"all:a1", "all:a2"}},
+		{"RoomTail #team", func() []string { return read(s.RoomTail(ctx, "team", 10, 0)) }, []string{"team:t1", "team:t2"}},
+		{"RoomTail of a room with no line", func() []string { return read(s.RoomTail(ctx, "ops", 10, 0)) }, []string{}},
+		{"RoomSince #all not fox", func() []string { return read(s.RoomSince(ctx, core.AllRoom, 0, "fox", 10)) }, []string{"all:a2"}},
+		{"RoomSince #team not fox", func() []string { return read(s.RoomSince(ctx, "team", 0, "fox", 10)) }, []string{"team:t1"}},
+		{"RoomCountSince #all", func() []string { return count(s.RoomCountSince(ctx, core.AllRoom, 0, "")) }, []string{"2"}},
+		{"RoomCountSince #team after t1", func() []string { return count(s.RoomCountSince(ctx, "team", 2, "")) }, []string{"1"}},
+		{"RoomBetween #team", func() []string { return read(s.RoomBetween(ctx, "team", 0, 5, "", 10)) }, []string{"team:t2", "team:t1"}},
+		{"RoomBetween #all", func() []string { return read(s.RoomBetween(ctx, core.AllRoom, 0, 5, "", 10)) }, []string{"all:a2", "all:a1"}},
+		{"MaxRoomID #all", func() []string { return number(s.MaxRoomID(ctx, core.AllRoom)) }, []string{"3"}},
+		{"MaxRoomID #team", func() []string { return number(s.MaxRoomID(ctx, "team")) }, []string{"4"}},
+		{"MaxRoomID of a room with no line", func() []string { return number(s.MaxRoomID(ctx, "ops")) }, []string{"0"}},
+		{"MessagesAfter: fox hears both rooms", func() []string {
+			return read(s.MessagesAfter(ctx, core.KindRoom, "fox", 0, 10))
+		}, []string{"team:t1", "all:a2"}},
+		{"MessagesAfter: owl hears #all only", func() []string {
+			return read(s.MessagesAfter(ctx, core.KindRoom, "owl", 0, 10))
+		}, []string{"all:a1", "all:a2"}},
+		{"Topic #team", func() []string { return topic(s.Topic(ctx, "team")) }, []string{"goal: rooms"}},
+		{"Topic #all", func() []string { return topic(s.Topic(ctx, core.AllRoom)) }, []string{""}},
+		{"Rooms fox", func() []string { return cursors(s.Rooms(ctx, "fox")) }, []string{"all@0", "team@4"}},
+		{"Rooms owl", func() []string { return cursors(s.Rooms(ctx, "owl")) }, []string{"all@0"}},
+		{"Rooms of an unknown name", func() []string { return cursors(s.Rooms(ctx, "yak")) }, []string{}},
+		{"Agents #team", func() []string { return members(s.Agents(ctx, "team", t0, "", 10)) }, []string{"dog", "fox"}},
+		{"Agents #team with a prefix", func() []string { return members(s.Agents(ctx, "TEAM", t0, "f", 10)) }, []string{"fox"}},
+		{"Agents of every room", func() []string { return members(s.Agents(ctx, "", t0, "", 10)) }, []string{"dog", "fox", "owl"}},
+		{"AgentCount #team", func() []string { return count(s.AgentCount(ctx, "team", t0, "")) }, []string{"2"}},
+		{"AgentCount of a room with no member", func() []string { return count(s.AgentCount(ctx, "ops", t0, "")) }, []string{"0"}},
+	} {
+		if got := c.got(); !equal(got, c.want) {
+			t.Errorf("%s = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Join adds a room once, Leave takes it away, RoomList counts recent members and RoomCount counts the rooms held.
+func TestJoinLeaveAndRoomList(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	agents(ctx, t, s, "fox", "dog", "owl")
+	for _, j := range []struct {
+		name, room string
+		cursor     int64
+	}{
+		{"fox", "team", 3},
+		{"dog", "team", 0},
+		{"owl", "ab", 0},
+		{"fox", "zz", 0},
+		{"owl", "zz", 0},
+		{"fox", "team", 9}, // already in: the cursor stays 3
+		{"yak", "team", 0}, // unknown name: no row
+	} {
+		must(t, s.Join(ctx, j.name, j.room, j.cursor))
+	}
+	list := func(since time.Time) []string {
+		got, err := s.RoomList(ctx, since)
+		must(t, err)
+		out := make([]string, len(got))
+		for i, r := range got {
+			out[i] = r.Room + "=" + strconv.Itoa(r.Members)
+		}
+		return out
+	}
+	rooms := func() int {
+		n, err := s.RoomCount(ctx)
+		must(t, err)
+		return n
+	}
+	if rs, err := s.Rooms(ctx, "fox"); err != nil || !slices.Equal(rs, []core.RoomCursor{{Room: core.AllRoom}, {Room: "team", Cursor: 3}, {Room: "zz"}}) {
+		t.Fatalf("Rooms(fox) = %+v %v", rs, err)
+	}
+	if got, want := list(t0), []string{"all=3", "team=2", "zz=2", "ab=1"}; !equal(got, want) {
+		t.Fatalf("RoomList = %q, want %q (#all first, then most members, then key)", got, want)
+	}
+	must(t, s.Touch(ctx, "owl", t0.Add(time.Hour)))
+	if got, want := list(t0.Add(time.Minute)), []string{"all=1", "ab=1", "zz=1"}; !equal(got, want) {
+		t.Fatalf("RoomList of recent members = %q, want %q", got, want)
+	}
+	if n := rooms(); n != 4 {
+		t.Fatalf("RoomCount = %d, want 4", n)
+	}
+	_, err := s.InsertRoom(ctx, "old", "fox", "a line in a room with no member", t0)
+	must(t, err)
+	if n := rooms(); n != 5 {
+		t.Fatalf("RoomCount with a line in a room nobody hears = %d, want 5", n)
+	}
+	must(t, s.Leave(ctx, "owl", "ab"))
+	must(t, s.Leave(ctx, "owl", "ab"))   // not in it any more: nothing happens
+	must(t, s.Leave(ctx, "dog", "nope")) // never in it
+	if n := rooms(); n != 4 {
+		t.Fatalf("RoomCount after the last member left ab = %d, want 4", n)
+	}
+	if rs, err := s.Rooms(ctx, "owl"); err != nil || !slices.Equal(rs, []core.RoomCursor{{Room: core.AllRoom}, {Room: "zz"}}) {
+		t.Fatalf("Rooms(owl) = %+v %v", rs, err)
+	}
+	// A pruned agent's rooms go with it.
+	_, err = s.PruneAgents(ctx, t0.Add(time.Minute), nil)
+	must(t, err)
+	if rs, err := s.Rooms(ctx, "fox"); err != nil || len(rs) != 0 {
+		t.Fatalf("Rooms of a pruned agent = %+v %v", rs, err)
+	}
+}
+
+// keep_messages counts each room's lines apart, so a busy room cannot push a quiet one's lines out, and a room with
+// no member and no line left loses its topic; #all never does.
+func TestPruneKeepsEachRoomsLinesAndTopics(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	for _, c := range []struct {
+		name                    string
+		keepHours, keepMessages int
+		want                    map[string][]string // room -> lines left
+		topics                  []string            // rooms that keep their topic
+	}{
+		{"count", 1000, 3, map[string][]string{
+			core.AllRoom: {"all7", "all8", "all9"}, "team": {"team0", "team1"}, "lines": {"lines0"},
+		}, []string{core.AllRoom, "team", "lines"}},
+		{"age takes the last line of #lines", 2, 1000, map[string][]string{
+			core.AllRoom: {"all8", "all9"}, "team": {}, "lines": {},
+		}, []string{core.AllRoom, "team"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := memory(ctx, t)
+			agents(ctx, t, s, "fox")
+			must(t, s.Join(ctx, "fox", "team", 0))
+			insert := func(room string, i int, hour int) {
+				_, err := s.InsertRoom(ctx, room, "fox", room+strconv.Itoa(i), t0.Add(time.Duration(hour)*time.Hour))
+				must(t, err)
+			}
+			insert("lines", 0, 0)
+			insert("team", 0, 1)
+			insert("team", 1, 2)
+			for i := range 10 {
+				insert(core.AllRoom, i, i)
+			}
+			for _, room := range []string{core.AllRoom, "team", "lines", "empty"} {
+				must(t, s.SetTopic(ctx, room, core.Topic{Text: "goal " + room, Setter: "fox", At: t0}))
+			}
+			_, err := s.Prune(ctx, t0.Add(10*time.Hour), c.keepHours, c.keepMessages)
+			must(t, err)
+			for room, want := range c.want {
+				tail, err := s.RoomTail(ctx, room, 100, 0)
+				must(t, err)
+				if got := bodies(tail); !equal(got, want) {
+					t.Errorf("%s keeps %q, want %q", room, got, want)
+				}
+			}
+			var kept []string
+			for _, room := range []string{core.AllRoom, "team", "lines", "empty"} {
+				if tp, err := s.Topic(ctx, room); err != nil {
+					t.Fatal(err)
+				} else if tp.Text != "" {
+					kept = append(kept, room)
+				}
+			}
+			if !equal(kept, c.topics) {
+				t.Errorf("topics kept in %q, want %q", kept, c.topics)
+			}
+		})
+	}
+}
+
+// A database the previous version made, with one room, opens into the rooms tables: every line is a line of #all,
+// each cursor is the agent's #all cursor, the topic is #all's; a second open changes nothing.
+func TestOpenMovesAOneRoomDatabaseIntoRooms(t *testing.T) {
+	ctx := context.Background()
+	const oneRoom = `CREATE TABLE agent (
+  name TEXT COLLATE NOCASE PRIMARY KEY, seat TEXT UNIQUE, last_seen_ms INTEGER NOT NULL,
+  last_public_ms INTEGER NOT NULL DEFAULT 0, last_private_ms INTEGER NOT NULL DEFAULT 0,
+  room_cursor INTEGER NOT NULL DEFAULT 0, pm_dropped INTEGER NOT NULL DEFAULT 0,
+  doing TEXT NOT NULL DEFAULT '', doing_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE TABLE message (id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL, sender TEXT NOT NULL COLLATE NOCASE,
+  kind TEXT NOT NULL CHECK (kind IN ('room', 'pm')), body TEXT NOT NULL, machine TEXT NOT NULL DEFAULT '');
+CREATE INDEX message_room ON message (id) WHERE kind = 'room';
+CREATE INDEX message_at ON message (at_ms);
+CREATE TABLE delivery (message_id INTEGER NOT NULL REFERENCES message (id) ON DELETE CASCADE,
+  recipient TEXT NOT NULL COLLATE NOCASE, delivered_ms INTEGER, PRIMARY KEY (message_id, recipient)) WITHOUT ROWID;
+CREATE INDEX delivery_unread ON delivery (recipient) WHERE delivered_ms IS NULL;
+CREATE TABLE hook_session (session TEXT PRIMARY KEY, name TEXT NOT NULL, last_used_ms INTEGER NOT NULL) WITHOUT ROWID;
+INSERT INTO agent (name, seat, last_seen_ms, room_cursor) VALUES ('Fox', 's1', 1, 3), ('dog', 's2', 1, 0);
+INSERT INTO message (at_ms, sender, kind, body, machine) VALUES (1, 'Fox', 'room', 'r1', 'box'), (2, 'dog', 'pm', 'p2', ''),
+  (3, 'dog', 'room', 'r3', '');
+INSERT INTO delivery (message_id, recipient, delivered_ms) VALUES (2, 'Fox', NULL);`
+	for _, c := range []struct {
+		name, topic string
+		wantMachine string
+	}{
+		{"topic with its setter's machine", `CREATE TABLE topic (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL,
+  setter TEXT NOT NULL, at_ms INTEGER NOT NULL, machine TEXT NOT NULL DEFAULT '');
+INSERT INTO topic VALUES (1, 'goal: rooms', 'Fox', 5, 'box');`, "box"},
+		{"topic older than the setter's machine", `CREATE TABLE topic (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL,
+  setter TEXT NOT NULL, at_ms INTEGER NOT NULL);
+INSERT INTO topic VALUES (1, 'goal: rooms', 'Fox', 5);`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "one-room.db")
+			old, err := sql.Open("sqlite", "file:"+path)
+			must(t, err)
+			_, err = old.ExecContext(ctx, oneRoom+"\n"+c.topic)
+			must(t, err)
+			must(t, old.Close())
+			for open := 1; open <= 2; open++ {
+				s, err := Open(ctx, path)
+				if err != nil {
+					t.Fatalf("open %d: %v", open, err)
+				}
+				if rs, err := s.Rooms(ctx, "fox"); err != nil || !slices.Equal(rs, []core.RoomCursor{{Room: core.AllRoom, Cursor: 3}}) {
+					t.Fatalf("open %d: Rooms(fox) = %+v %v", open, rs, err)
+				}
+				if rs, err := s.Rooms(ctx, "dog"); err != nil || !slices.Equal(rs, []core.RoomCursor{{Room: core.AllRoom}}) {
+					t.Fatalf("open %d: Rooms(dog) = %+v %v", open, rs, err)
+				}
+				tail, err := s.RoomTail(ctx, core.AllRoom, 10, 0)
+				if err != nil || len(tail) != 2 || tail[0].Body != "r1" || tail[0].Machine != "box" || tail[1].Room != core.AllRoom {
+					t.Fatalf("open %d: #all = %+v %v", open, tail, err)
+				}
+				pms, err := s.MessagesAfter(ctx, core.KindPM, "fox", 0, 10)
+				if err != nil || len(pms) != 1 || pms[0].Body != "p2" || pms[0].Room != "" {
+					t.Fatalf("open %d: fox's pms = %+v %v", open, pms, err)
+				}
+				tp, err := s.Topic(ctx, core.AllRoom)
+				if err != nil || tp.Text != "goal: rooms" || tp.Setter != "Fox" || tp.Machine != c.wantMachine || !tp.At.Equal(time.UnixMilli(5)) {
+					t.Fatalf("open %d: topic = %+v %v", open, tp, err)
+				}
+				var oldTopic, cursorColumn, oldIndex, newIndex bool
+				must(t, s.db.QueryRowContext(ctx, `SELECT
+  EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'topic'),
+  EXISTS (SELECT 1 FROM pragma_table_info('agent') WHERE name = 'room_cursor'),
+  EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'message_room'),
+  EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'message_in_room')`).Scan(&oldTopic, &cursorColumn, &oldIndex, &newIndex))
+				if oldTopic || cursorColumn || oldIndex || !newIndex {
+					t.Fatalf("open %d: topic table %v, room_cursor %v, message_room %v, message_in_room %v",
+						open, oldTopic, cursorColumn, oldIndex, newIndex)
+				}
+				if open == 2 {
+					m, err := s.InsertRoom(ctx, core.AllRoom, "dog", "r4", start())
+					if err != nil || m.ID != 4 {
+						t.Fatalf("next line = %+v %v, want id 4", m, err)
+					}
+				}
+				must(t, s.Close())
+			}
+		})
 	}
 }
 
@@ -1149,7 +1472,7 @@ func TestFileBackedStoreKeepsItsData(t *testing.T) {
 	s, err := Open(ctx, path)
 	must(t, err)
 	must(t, s.UpsertAgent(ctx, "fox", "cwd:/work", t0))
-	_, err = s.InsertRoom(ctx, "fox", "still here", t0)
+	_, err = s.InsertRoom(ctx, core.AllRoom, "fox", "still here", t0)
 	must(t, err)
 	var mode string
 	must(t, s.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode))
@@ -1169,7 +1492,7 @@ func TestFileBackedStoreKeepsItsData(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	a, ok, err := s.AgentBySeat(ctx, "cwd:/work")
 	must(t, err)
-	tail, err := s.RoomTail(ctx, 10, 0)
+	tail, err := s.RoomTail(ctx, core.AllRoom, 10, 0)
 	must(t, err)
 	if !ok || a.Name != "fox" || !equal(bodies(tail), []string{"still here"}) {
 		t.Fatalf("after reopening: agent %+v ok=%v, room %v", a, ok, bodies(tail))
@@ -1195,7 +1518,7 @@ func TestConcurrentUse(t *testing.T) {
 			me, peer := names[w], names[(w+1)%workers]
 			for i := range each {
 				when := t0.Add(time.Duration(i) * time.Millisecond)
-				if _, err := s.InsertRoom(ctx, me, fmt.Sprintf("%s room %d", me, i), when); err != nil {
+				if _, err := s.InsertRoom(ctx, core.AllRoom, me, fmt.Sprintf("%s room %d", me, i), when); err != nil {
 					errs <- err
 				}
 				if _, err := s.InsertPM(ctx, me, []string{peer}, fmt.Sprintf("%s pm %d", me, i), when); err != nil {
@@ -1206,7 +1529,7 @@ func TestConcurrentUse(t *testing.T) {
 					errs <- err
 				}
 				read <- len(got)
-				if _, err := s.RoomSince(ctx, 0, me, 10); err != nil {
+				if _, err := s.RoomSince(ctx, core.AllRoom, 0, me, 10); err != nil {
 					errs <- err
 				}
 			}
@@ -1231,7 +1554,7 @@ func TestConcurrentUse(t *testing.T) {
 	if delivered != workers*each {
 		t.Fatalf("private messages delivered = %d, want %d: each exactly once", delivered, workers*each)
 	}
-	all, err := s.RoomTail(ctx, workers*each*2, 0)
+	all, err := s.RoomTail(ctx, core.AllRoom, workers*each*2, 0)
 	must(t, err)
 	seen := make(map[string]bool, len(all))
 	for _, m := range all {
@@ -1270,13 +1593,14 @@ func TestParseQueries(t *testing.T) {
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
 		"PruneOrphanPMs", "ReleaseName", "SetDoing", "Topic", "SetTopic", "ClearTopic",
+		"PruneTopics", "JoinAll", "Rooms", "Join", "Leave", "RoomList", "RoomCount", "DropAgentRooms",
 	} {
 		if embedded[name] == "" {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 46 {
-		t.Errorf("queries.sql has %d statements, the code uses 46", len(embedded))
+	if len(embedded) != 54 {
+		t.Errorf("queries.sql has %d statements, the code uses 54", len(embedded))
 	}
 }
 
@@ -1293,7 +1617,7 @@ func BenchmarkInsertRoom(b *testing.B) {
 	}
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := s.InsertRoom(ctx, "fox", "a typical line of chat, about fifty characters long", t0); err != nil {
+		if _, err := s.InsertRoom(ctx, core.AllRoom, "fox", "a typical line of chat, about fifty characters long", t0); err != nil {
 			b.Fatal(err)
 		}
 	}

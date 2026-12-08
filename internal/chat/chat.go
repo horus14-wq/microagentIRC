@@ -98,11 +98,11 @@ func New(ctx context.Context, store core.Store, clock core.Clock, settings core.
 		urgentAt: make(map[string]time.Time),
 	}
 	// A failed read leaves 0: the next room send raises it again.
-	if id, err := store.MaxRoomID(ctx); err == nil {
+	if id, err := store.MaxRoomID(ctx, core.AllRoom); err == nil {
 		s.maxRoomID = id
 	}
 	// A failed read leaves no topic until one is set.
-	if t, err := store.Topic(ctx); err == nil {
+	if t, err := store.Topic(ctx, core.AllRoom); err == nil {
 		s.topic = t
 	}
 	return s
@@ -267,7 +267,7 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 	}
 	var msg core.Message
 	if room {
-		msg, err = s.store.InsertRoom(ctx, from, body, now)
+		msg, err = s.store.InsertRoom(ctx, core.AllRoom, from, body, now)
 	} else {
 		msg, err = s.store.InsertPM(ctx, from, recipients, body, now)
 	}
@@ -408,7 +408,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 	if err != nil {
 		return nil, err
 	}
-	tail, err := s.store.RoomTail(ctx, n, skip)
+	tail, err := s.store.RoomTail(ctx, core.AllRoom, n, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +425,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 		st.roomCursor = cursor
 	}
 	s.mu.Unlock()
-	if err := s.store.SetRoomCursor(ctx, name, cursor); err != nil {
+	if err := s.store.SetRoomCursor(ctx, name, core.AllRoom, cursor); err != nil {
 		return nil, err
 	}
 	return local(append(pms, tail...), machine), nil
@@ -454,12 +454,12 @@ func (s *Service) unreadPMs(ctx context.Context, name string, now time.Time, lim
 // "room: N earlier lines skipped" comes first.
 func (s *Service) roomSince(ctx context.Context, name string, cursor int64) ([]core.Message, error) {
 	limit := s.settings.MaxRoomLines
-	lines, err := s.store.RoomSince(ctx, cursor, name, limit+1)
+	lines, err := s.store.RoomSince(ctx, core.AllRoom, cursor, name, limit+1)
 	if err != nil || len(lines) <= limit {
 		return lines, err
 	}
 	lines = lines[1:]
-	total, err := s.store.RoomCountSince(ctx, cursor, name)
+	total, err := s.store.RoomCountSince(ctx, core.AllRoom, cursor, name)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +469,7 @@ func (s *Service) roomSince(ctx context.Context, name string, cursor int64) ([]c
 	}
 	// The lines addressed to the reader, and urgent lines, are the ones it must not miss: of the skipped lines (the
 	// newest mentionScan of them), the newest limit that name the reader or are urgent are delivered too.
-	older, err := s.store.RoomBetween(ctx, cursor, lines[0].ID, name, mentionScan)
+	older, err := s.store.RoomBetween(ctx, core.AllRoom, cursor, lines[0].ID, name, mentionScan)
 	if err != nil {
 		return nil, err
 	}
@@ -648,7 +648,7 @@ func (s *Service) SetTopic(ctx context.Context, from, text string) (string, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.store.SetTopic(ctx, t); err != nil {
+	if err := s.store.SetTopic(ctx, core.AllRoom, t); err != nil {
 		return "", err
 	}
 	s.topic = t
@@ -690,14 +690,14 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, err
 	since := now.Add(-time.Duration(set.KeepHours) * time.Hour)
 	prefix = strings.TrimSpace(prefix)
 	// One more than the page: the count query runs only when there is something past it.
-	agents, err := s.store.Agents(ctx, since, prefix, whoLimit+1)
+	agents, err := s.store.Agents(ctx, "", since, prefix, whoLimit+1)
 	if err != nil {
 		return nil, 0, err
 	}
 	more := 0
 	if len(agents) > whoLimit {
 		agents = agents[:whoLimit]
-		total, err := s.store.AgentCount(ctx, since, prefix)
+		total, err := s.store.AgentCount(ctx, "", since, prefix)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -761,7 +761,7 @@ func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]cor
 				return nil, err
 			}
 			st.roomCursor = s.maxRoomID
-			if err := s.store.SetRoomCursor(ctx, name, st.roomCursor); err != nil {
+			if err := s.store.SetRoomCursor(ctx, name, core.AllRoom, st.roomCursor); err != nil {
 				return nil, err
 			}
 			out = append(out, lines...)
@@ -790,9 +790,15 @@ func (s *Service) load(ctx context.Context, name string) (*agentState, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, _, err := s.store.Agent(ctx, name)
+	rooms, err := s.store.Rooms(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return &agentState{hasUnreadPM: unread, roomCursor: a.RoomCursor}, nil
+	st := &agentState{hasUnreadPM: unread}
+	for _, r := range rooms {
+		if r.Room == core.AllRoom {
+			st.roomCursor = r.Cursor
+		}
+	}
+	return st, nil
 }

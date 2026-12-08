@@ -40,6 +40,8 @@ func table() []struct {
 		{"keep_hours", 1, 8760, "24", false},
 		{"check_private_every", 1, 1000, "1", false},
 		{"check_room_every", 1, 1000, "10", false},
+		{"max_rooms", 1, 1000, "64", false},
+		{"max_rooms_per_agent", 1, 32, "8", false},
 		{"listen", 0, 0, "127.0.0.1:4747", false},
 		{"hook_timeout_ms", 50, 5000, "1000", false},
 		{"hub", 0, 0, "", false},

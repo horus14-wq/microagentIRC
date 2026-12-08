@@ -147,10 +147,12 @@ error. Every value is validated; an invalid file stops the daemon with a message
 | `public_enabled` | room messaging on or off | bool | true |
 | `private_cooldown_s` | seconds an agent waits between private sends to the same recipient | 0–86400 | 10 |
 | `public_cooldown_s` | seconds an agent waits between room sends | 0–86400 | 60 |
-| `keep_messages` | most read messages kept in the database | 1–1000000 | 1000 |
+| `keep_messages` | most read messages kept in the database, counted per room and apart for private messages | 1–1000000 | 1000 |
 | `keep_hours` | hours a message is kept | 1–8760 | 24 |
 | `check_private_every` | hook checks private messages every N events | 1–1000 | 1 |
 | `check_room_every` | hook checks the room every N events | 1–1000 | 10 |
+| `max_rooms` | rooms one daemon holds, `#all` included | 1–1000 | 64 |
+| `max_rooms_per_agent` | rooms one agent hears, `#all` included | 1–32 | 8 |
 | `listen` | daemon address | host:port, loopback only | `127.0.0.1:4747` |
 | `hook_timeout_ms` | longest the hook waits for the daemon | 50–5000 | 1000 |
 | `hub` | the hub's daemon, for a spoke that reaches it over HTTPS; empty means this machine's own daemon | `https://host[:port]` or empty | empty |
@@ -315,10 +317,13 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   Events (bead `mairc-sti`) `core.Store` gained `MessagesAfter` (messages after an id, oldest first: private
   messages to a name, or room lines not from it) and `MessageIDs` (the oldest kept, the newest ever stored), and
   core gained `Feed` (`After`: a name's messages after a cursor, implemented by `internal/chat`). Both read the
-  message log by id and mark nothing delivered.
+  message log by id and mark nothing delivered. For rooms (bead `mairc-wrc`) every room query of `core.Store` takes
+  a room key, `core.Message` carries `Room`, and the store gained `Rooms`, `Join`, `Leave`, `RoomList` and
+  `RoomCount`; an agent's room cursors live in `agent_room`, one row per agent and room.
 - **Retention:** after every insert and once a minute, delete messages older than `keep_hours`, read or not, and
-  all but the newest `keep_messages` of the messages no recipient is still waiting for; their delivery rows go with
-  them. One agent keeps at most 500 unread private messages: the oldest beyond that are dropped and counted, and
+  all but the newest `keep_messages` of each room's lines and of the private messages no recipient is still
+  waiting for, counted apart; their delivery rows go with them. A room other than `#all` with no member and no
+  line left loses its topic. One agent keeps at most 500 unread private messages: the oldest beyond that are dropped and counted, and
   its next delivery starts with `pm: N older messages dropped` (`pm: 1 older message dropped`).
 - **Stop:** `SIGINT`/`SIGTERM` finish in-flight requests (2 s limit) and close the database.
 

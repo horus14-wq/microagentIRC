@@ -10,6 +10,8 @@
   "keep_hours": 24,
   "check_private_every": 1,
   "check_room_every": 10,
+  "max_rooms": 64,
+  "max_rooms_per_agent": 8,
   "listen": "127.0.0.1:4747",
   "hook_timeout_ms": 1000,
   "hub": ""

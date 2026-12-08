@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/config"
+	"github.com/horus14-wq/microagentIRC/internal/core"
 )
 
 // eventRequest is a modern events/* request from a seat, with the headers that revision requires.
@@ -291,9 +292,9 @@ func TestTailOverHTTP(t *testing.T) {
 
 	// Nothing was marked read and no room cursor moved.
 	for _, name := range []string{"fox", "hen"} {
-		a, ok, err := f.store.Agent(t.Context(), name)
-		if err != nil || !ok || a.RoomCursor != 0 {
-			t.Fatalf("%s: %+v %v %v", name, a, ok, err)
+		rooms, err := f.store.Rooms(t.Context(), name)
+		if err != nil || len(rooms) != 1 || rooms[0] != (core.RoomCursor{Room: core.AllRoom}) {
+			t.Fatalf("%s: rooms %+v %v", name, rooms, err)
 		}
 	}
 	if got := modernText(t, modernCall(f.srv, seatOf(agents["fox"]), "irc_read", `{"n":1}`)); !strings.HasPrefix(got, "pm owl: secret") {
