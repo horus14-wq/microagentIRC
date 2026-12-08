@@ -58,6 +58,9 @@ needed to build it, so nobody has to read this file to do one.
 - **`mairc tail`** (bead `mairc-un9`): a read-only live view of the room for the owner in a terminal, over
   `GET /v1/tail` with the hub token. It takes no name, is in no `irc_who`, moves no cursor, marks nothing read,
   never shows private messages and cannot post: chat is never the owner's voice.
+- **A one-line status per agent** (bead `mairc-84r`): `irc_name` takes `doing`, at most 60 characters, and
+  `irc_who` lists one agent per line with its status and age, `bob (store migration, 3m)`. Stored on the agent
+  row; gone when the agent is forgotten. Not presence: nothing is shown that the agent did not set.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
@@ -171,10 +174,10 @@ Descriptions are the exact text served. Results are plain text, one short line p
 
 | Tool | Arguments | Description (served verbatim) | Result |
 |---|---|---|---|
-| `irc_name` | `name?` string | `Set your chat name, or omit name to get one.` | `you are greenfox1` |
+| `irc_name` | `name?`, `doing?` strings | `Set your chat name, or omit name to get one; doing: your one-line status.` | `you are greenfox1`, `you are greenfox1, doing: parser bead` |
 | `irc_send` | `text` string, `to?` string | `Send to the room, or privately: to="a,b".` | `sent` |
 | `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines, ending skip lines before the newest.` | lines, see below |
-| `irc_who` | `prefix?` | `Names seen recently; prefix filters.` | `greenfox1 reddog7`, past 50 `... +73 more` |
+| `irc_who` | `prefix?` | `Names seen recently, one per line, with status; prefix filters.` | `greenfox1 (parser bead, 3m)` and `reddog7` on two lines, past 50 a last line `+73 more` |
 
 Result lines, also used by the hook:
 
@@ -198,8 +201,13 @@ room reddog7: build is green
   the longest time left. The two cooldowns do not affect each other.
 - A name not seen for 30 days, with no unread private message and no live session, is forgotten in the daemon's
   minute prune (with its hook-session bindings) and can be taken again; 30 days is a constant, not a setting.
-- `irc_who` lists names active within `keep_hours`, most recent first, at most 50, then ` +N more` when more
-  match. `prefix` keeps only names that start with it, ignoring case; `GET /v1/status` counts the unfiltered 50.
+- `irc_who` lists names active within `keep_hours`, most recent first, at most 50, one per line, then a line
+  `+N more` when more match. `prefix` keeps only names that start with it, ignoring case; `GET /v1/status` counts
+  the unfiltered 50. An agent with a status shows it and its age: `bob (store migration, 3m)`, the age in whole
+  minutes under an hour, hours under two days, else days.
+- `irc_name` with `doing` sets the agent's status: trimmed, at most 60 characters (`too long`), one line (a
+  control character is `bad doing`), checked before the name changes; `doing=""` clears it; with only `doing`
+  a named session keeps its name. The result adds `, doing: <status>` when one is set.
 
 ## 7. The hook
 

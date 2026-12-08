@@ -518,10 +518,27 @@ func (s *Service) After(ctx context.Context, name string, kind core.Kind, after 
 	return out, truncated, strconv.FormatInt(cursor, 10), nil
 }
 
-// Who lists names seen within the retention window, most recent first, at most 50.
-func (s *Service) Who(ctx context.Context, prefix string) ([]string, int, error) {
+// SetDoing checks the status with core.CheckDoing and stores it on the agent with the time now; "" clears it.
+func (s *Service) SetDoing(ctx context.Context, name, doing string) (string, error) {
+	if name == "" {
+		return "", core.ErrNoName
+	}
+	doing, err := core.CheckDoing(doing)
+	if err != nil {
+		return "", err
+	}
+	if err := s.store.SetDoing(ctx, name, doing, s.clock.Now()); err != nil {
+		return "", err
+	}
+	return doing, nil
+}
+
+// Who lists agents seen within the retention window, most recent first, at most 50, each with its status and the
+// time since it was set.
+func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, error) {
+	now := s.clock.Now()
 	set := s.current()
-	since := s.clock.Now().Add(-time.Duration(set.KeepHours) * time.Hour)
+	since := now.Add(-time.Duration(set.KeepHours) * time.Hour)
 	prefix = strings.TrimSpace(prefix)
 	// One more than the page: the count query runs only when there is something past it.
 	agents, err := s.store.Agents(ctx, since, prefix, whoLimit+1)
@@ -537,11 +554,15 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]string, int, error)
 		}
 		more = max(total-whoLimit, 0)
 	}
-	names := make([]string, 0, len(agents))
+	seen := make([]core.Seen, 0, len(agents))
 	for _, a := range agents {
-		names = append(names, a.Name)
+		e := core.Seen{Name: a.Name}
+		if a.Doing != "" {
+			e.Doing, e.Age = a.Doing, max(now.Sub(a.DoingAt), 0)
+		}
+		seen = append(seen, e)
 	}
-	return names, more, nil
+	return seen, more, nil
 }
 
 // HookEvent counts one hook event for the agent and returns what is due now, already marked delivered. When nothing

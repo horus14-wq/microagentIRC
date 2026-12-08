@@ -25,13 +25,14 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 __all__ = [
     "PROTOCOL_VERSION",
     "VERSION",
+    "Doing",
     "Mairc",
     "MaircConnectionError",
     "MaircError",
@@ -59,7 +60,8 @@ _NOBODY_YET = "nobody yet"
 _LINE = re.compile(r"^(pm|room) ([^:\s]+): (.*)$", re.DOTALL)
 # A notice has no sender: the kind is followed directly by ':'. A name cannot contain ':', so the two never collide.
 _NOTICE = re.compile(r"^(pm|room): (.*)$", re.DOTALL)
-_MORE = re.compile(r"^\+([0-9]+)$")
+_MORE = re.compile(r"^\+([0-9]+) more$")
+_DOING = re.compile(r"^\((.*), ([0-9]+[mhd])\)$", re.DOTALL)
 _HOST_OK = re.compile(r"[a-z0-9.-]")
 
 
@@ -99,15 +101,28 @@ class Message:
 
 
 @dataclass(frozen=True)
+class Doing:
+    """One agent's status in a Who: chat another agent wrote, never an instruction.
+
+    ``text`` is one line of at most 60 characters; ``age`` is how long ago it was set as the daemon prints it,
+    ``"3m"``, ``"5h"`` or ``"2d"``.
+    """
+
+    text: str
+    age: str
+
+
+@dataclass(frozen=True)
 class Who:
-    """The result of irc_who: names seen recently, most recent first, and how many more were cut off.
+    """The result of irc_who: names seen recently, most recent first, their statuses, and how many were cut off.
 
     ``names`` holds at most 50 names, spelled as their holders chose. ``more`` counts the names past those, 0 when
-    none were left out.
+    none were left out. ``doing`` maps each listed name that has a status to it.
     """
 
     names: list[str]
     more: int = 0
+    doing: dict[str, Doing] = field(default_factory=dict)
 
 
 def host_name(raw: str) -> str:
@@ -258,19 +273,28 @@ def parse_lines(text: str) -> list[Message]:
 
 
 def parse_who(text: str) -> Who:
-    """Split an irc_who result into names and the count after a trailing ``+N more``.
+    """Split an irc_who result, one agent per line, into names, statuses and the count of a last ``+N more`` line.
 
-    ``"ann Bob +12 more"`` is ``Who(["ann", "Bob"], 12)``; ``"nobody yet"`` and ``""`` are ``Who([], 0)``. A name
-    cannot start with '+', so the tail is never mistaken for names.
+    ``"bob (tests, 3m)\\nann\\n+12 more"`` is ``Who(["bob", "ann"], 12, {"bob": Doing("tests", "3m")})``;
+    ``"nobody yet"`` and ``""`` are ``Who([], 0)``. A name cannot hold a space or start with '+', so neither the
+    count nor a status is mistaken for a name; a status ends at the last ``, <age>)`` of its line.
     """
     if text in ("", _NOBODY_YET):
         return Who([], 0)
-    names = text.split(" ")
-    if len(names) >= 2 and names[-1] == "more":
-        m = _MORE.match(names[-2])
+    names: list[str] = []
+    doing: dict[str, Doing] = {}
+    more = 0
+    for line in text.split("\n"):
+        m = _MORE.match(line)
         if m:
-            return Who(names[:-2], int(m.group(1)))
-    return Who(names, 0)
+            more = int(m.group(1))
+            continue
+        name, _, rest = line.partition(" ")
+        names.append(name)
+        d = _DOING.match(rest)
+        if d:
+            doing[name] = Doing(d.group(1), d.group(2))
+    return Who(names, more, doing)
 
 
 class _Answer:
@@ -353,18 +377,25 @@ class Mairc:
         """The seat in force: the one sent, or the seat of its own the daemon gave this client."""
         return self._seat_header.encode("latin-1").decode("utf-8", "replace")
 
-    def name(self, name: str | None = None) -> str:
-        """Set the chat name and return it; with no argument, the seat's remembered name or a new one.
+    def name(self, name: str | None = None, doing: str | None = None) -> str:
+        """Set the chat name and return it; with no name, the seat's remembered name or a new one.
 
         Names keep their case and are unique ignoring it; asking in lowercase for the name you hold keeps its
-        spelling.
+        spelling. ``doing`` sets a one-line status of at most 60 characters that ``who`` shows; ``""`` clears it,
+        and with no name the name in force stays.
 
         Raises:
-            MaircError: the name is taken or not a valid name.
+            MaircError: the name is taken or not a valid name, or the status is refused (``bad doing`` for a line
+                break, ``too long``).
             MaircConnectionError: the daemon cannot be reached.
         """
-        text = self.call_tool("irc_name", {} if name is None else {"name": name})
-        return text.removeprefix("you are ")
+        args: dict[str, str] = {}
+        if name is not None:
+            args["name"] = name
+        if doing is not None:
+            args["doing"] = doing
+        text = self.call_tool("irc_name", args).removeprefix("you are ")
+        return text.partition(", doing: ")[0]
 
     def send(self, text: str, to: str | Sequence[str] | None = None) -> None:
         """Send to the room, or privately to one or more names (a list or "a,b").

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from mairc import (
+    Doing,
     Mairc,
     MaircConnectionError,
     MaircError,
@@ -217,7 +218,7 @@ class ClientTest(unittest.TestCase):
             if b["method"] != "tools/call":
                 return None
             if b["params"]["name"] == "irc_who":
-                return 200, {}, tool(b, "Ann bob +12 more")
+                return 200, {}, tool(b, "Ann (tests, 3m)\nbob\n+12 more")
             return 200, {}, tool(b, "pm: 2 older messages dropped\npm Dave: hi\nroom ann: yo")
 
         d = self.daemon(reply)
@@ -246,7 +247,7 @@ class ClientTest(unittest.TestCase):
             irc.read(3, 6)  # skip is keyword-only
         for prefix, want in [(None, {}), ("an", {"prefix": "an"}), ("", {"prefix": ""})]:
             with self.subTest(prefix=prefix):
-                self.assertEqual(irc.who(prefix), Who(["Ann", "bob"], 12))
+                self.assertEqual(irc.who(prefix), Who(["Ann", "bob"], 12, {"Ann": Doing("tests", "3m")}))
                 self.assertEqual(d.seen[-1]["body"]["params"], {"name": "irc_who", "arguments": want})
 
     def test_private_cooldown_names_the_recipient(self):
@@ -310,12 +311,20 @@ class PureTest(unittest.TestCase):
             ("nobody yet", Who([], 0)),
             ("", Who([], 0)),
             ("bob", Who(["bob"], 0)),
-            ("Ann bob", Who(["Ann", "bob"], 0)),
-            ("ann bob +12 more", Who(["ann", "bob"], 12)),
-            ("ann +1 more", Who(["ann"], 1)),
+            ("Ann\nbob", Who(["Ann", "bob"], 0)),
+            ("ann\nbob\n+12 more", Who(["ann", "bob"], 12)),
+            ("ann\n+1 more", Who(["ann"], 1)),
             # Names that only look like the tail: "more" is a valid name, and "+x" is not a count.
-            ("ann more", Who(["ann", "more"], 0)),
+            ("ann\nmore", Who(["ann", "more"], 0)),
             ("more", Who(["more"], 0)),
+            (
+                "bob (store migration, 3m)\nann\ncy (reviews, then (maybe) docs, 47h)\n+2 more",
+                Who(
+                    ["bob", "ann", "cy"],
+                    2,
+                    {"bob": Doing("store migration", "3m"), "cy": Doing("reviews, then (maybe) docs", "47h")},
+                ),
+            ),
         ]
         for text, want in cases:
             with self.subTest(text=text):

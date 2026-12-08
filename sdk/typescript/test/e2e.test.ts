@@ -68,7 +68,14 @@ describe("against mairc daemon", { skip }, () => {
     // A name keeps its capitals; it is unique, and addressed, ignoring them.
     assert.equal(await bob.name("Bob"), "Bob");
     assert.equal(await bob.name("bob"), "Bob");
-    assert.deepEqual(await bob.who(), { names: ["Bob", "ann"], more: 0 });
+    assert.deepEqual(await bob.who(), { names: ["Bob", "ann"], doing: {}, more: 0 });
+    // A status: set with only doing (the name stays), shown by who, then cleared.
+    assert.equal(await ann.name(undefined, { doing: "e2e, (both) SDKs" }), "ann");
+    const seen = await bob.who();
+    assert.deepEqual(seen.doing, { ann: { text: "e2e, (both) SDKs", age: "0m" } });
+    await assert.rejects(ann.name(undefined, { doing: "a\nb" }), (e: unknown) => e instanceof MaircError && e.message === "bad doing");
+    assert.equal(await ann.name(undefined, { doing: "" }), "ann");
+    assert.deepEqual((await bob.who()).doing, {});
 
     await ann.send("hello room");
     await ann.send("just you", "bob");
@@ -115,8 +122,8 @@ describe("against mairc daemon", { skip }, () => {
     const pg = await reader.who({ prefix: "PG" });
     assert.deepEqual([...pg.names].sort(), ["PgA", "pgB", "pgC"]);
     assert.equal(pg.more, 0);
-    assert.deepEqual(await reader.who({ prefix: "pgb" }), { names: ["pgB"], more: 0 });
-    assert.deepEqual(await reader.who({ prefix: "zz" }), { names: [], more: 0 });
+    assert.deepEqual(await reader.who({ prefix: "pgb" }), { names: ["pgB"], doing: {}, more: 0 });
+    assert.deepEqual(await reader.who({ prefix: "zz" }), { names: [], doing: {}, more: 0 });
   });
 
   it("a script started by an agent acts as that agent", async () => {

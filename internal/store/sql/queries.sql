@@ -14,13 +14,13 @@ INSERT INTO agent (name, seat, last_seen_ms) VALUES (?, NULLIF(?, ''), ?);
 UPDATE agent SET name = ?, last_seen_ms = ?, seat = COALESCE(NULLIF(?, ''), seat) WHERE name = ?;
 
 -- name: AgentByName
-SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor FROM agent WHERE name = ?;
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor, doing, doing_ms FROM agent WHERE name = ?;
 
 -- name: AgentBySeat
-SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor FROM agent WHERE seat = ?;
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor, doing, doing_ms FROM agent WHERE seat = ?;
 
 -- name: Agents
-SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor FROM agent
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor, doing, doing_ms FROM agent
 WHERE last_seen_ms >= ? AND name LIKE ? ESCAPE '\' ORDER BY last_seen_ms DESC, name LIMIT ?;
 
 -- name: AgentCount
@@ -28,6 +28,9 @@ SELECT COUNT(*) FROM agent WHERE last_seen_ms >= ? AND name LIKE ? ESCAPE '\';
 
 -- name: Touch
 UPDATE agent SET last_seen_ms = ? WHERE name = ?;
+
+-- name: SetDoing
+UPDATE agent SET doing = ?, doing_ms = ? WHERE name = ?;
 
 -- name: InsertMessage
 INSERT INTO message (at_ms, sender, kind, body) VALUES (?, ?, ?, ?);

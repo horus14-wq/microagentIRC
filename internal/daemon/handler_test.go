@@ -524,7 +524,7 @@ func TestNamesKeepTheirCase(t *testing.T) {
 		{alice, "irc_send", `{"text":"hi","to":"BOB"}`, "sent"},
 		{bob, "irc_read", `{}`, "pm alice: hi"},
 		{bob, "irc_name", `{"name":"BOB"}`, "you are BOB"},
-		{alice, "irc_who", `{}`, "alice BOB"},
+		{alice, "irc_who", `{}`, "alice\nBOB"},
 		{alice, "irc_name", `{"name":"ROOM"}`, "bad name: use letters, 0-9, _ or -, 2-24 chars, letter first"},
 	}
 	for i, st := range steps {

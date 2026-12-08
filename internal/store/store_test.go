@@ -968,7 +968,8 @@ INSERT INTO hook_session VALUES ('sess', 'dog', 1);`)
 	}
 }
 
-func TestOpenAddsTheDroppedColumnToAnOldDatabase(t *testing.T) {
+// A database an older version made without agent.pm_dropped, doing and doing_ms gains them when opened.
+func TestOpenAddsNewAgentColumnsToAnOldDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")
 	old, err := sql.Open("sqlite", "file:"+path)
@@ -987,6 +988,53 @@ INSERT INTO agent (name, last_seen_ms) VALUES ('fox', 1);`)
 	must(t, s.db.QueryRowContext(ctx, "SELECT pm_dropped FROM agent WHERE name = 'fox'").Scan(&dropped))
 	if dropped != 0 {
 		t.Fatalf("pm_dropped = %d", dropped)
+	}
+	if a, ok, err := s.Agent(ctx, "fox"); err != nil || !ok || a.Doing != "" || !a.DoingAt.IsZero() {
+		t.Fatalf("Agent(fox) = %+v %v %v", a, ok, err)
+	}
+	must(t, s.SetDoing(ctx, "fox", "store migration", start()))
+	if a, _, err := s.Agent(ctx, "fox"); err != nil || a.Doing != "store migration" {
+		t.Fatalf("after SetDoing: %+v %v", a, err)
+	}
+}
+
+// mairc-84r: an agent's status is stored with its time, read back by Agent, AgentBySeat and Agents, cleared by "",
+// kept across a reopen and forgotten with the agent.
+func TestSetDoing(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	path := filepath.Join(t.TempDir(), "doing.db")
+	s, err := Open(ctx, path)
+	must(t, err)
+	must(t, s.UpsertAgent(ctx, "Fox", "s1", t0))
+	must(t, s.UpsertAgent(ctx, "dog", "s2", t0))
+	must(t, s.SetDoing(ctx, "nobody", "x", t0)) // an unknown name changes nothing
+	must(t, s.SetDoing(ctx, "fox", "store migration", t0.Add(time.Minute)))
+	must(t, s.Close())
+
+	s, err = Open(ctx, path)
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	want := t0.Add(time.Minute)
+	if a, _, err := s.AgentBySeat(ctx, "s1"); err != nil || a.Doing != "store migration" || !a.DoingAt.Equal(want) {
+		t.Fatalf("AgentBySeat = %+v %v", a, err)
+	}
+	list, err := s.Agents(ctx, t0, "", 10)
+	must(t, err)
+	if len(list) != 2 || list[0].Doing+list[1].Doing != "store migration" {
+		t.Fatalf("Agents = %+v", list)
+	}
+	must(t, s.SetDoing(ctx, "FOX", "", t0.Add(2*time.Minute)))
+	if a, _, err := s.Agent(ctx, "fox"); err != nil || a.Doing != "" || !a.DoingAt.IsZero() {
+		t.Fatalf("cleared = %+v %v", a, err)
+	}
+	must(t, s.SetDoing(ctx, "dog", "reviews", t0))
+	if n, err := s.PruneAgents(ctx, t0.Add(time.Hour), nil); err != nil || n != 2 {
+		t.Fatalf("PruneAgents = %d %v", n, err)
+	}
+	must(t, s.UpsertAgent(ctx, "dog", "s3", t0.Add(2*time.Hour)))
+	if a, _, err := s.Agent(ctx, "dog"); err != nil || a.Doing != "" {
+		t.Fatalf("a pruned agent's status came back: %+v %v", a, err)
 	}
 }
 
@@ -1123,14 +1171,14 @@ func TestParseQueries(t *testing.T) {
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
-		"PruneOrphanPMs", "ReleaseName",
+		"PruneOrphanPMs", "ReleaseName", "SetDoing",
 	} {
 		if embedded[name] == "" {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 42 {
-		t.Errorf("queries.sql has %d statements, the code uses 42", len(embedded))
+	if len(embedded) != 43 {
+		t.Errorf("queries.sql has %d statements, the code uses 43", len(embedded))
 	}
 }
 

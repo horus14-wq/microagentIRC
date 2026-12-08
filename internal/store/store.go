@@ -104,9 +104,15 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("compare names without case: %w", err)
 	}
-	if err := addColumn(ctx, db, "agent", "pm_dropped", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("apply schema: %w", err)
+	for _, c := range [][2]string{
+		{"pm_dropped", "INTEGER NOT NULL DEFAULT 0"},
+		{"doing", "TEXT NOT NULL DEFAULT ''"},
+		{"doing_ms", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumn(ctx, db, "agent", c[0], c[1]); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("apply schema: %w", err)
+		}
 	}
 	queries, err := parseQueries(queriesSQL)
 	if err != nil {
@@ -378,10 +384,12 @@ func scanAgent(row scanner) (core.Agent, error) {
 		a                               core.Agent
 		seat                            sql.NullString
 		seen, public, private, cursorID int64
+		doingAt                         int64
 	)
-	if err := row.Scan(&a.Name, &seat, &seen, &public, &private, &cursorID); err != nil {
+	if err := row.Scan(&a.Name, &seat, &seen, &public, &private, &cursorID, &a.Doing, &doingAt); err != nil {
 		return core.Agent{}, err
 	}
+	a.DoingAt = at(doingAt)
 	a.Seat = seat.String
 	a.LastSeen = at(seen)
 	a.LastPublicAt = at(public)
@@ -448,6 +456,16 @@ func startsWith(prefix string) string {
 // Touch sets the agent's last-seen time (core.Store).
 func (s *Store) Touch(ctx context.Context, name string, now time.Time) error {
 	_, err := s.stmts["Touch"].ExecContext(ctx, ms(now), name)
+	return err
+}
+
+// SetDoing stores the agent's status and its time; "" clears both (core.Store).
+func (s *Store) SetDoing(ctx context.Context, name, doing string, now time.Time) error {
+	when := ms(now)
+	if doing == "" {
+		when = 0
+	}
+	_, err := s.stmts["SetDoing"].ExecContext(ctx, doing, when, name)
 	return err
 }
 

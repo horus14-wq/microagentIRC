@@ -10,7 +10,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from mairc import Mairc, MaircError, Who
+from mairc import Doing, Mairc, MaircError, Who
 
 BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "bin" / "mairc")
 
@@ -63,6 +63,14 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(ann.name("ann"), "ann")
         self.assertEqual(bob.name("Bob"), "Bob")  # a name keeps its capitals
         self.assertEqual(bob.who().names[:2], ["Bob", "ann"])  # most recent first; other tests share the daemon
+        # A status: set with only doing (the name stays), shown by who, then cleared.
+        self.assertEqual(ann.name(doing="e2e, (both) SDKs"), "ann")
+        self.assertEqual(bob.who("ann").doing, {"ann": Doing("e2e, (both) SDKs", "0m")})
+        with self.assertRaises(MaircError) as caught:
+            ann.name(doing="a\nb")
+        self.assertEqual(str(caught.exception), "bad doing")
+        self.assertEqual(ann.name(doing=""), "ann")
+        self.assertEqual(bob.who("ann").doing, {})
 
         ann.send("hello room")
         ann.send("just you", ["bob"])  # addressed ignoring case

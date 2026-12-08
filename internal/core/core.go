@@ -8,7 +8,9 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Settings are the daemon's settings (plan.md §4). Field names in JSON are the snake_case keys of that table.
@@ -93,6 +95,35 @@ type Agent struct {
 	LastPublicAt  time.Time // zero when it never sent to the room
 	LastPrivateAt time.Time // zero when it never sent privately
 	RoomCursor    int64     // id of the newest room message already delivered to it by a hook
+	Doing         string    // its one-line status, "" when it has none (irc_name doing=...)
+	DoingAt       time.Time // when Doing was set; zero when it has none
+}
+
+// Seen is one agent as irc_who lists it.
+type Seen struct {
+	Name  string
+	Doing string        // "" when it has no status
+	Age   time.Duration // how long ago Doing was set; 0 when it has none
+}
+
+// MaxDoingLen is the most characters (Unicode code points) a status may hold.
+const MaxDoingLen = 60
+
+// CheckDoing returns the status as stored: trimmed of surrounding whitespace. "" clears it. A control character
+// (a newline among them) is ErrDoingInvalid; more than MaxDoingLen characters after trimming is ErrTooLong.
+func CheckDoing(doing string) (string, error) {
+	doing = strings.TrimSpace(doing)
+	n := 0
+	for _, r := range doing {
+		if unicode.IsControl(r) {
+			return "", ErrDoingInvalid
+		}
+		n++
+	}
+	if n > MaxDoingLen {
+		return "", ErrTooLong
+	}
+	return doing, nil
 }
 
 // The errors an agent can see. Their text is served verbatim (plan.md §6); wrap them with detail using the
@@ -105,6 +136,7 @@ var (
 	ErrTooManyRecipients = errors.New("too many recipients (max 16)")
 	ErrNameInvalid       = errors.New("bad name: use letters, 0-9, _ or -, 2-24 chars, letter first")
 	ErrNameTaken         = errors.New("name taken")
+	ErrDoingInvalid      = errors.New("bad doing")
 	ErrCooldown          = errors.New("cooldown")
 	ErrTooLong           = errors.New("too long")
 	ErrUnknown           = errors.New("unknown")
@@ -136,6 +168,9 @@ type Store interface {
 	AgentCount(ctx context.Context, since time.Time, prefix string) (int, error)
 	// Touch sets the agent's last-seen time.
 	Touch(ctx context.Context, name string, now time.Time) error
+	// SetDoing stores the agent's status and when it was set; "" clears it (and its time). An unknown name changes
+	// nothing and is not an error.
+	SetDoing(ctx context.Context, name, doing string, now time.Time) error
 
 	// InsertRoom stores a room message and sets the sender's last public send time.
 	InsertRoom(ctx context.Context, sender, body string, now time.Time) (Message, error)
@@ -237,9 +272,12 @@ type Chat interface {
 	// n <= 0 means the configured maximum, skip <= 0 the newest lines. Only a read with skip <= 0 moves the room
 	// cursor.
 	Read(ctx context.Context, name string, n, skip int) ([]Message, error)
-	// Who lists names seen within the retention window that start with prefix, ignoring case ("" for all), most
-	// recent first, at most 50; more is how many others match.
-	Who(ctx context.Context, prefix string) (names []string, more int, err error)
+	// SetDoing sets the agent's one-line status, checked with CheckDoing; "" clears it. It returns the status
+	// stored, or ErrDoingInvalid or ErrTooLong.
+	SetDoing(ctx context.Context, name, doing string) (string, error)
+	// Who lists agents seen within the retention window whose names start with prefix, ignoring case ("" for all),
+	// most recent first, at most 50, each with its status; more is how many others match.
+	Who(ctx context.Context, prefix string) (seen []Seen, more int, err error)
 	// HookEvent counts one hook event for the agent and returns what is due for delivery now, already marked
 	// delivered. It returns nil when nothing is due; that path must not touch the database.
 	HookEvent(ctx context.Context, name string) ([]Message, error)

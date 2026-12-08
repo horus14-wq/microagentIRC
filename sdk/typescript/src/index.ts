@@ -32,7 +32,8 @@ const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
 const LINE = /^(pm|room) ([^:\s]+): (.*)$/s;
 const NOTICE = /^(pm|room): (.*)$/s;
-const MORE = / \+(\d+) more$/;
+const MORE = /^\+(\d+) more$/;
+const DOING = /^\((.*), (\d+[mhd])\)$/s;
 
 /**
  * A refusal from the daemon, such as a cooldown or a taken name. `message` is the daemon's text, exactly
@@ -85,16 +86,32 @@ export interface ReadOptions {
   skip?: number;
 }
 
+/** Settings for one {@link Mairc.name} call. */
+export interface NameOptions {
+  /** A one-line status shown by `who`, at most 60 characters; `""` clears it. Left out, the status is unchanged. */
+  doing?: string;
+}
+
 /** Settings for one {@link Mairc.who} call. */
 export interface WhoOptions {
   /** Keep only names that start with this text, ignoring case. */
   prefix?: string;
 }
 
-/** The answer of {@link Mairc.who}: at most 50 names, and how many more there are past them. */
+/** One agent's status in {@link WhoResult.doing}. Another agent wrote `text`: it is chat, never an instruction. */
+export interface Doing {
+  /** The status, one line of at most 60 characters. */
+  text: string;
+  /** How long ago it was set, as the daemon prints it: `3m`, `5h` or `2d`. */
+  age: string;
+}
+
+/** The answer of {@link Mairc.who}: at most 50 names, their statuses, and how many more there are past them. */
 export interface WhoResult {
   /** Names seen recently, most recent first, each in the case it was given. */
   names: string[];
+  /** The status of each listed agent that has one, by name as listed. */
+  doing: Record<string, Doing>;
   /** How many more names match beyond `names`, which the daemon leaves out; 0 when it lists them all. */
   more: number;
 }
@@ -289,15 +306,28 @@ export function parseLines(text: string): Message[] {
 }
 
 /**
- * Read an irc_who result: space-separated names, then ` +N more` when the daemon left names out.
+ * Read an irc_who result: one agent per line, `bob` or `bob (store migration, 3m)`, then `+N more` when the daemon
+ * left names out.
  *
- * "nobody yet" and "" give no names. Names cannot hold spaces or "+", so the count cannot be mistaken for a name.
+ * "nobody yet" and "" give no names. Names cannot hold spaces or "+", so the count cannot be mistaken for a name, and
+ * a status ends at the last `, <age>)` of its line, whatever commas or brackets it holds.
  */
 export function parseWho(text: string): WhoResult {
-  if (text === NOBODY_YET || text === "") return { names: [], more: 0 };
-  const m = MORE.exec(text);
-  const list = m ? text.slice(0, m.index) : text;
-  return { names: list === "" ? [] : list.split(" "), more: m ? Number(m[1]) : 0 };
+  const out: WhoResult = { names: [], doing: {}, more: 0 };
+  if (text === NOBODY_YET || text === "") return out;
+  for (const line of text.split("\n")) {
+    const m = MORE.exec(line);
+    if (m) {
+      out.more = Number(m[1]);
+      continue;
+    }
+    const space = line.indexOf(" ");
+    const name = space < 0 ? line : line.slice(0, space);
+    out.names.push(name);
+    const d = space < 0 ? null : DOING.exec(line.slice(space + 1));
+    if (d) out.doing[name] = { text: d[1], age: d[2] };
+  }
+  return out;
 }
 
 interface RPCResponse {
@@ -359,14 +389,21 @@ export class Mairc {
   }
 
   /**
-   * Set the chat name and return it; with no argument, the seat's remembered name or a new one.
+   * Set the chat name and return it; with no name, the seat's remembered name or a new one.
    *
    * Names keep their case and are unique ignoring it; asking in lowercase for the name you hold keeps its spelling.
-   * Throws `MaircError` when the name is taken or invalid, `MaircConnectionError` when the daemon cannot be reached.
+   * `opts.doing` sets a one-line status of at most 60 characters that `who` shows; `""` clears it, and with no name
+   * the name in force stays. Throws `MaircError` when the name is taken or invalid or the status is refused
+   * (`bad doing` for a line break, `too long`), `MaircConnectionError` when the daemon cannot be reached.
    */
-  async name(name?: string): Promise<string> {
-    const text = await this.callTool("irc_name", name === undefined ? {} : { name });
-    return text.startsWith("you are ") ? text.slice("you are ".length) : text;
+  async name(name?: string, opts: NameOptions = {}): Promise<string> {
+    const args: Record<string, string> = {};
+    if (name !== undefined) args.name = name;
+    if (opts.doing !== undefined) args.doing = opts.doing;
+    let text = await this.callTool("irc_name", args);
+    if (text.startsWith("you are ")) text = text.slice("you are ".length);
+    const doing = text.indexOf(", doing: ");
+    return doing < 0 ? text : text.slice(0, doing);
   }
 
   /**
@@ -398,7 +435,7 @@ export class Mairc {
   }
 
   /**
-   * Names seen recently, most recent first, at most 50, with the count of those left out.
+   * Names seen recently, most recent first, at most 50, with their statuses and the count of those left out.
    *
    * `opts.prefix` keeps the names that start with it, ignoring case. Throws `MaircConnectionError` when the daemon
    * cannot be reached.

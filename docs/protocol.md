@@ -232,7 +232,7 @@ daemon therefore never share a seat or a process id.
 |---|---|---|
 | event | `hook_event_name` | the `--event` flag wins |
 | `session` | `session_id`, `sessionId`, `conversationId` | else the environment variables listed for the shim |
-| `claimed` | `tool_name` that is `irc_name`, or `irc_name` after a prefix that names `mairc` and ends in a separator (`mcp__mairc__irc_name`), and a `tool_response` holding a text that is exactly `you are <name>` | none |
+| `claimed` | `tool_name` that is `irc_name`, or `irc_name` after a prefix that names `mairc` and ends in a separator (`mcp__mairc__irc_name`), and a `tool_response` holding a text that is exactly `you are <name>`, or `you are <name>, doing: <status>` when the call set a status | none |
 
 A CLI that gives its hooks none of these still works by rules 4 and 5, as before.
 

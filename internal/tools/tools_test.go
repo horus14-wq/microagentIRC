@@ -21,8 +21,9 @@ type fakeChat struct {
 	err       error
 	name      string
 	msgs      []core.Message
-	who       []string
+	who       []core.Seen
 	whoMore   int
+	gotDoing  *string // the last status SetDoing stored, nil when it was not called
 	gotPrefix string
 	gotWant   string
 	gotSeat   string
@@ -57,7 +58,15 @@ func (f *fakeChat) Read(_ context.Context, name string, n, skip int) ([]core.Mes
 	return f.msgs, nil
 }
 
-func (f *fakeChat) Who(_ context.Context, prefix string) ([]string, int, error) {
+func (f *fakeChat) SetDoing(_ context.Context, _, doing string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	f.gotDoing = &doing
+	return doing, nil
+}
+
+func (f *fakeChat) Who(_ context.Context, prefix string) ([]core.Seen, int, error) {
 	f.gotPrefix = prefix
 	if f.err != nil {
 		return nil, 0, f.err
@@ -81,10 +90,10 @@ func tool(t *testing.T, chat core.Chat, name string) core.Tool {
 
 func TestToolsVerbatimAndOrdered(t *testing.T) {
 	want := []struct{ name, desc, schema string }{
-		{"irc_name", "Set your chat name, or omit name to get one.", `{"type":"object","properties":{"name":{"type":"string"}}}`},
+		{"irc_name", "Set your chat name, or omit name to get one; doing: your one-line status.", `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}`},
 		{"irc_send", `Send to the room, or privately: to="a,b".`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}`},
 		{"irc_read", "Unread private messages and the last n room lines, ending skip lines before the newest.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
-		{"irc_who", "Names seen recently; prefix filters.", `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
+		{"irc_who", "Names seen recently, one per line, with status; prefix filters.", `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
 	}
 	got := All(&fakeChat{})
 	if len(got) != len(want) {
@@ -152,7 +161,7 @@ func TestBadArguments(t *testing.T) {
 
 func TestEmptyAndNullArgsMeanEmptyObjectAndUnknownFieldsAreIgnored(t *testing.T) {
 	for _, args := range []string{"", "null", " ", `{"extra":1}`} {
-		res := tool(t, &fakeChat{who: []string{"a"}}, "irc_who").Call(t.Context(), &core.Session{}, []byte(args))
+		res := tool(t, &fakeChat{who: []core.Seen{{Name: "a"}}}, "irc_who").Call(t.Context(), &core.Session{}, []byte(args))
 		if res.IsError || res.Text != "a" {
 			t.Errorf("irc_who %q: %+v", args, res)
 		}
@@ -305,23 +314,75 @@ func TestIrcReadFormatting(t *testing.T) {
 }
 
 func TestIrcWho(t *testing.T) {
-	res := tool(t, &fakeChat{who: []string{"greenfox1", "reddog7"}}, "irc_who").Call(t.Context(), &core.Session{}, nil)
-	if res.IsError || res.Text != "greenfox1 reddog7" {
+	seen := []core.Seen{
+		{Name: "greenfox1", Doing: "store migration", Age: 3*time.Minute + 59*time.Second},
+		{Name: "reddog7"},
+		{Name: "bluecat3", Doing: "reviews, then (maybe) docs", Age: 47*time.Hour + 59*time.Minute},
+		{Name: "owl", Doing: "idle", Age: 50 * time.Hour},
+		{Name: "elk", Doing: "just now", Age: 0},
+	}
+	res := tool(t, &fakeChat{who: seen}, "irc_who").Call(t.Context(), &core.Session{}, nil)
+	want := "greenfox1 (store migration, 3m)\nreddog7\nbluecat3 (reviews, then (maybe) docs, 47h)\nowl (idle, 2d)\nelk (just now, 0m)"
+	if res.IsError || res.Text != want {
 		t.Fatalf("%+v", res)
 	}
 	res = tool(t, &fakeChat{}, "irc_who").Call(t.Context(), &core.Session{}, nil)
 	if res.IsError || res.Text != "nobody yet" {
 		t.Fatalf("empty: %+v", res)
 	}
-	f := &fakeChat{who: []string{"reddog7", "redfox2"}, whoMore: 10}
+	f := &fakeChat{who: []core.Seen{{Name: "reddog7"}, {Name: "redfox2"}}, whoMore: 10}
 	res = tool(t, f, "irc_who").Call(t.Context(), &core.Session{}, []byte(`{"prefix":"red"}`))
-	if res.IsError || res.Text != "reddog7 redfox2 +10 more" || f.gotPrefix != "red" {
+	if res.IsError || res.Text != "reddog7\nredfox2\n+10 more" || f.gotPrefix != "red" {
 		t.Fatalf("prefix and more: %+v, prefix %q", res, f.gotPrefix)
 	}
 }
 
+// mairc-84r: irc_name's doing sets, clears and reports a status; with only doing a named session keeps its name; a
+// bad status is refused before the name changes.
+func TestIrcNameDoing(t *testing.T) {
+	cases := []struct {
+		name    string
+		session core.Session
+		args    string
+		text    string
+		isError bool
+		doing   string // the status stored; "-" when SetDoing must not run
+		asked   bool   // SetName ran
+	}{
+		{"set with a name", core.Session{Seat: "s"}, `{"name":"bob","doing":" store migration "}`, "you are bob, doing: store migration", false, "store migration", true},
+		{"only doing keeps the name", core.Session{Name: "fox", Seat: "s"}, `{"doing":"reviews"}`, "you are fox, doing: reviews", false, "reviews", false},
+		{"only doing, no name yet", core.Session{Seat: "s"}, `{"doing":"reviews"}`, "you are bob, doing: reviews", false, "reviews", true},
+		{"clear", core.Session{Name: "fox", Seat: "s"}, `{"doing":""}`, "you are fox", false, "", false},
+		{"no doing leaves it", core.Session{Name: "fox", Seat: "s"}, `{"name":"bob"}`, "you are bob", false, "-", true},
+		{"newline", core.Session{Name: "fox", Seat: "s"}, `{"name":"bob","doing":"a\nb"}`, "bad doing", true, "-", false},
+		{"too long", core.Session{Name: "fox", Seat: "s"}, `{"doing":"` + strings.Repeat("x", 61) + `"}`, "too long", true, "-", false},
+		{"acting", core.Session{Name: "fox", Seat: "s", Acting: true}, `{"doing":"tests"}`, "you are fox, doing: tests", false, "tests", false},
+		{"wrong type", core.Session{Name: "fox", Seat: "s"}, `{"doing":3}`, "bad arguments", true, "-", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeChat{name: "bob"}
+			s := c.session
+			res := tool(t, f, "irc_name").Call(t.Context(), &s, []byte(c.args))
+			if res.Text != c.text || res.IsError != c.isError {
+				t.Fatalf("%+v", res)
+			}
+			if f.gotDoing != nil {
+				if *f.gotDoing != c.doing {
+					t.Fatalf("stored %q, want %q", *f.gotDoing, c.doing)
+				}
+			} else if c.doing != "-" {
+				t.Fatalf("SetDoing did not run, want %q", c.doing)
+			}
+			if asked := f.gotSeat != ""; asked != c.asked {
+				t.Fatalf("SetName ran: %v, want %v", asked, c.asked)
+			}
+		})
+	}
+}
+
 func TestResultsAreBareText(t *testing.T) {
-	f := &fakeChat{name: "a", who: []string{"a"}, msgs: []core.Message{{Kind: core.KindRoom, Sender: "a", Body: "b"}}}
+	f := &fakeChat{name: "a", who: []core.Seen{{Name: "a"}}, msgs: []core.Message{{Kind: core.KindRoom, Sender: "a", Body: "b"}}}
 	for _, tl := range All(f) {
 		res := tl.Call(t.Context(), &core.Session{Name: "a"}, []byte(`{"text":"x"}`))
 		if res.Text == "" || res.Text[len(res.Text)-1] == '\n' || res.Text[0] == '{' || res.Text[0] == '#' {

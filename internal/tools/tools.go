@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
 )
@@ -24,36 +25,39 @@ func All(chat core.Chat) []core.Tool {
 	return []core.Tool{
 		{
 			Name:        "irc_name",
-			Description: "Set your chat name, or omit name to get one.",
-			InputSchema: `{"type":"object","properties":{"name":{"type":"string"}}}`,
+			Description: "Set your chat name, or omit name to get one; doing: your one-line status.",
+			InputSchema: `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {
-					Name *string `json:"name"`
+					Name  *string `json:"name"`
+					Doing *string `json:"doing"`
 				}
 				if !parse(args, &in) {
 					return fail(badArguments)
 				}
-				want := ""
-				if in.Name != nil {
-					want = *in.Name
-				}
-				if s.Acting {
-					// A code-mode client shares its agent's name: it may confirm it, never change it.
-					if t := strings.TrimSpace(want); t == "" || strings.EqualFold(t, s.Name) {
-						return ok("you are " + s.Name)
+				// The status is checked before the name changes, so a bad one changes nothing.
+				doing := ""
+				if in.Doing != nil {
+					d, err := core.CheckDoing(*in.Doing)
+					if err != nil {
+						return fail(err.Error())
 					}
-					return fail(core.ErrNameTaken.Error())
+					doing = d
 				}
-				// A name a live agent holds stays with it, even when the place is the same (mairc-f7w).
-				if t := strings.TrimSpace(want); t != "" && s.HeldByOther != nil && s.HeldByOther(t) {
-					return fail(core.ErrNameTaken.Error())
+				name, res, named := takeName(ctx, chat, s, in.Name, in.Doing != nil)
+				if !named {
+					return res
 				}
-				name, err := chat.SetName(ctx, want, s.Seat)
-				if err != nil {
+				if in.Doing == nil {
+					return ok("you are " + name)
+				}
+				if _, err := chat.SetDoing(ctx, name, doing); err != nil {
 					return fail(err.Error())
 				}
-				s.Name = name
-				return ok("you are " + name)
+				if doing == "" {
+					return ok("you are " + name)
+				}
+				return ok("you are " + name + ", doing: " + doing)
 			},
 		},
 		{
@@ -117,7 +121,7 @@ func All(chat core.Chat) []core.Tool {
 		},
 		{
 			Name:        "irc_who",
-			Description: "Names seen recently; prefix filters.",
+			Description: "Names seen recently, one per line, with status; prefix filters.",
 			InputSchema: `{"type":"object","properties":{"prefix":{"type":"string"}}}`,
 			Call: func(ctx context.Context, _ *core.Session, args []byte) core.ToolResult {
 				var in struct {
@@ -126,21 +130,73 @@ func All(chat core.Chat) []core.Tool {
 				if !parse(args, &in) {
 					return fail(badArguments)
 				}
-				names, more, err := chat.Who(ctx, in.Prefix)
+				seen, more, err := chat.Who(ctx, in.Prefix)
 				if err != nil {
 					return fail(err.Error())
 				}
-				if len(names) == 0 {
+				if len(seen) == 0 {
 					return ok(nobodyYet)
 				}
-				line := strings.Join(names, " ")
-				if more > 0 {
-					line += " +" + strconv.Itoa(more) + " more"
+				lines := make([]string, 0, len(seen)+1)
+				for _, e := range seen {
+					lines = append(lines, whoLine(e))
 				}
-				return ok(line)
+				if more > 0 {
+					lines = append(lines, "+"+strconv.Itoa(more)+" more")
+				}
+				return ok(strings.Join(lines, "\n"))
 			},
 		},
 	}
+}
+
+// takeName is irc_name's naming step: it returns the name in force, or named=false and the error result. With
+// only a status given (keepName) a session that has a name keeps it without asking the store.
+func takeName(ctx context.Context, chat core.Chat, s *core.Session, wantName *string, keepName bool) (
+	name string, res core.ToolResult, named bool,
+) {
+	want := ""
+	if wantName != nil {
+		want = *wantName
+	}
+	if s.Acting {
+		// A code-mode client shares its agent's name: it may confirm it, never change it.
+		if t := strings.TrimSpace(want); t == "" || strings.EqualFold(t, s.Name) {
+			return s.Name, core.ToolResult{}, true
+		}
+		return "", fail(core.ErrNameTaken.Error()), false
+	}
+	if wantName == nil && keepName && s.Name != "" {
+		return s.Name, core.ToolResult{}, true
+	}
+	// A name a live agent holds stays with it, even when the place is the same (mairc-f7w).
+	if t := strings.TrimSpace(want); t != "" && s.HeldByOther != nil && s.HeldByOther(t) {
+		return "", fail(core.ErrNameTaken.Error()), false
+	}
+	name, err := chat.SetName(ctx, want, s.Seat)
+	if err != nil {
+		return "", fail(err.Error()), false
+	}
+	s.Name = name
+	return name, core.ToolResult{}, true
+}
+
+// whoLine renders one agent for irc_who: "bob", or "bob (store migration, 3m)" with its status and the time since
+// it was set, in whole minutes under an hour, whole hours under two days, else whole days.
+func whoLine(e core.Seen) string {
+	if e.Doing == "" {
+		return e.Name
+	}
+	var age string
+	switch {
+	case e.Age < time.Hour:
+		age = strconv.Itoa(int(e.Age/time.Minute)) + "m"
+	case e.Age < 48*time.Hour:
+		age = strconv.Itoa(int(e.Age/time.Hour)) + "h"
+	default:
+		age = strconv.Itoa(int(e.Age/(24*time.Hour))) + "d"
+	}
+	return e.Name + " (" + e.Doing + ", " + age + ")"
 }
 
 // parse decodes args into v. Empty args or null mean {}; anything that is not a JSON object, or a field of the

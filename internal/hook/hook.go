@@ -192,12 +192,16 @@ func readStdin(stdin io.Reader) stdinFacts {
 	return facts
 }
 
-// namePrefix is the start of irc_name's result: "you are <name>".
+// namePrefix is the start of irc_name's result: "you are <name>", or "you are <name>, doing: <status>".
 const namePrefix = "you are "
+
+// doingInfix comes between the name and the status in irc_name's result when a status is set.
+const doingInfix = ", doing: "
 
 // claimedName returns the name irc_name just gave the agent, when this hook event follows that tool call: the tool
 // name is mairc's irc_name (isNameTool: agent CLIs prefix MCP tools, for example "mcp__mairc__irc_name") and its
-// result holds a text that is exactly "you are <name>" with a valid name. Anything else is "". The daemon decides
+// result holds a text that is exactly "you are <name>" or "you are <name>, doing: <status>" with a valid name.
+// Anything else is "". The daemon decides
 // whether the claim is this agent's to make.
 //
 // The result's shape differs by CLI (a string, an object with a text or output field, a list of content blocks), so
@@ -233,8 +237,11 @@ func isNameTool(tool string) bool {
 func findName(v any, depth int) string {
 	switch x := v.(type) {
 	case string:
-		if name, ok := strings.CutPrefix(strings.TrimSpace(x), namePrefix); ok && names.Valid(name) {
-			return name
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(x), namePrefix); ok {
+			// A name holds no comma, so the status irc_name may add after it cannot be taken for part of it.
+			if name, _, _ := strings.Cut(rest, doingInfix); names.Valid(name) {
+				return name
+			}
 		}
 	case []any:
 		if depth == 0 {

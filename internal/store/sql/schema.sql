@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS agent (
   last_public_ms  INTEGER NOT NULL DEFAULT 0,
   last_private_ms INTEGER NOT NULL DEFAULT 0,
   room_cursor     INTEGER NOT NULL DEFAULT 0,
-  pm_dropped      INTEGER NOT NULL DEFAULT 0  -- unread private messages dropped by the ceiling, not yet told
+  pm_dropped      INTEGER NOT NULL DEFAULT 0, -- unread private messages dropped by the ceiling, not yet told
+  doing           TEXT NOT NULL DEFAULT '',   -- its one-line status (irc_name doing=...), '' for none
+  doing_ms        INTEGER NOT NULL DEFAULT 0  -- when doing was set, 0 for none
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS message (

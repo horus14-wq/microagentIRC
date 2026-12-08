@@ -88,6 +88,8 @@ func TestTheNameIsClaimedOnlyFromAnIRCNameResult(t *testing.T) {
 		{"an upper-case server name", post("MCP__MAIRC__irc_name", `"you are greenfox1"`), "greenfox1"},
 		{"an error result is not a claim", post("irc_name", `"name taken"`), ""},
 		{"more text is not the exact form", post("irc_name", `"you are greenfox1 now"`), ""},
+		{"a result with a status (mairc-84r)", post("irc_name", `"you are greenfox1, doing: store migration, again"`), "greenfox1"},
+		{"a comma without the status form", post("irc_name", `"you are greenfox1, now"`), ""},
 		{"an invalid name", post("irc_name", `"you are Room"`), ""},
 		{"a reserved name", post("irc_name", `"you are room"`), ""},
 		{"no result", `{"hook_event_name":"PostToolUse","tool_name":"irc_name"}`, ""},

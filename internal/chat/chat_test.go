@@ -149,6 +149,19 @@ func (f *fakeStore) Touch(_ context.Context, name string, now time.Time) error {
 	return nil
 }
 
+func (f *fakeStore) SetDoing(_ context.Context, name, doing string, now time.Time) error {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a, ok := f.agents[names.Key(name)]; ok {
+		a.Doing, a.DoingAt = doing, now
+		if doing == "" {
+			a.DoingAt = time.Time{}
+		}
+	}
+	return nil
+}
+
 func (f *fakeStore) InsertRoom(_ context.Context, sender, body string, now time.Time) (core.Message, error) {
 	f.hit()
 	f.mu.Lock()
@@ -938,8 +951,48 @@ func TestWhoRecentFirst(t *testing.T) {
 	clk.add(time.Minute)
 	_ = st.Touch(ctx, "bob", clk.Now())
 	got, more, err := s.Who(ctx, "")
-	if err != nil || more != 0 || !slices.Equal(got, []string{"bob", "alice"}) {
+	if err != nil || more != 0 || !slices.Equal(got, []core.Seen{{Name: "bob"}, {Name: "alice"}}) {
 		t.Fatalf("who %v %d %v", got, more, err)
+	}
+}
+
+// mairc-84r: SetDoing trims and stores a status, Who shows it with its age, "" clears it; a newline, a control
+// character or more than 60 characters is refused and the stored status stays.
+func TestSetDoing(t *testing.T) {
+	ctx := t.Context()
+	s, _, clk := setup(t, noCooldown(), "alice", "bob")
+	if got, err := s.SetDoing(ctx, "bob", "  store migration "); err != nil || got != "store migration" {
+		t.Fatalf("SetDoing = %q %v", got, err)
+	}
+	clk.add(3 * time.Minute)
+	got, _, err := s.Who(ctx, "")
+	want := []core.Seen{{Name: "alice"}, {Name: "bob", Doing: "store migration", Age: 3 * time.Minute}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("who %+v %v", got, err)
+	}
+	for _, c := range []struct {
+		doing string
+		err   error
+	}{
+		{"line\nbreak", core.ErrDoingInvalid},
+		{"tab\there", core.ErrDoingInvalid},
+		{strings.Repeat("é", 61), core.ErrTooLong},
+	} {
+		if _, err := s.SetDoing(ctx, "bob", c.doing); !errors.Is(err, c.err) {
+			t.Errorf("SetDoing(%q) = %v, want %v", c.doing, err, c.err)
+		}
+	}
+	if got, err := s.SetDoing(ctx, "bob", strings.Repeat("é", 60)); err != nil || got != strings.Repeat("é", 60) {
+		t.Fatalf("60 characters: %q %v", got, err)
+	}
+	if _, err := s.SetDoing(ctx, "", "x"); !errors.Is(err, core.ErrNoName) {
+		t.Fatalf("no name: %v", err)
+	}
+	if got, err := s.SetDoing(ctx, "bob", " "); err != nil || got != "" {
+		t.Fatalf("clear: %q %v", got, err)
+	}
+	if got, _, err := s.Who(ctx, "b"); err != nil || !slices.Equal(got, []core.Seen{{Name: "bob"}}) {
+		t.Fatalf("cleared who %+v %v", got, err)
 	}
 }
 
@@ -979,9 +1032,9 @@ func TestWhoMoreAndPrefix(t *testing.T) {
 			if err != nil || len(got) != tc.names || more != tc.more {
 				t.Fatalf("Who(%q) = %d names, %d more, %v; want %d, %d", tc.prefix, len(got), more, err, tc.names, tc.more)
 			}
-			for _, name := range got {
-				if !strings.HasPrefix(name, tc.firstHas) {
-					t.Fatalf("Who(%q) listed %s", tc.prefix, name)
+			for _, e := range got {
+				if !strings.HasPrefix(e.Name, tc.firstHas) {
+					t.Fatalf("Who(%q) listed %s", tc.prefix, e.Name)
 				}
 			}
 			if counted := st.counts.Load() > 0; counted != tc.counted {

@@ -150,12 +150,16 @@ describe("Mairc over HTTP", () => {
     const d = await fakeDaemon((s, res) => {
       if (s.body.method !== "tools/call") return;
       const prefix = (s.body.params?.arguments as { prefix?: string }).prefix;
-      toolText(res, s.body.id, prefix === undefined ? "Ann bob +12 more" : "Ann");
+      toolText(res, s.body.id, prefix === undefined ? "Ann (tests, 3m)\nbob\n+12 more" : "Ann");
     });
     try {
       const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
-      assert.deepEqual(await irc.who(), { names: ["Ann", "bob"], more: 12 });
-      assert.deepEqual(await irc.who({ prefix: "a" }), { names: ["Ann"], more: 0 });
+      assert.deepEqual(await irc.who(), {
+        names: ["Ann", "bob"],
+        doing: { Ann: { text: "tests", age: "3m" } },
+        more: 12,
+      });
+      assert.deepEqual(await irc.who({ prefix: "a" }), { names: ["Ann"], doing: {}, more: 0 });
       const args = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params?.arguments);
       assert.deepEqual(args, [{}, { prefix: "a" }]);
     } finally {
@@ -263,7 +267,7 @@ describe("Mairc over HTTP", () => {
     try {
       const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
       assert.deepEqual(await irc.read(), []);
-      assert.deepEqual(await irc.who(), { names: [], more: 0 });
+      assert.deepEqual(await irc.who(), { names: [], doing: {}, more: 0 });
     } finally {
       await d.close();
     }
@@ -307,12 +311,20 @@ describe("parseLines", () => {
 
 describe("parseWho", () => {
   const cases: [string, ReturnType<typeof parseWho>][] = [
-    ["nobody yet", { names: [], more: 0 }],
-    ["", { names: [], more: 0 }],
-    ["ann", { names: ["ann"], more: 0 }],
-    ["Bob ann", { names: ["Bob", "ann"], more: 0 }],
-    ["ann bob +12 more", { names: ["ann", "bob"], more: 12 }],
-    ["more ann", { names: ["more", "ann"], more: 0 }],
+    ["nobody yet", { names: [], doing: {}, more: 0 }],
+    ["", { names: [], doing: {}, more: 0 }],
+    ["ann", { names: ["ann"], doing: {}, more: 0 }],
+    ["Bob\nann", { names: ["Bob", "ann"], doing: {}, more: 0 }],
+    ["ann\nbob\n+12 more", { names: ["ann", "bob"], doing: {}, more: 12 }],
+    ["more\nann", { names: ["more", "ann"], doing: {}, more: 0 }],
+    [
+      "bob (store migration, 3m)\nann\ncy (reviews, then (maybe) docs, 47h)\n+2 more",
+      {
+        names: ["bob", "ann", "cy"],
+        doing: { bob: { text: "store migration", age: "3m" }, cy: { text: "reviews, then (maybe) docs", age: "47h" } },
+        more: 2,
+      },
+    ],
   ];
   for (const [input, want] of cases) {
     it(JSON.stringify(input), () => assert.deepEqual(parseWho(input), want));
