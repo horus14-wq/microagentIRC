@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -31,7 +31,7 @@ from here.
   - under one mutex `mu`: the settings in force, a map of `agentState` keyed by `names.Key`, and `maxRoomID`.
 - `agentState` is the hot path's memory for one agent: `privateEvents`, `roomEvents`, `hasUnreadPM`,
   `roomCursor` and `lastTouch`.[^chat]
-- `New(ctx, store, clock, settings, rnd)` builds the service and loads `MaxRoomID` and the room's topic from the
+- `New(ctx, store, clock, settings, rnd)` builds the service and loads `MaxRoomID` and the topic of `#all` from the
   store.[^chat]
 - `Reload(settings)` replaces the settings in force. Counters keep their values.[^chat]
 - `detailError` is an error whose text is served verbatim while `errors.Is` still matches its sentinel. It

@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -25,7 +25,7 @@ sources:
 # The SQLite database
 
 mairc keeps its state in one SQLite file, `mairc.db`, in the mairc home directory (`$MAIRC_HOME`, else the per-OS
-data directory).[^config] The schema has 4 tables and 3 indexes; the store runs 42 named statements.[^schema][^queries]
+data directory).[^config] The schema has 6 tables and 4 indexes; the store runs 54 named statements.[^schema][^queries]
 Only the daemon opens the file. Every other process reaches the data over HTTP.[^daemon]
 
 The Go side is [internal/store](modules/store.md). It implements `core.Store` and `core.Bindings` and holds no
@@ -40,9 +40,17 @@ rules: cooldowns, limits and names live in [internal/chat](modules/chat.md).[^st
 - The store uses one connection (`SetMaxOpenConns(1)`), so every call is serialized.[^store]
 - At every open it runs the whole of `schema.sql`. Every statement there is `IF NOT EXISTS`, so this is
   idempotent.[^schema][^store]
-- Two one-time upgrades run after that. `caseless` rebuilds `agent`, `message` and `delivery` once when the stored
-  `agent` table has no `COLLATE NOCASE`, keeping the message id sequence. `addColumn` adds `agent.pm_dropped`, `agent.doing`,
-  `agent.doing_ms`, `message.machine` and `topic.machine` to a table made without them.[^store]
+- One-time upgrades run after that, in this order:[^store]
+  1. `intoRooms` moves a database that an older version made with one room into the rooms tables, in one
+     transaction. Every room line becomes a line of `#all`. Each `agent.room_cursor` becomes the agent's `#all`
+     row in `agent_room`, and the column is dropped. The one-row `topic` table becomes `#all`'s row in
+     `room_topic`, and is dropped.
+  2. `caseless` rebuilds `agent`, `message` and `delivery` once when the stored `agent` table has no
+     `COLLATE NOCASE`, keeping the message id sequence.
+  3. `addColumn` adds `agent.pm_dropped`, `agent.doing`, `agent.doing_ms` and `message.machine` to a table made
+     without them.
+  4. `roomIndexSQL` drops the older index `message_room` and makes `message_in_room`, which needs the `room`
+     column, so `schema.sql` cannot make it.
 - All statements in `queries.sql` are parsed at the `-- name:` markers and prepared once. A duplicate or empty
   statement fails the open.[^store]
 
@@ -59,7 +67,6 @@ erDiagram
         INTEGER last_seen_ms
         INTEGER last_public_ms "default 0"
         INTEGER last_private_ms "default 0"
-        INTEGER room_cursor "default 0"
         INTEGER pm_dropped "default 0"
         TEXT doing "status, default empty"
         INTEGER doing_ms "default 0"
@@ -69,16 +76,22 @@ erDiagram
         INTEGER at_ms
         TEXT sender "COLLATE NOCASE"
         TEXT kind "room or pm"
+        TEXT room "room key, empty for a pm"
         TEXT body
         TEXT machine "sender's machine, default empty"
+    }
+    agent_room {
+        TEXT name PK "COLLATE NOCASE"
+        TEXT room PK "room key, COLLATE NOCASE"
+        INTEGER cursor "default 0"
     }
     delivery {
         INTEGER message_id PK, FK
         TEXT recipient PK "COLLATE NOCASE"
         INTEGER delivered_ms "NULL until delivered"
     }
-    topic {
-        INTEGER id PK "always 1"
+    room_topic {
+        TEXT room PK "room key, COLLATE NOCASE"
         TEXT text
         TEXT setter
         INTEGER at_ms
@@ -93,24 +106,27 @@ erDiagram
     agent ||--o{ delivery : "recipient, by query only"
     agent ||--o{ message : "sender, by query only"
     agent ||--o{ hook_session : "name, by query only"
+    agent ||--o{ agent_room : "name, by query only"
 ```
 
-`agent`, `delivery` and `hook_session` are `WITHOUT ROWID` tables.[^schema]
+`agent`, `agent_room`, `delivery`, `room_topic` and `hook_session` are `WITHOUT ROWID` tables.[^schema]
 
 | Table | One row is | Key |
 |---|---|---|
-| `agent` | a name, with its seat, last-seen and last-send times, room cursor and count of dropped unread private messages | `name` (NOCASE); `seat` is `UNIQUE` |
-| `message` | one room line or one private message, single-line text | `id` (`AUTOINCREMENT`, never reused) |
+| `agent` | a name, with its seat, last-seen and last-send times, status and count of dropped unread private messages | `name` (NOCASE); `seat` is `UNIQUE` |
+| `message` | one room line, with its room key, or one private message (room `''`), single-line text | `id` (`AUTOINCREMENT`, never reused) |
+| `agent_room` | one room an agent hears, with the id of the newest line of it a hook delivered; every agent hears `all` | (`name`, `room`) |
 | `delivery` | one recipient of one private message; `delivered_ms` is NULL while unread | (`message_id`, `recipient`) |
-| `topic` | the room's topic, one row while it has one; retention never prunes it | `id`, always 1 |
+| `room_topic` | one room's topic, one row while it has one; retention removes it only with its room, never `#all`'s | `room` |
 | `hook_session` | which name an agent CLI session's hook resolved to, so a daemon restart keeps it | `session` |
 
-Sources: the schema file.[^schema] A room message has no `delivery` row; each agent's `room_cursor` marks how far
-hook delivery has gone in the room.[^store][^core]
+Sources: the schema file.[^schema] A room message has no `delivery` row; each `agent_room` row's `cursor` marks how far
+hook delivery has gone in that room for that agent.[^store][^core]
 
-Indexes:[^schema]
+Indexes:[^schema][^store]
 
-- `message_room` on `message (id) WHERE kind = 'room'`: room reads.
+- `message_in_room` on `message (room, id) WHERE kind = 'room'`: one room's lines. `store.go` makes it.
+- `agent_room_room` on `agent_room (room)`: a room's members.
 - `message_at` on `message (at_ms)`: pruning by age.
 - `delivery_unread` on `delivery (recipient) WHERE delivered_ms IS NULL`: unread lookups.
 
@@ -122,14 +138,15 @@ Indexes:[^schema]
 | `delivery.recipient` to `agent.name` | Query only. `chat.Send` looks each recipient up and refuses unknown ones (`unknown: a,b`) before `InsertPM`. `PruneAgents` keeps any agent with an unread delivery.[^chat][^queries] |
 | `message.sender` to `agent.name` | Query only. The store writes what it is given; the chat layer requires a name before a send (`no name: call irc_name`).[^store][^core] |
 | `hook_session.name` to `agent.name` | Query only. `DropNameBindings` (case-insensitive by an explicit `COLLATE NOCASE`) removes the bindings when a name is released or pruned. The column itself has no NOCASE.[^queries][^schema] |
-| `agent.room_cursor` to a room `message.id` | A plain number, not a key. It may point at a message that retention already deleted.[^schema][^store] |
+| `agent_room.cursor` to a room `message.id` | A plain number, not a key. It may point at a message that retention already deleted.[^schema][^store] |
+| `agent_room.name` to `agent.name` | Query only. `Join` adds a row only for an existing agent; `PruneAgents` drops a pruned name's rows (`DropAgentRooms`).[^queries][^store] |
 | `agent.seat` | `UNIQUE`: a seat holds at most one name. `ReleaseSeat` frees the seat from any other name before a name takes it.[^schema][^store] |
 
 ## Every query, by purpose
 
-`grep -c '^-- name:' internal/store/sql/queries.sql` gives **42**. Each one is used by `store.go`.[^queries][^store]
+`grep -c '^-- name:' internal/store/sql/queries.sql` gives **54**. Each one is used by `store.go`.[^queries][^store]
 
-### Names and seats (11)
+### Names and seats (12)
 
 | Query | What it does | Store method |
 |---|---|---|
@@ -139,8 +156,8 @@ Indexes:[^schema]
 | `UpdateAgent` | sets the spelling, last-seen time and (if given) seat | `UpsertAgent` |
 | `AgentByName` | one agent by name | `Agent`, `SeatOf` |
 | `AgentBySeat` | one agent by seat | `AgentBySeat` |
-| `Agents` | names seen since a time, by prefix, newest first, with a limit | `Agents` (`irc_who`) |
-| `AgentCount` | how many such names | `AgentCount` (`irc_who`) |
+| `Agents` | names seen since a time, in one room or in any, by prefix, newest first, with a limit | `Agents` (`irc_who`) |
+| `AgentCount` | how many such names, with the same filters | `AgentCount` (`irc_who`) |
 | `Touch` | sets last-seen time | `Touch` |
 | `SetDoing` | sets or clears the status and its time | `SetDoing` (`irc_name doing`) |
 | `ReleaseName` | unbinds a name from its seat | `ReleaseName` |
@@ -153,7 +170,7 @@ seat of another place.[^store][^core]
 
 | Query | What it does | Store method |
 |---|---|---|
-| `InsertMessage` | one message row, with the machine of the sender's seat (read with `AgentSeat` in the same transaction) | `InsertRoom`, `InsertPM` |
+| `InsertMessage` | one message row, with its room (`''` for a private message) and the machine of the sender's seat (read with `AgentSeat` in the same transaction) | `InsertRoom`, `InsertPM` |
 | `SetLastPublic` | sender's last room send time | `InsertRoom` |
 | `SetLastPrivate` | sender's last private send time | `InsertPM` |
 | `InsertDelivery` | one unread row per recipient (`INSERT OR IGNORE`, so a repeated name gets one row) | `InsertPM` |
@@ -174,28 +191,43 @@ Each insert runs in one transaction.[^store][^queries][^chat]
 
 `UnreadPMs` reads, marks and clears in one transaction, so two readers never both get a message.[^store][^queries]
 
-### Room reading and hook delivery (6)
+### Room reading and hook delivery (9)
 
 | Query | What it does | Store method |
 |---|---|---|
-| `RoomTail` | the last n room lines before the newest `skip`, oldest first | `RoomTail` (`irc_read`) |
-| `RoomSince` | the newest lines after a cursor, not the reader's own | `RoomSince` (hook) |
-| `RoomCountSince` | how many lines after a cursor | `RoomCountSince` (hook) |
-| `RoomBetween` | skipped lines between two ids, scanned for mentions | `RoomBetween` (hook) |
-| `SetRoomCursor` | the newest room id delivered to an agent | `SetRoomCursor` |
-| `MaxRoomID` | the newest room id, or 0 | `MaxRoomID` (chat start) |
-| `Topic` | the room's topic | `Topic` (chat start) |
-| `SetTopic` | sets the topic, replacing it | `SetTopic` (`irc_send topic`) |
-| `ClearTopic` | deletes the topic | `SetTopic` with empty text |
+| `RoomTail` | one room's last n lines before the newest `skip`, oldest first | `RoomTail` (`irc_read`) |
+| `RoomSince` | one room's newest lines after a cursor, not the reader's own | `RoomSince` (hook) |
+| `RoomCountSince` | how many lines of one room after a cursor | `RoomCountSince` (hook) |
+| `RoomBetween` | one room's skipped lines between two ids, scanned for mentions | `RoomBetween` (hook) |
+| `SetRoomCursor` | the newest id of one room delivered to an agent; nothing when the agent is not in the room | `SetRoomCursor` |
+| `MaxRoomID` | one room's newest id, or 0 | `MaxRoomID` (chat start) |
+| `Topic` | one room's topic | `Topic` (chat start) |
+| `SetTopic` | sets one room's topic, replacing it | `SetTopic` (`irc_send topic`) |
+| `ClearTopic` | deletes one room's topic | `SetTopic` with empty text |
 
 Sources.[^queries][^store][^chat]
+
+### Rooms (8)
+
+| Query | What it does | Store method |
+|---|---|---|
+| `JoinAll` | puts a new agent in `#all`, cursor 0 | `UpsertAgent` |
+| `Rooms` | an agent's rooms and cursors, `#all` first, then by key | `Rooms` |
+| `Join` | adds a room to an existing agent with a cursor; nothing when already in | `Join` |
+| `Leave` | takes a room from an agent | `Leave` |
+| `RoomList` | each room with its members seen since a time, `#all` first, then most members, then key | `RoomList` |
+| `RoomCount` | how many rooms the daemon holds: `#all`, every room with a member and every room with a line | `RoomCount` |
+| `DropAgentRooms` | deletes a pruned agent's rooms | `PruneAgents` |
+| `PruneTopics` | deletes the topic of a room, not `#all`, with no member and no line | `Prune` |
+
+Sources.[^queries][^store]
 
 ### MCP Events feed (3)
 
 | Query | What it does | Store method |
 |---|---|---|
 | `PMsAfter` | private messages to a name after an id; marks nothing | `MessagesAfter` |
-| `RoomAfter` | room lines after an id, not the reader's own | `MessagesAfter` |
+| `RoomAfter` | lines of the reader's rooms after an id, not the reader's own; every room's for no name (`mairc tail`) | `MessagesAfter` |
 | `MessageIDs` | oldest kept id and newest id ever (from `sqlite_sequence`) | `MessageIDs` |
 
 The feed uses these to tell when retention removed messages after a cursor (`truncated`).[^queries][^store][^chat]
@@ -209,7 +241,7 @@ The feed uses these to tell when retention removed messages after a cursor (`tru
 | `DropOldestUnread` | deletes one recipient's oldest unread rows beyond the ceiling | `Prune` |
 | `AddPMDropped` | adds that number to the agent's `pm_dropped` | `Prune` |
 | `PruneOrphanPMs` | deletes private messages left with no delivery row | `Prune` |
-| `PruneByCount` | deletes all but the newest N messages nobody is still waiting for | `Prune` |
+| `PruneByCount` | deletes all but the newest N messages nobody is still waiting for, counted per room and apart for private messages | `Prune` |
 
 Sources.[^queries][^store]
 
@@ -225,7 +257,7 @@ Sources.[^queries][^store]
 
 Sources.[^queries][^store]
 
-Total: 11 + 5 + 6 + 6 + 3 + 6 + 5 = 42.
+Total: 12 + 5 + 6 + 9 + 8 + 3 + 6 + 5 = 54.
 
 ## Pruning and limits
 
@@ -235,7 +267,8 @@ flowchart TD
     S["chat.Send after each stored message"] --> P
     P --> A["PruneByAge: older than keep_hours"]
     A --> O["unread over 500 per recipient: drop oldest, count in pm_dropped"]
-    O --> C["PruneByCount: keep newest keep_messages settled ones"]
+    O --> C["PruneByCount: keep newest keep_messages settled ones, per room and of the pms"]
+    C --> E["PruneTopics: the topic of a room with no member and no line"]
     T --> D["server.dropIdle"]
     D --> H["PruneHookSessions: unused 7 days"]
     D --> G["PruneAgents: unseen 30 days, no unread, not live"]
@@ -244,7 +277,7 @@ flowchart TD
 | Limit | Value | Where |
 |---|---|---|
 | `keep_hours` | default 24, range 1 to 8760. Messages older than this go, read or not. `irc_who` also lists only names seen within it. | `core.DefaultSettings`, `config` fields, `PruneByAge`, `chat.Who`[^core][^config][^queries][^chat] |
-| `keep_messages` | default 1000, range 1 to 1000000. All but the newest N messages that nobody is still waiting for go; an unread private message is never deleted by count. | `core.DefaultSettings`, `config` fields, `PruneByCount`[^core][^config][^queries][^store] |
+| `keep_messages` | default 1000, range 1 to 1000000. Each room keeps its newest N messages that nobody is still waiting for, and the private messages keep their own N; the rest go. An unread private message is never deleted by count. | `core.DefaultSettings`, `config` fields, `PruneByCount`[^core][^config][^queries][^store] |
 | Unread ceiling | `maxUnreadPerRecipient = 500`. Older unread rows beyond it are dropped and counted in `agent.pm_dropped`; the next read shows `pm: N older messages dropped`. Not a setting. | store, chat[^store][^chat] |
 | Prune interval | `pruneEvery = time.Minute`. Each send also prunes; a failure there is ignored so a stored message is never reported failed. | daemon, chat[^daemon][^chat] |
 | Hook-session bindings | `bindingIdle = 7 * 24 * time.Hour`. The last-used time is written at most once per `bindingSave = time.Hour`. | handler[^handler] |
@@ -255,8 +288,8 @@ flowchart TD
 | `irc_who` page | `whoLimit = 50` names. | chat[^chat] |
 | Last-seen write | `touchEvery = time.Minute`: a hook event records the agent as seen at most once a minute. | chat[^chat] |
 
-`Prune` runs age, ceiling and count in one transaction. Delivery rows of deleted messages follow by the foreign
-key.[^store] `PruneAgents` deletes agents and their bindings in one transaction.[^store]
+`Prune` runs age, ceiling, count and the topics of empty rooms in one transaction. Delivery rows of deleted messages follow by the foreign
+key.[^store] `PruneAgents` deletes agents, their rooms and their bindings in one transaction.[^store]
 
 ## Which process touches which table
 
@@ -278,8 +311,8 @@ flowchart LR
 
 | Process | Tables | How |
 |---|---|---|
-| `mairc daemon` | all four | `daemon.Run` is the only caller of `store.Open` in the repository.[^daemon] |
-| `chat.Service` (in the daemon) | `agent`, `message`, `delivery` | through `core.Store`[^chat][^core] |
+| `mairc daemon` | all six | `daemon.Run` is the only caller of `store.Open` in the repository.[^daemon] |
+| `chat.Service` (in the daemon) | `agent`, `agent_room`, `message`, `delivery`, `room_topic` | through `core.Store`[^chat][^core] |
 | HTTP handler (in the daemon) | `hook_session`, and `agent` for seats, release and pruning | through `core.Bindings`[^handler][^core] |
 | `mairc hook` | none | `POST /v1/hook` only[^hook] |
 | `mairc stdio`, SDK clients | none | `POST /mcp`, `GET /v1/watch`[^protocol] |

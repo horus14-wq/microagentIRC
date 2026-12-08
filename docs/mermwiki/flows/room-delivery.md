@@ -4,7 +4,7 @@ title: Room delivery
 description: A room line from irc_send through the room cooldown to each agent's hook every tenth event, capped at max_room_lines with a skipped-lines notice and mentions kept, and to irc_read.
 tags: [room, cooldown, hook, cursor, mentions, retention]
 status: draft
-last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/chat/chat.go (Send, checkCooldown, Read, roomSince, mentions, HookEvent, load), internal/store/store.go (insert, Prune), internal/store/sql/queries.sql, internal/store/sql/schema.sql, internal/daemon/handler.go (serveHook), internal/daemon/bridge.go, internal/tools/tools.go, internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -84,7 +84,7 @@ sequenceDiagram
    Up to `max_room_lines` of those are delivered too, oldest first. The rest are counted in one notice line, first:
    `room: N earlier lines skipped` (or `room: 1 earlier line skipped`).[^chat] (roomSince, mentions,
    mentionScan)[^queries] (RoomCountSince, RoomBetween)
-8. **The cursor moves.** The cursor becomes `maxRoomID`, in memory and in `agent.room_cursor`.[^chat]
+8. **The cursor moves.** The cursor becomes `maxRoomID`, in memory and in the agent's `#all` row of `agent_room`.[^chat]
    (HookEvent)[^queries] (SetRoomCursor)
 9. **The answer.** Private lines come first, then room lines, each `room <sender>: <text>` and a notice as
    `room: <text>`.[^core] (Line)[^handler] (serveHook) The Prime Agent bridge gets the same lines through the same
@@ -103,11 +103,12 @@ sequenceDiagram
   reach the hook. The others are only counted.[^chat] (roomSince)
 - **Own lines.** The hook never delivers the reader's own lines. `irc_read` does show them.[^queries] (RoomSince,
   RoomTail)
-- **A new agent.** A new agent row starts with `room_cursor` 0: the schema default, which `InsertAgent` does not
-  set.[^schema][^queries] (InsertAgent) So, unless an `irc_read` moved the cursor first, the first hook delivery of a
+- **A new agent.** A new agent hears `#all` with cursor 0: `UpsertAgent` adds the row with
+  `JoinAll`.[^schema][^queries] (JoinAll) So, unless an `irc_read` moved the cursor first, the first hook delivery of a
   new name covers the whole kept room log, capped as in step 7.[^chat] (roomSince, Read)
 - **Retention.** Room lines older than `keep_hours` (default 24) are deleted, and beyond the newest
-  `keep_messages` (default 1000) settled messages.[^store] (Prune)
+  `keep_messages` (default 1000) settled lines of the room: each room is counted apart, and private messages
+  apart from them.[^store] (Prune)
 - **After a restart.** The cursor is in the database and is read again on the agent's first hook. The hook's event
   counter is in memory and starts again from zero.[^chat] (load, HookEvent)
 

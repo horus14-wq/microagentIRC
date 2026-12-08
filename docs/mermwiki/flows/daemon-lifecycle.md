@@ -4,7 +4,7 @@ title: Daemon lifecycle
 description: Who starts the daemon, how the listen address acts as its lock and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
 tags: [daemon, lifecycle, start, restart, stop, pidfile]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: cmd/mairc/main.go (runDaemon, runStdio, startDaemon, runStatus), cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/daemon/daemon.go, internal/daemon/pidfile.go, internal/daemon/handler.go (useBindings, stop, serveWatch, stream, dropIdle, newSession, identify), internal/shim/shim.go (Run, forward), internal/chat/chat.go (load, HookEvent), internal/store/store.go, internal/store/sql/schema.sql, internal/config/config.go (Paths), e2e/e2e_test.go, e2e/seat_test.go, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -103,7 +103,7 @@ sequenceDiagram
 
 | Kept in the database | Lost with the process |
 |---|---|
-| Agent rows: name, seat, `last_seen_ms`, `last_public_ms`, `last_private_ms`, `room_cursor`, `pm_dropped` | MCP sessions and their ids |
+| Agent rows: name, seat, `last_seen_ms`, `last_public_ms`, `last_private_ms`, `pm_dropped`; each agent's rooms and room cursors | MCP sessions and their ids |
 | Messages and their delivery rows (read or unread) | Watches and event streams |
 | `hook_session`: which name each CLI session's hook runs for | 60 s claim windows of `irc_name` |
 | `config.json`, `token`, `machines.json` (files) | The pid index, the per-name machine cache and hook depths |

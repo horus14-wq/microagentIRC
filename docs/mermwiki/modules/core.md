@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -45,6 +45,8 @@ snake_case keys of `config.json`.[^core]
 | KeepHours | `keep_hours` | 24 |
 | CheckPrivateEvery | `check_private_every` | 1 |
 | CheckRoomEvery | `check_room_every` | 10 |
+| MaxRooms | `max_rooms` | 64 |
+| MaxRoomsPerAgent | `max_rooms_per_agent` | 8 |
 | Listen | `listen` | `"127.0.0.1:4747"` |
 | HookTimeoutMS | `hook_timeout_ms` | 1000 |
 | Hub | `hub` | `""` |
@@ -54,15 +56,20 @@ The ranges of these values are checked in [config](config.md), not here.
 ## Shared types
 
 - `Kind` is a string. The two constants are `KindRoom = "room"` and `KindPM = "pm"`.[^core]
-- `Message` has `ID int64`, `At`, `Sender`, `Machine`, `Kind` and `Body`.
+- `Message` has `ID int64`, `At`, `Sender`, `Machine`, `Kind`, `Room` (the room key of a room line, `""` for a
+  private message or a notice) and `Body`.
   - `Line()` renders it as served, for example `pm greenfox1: text`, or `pm owl@spoke1: text` when `Machine` is
     set.
   - `Machine` is the host part of the sender's seat when it sent. The store fills it; the chat layer clears it
     for a reader on the same machine, so only a line from another machine carries it.[^core]
   - A notice has no sender and renders as `pm: text`.
   - `Notice(kind, body)` builds a notice with ID 0.[^core]
-- `Agent` has `Name`, `Seat`, `Machine` (the host part of `Seat`, derived, not stored), `LastSeen`, `LastPublicAt`, `LastPrivateAt`, `RoomCursor`, and `Doing` and `DoingAt`,
+- `Agent` has `Name`, `Seat`, `Machine` (the host part of `Seat`, derived, not stored), `LastSeen`, `LastPublicAt`, `LastPrivateAt`, and `Doing` and `DoingAt`,
   its one-line status and when it was set.[^core]
+- Rooms: `AllRoom = "all"` is the key of `#all`, which every agent hears. `ValidRoom(s)` accepts `#` and a name
+  of 2 to 24 letters, digits, `_` or `-`, letter first. `RoomKey(s)` is the key a room is stored under: lower
+  case, without the `#`. `RoomCursor` is one room an agent hears with its cursor; `RoomCount` is one room with
+  its number of members.[^core]
 - `Seen` is one agent as `irc_who` lists it: `Name`, `Doing` and `Age`, the time since the status was set.[^core]
 - `CheckDoing(doing)` trims a status and refuses a control character (`ErrDoingInvalid`) or more than
   `MaxDoingLen = 60` characters (`ErrTooLong`).[^core]
@@ -114,29 +121,37 @@ first wherever it appears.[^core]
 - `Now() time.Time`
 
 **Store** is implemented by [store](store.md). Every method is safe for concurrent use.
-- `UpsertAgent(ctx, name, seat string, now time.Time) error`
+- `UpsertAgent(ctx, name, seat string, now time.Time) error`: a new agent hears `#all` with cursor 0.
 - `Agent(ctx, name string) (a Agent, ok bool, err error)`
 - `AgentBySeat(ctx, seat string) (a Agent, ok bool, err error)`
-- `Agents(ctx, since time.Time, prefix string, limit int) ([]Agent, error)`
-- `AgentCount(ctx, since time.Time, prefix string) (int, error)`
+- `Agents(ctx, room string, since time.Time, prefix string, limit int) ([]Agent, error)`: room `""` for any.
+- `AgentCount(ctx, room string, since time.Time, prefix string) (int, error)`
 - `Touch(ctx, name string, now time.Time) error`
 - `SetDoing(ctx, name, doing string, now time.Time) error`
-- `Topic(ctx) (Topic, error)`
-- `SetTopic(ctx, t Topic) error`: an empty `Text` clears it.
-- `InsertRoom(ctx, sender, body string, now time.Time) (Message, error)`
+- `Topic(ctx, room string) (Topic, error)`
+- `SetTopic(ctx, room string, t Topic) error`: an empty `Text` clears it.
+- `Rooms(ctx, name string) ([]RoomCursor, error)`: `#all` first, then by key.
+- `Join(ctx, name, room string, cursor int64) error`: nothing when already in or when the agent is unknown.
+- `Leave(ctx, name, room string) error`
+- `RoomList(ctx, since time.Time) ([]RoomCount, error)`: members seen since `since`; `#all` first, then most
+  members, then key.
+- `RoomCount(ctx) (int, error)`: `#all`, rooms with a member and rooms with a line.
+- `InsertRoom(ctx, room, sender, body string, now time.Time) (Message, error)`
 - `InsertPM(ctx, sender string, recipients []string, body string, now time.Time) (Message, error)`
 - `UnreadPMs(ctx, recipient string, now time.Time, limit int) (msgs []Message, more, dropped int, err error)`
 - `HasUnreadPM(ctx, recipient string) (bool, error)`
-- `RoomTail(ctx, limit, skip int) ([]Message, error)`
-- `RoomSince(ctx, after int64, exclude string, limit int) ([]Message, error)`
-- `RoomCountSince(ctx, after int64, exclude string) (int, error)`
-- `RoomBetween(ctx, after, before int64, exclude string, limit int) ([]Message, error)`
-- `SetRoomCursor(ctx, name string, id int64) error`
-- `MaxRoomID(ctx) (int64, error)`
-- `MessagesAfter(ctx, kind Kind, name string, after int64, limit int) ([]Message, error)`
+- `RoomTail(ctx, room string, limit, skip int) ([]Message, error)`
+- `RoomSince(ctx, room string, after int64, exclude string, limit int) ([]Message, error)`
+- `RoomCountSince(ctx, room string, after int64, exclude string) (int, error)`
+- `RoomBetween(ctx, room string, after, before int64, exclude string, limit int) ([]Message, error)`
+- `SetRoomCursor(ctx, name, room string, id int64) error`: nothing when name is not in the room.
+- `MaxRoomID(ctx, room string) (int64, error)`
+- `MessagesAfter(ctx, kind Kind, name string, after int64, limit int) ([]Message, error)`: room lines of name's
+  rooms, or of every room for name `""`.
 - `MessageIDs(ctx) (oldest, newest int64, err error)`
 - `PrivateSince(ctx, sender string, since time.Time) (map[string]time.Time, error)`
-- `Prune(ctx, now time.Time, keepHours, keepMessages int) (int, error)`
+- `Prune(ctx, now time.Time, keepHours, keepMessages int) (int, error)`: `keepMessages` counts each room and
+  the private messages apart; an empty room other than `#all` loses its topic.
 - `Close() error`
 
 `UnreadPMs` returns the oldest `limit` undelivered private messages and marks them delivered. `more` counts the

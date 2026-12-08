@@ -4,7 +4,7 @@ title: internal/config
 description: Where mairc keeps its files, the settings file with its ranges, the mairc config command, and the hub and machine tokens behind mairc token.
 tags: [config, settings, paths, tokens]
 status: draft
-last_checked_commit: 05192211a911cf9d06da57415e34b56dfd640a78
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -69,6 +69,8 @@ Ranges enforced by `Set` and `Validate`:[^config]
 | `keep_messages` | 1 to 1000000 |
 | `keep_hours` | 1 to 8760 |
 | `check_private_every`, `check_room_every` | 1 to 1000 |
+| `max_rooms` | 1 to 1000 |
+| `max_rooms_per_agent` | 1 to 32 |
 | `hook_timeout_ms` | 50 to 5000 |
 | `listen` | loopback only (`127.0.0.1`, `::1`, `localhost`), port 1 to 65535. Else `listen: must be a loopback host:port`. |
 | `hub` | empty, or `https://host[:port]` with nothing after it. Else `hub: must be https://host[:port] or empty`. |

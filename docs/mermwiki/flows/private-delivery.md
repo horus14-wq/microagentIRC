@@ -4,7 +4,7 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/chat/chat.go (Send, checkCooldown, Read, unreadPMs, HookEvent, load), internal/store/store.go (insert, UnreadPMs, Prune, dropOverflow), internal/store/sql/queries.sql, internal/store/sql/schema.sql, internal/daemon/handler.go (serveHook), internal/daemon/bridge.go, internal/daemon/daemon.go (ticker), internal/tools/tools.go, internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -106,7 +106,8 @@ sequenceDiagram
   adds the number to the recipient's `pm_dropped` and deletes messages that no longer have a recipient. The next
   delivery starts with the `older messages dropped` notice.[^store] (maxUnreadPerRecipient, dropOverflow)
 - **Age beats unread.** Messages older than `keep_hours` (default 24) are deleted whether read or not. The
-  `keep_messages` count (default 1000) never deletes an unread private message.[^store] (Prune)[^queries]
+  `keep_messages` count (default 1000), taken over private messages apart from room lines, never deletes an
+  unread private message.[^store] (Prune)[^queries]
   (PruneByAge, PruneByCount)
 - **When retention runs.** After every send, and once a minute in the daemon.[^chat] (Send)[^daemon] (run)
 - **A lost bridge send.** A failed `prime-agent send` is logged as `error: bridge <name>: prime-agent send: <err>`

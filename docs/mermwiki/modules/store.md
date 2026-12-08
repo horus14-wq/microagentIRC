@@ -1,10 +1,10 @@
 ---
 type: Module
 title: internal/store
-description: The SQLite implementation of core.Store and core.Bindings - one connection, 4 tables, 42 named queries, pruning with a per-recipient unread ceiling of 500.
+description: The SQLite implementation of core.Store and core.Bindings - one connection, 6 tables, 54 named queries, rooms, pruning with a per-recipient unread ceiling of 500.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -37,10 +37,13 @@ diagram, is on the [database page](../04-database.md).
 - `OpenMemory()` opens an in-memory store for tests.[^store]
 - At open, in this order:[^store]
   1. The schema is applied.
-  2. `caseless()` rebuilds, once, an older schema whose name columns lacked `NOCASE`.
-  3. `addColumn` adds `pm_dropped`, `doing` and `doing_ms` to an older `agent` table, and `machine` to an older
-     `message` and `topic` table.
-  4. `parseQueries` splits `queries.sql` at each `-- name:` line, and every statement is prepared.
+  2. `intoRooms()` moves, once, a database made with one room into the rooms tables: lines and cursors go to
+     `#all`, the topic to `room_topic`. It runs before `caseless`, whose rebuild would drop `room_cursor`.
+  3. `caseless()` rebuilds, once, an older schema whose name columns lacked `NOCASE`.
+  4. `addColumn` adds `pm_dropped`, `doing` and `doing_ms` to an older `agent` table, and `machine` to an older
+     `message` table.
+  5. `roomIndexSQL` replaces the index `message_room` with `message_in_room`.
+  6. `parseQueries` splits `queries.sql` at each `-- name:` line, and every statement is prepared.
 - `*Store` has the Store and Bindings methods listed on the [core page](core.md).[^core]
 
 ## Concurrency and limits
@@ -52,27 +55,31 @@ diagram, is on the [database page](../04-database.md).
 
 ## Schema
 
-There are 4 tables and 3 indexes.[^schema]
+There are 6 tables and 4 indexes.[^schema][^store]
 
 | Table | Key columns |
 |---|---|
-| `agent` | `name` (NOCASE, primary key), `seat` (UNIQUE), `last_seen_ms`, `last_public_ms`, `last_private_ms`, `room_cursor`, `pm_dropped`, `doing` (the status, `''` for none) and `doing_ms`. It is `WITHOUT ROWID`. |
-| `message` | `id` (AUTOINCREMENT), `at_ms`, `sender` (NOCASE), `kind` (CHECK room or pm), `body`, `machine` (the sender's seat's machine when it sent, `''` for none) |
+| `agent` | `name` (NOCASE, primary key), `seat` (UNIQUE), `last_seen_ms`, `last_public_ms`, `last_private_ms`, `pm_dropped`, `doing` (the status, `''` for none) and `doing_ms`. It is `WITHOUT ROWID`. |
+| `agent_room` | `name` and `room` (both NOCASE, the primary key), `cursor`: the rooms an agent hears and how far its hook got in each. A new agent gets `all`. |
+| `message` | `id` (AUTOINCREMENT), `at_ms`, `sender` (NOCASE), `kind` (CHECK room or pm), `room` (the room key, `''` for a private message), `body`, `machine` (the sender's seat's machine when it sent, `''` for none) |
 | `delivery` | `message_id` (foreign key, ON DELETE CASCADE), `recipient` (NOCASE), `delivered_ms` (NULL means unread). Primary key is (`message_id`, `recipient`). |
-| `topic` | `id` (primary key, always 1), `text`, `setter`, `at_ms`, `machine`: the room's topic, one row while it has one. Pruning leaves it. |
+| `room_topic` | `room` (primary key), `text`, `setter`, `at_ms`, `machine`: a room's topic, one row while it has one. Pruning removes it with its room, never `#all`'s. |
 | `hook_session` | `session` (primary key), `name`, `last_used_ms` |
 
-The indexes are `message_room` (partial), `message_at` and `delivery_unread` (partial).[^schema]
+The indexes are `message_in_room` (partial, made by `store.go`), `message_at`, `agent_room_room` and
+`delivery_unread` (partial).[^schema][^store]
 
 ## Named queries
 
-`queries.sql` holds 42 statements, each under a `-- name:` line. By purpose:[^queries]
+`queries.sql` holds 54 statements, each under a `-- name:` line. By purpose:[^queries]
 
 - **Agents:** AgentSeat, ReleaseSeat, InsertAgent, UpdateAgent, AgentByName, AgentBySeat, Agents, AgentCount,
-  Touch.
+  Touch, SetDoing.
 - **Sending:** InsertMessage, SetLastPublic, SetLastPrivate, InsertDelivery.
 - **Private delivery:** UnreadPMs, MarkDeliveredUpTo, UnreadCount, HasUnreadPM.
-- **Room:** RoomTail, RoomSince, RoomCountSince, RoomBetween, SetRoomCursor, MaxRoomID, Topic, SetTopic.
+- **Room lines and topics**, each for one room: RoomTail, RoomSince, RoomCountSince, RoomBetween, SetRoomCursor,
+  MaxRoomID, Topic, SetTopic, ClearTopic.
+- **Rooms:** JoinAll, Rooms, Join, Leave, RoomList, RoomCount, DropAgentRooms, PruneTopics.
 - **Retention:** PruneByAge, PruneByCount, UnreadOverflow, DropOldestUnread, AddPMDropped, PMDropped,
   ClearPMDropped, PruneOrphanPMs.
 - **Bindings:** BindHookSession, HookSessions, PruneHookSessions, PruneAgents, DropNameBindings, ReleaseName,
@@ -88,13 +95,13 @@ flowchart TD
   subgraph U["UpsertAgent"]
     U1["AgentSeat: the name's current seat"] --> U2{"existing seat, shared part differs?"}
     U2 -- yes --> U3["return ErrNameTaken"]
-    U2 -- no --> U4["ReleaseSeat"] --> U5["InsertAgent or UpdateAgent"]
+    U2 -- no --> U4["ReleaseSeat"] --> U5["InsertAgent and JoinAll, or UpdateAgent"]
   end
   subgraph R["UnreadPMs"]
     R1["PMDropped"] --> R2["UnreadPMs select"] --> R3["ClearPMDropped"] --> R4["MarkDeliveredUpTo"] --> R5["UnreadCount gives more"]
   end
   subgraph P["Prune"]
-    P1["PruneByAge"] --> P2["dropOverflow"] --> P3["PruneByCount"]
+    P1["PruneByAge"] --> P2["dropOverflow"] --> P3["PruneByCount"] --> P5["PruneTopics"]
     P2 -.-> P4["UnreadOverflow, DropOldestUnread, AddPMDropped, PruneOrphanPMs"]
   end
 ```
@@ -109,12 +116,14 @@ flowchart TD
   1. Messages older than `keepHours` go.
   2. `dropOverflow` deletes the oldest unread private messages above the 500 ceiling. It adds their number to
      each recipient's `pm_dropped` and removes private messages left with no delivery.
-  3. `PruneByCount` keeps the newest `keepMessages` settled messages, using offset `keepMessages-1`. A message is
-     settled when it has no undelivered delivery row. A message someone has not yet read is never deleted by
-     count.[^queries]
+  3. `PruneByCount` keeps the newest `keepMessages` settled messages of each room, and as many private
+     messages, numbering them with `ROW_NUMBER() OVER (PARTITION BY room)`. A message is settled when it has no
+     undelivered delivery row. A message someone has not yet read is never deleted by count.[^queries]
+  4. `PruneTopics` deletes the topic of a room, never `#all`, that has no member and no line left.[^queries]
 
 Other details:
-- `PruneAgents` passes its `keep` list to SQL as a JSON array.[^store]
+- `PruneAgents` passes its `keep` list to SQL as a JSON array, and drops each pruned name's rooms.[^store]
+- `MessagesAfter` with kind room and no name gives every room's lines, for `mairc tail`.[^queries]
 - `ReleaseName` returns `core.ErrUnknown` when no agent has the name.[^store]
 
 ## Who calls it, what it calls

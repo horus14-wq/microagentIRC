@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,12 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-08: rooms in the store (bead mairc-wrc)
+
+[04-database](04-database.md), [store](modules/store.md), [core](modules/core.md), [config](modules/config.md), [chat](modules/chat.md), [room-delivery](flows/room-delivery.md), [private-delivery](flows/private-delivery.md), [daemon-lifecycle](flows/daemon-lifecycle.md), [01-overview](01-overview.md), [03-c4-containers](03-c4-containers.md), [06-glossary](06-glossary.md), [modules index](modules/index.md) checked against
+`ab34a1366bb3d1d421fa7bfc393f00998fdf4e06`: tables `agent_room` and `room_topic`, `message.room`, 54 queries, `keep_messages` per room, and the settings
+`max_rooms` and `max_rooms_per_agent`. The chat layer still uses `#all` only; joining rooms comes with mairc-8fg.
 
 ## 2026-12-08: the Prime Agent bridge sends without --follow-up (bead mairc-byd)
 
