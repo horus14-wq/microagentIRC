@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -28,9 +28,16 @@ from here.
 
 - `Service` holds:[^chat]
   - the store, a clock, and `rnd func(n int) int` for name generation;
-  - under one mutex `mu`: the settings in force, a map of `agentState` keyed by `names.Key`, and `maxRoomID`.
-- `agentState` is the hot path's memory for one agent: `privateEvents`, `roomEvents`, `hasUnreadPM`,
-  `roomCursor` and `lastTouch`.[^chat]
+  - under one mutex `mu`: the settings in force, a map of `agentState` keyed by `names.Key`, a map of
+    `roomState` keyed by room key, and `urgentAt`, when each sender last sent an urgent line.
+- `agentState` is the hot path's memory for one agent: `privateEvents`, `roomEvents`, `hasUnreadPM`, `cursors`
+  (each room it hears, with the newest line delivered), `topicAt` (per room, the topic a hook last showed it) and
+  `lastTouch`.[^chat]
+- `roomState` is the memory for one room: `maxID` (its newest line), `urgentID` (its newest urgent line) and its
+  `topic`. It holds `#all` and every room an agent known to the service hears. The service is the database's only
+  writer, so it stays true while the daemon runs.[^chat]
+- `state(ctx, name)` reads an agent's state the first time it is seen: `HasUnreadPM`, its rooms (`Rooms`), and
+  the newest line and topic of each room not yet known (`readRoom`).[^chat]
 - `New(ctx, store, clock, settings, rnd)` builds the service and loads `MaxRoomID` and the topic of `#all` from the
   store.[^chat]
 - `Reload(settings)` replaces the settings in force. Counters keep their values.[^chat]
@@ -52,41 +59,59 @@ from here.
 
 ## The operations
 
-- **SetName(want, seat).**[^chat][^names]
+- **SetName(want, seat, rooms).**[^chat][^names]
+  - The rooms are checked first, so a refused list binds no name. Each must pass `core.ValidRoom` (`bad room`);
+    more than `max_rooms_per_agent` is `too many rooms for you (8)`, with the setting's value; new rooms past
+    `max_rooms` are `too many rooms` (`roomsFree`: a room exists while it has a member or a line).
   - An empty `want` keeps the seat's name, or generates a free one with `names.Generate`. It retries on
-    `ErrNameTaken`.
-  - A requested name is checked with `names.Check`.
-  - The name in force is returned.
-- **Send(from, to, text).** An empty `to` posts to the room. Otherwise the message is private to every name in
-  `to`. In order:[^chat][^core]
-  1. Refusals: no name, empty text, the room or pm channel switched off, and text too long. Length is counted
+    `ErrNameTaken`. A requested name is checked with `names.Check`.
+  - `rooms` nil leaves the agent's rooms as they are. An empty list leaves every room but `#all`. A list replaces
+    them: `#all` is left too when the list does not name it. A room joined starts at its newest line, so the
+    agent gets none of its backlog.
+  - The name and the rooms in force are returned, `#all` first, then by name.
+- **Send(from, to, text).** An empty `to` posts to `#all`; a `to` of one room (`#team`) posts to that room;
+  otherwise the message is private to every name in `to`. In order:[^chat][^core]
+  1. Recipients are split (`target`): a room with anything else, or two rooms, is `bad recipients`; a room
+     name that fails `core.ValidRoom` is `bad room`.
+  2. Refusals: no name, empty text, the room or pm channel switched off, and text too long. Length is counted
      in runes after `clean`.
-  2. Recipients are deduplicated. More than 16 gives `too many recipients (max 16)`. Self or unknown names
+  3. Recipients are deduplicated. More than 16 gives `too many recipients (max 16)`. Self or unknown names
      give `unknown: a,b`.
-  3. `checkCooldown` runs. A room text starting with `!` is urgent if the sender has not sent one in the last
-     10 minutes (`takeUrgent`, an in-memory map by sender); otherwise its leading `!` and spaces are removed
-     (`unmark`) and `Send` reports it demoted. Then the insert, then `Prune`. Prune's error is ignored.
-  4. `maxRoomID`, `urgentID` for an urgent line, or each recipient's `hasUnreadPM` flag is updated.
+  4. A room the sender is not in must be joinable (`mustJoin`): past `max_rooms_per_agent` it is
+     `too many rooms for you (8)`, and a new room past `max_rooms` is `too many rooms`.
+  5. `checkCooldown` runs. A room text starting with `!` is urgent if the sender has not sent one, to any room,
+     in the last 10 minutes (`takeUrgent`, an in-memory map by sender); otherwise its leading `!` and spaces are
+     removed (`unmark`) and `Send` reports it demoted.
+  6. Only now does the sender join the room, from its newest line. Then the insert, then `Prune`. Prune's error
+     is ignored.
+  7. The room's `maxID`, its `urgentID` for an urgent line, or each recipient's `hasUnreadPM` flag is updated.
 - **Cooldowns.**[^chat]
-  - The room cooldown is per sender, measured from `LastPublicAt`.
+  - The room cooldown is per sender, measured from `LastPublicAt`, whichever rooms the two lines went to.
   - The private cooldown is per sender and recipient, from `PrivateSince`, with 1 s of slack.
   - The refusal names the recipient with the longest wait, as in `cooldown 25s: dave`.
 - **Read(name, n, skip).**[^chat]
   - Clears `hasUnreadPM` before taking the messages. A private message sent during the read sets the flag
     again, so the next hook still delivers it.
-  - Returns all unread private messages, then the last `n` room lines. `n` is capped at `MaxRoomLines`.
-  - With `skip > 0` it pages back and leaves the room cursor alone. Otherwise it moves the cursor and stores it
-    with `SetRoomCursor`.
+  - Returns the topics of the agent's rooms (`#all` first), then all unread private messages, then the last `n`
+    lines of its rooms together, oldest first, ending `skip` lines before the newest. `n` is capped at
+    `MaxRoomLines`. With one room it asks the store for that window; with several it asks each room for its last
+    `n + skip` lines and merges them by id.
+  - With `skip > 0` it pages back and leaves the cursors alone. Otherwise each room's cursor moves to its newest
+    line and is stored with `SetRoomCursor` when it moved.
 - **Who(prefix).** Returns agents seen since `now - KeepHours`, most recent first, at most 50, as `core.Seen`:
-  the name, its status and the time since the status was set. The rest are counted in `more`.[^chat]
+  the name, its status and the time since the status was set. The rest are counted in `more`. A prefix naming a
+  room (`#team`) lists that room's members, and one that is not a valid room name lists nobody. `#` alone lists
+  the rooms with members seen in the window, `#all` first, then by members, each as a `Seen` named
+  `#team 7` (`roomsSeen`).[^chat]
 - **SetDoing(name, doing).** Checks the status with `core.CheckDoing` and stores it with the time now; `""`
   clears it.[^chat]
-- **SetTopic(from, text).** Cleans the text to one line; past 200 characters it is `too long N/200`. A text is
-  sent to the room through `Send`, so the room's switch and cooldown apply, then stored as the topic. An empty
-  text clears the topic after the same switch and cooldown checks and posts nothing. The setter is marked as
-  having seen it.[^chat]
-- **Topic(name).** The room's topic, from memory: the service is the database's only writer. The setter's
-  machine is cleared when it is name's own; for no name it is kept.[^chat]
+- **SetTopic(from, room, text).** `room` is `""` for `#all`; a bad one is `bad room`. Cleans the text to one
+  line; past 200 characters it is `too long N/200`. A text is sent to that room through `Send`, so the room's
+  switch, cooldown and joining apply, then stored as its topic. An empty text clears the topic after the same
+  switch and cooldown checks and posts nothing. The setter is marked as having seen it.[^chat]
+- **Topic(name, room).** The room's topic, from memory for a room the service holds; another room is read from
+  the store and not kept. A bad room name has no topic. The setter's machine is cleared when it is name's own;
+  for no name it is kept.[^chat]
 - **The sender's machine.** Every line the service returns to a named reader goes through `local`: a line from
   the reader's own machine, and every line to a reader whose seat names none, loses its `Machine`, so only a line
   from another machine reads `pm owl@spoke1: ...`. The reader's machine is asked from the store when a hook
@@ -106,8 +131,10 @@ These are lines built with `core.Notice`. They have no sender.[^chat]
 - `pm: N older message(s) dropped` appears when the store's 500-message ceiling dropped unread ones since the
   last delivery.
 - `pm: N more, irc_read` appears when the hook limit of 20 left some unread.
-- `room: N earlier line(s) skipped` appears when more than `MaxRoomLines` room lines arrived. Skipped lines
-  that mention the reader as a whole word (case-insensitive) are still delivered.
+- `room: N earlier line(s) skipped` appears when more than `MaxRoomLines` lines of the reader's rooms arrived
+  together, one notice per room whose lines were cut (`room #team: N earlier lines skipped`), `#all` first.
+  Skipped lines that mention the reader as a whole word (case-insensitive), or are urgent, are still delivered,
+  at most `MaxRoomLines` of them across the rooms.
 
 ## The hook hot path
 
@@ -119,19 +146,19 @@ only store access is the at-most-once-a-minute `Touch`.
 flowchart TD
   A["HookEvent(name)"] --> B{"name empty?"}
   B -- yes --> Z["return nothing"]
-  B -- no --> C["lock mu, load agentState if absent"]
+  B -- no --> C["lock mu, read agentState if absent"]
   C --> D["privateEvents++ and roomEvents++"]
-  D --> T{"a topic, and start or not shown it yet?"}
-  T -- yes --> U["topic line first, remember its time"]
+  D --> T{"for each room: a topic, and start or not shown it yet?"}
+  T -- yes --> U["topic lines first, #all first, remember their times"]
   T -- no --> E
   U --> E{"privateEvents reached CheckPrivateEvery?"}
   E -- yes --> F{"hasUnreadPM?"}
   F -- yes --> G["unreadPMs, at most 20, marks delivered"]
   E -- no --> H
   F -- no --> H
-  G --> H{"roomEvents reached CheckRoomEvery, or urgentID past roomCursor?"}
-  H -- yes --> I{"maxRoomID past roomCursor?"}
-  I -- yes --> J["roomSince plus mentions, SetRoomCursor"]
+  G --> H{"roomEvents reached CheckRoomEvery, or a room's urgentID past its cursor?"}
+  H -- yes --> I{"a room's maxID past its cursor?"}
+  I -- yes --> J["roomSince over those rooms plus mentions, SetRoomCursor each"]
   H -- no --> K
   I -- no --> K
   J --> K{"a minute since lastTouch?"}
@@ -150,7 +177,7 @@ flowchart TD
 
 ## Tests
 
-`chat_test.go` has 35 test functions and 1 benchmark, `BenchmarkHookEventEmpty`, counted with
+`chat_test.go` has 44 test functions and 1 benchmark, `BenchmarkHookEventEmpty`, counted with
 `grep -cE '^func (Test|Benchmark)'`. They run against the in-file fakes `fakeStore` and `fakeClock`, not the
 real store, so the package depends only on the core contract.[^chat-test]
 

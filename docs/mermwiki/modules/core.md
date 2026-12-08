@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -59,7 +59,8 @@ The ranges of these values are checked in [config](config.md), not here.
 - `Message` has `ID int64`, `At`, `Sender`, `Machine`, `Kind`, `Room` (the room key of a room line, `""` for a
   private message or a notice) and `Body`.
   - `Line()` renders it as served, for example `pm greenfox1: text`, or `pm owl@spoke1: text` when `Machine` is
-    set.
+    set. A line, topic or notice of a room other than `#all` names it: `room #team bob: text`,
+    `topic #team bob: text`, `room #team: 12 earlier lines skipped`.
   - `Machine` is the host part of the sender's seat when it sent. The store fills it; the chat layer clears it
     for a reader on the same machine, so only a line from another machine carries it.[^core]
   - A notice has no sender and renders as `pm: text`.
@@ -103,6 +104,9 @@ The error texts are user-visible. Tests compare them byte for byte.[^core][^agen
 | `ErrPMOff` | `pm off` |
 | `ErrRoomOff` | `room off` |
 | `ErrTooManyRecipients` | `too many recipients (max 16)` |
+| `ErrBadRecipients` | `bad recipients` |
+| `ErrBadRoom` | `bad room` |
+| `ErrTooManyRooms` | `too many rooms` (a join past `max_rooms_per_agent` reads `too many rooms for you (8)`) |
 | `ErrNameInvalid` | `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first` |
 | `ErrNameTaken` | `name taken` |
 | `ErrDoingInvalid` | `bad doing` |
@@ -175,18 +179,22 @@ touched. Every method is safe for concurrent use.[^core]
 
 **Chat** is implemented by [chat](chat.md). Methods that take a name return `ErrNoName` when the name is
 empty.[^core]
-- `SetName(ctx, want, seat string) (string, error)`: an empty `want` generates a name.
+- `SetName(ctx, want, seat string, rooms []string) (name string, in []string, err error)`: an empty `want`
+  generates a name. `rooms` nil leaves the agent's rooms, an empty list leaves only `#all`, a list replaces them;
+  `in` is the rooms in force, `#all` first.
 - `NameForSeat(ctx, seat string) (string, error)`
-- `Send(ctx, from string, to []string, text string) (demoted bool, err error)`: `demoted` when an urgent room
-  text was sent unmarked inside the sender's window.
+- `Send(ctx, from string, to []string, text string) (demoted bool, err error)`: `to` is names, exactly one room
+  (`#team`, joined if need be) or none for `#all`. `demoted` when an urgent room text was sent unmarked inside the
+  sender's window.
 - `Read(ctx, name string, n, skip int) ([]Message, error)`
 - `SetDoing(ctx, name, doing string) (string, error)`
-- `SetTopic(ctx, from, text string) (string, error)`
-- `Topic(ctx, name string) (Topic, error)`: `Machine` cleared when the setter is on name's machine, kept for no
-  name.
-- `Who(ctx, prefix string) (seen []Seen, more int, err error)`
-- `HookEvent(ctx, name string, start bool) ([]Message, error)`: the topic comes first when `start` is true or
-  it changed since the agent was shown it.
+- `SetTopic(ctx, from, room, text string) (string, error)`: `room` `""` is `#all`.
+- `Topic(ctx, name, room string) (Topic, error)`: `Machine` cleared when the setter is on name's machine, kept
+  for no name; a zero `Topic` for a bad room name.
+- `Who(ctx, prefix string) (seen []Seen, more int, err error)`: `#team` lists a room's members, `#` the rooms,
+  each as `#team 7`.
+- `HookEvent(ctx, name string, start bool) ([]Message, error)`: the topic of each of the agent's rooms comes
+  first when `start` is true or it changed since the agent was shown it.
 - `Reload(s Settings)`
 
 ```mermaid

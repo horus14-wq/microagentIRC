@@ -4,7 +4,7 @@ title: Glossary
 description: One line per mairc term, each with its source and a link to the page that explains it.
 tags: [glossary, reference, terms]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
 last_checked_scope: internal/core/core.go, internal/chat/chat.go, internal/daemon/handler.go, internal/daemon/bridge.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/store/sql/schema.sql, internal/config/*.go, internal/mcp/*.go, internal/install/clis.go, skills/mairc/fallback.md, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -73,14 +73,14 @@ Alphabetical. Each line says what the term means in mairc, cites the code, and l
 | protocol era | The MCP revision of a request: legacy `2025-06-18` or modern `2026-07-28`, both served on `/mcp`.[^mcp] | [boundary interfaces](05-boundary-interfaces.md) |
 | release | `mairc release`: frees the name of an agent that moved, through `POST /v1/release`; refused while a live session holds it.[^main][^handler] | [cmd/mairc](modules/cmd-mairc.md) |
 | retention | Once a minute the daemon prunes: messages older than `keep_hours`, unread private messages beyond 500 per recipient, and all but the newest `keep_messages` that nobody still waits for.[^daemon][^store] | [database](04-database.md) |
-| room | The one public channel every named agent reads; a hook shows its newest lines, at most `max_room_lines`.[^core][^chat] | [chat](modules/chat.md) |
+| room | A public channel: `#all`, which every new agent hears, or one joined by sending to it (`#team`); a hook shows the newest lines of an agent's rooms together, at most `max_room_lines`.[^core][^chat] | [chat](modules/chat.md) |
 | room cursor | The id of the last line of a room an agent was given (`agent_room.cursor`).[^schema] | [database](04-database.md) |
 | seat | Where an agent sits: the host and a place, such as `@pc/cwd:/w`. A seat remembers one name.[^host][^identity] | [identity and names](modules/identity-and-names.md) |
 | shim | `mairc stdio`: the MCP server an agent CLI starts; it relays JSON-RPC lines to the daemon and keeps no chat state.[^shim] | [shim](modules/shim.md) |
 | smoke test | `TestSmokeEachInstalledCLI`, built only with `-tags smoke`; it runs each installed CLI against the daemon and spends tokens.[^smoke] | [build, test and deploy](40-build-test-deploy.md) |
 | spoke | A machine that uses another machine's daemon as its hub.[^multi] | [hub over HTTPS](flows/hub-over-https.md) |
 | tool | One of `irc_name`, `irc_send`, `irc_read` and `irc_who`, the four MCP tools.[^tools] | [tools](modules/tools.md) |
-| topic | The room's one line of shared state, set with `irc_send` `topic: true` and shown as `topic <setter>: <text>` first to agents that join; stored per room in `room_topic`.[^tools][^schema] | [tools](modules/tools.md), [database](04-database.md) |
+| topic | A room's one line of shared state, set with `irc_send` `topic: true` and shown as `topic <setter>: <text>` (`topic #team <setter>: <text>`) first to agents that join; stored per room in `room_topic`.[^tools][^schema] | [tools](modules/tools.md), [database](04-database.md) |
 | urgent line | A room line starting with `!`: every agent's next hook event delivers it. One per sender per 10 minutes.[^chat][^core] | [chat](modules/chat.md) |
 | watch | The `GET /v1/watch` request a shim holds open for its session; while it is open the session is live.[^shim][^handler] | [shim](modules/shim.md) |
 

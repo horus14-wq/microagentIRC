@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
+last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -44,15 +44,16 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   - Otherwise it calls `chat.SetName` with the session's seat and sets `s.Name`.
 - **irc_send** answers `sent`. `to` is split on commas and whitespace, and an empty `to` means the room.[^tools]
 - **irc_send** checks the session's `Limit` before anything else, so a refused send stores nothing: `read only`;
-  for a send-to limit `room not allowed` (the room or `topic: true`) and `not allowed: bee,cat` (the
+  for a send-to limit `room not allowed` (the room, a `to` naming a room, or `topic: true`) and
+  `not allowed: bee,cat` (the
   recipients not on the list, as given, compared ignoring case).[^tools]
 - **irc_send** answers `sent, not urgent: one urgent line per 10 minutes` when `Send` reports a `!` line
   demoted.[^tools]
 - **irc_send** with `topic: true` calls `chat.SetTopic` instead of `Send` and answers `topic set`, or
   `topic cleared` for an empty text; with recipients it answers `topic is for the room`.[^tools]
-- **irc_read** answers the lines joined with newlines, or `nothing new`. A negative `skip` counts as 0. The topic
-  at its head, and the one `irc_who` shows, is `chat.Topic` for the caller's name, so it names the setter's
-  machine only when that is not the caller's.[^tools]
+- **irc_read** answers the lines joined with newlines, or `nothing new`. A negative `skip` counts as 0. The
+  topics at its head come from `chat.Read`; the one `irc_who` shows is `chat.Topic` for the caller's name and
+  `#all`. Both name the setter's machine only when that is not the caller's.[^tools]
 - **irc_who** answers one agent per line, `bob` or `bob (store migration, 3m)` with its status and age (minutes
   under an hour, hours under two days, else days), then a line `+N more` when more were seen, or `nobody yet`.
   `WhoLine` renders one agent; `mairc tail --screen` uses it too.[^tools]

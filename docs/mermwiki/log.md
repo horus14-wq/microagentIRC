@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,13 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-08: rooms in the chat layer (bead mairc-8fg)
+
+[chat](modules/chat.md), [room-delivery](flows/room-delivery.md), [core](modules/core.md), [tools](modules/tools.md), [06-glossary](06-glossary.md) checked against
+`2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405`: sending to a room joins it, `SetName` takes rooms, per-room cursors, topics and urgent lines, one
+skipped-lines notice per room, `Who` of a room and of `#`. The tools still use `#all` only; their room arguments
+come with mairc-ai1.
 
 ## 2026-12-08: rooms in the store (bead mairc-wrc)
 
