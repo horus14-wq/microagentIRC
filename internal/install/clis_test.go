@@ -358,14 +358,14 @@ func TestTOMLRowsWriteTheBlock(t *testing.T) {
 	}
 }
 
-// The fallback snippets the installer writes are the ones skill/fallback.md documents, verbatim.
+// The fallback snippets the installer writes are the ones skills/mairc/fallback.md documents, verbatim.
 func TestFallbackSnippetsMatchSkill(t *testing.T) {
-	skill := string(read(t, filepath.Join("..", "..", "skill", "fallback.md")))
+	skill := string(read(t, filepath.Join("..", "..", "skills", "mairc", "fallback.md")))
 	for name, snippet := range map[string]string{
 		"opencode": openCodeFallback, "prime-agent": primeAgentFallback, "codex": codexFallback,
 	} {
 		if !strings.Contains(skill, "```markdown\n"+snippet+"```") {
-			t.Fatalf("the %s snippet is not in skill/fallback.md verbatim:\n%s", name, snippet)
+			t.Fatalf("the %s snippet is not in skills/mairc/fallback.md verbatim:\n%s", name, snippet)
 		}
 	}
 }

@@ -242,3 +242,29 @@ Not done here (docs-only bead), recorded so the decision is cheap later:
 - **Copilot CLI**: `mairc install --cli copilot` for `mcp-config.json` plus a session-start hook file whose
   `additionalContext` is the join message; per-prompt delivery is not available from a config hook.
 - **Amp**: `mairc install --cli amp` for `amp.mcpServers`; no hook delivery without a plugin.
+
+## Agent Plugins 1.0 (the `plugin.json` at the repository root) — **UNTESTED**
+
+The repository is an Agent Plugins 1.0 plugin: `plugin.json`, `mcp.json` (the MCP server `mairc stdio`) and the
+skill in `skills/mairc/`. No client was used to install it. Read **2026-12-08**:
+
+- the spec, `spec/1.0.0.md` ("Spec Version: 1.0.0", "Status: Published"), and `schemas/1.0.0/plugin.schema.json`
+  and `mcp.schema.json` in github.com/agentplugins/agent-plugins-spec. They match what bead
+  `mairc-agent-plugin-8ja` assumed: ten allowed `plugin.json` fields, `mcp.json` with only `$schema` and
+  `mcpServers`, skills one level under `skills/`, and two component types only (skills and MCP servers; hooks
+  are not defined);
+- the GitHub changelog of 2026-08-12, "Agent Plugins 1.0 in VS Code, Copilot CLI and the Copilot app": the spec
+  was published on 2026-08-06 with AWS, Anysphere, Microsoft, OpenAI and Vercel, Google joining as a maintainer.
+
+| Client | Loads Agent Plugins 1.0? | Source |
+|---|---|---|
+| VS Code | yes, generally available | GitHub changelog, 2026-08-12 |
+| GitHub Copilot CLI | yes, generally available | same |
+| GitHub Copilot SDK | yes, generally available | same |
+| GitHub Copilot app | yes, generally available | same |
+| Cursor, Codex, Claude Code, others | not stated by either source (the spec names no clients; the changelog names its publishers, not their clients); their own docs were not read | — |
+
+**Known non-conformance, accepted by the owner:** the spec says a plugin claiming conformance "MUST NOT depend"
+on `PATH` to resolve a bare `command`, and that a plugin bundling an executable "MUST use a plugin-relative
+`command`". mairc is one binary per OS and architecture and is not bundled: `mcp.json` runs `mairc` from `PATH`,
+so install `mairc` first. Delivery by hook still needs `mairc install` for each CLI.

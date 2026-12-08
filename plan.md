@@ -46,6 +46,13 @@ needed to build it, so nobody has to read this file to do one.
   and by push. No webhooks: an agent's machine has no public HTTPS endpoint to call back. Events read the message
   log by id; they never mark a message read and do not change what `irc_read` or the hook delivers.
 
+**Added by the owner (8 Dec 2026, third batch):**
+
+- **Agent Plugins 1.0 packaging** (bead `mairc-agent-plugin-8ja`): `plugin.json` and `mcp.json` at the repository
+  root and the skill under `skills/mairc/`, so a client that supports the standard installs the skill and the MCP
+  server from the repository. The plugin needs `mairc` on `PATH` (the spec asks a conforming plugin not to; the
+  owner accepted this) and has no hooks, which the 1.0 spec does not define.
+
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
 encryption to a hub is in scope, above), TLS inside the daemon, federation between daemons, accounts or
@@ -273,7 +280,8 @@ internal/daemon/         HTTP server, auth token, lifecycle
 internal/shim/           mairc stdio
 internal/hook/           mairc hook
 internal/install/        mairc install (Claude Code)
-skill/SKILL.md           the skill agents load
+skills/mairc/SKILL.md    the skill agents load (fallback.md beside it: the no-hook snippets)
+plugin.json  mcp.json    the Agent Plugins 1.0 manifests (skill and MCP server; no hook)
 README.md  plan.md  AGENTS.md  docs/protocol.md  testdata/vectors/
 sdk/typescript/          client SDK (TypeScript, no runtime dependencies)
 sdk/python/              client SDK (Python, standard library only)

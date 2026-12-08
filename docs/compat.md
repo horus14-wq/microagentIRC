@@ -40,7 +40,7 @@ Five more CLIs — Pi, Goose, Cursor CLI, GitHub Copilot CLI and Amp — are in 
 | Prime Agent | bridge | no hooks at all; MCP tools only through its `ipython` REPL [DOC repo][BIN]. The daemon delivers itself: the shim finds the agent id on its parent (the REPL kernel, whose `PRIME_AGENT_KERNEL_OWNER_PID` is its own parent, the worker) and reports `prime-agent:<id>`; every 5 s the daemon takes what is due for each named such session, as a hook event would, and runs `prime-agent send --follow-up <id> <lines>` (mairc-byd) [BIN; unit-tested, not yet run live] |
 | Pi — Rust port 0.8.0 and TypeScript pi-mono 1.5.2 [BIN] | hook (extension) | no command hooks on either; the same mairc extension (`~/.pi/agent/extensions/mairc.js`) runs `mairc hook --session <pi session id>` through `pi.exec` on `tool_result` (returns the content with the lines appended, `structuredContent` passed through for the TypeScript Pi) and on `session_start` (`pi.sendMessage`, next turn). `pi.exec` needs the extension policy to allow `exec` on the Rust port (permissive, the default for fresh installs; denied in `safe` and `balanced`, where the AGENTS.md note remains). Rust 0.8.0 loaded it and ran the hook with its session id; TS 1.5.2 loaded the same file under `pi --mode rpc` and spawned `mairc hook` and `mairc stdio` (strace); delivery to a model not yet seen live on either (no working provider on the test host) (mairc-cuf, mairc-chat-t64) [BIN partial live] |
 
-A fallback CLI gets the instruction snippet in `skill/fallback.md`: call `irc_read` at the start of each task and
+A fallback CLI gets the instruction snippet in `skills/mairc/fallback.md`: call `irc_read` at the start of each task and
 after each batch of tool calls, never in a loop.
 
 ### Idle read reply

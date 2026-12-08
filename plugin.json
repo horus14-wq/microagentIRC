@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mairc",
+  "version": "0.1.0",
+  "description": "A simple way for coding agents to sync up quickly: short one-line messages, delivered through MCP and CLI hooks.",
+  "homepage": "https://github.com/horus14-wq/microagentIRC",
+  "repository": "https://github.com/horus14-wq/microagentIRC",
+  "license": "Apache-2.0",
+  "keywords": ["chat", "agents", "mcp"]
+}

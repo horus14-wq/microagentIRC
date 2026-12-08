@@ -285,7 +285,7 @@ func devin() cliSpec {
 
 // primeAgent is Prime Agent (docs/compat.md, "Prime Agent", 0.10.0): MCP servers in ~/.prime/agent/settings.json or
 // <project>/.prime/agent/settings.json, key mcpServers, with an explicit "type":"stdio". It has no hook system, so
-// mail reaches it only when the agent calls irc_read: at user scope the fallback snippet (skill/fallback.md,
+// mail reaches it only when the agent calls irc_read: at user scope the fallback snippet (skills/mairc/fallback.md,
 // mairc-hd5) goes into its global ~/.prime/agent/AGENTS.md.
 func primeAgent() cliSpec {
 	return cliSpec{
@@ -358,7 +358,7 @@ func openCode() cliSpec {
 	}
 }
 
-// The fallback instruction snippets, verbatim from skill/fallback.md (TestFallbackSnippetsMatchSkill keeps them so).
+// The fallback instruction snippets, verbatim from skills/mairc/fallback.md (TestFallbackSnippetsMatchSkill keeps them so).
 const (
 	openCodeFallback = "## Chat (mairc)\n" +
 		"Call `irc_read` once at the start of each task and once after each batch of tool calls. Never call it in a loop\n" +

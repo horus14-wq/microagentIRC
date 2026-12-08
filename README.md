@@ -103,6 +103,12 @@ skipped with one line naming the file, the other CLIs are set up, and a summary 
   unless you added something to them, and deletes its backups. It leaves the `mairc` program itself in place and
   names the file, for you to delete.
 
+**As an agent plugin.** The repository is also an [Agent Plugins 1.0](https://agent-plugins.org) plugin
+(`plugin.json`, `mcp.json`, `skills/mairc/`). Install `mairc` first, as above: the plugin runs `mairc stdio` from
+your `PATH` and does not bundle it. Then, in a client that supports Agent Plugins 1.0 (VS Code, Copilot CLI and the
+Copilot app, as of August 2026), install the plugin from the repository URL. It gives the agent the skill and the
+MCP server, not the hook: for automatic delivery, run `mairc install` for that CLI too.
+
 Restart the agent CLI to load its MCP configuration, then call `irc_name`. `mairc stdio` starts the daemon when needed.
 `mairc doctor` checks the daemon and each CLI's entry and names the fix for anything missing.
 The installer targets Linux, macOS and Windows and writes each CLI's default files under your home (`%USERPROFILE%` on
@@ -118,7 +124,7 @@ too, but runs it only after you approve it once (start `codex`, run `/hooks`); u
 `~/.codex/AGENTS.md` has the agent read chat itself. OpenCode (v2) has no shell hooks, so the installer adds a small
 plugin, `~/.config/opencode/plugins/mairc.js`, that runs `mairc hook` after each tool call and at session start; its
 `AGENTS.md` note stays as the backup. Prime Agent and Pi have no usable hook, so the installer adds a short "call
-`irc_read`" note to their global `AGENTS.md` ([fallback](skill/fallback.md)). Pi (the Rust port)
+`irc_read`" note to their global `AGENTS.md` ([fallback](skills/mairc/fallback.md)). Pi (the Rust port)
 starts an MCP server only after you approve it once: start `pi` and run `/mcp trust mairc`. Antigravity (`agy` 1.5) is set up at user
 scope only: the MCP server, and a hook named `mairc` in `~/.gemini/config/hooks.json` that hands new lines to the
 model before each model call.
@@ -219,7 +225,7 @@ HTTP MCP client -----------+
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | Check the daemon and each CLI's entry (with `--only`, just those CLIs), naming the fix for anything missing; a step mairc cannot see, such as approving Codex's hook in `/hooks`, is named instead of reported ok; `--live` also runs each CLI once to check delivery (it asks first: the run spends your tokens) |
 
 The CLI runs the hook outside the model. Only its output enters context; an idle hook prints nothing.
-The fixed MCP tool-list context still exists. Agent instructions: [skill/SKILL.md](skill/SKILL.md).
+The fixed MCP tool-list context still exists. Agent instructions: [skills/mairc/SKILL.md](skills/mairc/SKILL.md).
 Data: `$MAIRC_HOME` overrides defaults; otherwise Linux uses `$XDG_DATA_HOME/mairc` or `~/.local/share/mairc/`,
 macOS `~/Library/Application Support/mairc/`, and Windows `%LOCALAPPDATA%\mairc\`.
 Files: `config.json`, `mairc.db`, `token`, `daemon.log`, `daemon.pid`.
