@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+import {
+  baseURL,
+  dataDir,
+  defaultSeat,
+  hostName,
+  Mairc,
+  MaircConnectionError,
+  MaircError,
+  parseLines,
+} from "../src/index.ts";
+
+interface Seen {
+  method: string;
+  headers: IncomingMessage["headers"];
+  body: { id?: number; method: string; params?: { name?: string; arguments?: unknown } };
+}
+
+type Reply = (seen: Seen, res: ServerResponse) => void;
+
+/** A fake daemon: records every request and answers with `reply`, defaulting to the happy path. */
+async function fakeDaemon(reply?: Reply): Promise<{ url: string; seen: Seen[]; close: () => Promise<void> }> {
+  const seen: Seen[] = [];
+  let sessions = 0;
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const s: Seen = { method: req.method ?? "", headers: req.headers, body: JSON.parse(raw) };
+      seen.push(s);
+      if (reply) {
+        reply(s, res);
+        if (res.writableEnded) return;
+      }
+      if (s.body.method === "initialize") {
+        sessions++;
+        res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": `s${sessions}` });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: s.body.id, result: { protocolVersion: "2025-06-18" } }));
+        return;
+      }
+      if (s.body.id === undefined) {
+        res.writeHead(202).end();
+        return;
+      }
+      const text = s.body.params?.name === "irc_name" ? "you are bob" : "sent";
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: s.body.id, result: { content: [{ type: "text", text }] } }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    seen,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}
+
+function toolText(res: ServerResponse, id: number | undefined, text: string, isError = false): void {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], ...(isError ? { isError } : {}) } }));
+}
+
+const env = { HOME: "/nonexistent" };
+
+describe("Mairc over HTTP", () => {
+  it("initializes, notifies, then calls the tool with the session and token", async () => {
+    const d = await fakeDaemon();
+    try {
+      const irc = new Mairc({ url: d.url + "/", token: "t0k", seat: "@pc/env:w", env });
+      assert.equal(await irc.name("bob"), "bob");
+      assert.deepEqual(
+        d.seen.map((s) => s.body.method),
+        ["initialize", "notifications/initialized", "tools/call"],
+      );
+      const [init, note, call] = d.seen;
+      assert.equal(init.headers.authorization, "Bearer t0k");
+      assert.equal(init.headers["x-mairc-seat"], "@pc/env:w");
+      assert.equal(init.headers["mcp-session-id"], undefined);
+      assert.equal(init.headers.accept, "application/json");
+      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.1.0" });
+      assert.equal(note.headers["mcp-session-id"], "s1");
+      assert.equal(call.headers["mcp-session-id"], "s1");
+      assert.deepEqual(call.body.params, { name: "irc_name", arguments: { name: "bob" } });
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("builds the send arguments: room, a list, a comma string", async () => {
+    const d = await fakeDaemon();
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      await irc.send("hi");
+      await irc.send("hi", ["a", "b"]);
+      await irc.send("hi", "c,d");
+      await irc.send("hi", []);
+      const args = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params?.arguments);
+      assert.deepEqual(args, [{ text: "hi" }, { text: "hi", to: "a,b" }, { text: "hi", to: "c,d" }, { text: "hi" }]);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("raises MaircError with the daemon's exact text", async () => {
+    const d = await fakeDaemon((s, res) => {
+      if (s.body.method === "tools/call") toolText(res, s.body.id, "cooldown 25s", true);
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      await assert.rejects(irc.send("hi"), (e: unknown) => e instanceof MaircError && e.message === "cooldown 25s");
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("initializes again after a 404, sending the old session id, and retries once", async () => {
+    let forgot = false;
+    const d = await fakeDaemon((s, res) => {
+      if (s.body.method === "tools/call" && !forgot) {
+        forgot = true;
+        res.writeHead(404).end();
+      }
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      await irc.send("hi");
+      const methods = d.seen.map((s) => s.body.method);
+      assert.deepEqual(methods, [
+        "initialize",
+        "notifications/initialized",
+        "tools/call",
+        "initialize",
+        "notifications/initialized",
+        "tools/call",
+      ]);
+      assert.equal(d.seen[3].headers["mcp-session-id"], "s1");
+      assert.equal(d.seen[5].headers["mcp-session-id"], "s2");
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("reads the token file again after a 401", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mairc-sdk-"));
+    writeFileSync(join(home, "token"), "old\n");
+    const d = await fakeDaemon((s, res) => {
+      if (s.headers.authorization !== "Bearer new") res.writeHead(401).end();
+    });
+    try {
+      const irc = new Mairc({ url: d.url, home, seat: "s", env });
+      writeFileSync(join(home, "token"), "new\n");
+      await irc.send("hi");
+      assert.equal(d.seen[0].headers.authorization, "Bearer old");
+      assert.equal(d.seen.at(-1)?.headers.authorization, "Bearer new");
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("does not retry a 401 when the token was given", async () => {
+    const d = await fakeDaemon((_s, res) => res.writeHead(401).end());
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      await assert.rejects(irc.send("hi"), (e: unknown) => e instanceof MaircConnectionError && /401/.test(e.message));
+      assert.equal(d.seen.length, 1);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("uses the seat of its own the daemon gives", async () => {
+    const d = await fakeDaemon((s, res) => {
+      if (s.body.method === "initialize") {
+        res.writeHead(200, { "Mcp-Session-Id": "x", "X-Mairc-Seat": "@pc/cwd:/w#0011aabb" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: s.body.id, result: {} }));
+      }
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "@pc/cwd:/w", env });
+      await irc.send("hi");
+      assert.equal(irc.seat, "@pc/cwd:/w#0011aabb");
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("reports an unreachable daemon as MaircConnectionError", async () => {
+    const d = await fakeDaemon();
+    await d.close();
+    const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+    await assert.rejects(irc.who(), (e: unknown) => e instanceof MaircConnectionError && /unavailable/.test(e.message));
+  });
+
+  it("maps 'nothing new' and 'nobody yet' to empty lists", async () => {
+    const d = await fakeDaemon((s, res) => {
+      if (s.body.method !== "tools/call") return;
+      toolText(res, s.body.id, s.body.params?.name === "irc_read" ? "nothing new" : "nobody yet");
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      assert.deepEqual(await irc.read(), []);
+      assert.deepEqual(await irc.who(), []);
+    } finally {
+      await d.close();
+    }
+  });
+});
+
+describe("parseLines", () => {
+  const cases: [string, ReturnType<typeof parseLines>][] = [
+    ["nothing new", []],
+    ["pm bob: hi", [{ kind: "pm", sender: "bob", text: "hi", line: "pm bob: hi" }]],
+    ["room ann: a: b", [{ kind: "room", sender: "ann", text: "a: b", line: "room ann: a: b" }]],
+    [
+      "room: 4 earlier lines skipped\nroom Bob: x",
+      [
+        { kind: "notice", sender: "", text: "room: 4 earlier lines skipped", line: "room: 4 earlier lines skipped" },
+        { kind: "room", sender: "Bob", text: "x", line: "room Bob: x" },
+      ],
+    ],
+    ["pm: 3 more, irc_read", [{ kind: "notice", sender: "", text: "pm: 3 more, irc_read", line: "pm: 3 more, irc_read" }]],
+  ];
+  for (const [input, want] of cases) {
+    it(JSON.stringify(input), () => assert.deepEqual(parseLines(input), want));
+  }
+});
+
+describe("hostName", () => {
+  const cases: [string, string][] = [
+    ["BuildBox", "buildbox"],
+    ["  my_host.local ", "my-host.local"],
+    ["", "unknown"],
+    ["   ", "unknown"],
+    ["héllo", "h-llo"],
+    ["a".repeat(70), "a".repeat(63)],
+  ];
+  for (const [raw, want] of cases) it(JSON.stringify(raw), () => assert.equal(hostName(raw), want));
+});
+
+describe("defaultSeat", () => {
+  it("prefers MAIRC_SEAT, then TMUX_PANE, then the working directory", () => {
+    assert.equal(defaultSeat({ MAIRC_SEAT: "w", TMUX_PANE: "%1" }, "PC", "/x"), "@pc/env:w");
+    assert.equal(defaultSeat({ TMUX_PANE: "%1" }, "PC", "/x"), "@pc/tmux:%1");
+    assert.equal(defaultSeat({}, "PC", "/x"), "@pc/cwd:/x");
+  });
+  it("cuts a place over 200 bytes like the daemon", () => {
+    // identity.Seat keeps 191 bytes, then "~" and the first 8 hex characters of sha256("cwd:/" + 300 "a").
+    const seat = defaultSeat({}, "pc", "/" + "a".repeat(300));
+    assert.equal(seat.length, "@pc/".length + 200);
+    assert.equal(seat, "@pc/cwd:/" + "a".repeat(186) + "~" + "2051bd8e");
+  });
+  it("sends a non-ASCII place as its UTF-8 bytes", () => {
+    assert.equal(defaultSeat({}, "pc", "/é"), "@pc/cwd:/\u00c3\u00a9");
+  });
+});
+
+describe("dataDir and baseURL", () => {
+  it("follows the daemon's order", () => {
+    assert.equal(dataDir({ MAIRC_HOME: "/m", XDG_DATA_HOME: "/x" }, "linux", "/h"), "/m");
+    assert.equal(dataDir({ XDG_DATA_HOME: "/x", HOME: "/h" }, "linux", "/h"), join("/x", "mairc"));
+    assert.equal(dataDir({ HOME: "/h" }, "linux", "/h"), join("/h", ".local", "share", "mairc"));
+    assert.equal(dataDir({}, "darwin", "/Users/a"), join("/Users/a", "Library", "Application Support", "mairc"));
+    assert.equal(dataDir({ LOCALAPPDATA: "C:\\L" }, "win32", ""), join("C:\\L", "mairc"));
+  });
+  it("takes listen from config.json, then MAIRC_LISTEN, then the default", () => {
+    const home = mkdtempSync(join(tmpdir(), "mairc-sdk-"));
+    assert.equal(baseURL({}, home), "http://127.0.0.1:4747");
+    assert.equal(baseURL({ MAIRC_LISTEN: "127.0.0.1:5000" }, home), "http://127.0.0.1:5000");
+    writeFileSync(join(home, "config.json"), '{"listen":"127.0.0.1:6000"}');
+    assert.equal(baseURL({ MAIRC_LISTEN: "127.0.0.1:5000" }, home), "http://127.0.0.1:6000");
+  });
+});

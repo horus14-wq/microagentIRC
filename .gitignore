@@ -9,3 +9,7 @@
 .beads/*.db-wal
 .beads/*.db-shm
 .beads/.br-agent.lock
+node_modules/
+sdk/typescript/dist/
+__pycache__/
+*.egg-info/
