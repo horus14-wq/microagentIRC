@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -63,8 +63,10 @@ from here.
      in runes after `clean`.
   2. Recipients are deduplicated. More than 16 gives `too many recipients (max 16)`. Self or unknown names
      give `unknown: a,b`.
-  3. `checkCooldown` runs, then the insert, then `Prune`. Prune's error is ignored.
-  4. `maxRoomID` or each recipient's `hasUnreadPM` flag is updated.
+  3. `checkCooldown` runs. A room text starting with `!` is urgent if the sender has not sent one in the last
+     10 minutes (`takeUrgent`, an in-memory map by sender); otherwise its leading `!` and spaces are removed
+     (`unmark`) and `Send` reports it demoted. Then the insert, then `Prune`. Prune's error is ignored.
+  4. `maxRoomID`, `urgentID` for an urgent line, or each recipient's `hasUnreadPM` flag is updated.
 - **Cooldowns.**[^chat]
   - The room cooldown is per sender, measured from `LastPublicAt`.
   - The private cooldown is per sender and recipient, from `PrivateSince`, with 1 s of slack.
@@ -121,7 +123,7 @@ flowchart TD
   F -- yes --> G["unreadPMs, at most 20, marks delivered"]
   E -- no --> H
   F -- no --> H
-  G --> H{"roomEvents reached CheckRoomEvery?"}
+  G --> H{"roomEvents reached CheckRoomEvery, or urgentID past roomCursor?"}
   H -- yes --> I{"maxRoomID past roomCursor?"}
   I -- yes --> J["roomSince plus mentions, SetRoomCursor"]
   H -- no --> K
@@ -142,7 +144,7 @@ flowchart TD
 
 ## Tests
 
-`chat_test.go` has 34 test functions and 1 benchmark, `BenchmarkHookEventEmpty`, counted with
+`chat_test.go` has 35 test functions and 1 benchmark, `BenchmarkHookEventEmpty`, counted with
 `grep -cE '^func (Test|Benchmark)'`. They run against the in-file fakes `fakeStore` and `fakeClock`, not the
 real store, so the package depends only on the core contract.[^chat-test]
 

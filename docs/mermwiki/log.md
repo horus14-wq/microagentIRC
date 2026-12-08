@@ -18,6 +18,13 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: urgent room lines (bead mairc-58y)
+
+[chat](modules/chat.md), [core](modules/core.md), [tools](modules/tools.md), [room-delivery](flows/room-delivery.md), [05-boundary-interfaces](05-boundary-interfaces.md), [agent-session](flows/agent-session.md), [06-glossary](06-glossary.md) checked against
+`f0d7182310bb8dbd50d8134be8e1bff2424cd75a`: a room line starting with `!` reaches every agent at its next hook
+event, one per sender per 10 minutes, a later one demoted (`sent, not urgent: ...`); `Send` reports `demoted`;
+urgent lines survive a cut like mentions.
+
 ## 2026-12-08: a room topic (bead mairc-oq2)
 
 [tools](modules/tools.md), [chat](modules/chat.md), [core](modules/core.md), [store](modules/store.md), [04-database](04-database.md), [05-boundary-interfaces](05-boundary-interfaces.md), [01-overview](01-overview.md), [03-c4-containers](03-c4-containers.md), [daemon](modules/daemon.md), [mcp](modules/mcp.md), [sdks](modules/sdks.md), [agent-session](flows/agent-session.md), [06-glossary](06-glossary.md) checked against

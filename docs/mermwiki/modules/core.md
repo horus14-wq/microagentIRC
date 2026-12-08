@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -65,6 +65,8 @@ The ranges of these values are checked in [config](config.md), not here.
   `MaxDoingLen = 60` characters (`ErrTooLong`).[^core]
 - `KindTopic = "topic"` marks the room's topic as delivered. `Topic` has `Text`, `Setter` and `At`; `Message()`
   renders it as `topic <setter>: <text>`. `MaxTopicLen = 200`.[^core]
+- `UrgentMark = "!"` starts an urgent room line, `Urgent(body)` tests for it, and `UrgentEvery` (10 minutes) is
+  how often one sender may send one.[^core]
 - `Session` is what the daemon knows about one caller of a tool:[^core]
   - `Name` is `""` until the agent has a name.
   - `Seat` is where the caller sits.
@@ -153,7 +155,8 @@ touched. Every method is safe for concurrent use.[^core]
 empty.[^core]
 - `SetName(ctx, want, seat string) (string, error)`: an empty `want` generates a name.
 - `NameForSeat(ctx, seat string) (string, error)`
-- `Send(ctx, from string, to []string, text string) error`
+- `Send(ctx, from string, to []string, text string) (demoted bool, err error)`: `demoted` when an urgent room
+  text was sent unmarked inside the sender's window.
 - `Read(ctx, name string, n, skip int) ([]Message, error)`
 - `SetDoing(ctx, name, doing string) (string, error)`
 - `SetTopic(ctx, from, text string) (string, error)`

@@ -4,7 +4,7 @@ title: Room delivery
 description: A room line from irc_send through the room cooldown to each agent's hook every tenth event, capped at max_room_lines with a skipped-lines notice and mentions kept, and to irc_read.
 tags: [room, cooldown, hook, cursor, mentions, retention]
 status: draft
-last_checked_commit: d346563455668b21f75ec413dbf456b86244676f
+last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
 last_checked_scope: internal/chat/chat.go (Send, checkCooldown, Read, roomSince, mentions, HookEvent, load), internal/store/store.go (insert, Prune), internal/store/sql/queries.sql, internal/store/sql/schema.sql, internal/daemon/handler.go (serveHook), internal/daemon/bridge.go, internal/tools/tools.go, internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -71,12 +71,16 @@ sequenceDiagram
    in-memory `maxRoomID`.[^chat] (Send)
 5. **Every tenth hook event.** `HookEvent` counts each hook event of an agent. Every `check_room_every` events
    (default 10), when `maxRoomID` is past the agent's cursor, it collects room lines.[^chat] (HookEvent) The
-   end-to-end test `TestRoomLinesArriveEveryTenthEvent` covers this.[^e2e]
+   end-to-end test `TestRoomLinesArriveEveryTenthEvent` covers this.[^e2e] An urgent line, one starting with `!`,
+   raises the in-memory `urgentID`; while that is past an agent's cursor, its next hook event collects room lines
+   whatever the count. One per sender per 10 minutes; a later one is stored without its `!`.[^chat] (Send,
+   takeUrgent, HookEvent) `TestAnUrgentLineArrivesAtTheNextEvent` covers this.[^e2e]
 6. **The cap.** `roomSince` asks for the newest `max_room_lines` + 1 lines after the cursor that the reader did
    not send. When there are no more than `max_room_lines` (default 10), all of them are delivered.[^chat]
    (roomSince)[^queries] (RoomSince)
 7. **Over the cap.** It drops the oldest of those, counts all lines since the cursor and scans up to 500 of the
-   skipped lines, newest first, for ones that mention the reader. A mention is the name as a whole word, any case.
+   skipped lines, newest first, for ones that mention the reader or are urgent. A mention is the name as a whole
+   word, any case.
    Up to `max_room_lines` of those are delivered too, oldest first. The rest are counted in one notice line, first:
    `room: N earlier lines skipped` (or `room: 1 earlier line skipped`).[^chat] (roomSince, mentions,
    mentionScan)[^queries] (RoomCountSince, RoomBetween)

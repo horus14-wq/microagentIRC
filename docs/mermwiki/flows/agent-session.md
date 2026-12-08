@@ -4,7 +4,7 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
 last_checked_scope: internal/shim/shim.go, internal/daemon/handler.go (serveMCP, newSession, identify, rename, noteNamed, bind, claim, serveHook, resolve, serveWatch), internal/tools/tools.go, internal/chat/chat.go (SetName, Send, Read, HookEvent), internal/hook/hook.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/core/core.go, cmd/mairc/main.go (runStdio, runHook)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -106,7 +106,8 @@ sequenceDiagram
    `hook_session` table.[^handler] (bind)[^protocol]
 10. **What is due.** `chat.HookEvent` counts one event and returns the room's topic first on `SessionStart` or
     after it changed, then up to 20 unread private messages every
-    `check_private_every` events (default 1) and new room lines every `check_room_every` events (default 10).
+    `check_private_every` events (default 1) and new room lines every `check_room_every` events (default 10), or
+    at once when an urgent (`!`) room line is past its cursor.
     Nothing due answers `204`. Otherwise the daemon answers `200` with one line per message, joined by a newline.
     [^chat] (HookEvent)[^handler] (serveHook)[^core] (DefaultSettings)
 11. **What the agent sees.** The hook prints `irc:` and the lines. For Claude Code on `PostToolUse` it is JSON

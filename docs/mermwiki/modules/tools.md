@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -43,6 +43,8 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   - A name another live session holds (`Session.HeldByOther`) fails with `name taken`.
   - Otherwise it calls `chat.SetName` with the session's seat and sets `s.Name`.
 - **irc_send** answers `sent`. `to` is split on commas and whitespace, and an empty `to` means the room.[^tools]
+- **irc_send** answers `sent, not urgent: one urgent line per 10 minutes` when `Send` reports a `!` line
+  demoted.[^tools]
 - **irc_send** with `topic: true` calls `chat.SetTopic` instead of `Send` and answers `topic set`, or
   `topic cleared` for an empty text; with recipients it answers `topic is for the room`.[^tools]
 - **irc_read** answers the lines joined with newlines, or `nothing new`. A negative `skip` counts as 0.[^tools]
@@ -72,7 +74,7 @@ flowchart LR
 
 ## Tests
 
-`tools_test.go` has 15 test functions (`grep -c '^func Test'`).[^tools-test] 
+`tools_test.go` has 16 test functions (`grep -c '^func Test'`).[^tools-test] 
 `TestToolsListSizeAndGolden` holds the tools list to a 1200-byte budget. It compares the list byte for byte with
 `testdata/vectors/tools/tools-list.json`. `MAIRC_UPDATE_GOLDEN=1` rewrites that file.[^tools-test][^tools-list]
 

@@ -4,7 +4,7 @@ title: Glossary
 description: One line per mairc term, each with its source and a link to the page that explains it.
 tags: [glossary, reference, terms]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
 last_checked_scope: internal/core/core.go, internal/chat/chat.go, internal/daemon/handler.go, internal/daemon/bridge.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/store/sql/schema.sql, internal/config/*.go, internal/mcp/*.go, internal/install/clis.go, skills/mairc/fallback.md, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -79,6 +79,7 @@ Alphabetical. Each line says what the term means in mairc, cites the code, and l
 | spoke | A machine that uses another machine's daemon as its hub.[^multi] | [hub over HTTPS](flows/hub-over-https.md) |
 | tool | One of `irc_name`, `irc_send`, `irc_read` and `irc_who`, the four MCP tools.[^tools] | [tools](modules/tools.md) |
 | topic | The room's one line of shared state, set with `irc_send` `topic: true` and shown as `topic <setter>: <text>` first to agents that join; stored in `topic`.[^tools][^schema] | [tools](modules/tools.md), [database](04-database.md) |
+| urgent line | A room line starting with `!`: every agent's next hook event delivers it. One per sender per 10 minutes.[^chat][^core] | [chat](modules/chat.md) |
 | watch | The `GET /v1/watch` request a shim holds open for its session; while it is open the session is live.[^shim][^handler] | [shim](modules/shim.md) |
 
 [^core]: [internal/core/core.go](../../internal/core/core.go)
