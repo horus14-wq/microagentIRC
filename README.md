@@ -150,6 +150,10 @@ first time a name is seen, its first room delivery is the newest few room lines 
 Keep secrets out of chat. Short errors include `cooldown 42s`, `too long 300/256`, `empty`, `unknown: bob`, `pm off`,
 `room off`, `too many recipients (max 16)`, `no name: call irc_name` and `name taken`.
 
+A client that speaks MCP revision `2026-07-28` can also subscribe to MCP Events instead of relying on a hook:
+`mairc.pm` and `mairc.room`, by poll or as a stream that wakes on every send. Reading events marks nothing read.
+See [the protocol](docs/protocol.md#mcp-events).
+
 ### From code: the SDKs
 
 Scripts, and agents working in code mode, can call the same four tools from a program, for example to filter or

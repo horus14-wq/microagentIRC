@@ -431,6 +431,35 @@ func (s *Store) MaxRoomID(ctx context.Context) (int64, error) {
 	return id, err
 }
 
+// MessagesAfter returns messages with id > after, oldest first, at most limit: private messages to name, or room
+// lines not sent by name. It marks nothing delivered (core.Store).
+func (s *Store) MessagesAfter(ctx context.Context, kind core.Kind, name string, after int64, limit int) (
+	[]core.Message, error,
+) {
+	var rows *sql.Rows
+	var err error
+	switch kind {
+	case core.KindPM:
+		rows, err = s.stmts["PMsAfter"].QueryContext(ctx, name, after, limit)
+	case core.KindRoom:
+		rows, err = s.stmts["RoomAfter"].QueryContext(ctx, after, name, limit)
+	default:
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanMessages(rows)
+}
+
+// MessageIDs returns the id of the oldest message kept and of the newest ever stored (AUTOINCREMENT never reuses
+// one), each 0 when there is none (core.Store).
+func (s *Store) MessageIDs(ctx context.Context) (oldest, newest int64, err error) {
+	err = s.stmts["MessageIDs"].QueryRowContext(ctx).Scan(&oldest, &newest)
+	return oldest, newest, err
+}
+
 // Prune deletes messages older than keepHours and all but the newest keepMessages; delivery rows follow by the
 // foreign key. It returns how many messages it deleted (core.Store).
 func (s *Store) Prune(ctx context.Context, now time.Time, keepHours, keepMessages int) (int, error) {

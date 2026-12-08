@@ -496,3 +496,128 @@ func TestAModernClientGetsASessionTheShimOpens(t *testing.T) {
 		}
 	}
 }
+
+// lineWriter hands each write (the shim writes whole lines) to a channel.
+type lineWriter chan string
+
+func (w lineWriter) Write(b []byte) (int, error) {
+	w <- string(b)
+	return len(b), nil
+}
+
+// streamDaemon is a daemon whose events/stream answers with server-sent events the test sends through frames,
+// until the shim goes away (ended gets a value) or frames is closed. Every other request is answered at once.
+func streamDaemon(t *testing.T, frames chan string, ended chan struct{}, cancelled chan string) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case healthPath:
+			return
+		case watchPath:
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.Unmarshal(body, &msg)
+		switch {
+		case msg.Method == "initialize":
+			w.Header().Set("Mcp-Session-Id", "s1")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":"mairc-stdio","result":{}}`))
+		case msg.Method == "notifications/cancelled":
+			cancelled <- string(body)
+			w.WriteHeader(http.StatusAccepted)
+		case r.Header.Get("Mcp-Method") == "events/stream" && r.Header.Get("Mcp-Name") == "mairc.pm":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"active\":1}\n\n"))
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case f, ok := <-frames:
+					if !ok {
+						return
+					}
+					_, _ = w.Write([]byte("data: " + f + "\n\n"))
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					ended <- struct{}{}
+					return
+				}
+			}
+		default:
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"result":{}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// An events/stream runs beside the line loop: each server-sent event reaches the agent as one line while other
+// requests keep flowing; notifications/cancelled or the end of stdin ends it without an answer; a stream the
+// daemon ends is answered as unavailable (mairc-sti).
+func TestAnEventStreamRunsBesideTheLoop(t *testing.T) {
+	const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+	const open = `{"jsonrpc":"2.0","id":"st","method":"events/stream","params":{"name":"mairc.pm",` + meta + `}}` + "\n"
+	const call = `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"irc_who","arguments":{},` + meta + `}}` + "\n"
+	const cancel = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"st"}}` + "\n"
+	cases := []struct {
+		name string
+		end  func(t *testing.T, stdin io.WriteCloser, frames chan string, cancelled chan string)
+		last string // what the agent hears when the stream ends
+	}{
+		{"cancelled", func(t *testing.T, stdin io.WriteCloser, _, cancelled chan string) {
+			_, _ = io.WriteString(stdin, cancel)
+			if got := <-cancelled; !strings.Contains(got, `"requestId":"st"`) {
+				t.Errorf("the daemon was told %q", got)
+			}
+		}, ""},
+		{"stdin ends", func(_ *testing.T, stdin io.WriteCloser, _, _ chan string) { _ = stdin.Close() }, ""},
+		{
+			"the daemon ends it", func(_ *testing.T, _ io.WriteCloser, frames, _ chan string) { close(frames) },
+			`{"jsonrpc":"2.0","id":"st","error":{"code":-32000,"message":"mairc daemon unavailable"}}` + "\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			frames, ended, cancelled := make(chan string), make(chan struct{}, 1), make(chan string, 1)
+			srv := streamDaemon(t, frames, ended, cancelled)
+			stdin, stdinW := io.Pipe()
+			out := make(lineWriter, 16)
+			done := make(chan error, 1)
+			go func() {
+				done <- runShim(Options{BaseURL: srv.URL, Token: "t", Seat: "tmux:%3", In: stdin, Out: out})
+			}()
+			_, _ = io.WriteString(stdinW, open)
+			if got := <-out; got != "{\"active\":1}\n" {
+				t.Fatalf("first line %q", got)
+			}
+			_, _ = io.WriteString(stdinW, call)
+			if got := <-out; got != `{"jsonrpc":"2.0","id":5,"result":{}}`+"\n" {
+				t.Fatalf("a call while the stream is open: %q", got)
+			}
+			frames <- `{"n":2}`
+			if got := <-out; got != "{\"n\":2}\n" {
+				t.Fatalf("second frame %q", got)
+			}
+			c.end(t, stdinW, frames, cancelled)
+			if c.last != "" {
+				if got := <-out; got != c.last {
+					t.Fatalf("at the end %q, want %q", got, c.last)
+				}
+			} else {
+				<-ended // the daemon saw the stream go
+			}
+			_ = stdinW.Close()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if len(out) != 0 {
+				t.Fatalf("more was written: %q", <-out)
+			}
+		})
+	}
+}

@@ -87,3 +87,14 @@ UPDATE agent SET seat = ? WHERE name = ? AND seat = ?;
 -- name: PrivateSince
 SELECT d.recipient, MAX(m.at_ms) FROM message m JOIN delivery d ON d.message_id = m.id
 WHERE m.kind = 'pm' AND m.sender = ? AND m.at_ms >= ? GROUP BY d.recipient;
+
+-- name: PMsAfter
+SELECT m.id, m.at_ms, m.sender, m.kind, m.body FROM delivery d JOIN message m ON m.id = d.message_id
+WHERE d.recipient = ? AND m.id > ? ORDER BY m.id LIMIT ?;
+
+-- name: RoomAfter
+SELECT id, at_ms, sender, kind, body FROM message WHERE kind = 'room' AND id > ? AND sender <> ? ORDER BY id LIMIT ?;
+
+-- name: MessageIDs
+SELECT COALESCE((SELECT MIN(id) FROM message), 0),
+       COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'message'), 0);

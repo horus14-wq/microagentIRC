@@ -95,10 +95,10 @@ func newFixture(t testing.TB, settings core.Settings) *fixture {
 		mu.Unlock()
 	}
 	reload := reloader(paths.Config, service, &current{settings: settings}, logf)
-	srv := newServer(service, mcp.New(serverName, "test", tools.All(service)), testToken, "test", reload, clk, logf)
+	srv := newServer(service, mcp.New(serverName, "test", tools.All(service)).WithEvents(service), testToken, "test", reload, clk, logf)
 	return &fixture{
 		t: t, paths: paths, clock: clk, store: st, chat: service, srv: srv,
-		h: Handler(service, mcp.New(serverName, "test", tools.All(service)), testToken, "test", reload, clk), logs: &logs,
+		h: Handler(service, mcp.New(serverName, "test", tools.All(service)).WithEvents(service), testToken, "test", reload, clk), logs: &logs,
 	}
 }
 

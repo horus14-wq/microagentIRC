@@ -128,7 +128,7 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 	cur := &current{settings: settings}
 	service := chat.New(ctx, st, o.Clock, settings, rand.IntN)
 	reload := reloader(o.Paths.Config, service, cur, logf)
-	srv := newServer(service, mcp.New(serverName, o.Version, tools.All(service)), token, o.Version, reload,
+	srv := newServer(service, mcp.New(serverName, o.Version, tools.All(service)).WithEvents(service), token, o.Version, reload,
 		o.Clock, logf)
 	// The machine tokens beside the hub token, now and on every reload (`mairc token rotate|add|revoke`).
 	srv.loadTokens = func() (string, map[string]string, error) { return loadTokens(o.Paths.Token, o.Clock.Now()) }

@@ -1,0 +1,5 @@
+{
+  "in": "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"events/poll\",\"params\":{\"name\":\"mairc.pm\",\"arguments\":{},\"cursor\":\"99\",\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}",
+  "out": "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"resultType\":\"complete\",\"events\":[],\"cursor\":\"9\",\"truncated\":true,\"hasMore\":false,\"nextPollMs\":2000}}",
+  "status": 200
+}

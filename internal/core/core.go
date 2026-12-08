@@ -143,6 +143,13 @@ type Store interface {
 	// MaxRoomID returns the id of the newest room message, or 0.
 	MaxRoomID(ctx context.Context) (int64, error)
 
+	// MessagesAfter returns messages with id > after, oldest first, at most limit: for KindPM the private messages
+	// to name, for KindRoom the room lines not sent by name. It marks nothing delivered (MCP Events, plan.md §1).
+	MessagesAfter(ctx context.Context, kind Kind, name string, after int64, limit int) ([]Message, error)
+	// MessageIDs returns the id of the oldest message kept (0 when none is) and of the newest ever stored (0 when
+	// none ever was).
+	MessageIDs(ctx context.Context) (oldest, newest int64, err error)
+
 	// PrivateSince returns, for each recipient the sender has sent a private message to at or after since, the
 	// time of the latest one. The private cooldown is per recipient (bead mairc-nan), and this is what it reads.
 	PrivateSince(ctx context.Context, sender string, since time.Time) (map[string]time.Time, error)
@@ -170,6 +177,17 @@ type Bindings interface {
 	// SeatOf returns the seat the name is bound to, or "" when the name is unknown or has no seat. The daemon uses
 	// it to check that a hook asking with a machine's token is asking for a name on that machine.
 	SeatOf(ctx context.Context, name string) (string, error)
+}
+
+// Feed reads an agent's messages by id for MCP Events, without marking anything read: what irc_read and the hook
+// deliver does not change (implemented by internal/chat).
+type Feed interface {
+	// After returns name's messages of kind after the cursor, oldest first, at most limit, none older than maxAge
+	// (0: any age). An empty cursor means now: no messages. truncated is true when messages after the cursor were
+	// already removed, or when the cursor is not one the feed issued (it then starts from now). cursor is the one to
+	// ask with next: the id of the newest message considered, in decimal.
+	After(ctx context.Context, name string, kind Kind, after string, maxAge time.Duration, limit int) (
+		msgs []Message, truncated bool, cursor string, err error)
 }
 
 // Chat is the rule layer (implemented by internal/chat) that tools, the hook endpoint and the daemon call.

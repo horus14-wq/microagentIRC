@@ -217,7 +217,11 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   when a message is sent, and each sends a heartbeat when it has been quiet for its interval.
 - **Database:** one SQLite file, WAL, `synchronous=NORMAL`, one writer connection. Tables: `agent`, `message`,
   `delivery`. Schema in bead `store`. A fourth table, `hook_session` (which name each agent CLI session's hook
-  runs for), is reached through the separate contract `core.Bindings`, added by bead `mairc-seat-0fk`.
+  runs for), is reached through the separate contract `core.Bindings`, added by bead `mairc-seat-0fk`. For MCP
+  Events (bead `mairc-sti`) `core.Store` gained `MessagesAfter` (messages after an id, oldest first: private
+  messages to a name, or room lines not from it) and `MessageIDs` (the oldest kept, the newest ever stored), and
+  core gained `Feed` (`After`: a name's messages after a cursor, implemented by `internal/chat`). Both read the
+  message log by id and mark nothing delivered.
 - **Retention:** after every insert and once a minute, delete messages older than `keep_hours` and all but the
   newest `keep_messages`; their delivery rows go with them.
 - **Stop:** `SIGINT`/`SIGTERM` finish in-flight requests (2 s limit) and close the database.

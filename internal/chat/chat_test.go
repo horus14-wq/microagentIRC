@@ -46,6 +46,8 @@ type fakeStore struct {
 	pms      []core.Message
 	unread   map[string][]int64      // recipient -> undelivered pm ids, oldest first
 	lastPM   map[[2]string]time.Time // {sender, recipient} -> the latest private message's time
+	pmTo     map[int64][]string      // pm id -> its recipients
+	gone     int64                   // messages with a smaller id were removed by retention
 	pruneLog int
 	pruneErr error
 	// afterUnread runs once, after UnreadPMs has taken its messages and before it returns (a send racing a read).
@@ -150,6 +152,10 @@ func (f *fakeStore) InsertPM(_ context.Context, sender string, to []string, body
 	if f.lastPM == nil {
 		f.lastPM = map[[2]string]time.Time{}
 	}
+	if f.pmTo == nil {
+		f.pmTo = map[int64][]string{}
+	}
+	f.pmTo[m.ID] = append([]string(nil), to...)
 	for _, r := range to {
 		f.unread[r] = append(f.unread[r], m.ID)
 		f.lastPM[[2]string{sender, r}] = now
@@ -252,6 +258,46 @@ func (f *fakeStore) Prune(context.Context, time.Time, int, int) (int, error) {
 	err := f.pruneErr
 	f.mu.Unlock()
 	return 0, err
+}
+
+func (f *fakeStore) MessagesAfter(_ context.Context, kind core.Kind, name string, after int64, limit int) (
+	[]core.Message, error,
+) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Message
+	switch kind {
+	case core.KindRoom:
+		for _, m := range f.room {
+			if m.ID > after && m.ID >= f.gone && m.Sender != name {
+				out = append(out, m)
+			}
+		}
+	case core.KindPM:
+		for _, m := range f.pms {
+			if m.ID > after && m.ID >= f.gone && slices.Contains(f.pmTo[m.ID], name) {
+				out = append(out, m)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Message) int { return int(a.ID - b.ID) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeStore) MessageIDs(context.Context) (oldest, newest int64, err error) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range append(append([]core.Message(nil), f.room...), f.pms...) {
+		if m.ID >= f.gone && (oldest == 0 || m.ID < oldest) {
+			oldest = m.ID
+		}
+	}
+	return oldest, f.nextID, nil
 }
 
 func (f *fakeStore) Close() error { return nil }
@@ -785,5 +831,86 @@ func TestHookDoesNotRedeliverToANewSessionOfTheSameName(t *testing.T) {
 	}
 	if got, _ := s.HookEvent(ctx, "alice"); got != nil {
 		t.Fatalf("redelivered to a new session of the same name: %v", bodies(got))
+	}
+}
+
+// After reads an agent's messages by cursor for MCP Events, and marks nothing read (mairc-sti).
+func TestFeedAfter(t *testing.T) {
+	ctx := t.Context()
+	svc, st, clk := setup(t, noCooldown(), "fox", "dog", "owl")
+	t0 := clk.Now()
+	// ids 1..6: pm dog->fox, room owl, pm owl->fox,dog, room fox, pm dog->fox (old), room dog
+	insert := []func() (core.Message, error){
+		func() (core.Message, error) { return st.InsertPM(ctx, "dog", []string{"fox"}, "p1", t0) },
+		func() (core.Message, error) { return st.InsertRoom(ctx, "owl", "r2", t0.Add(time.Minute)) },
+		func() (core.Message, error) {
+			return st.InsertPM(ctx, "owl", []string{"fox", "dog"}, "p3", t0.Add(2*time.Minute))
+		},
+		func() (core.Message, error) { return st.InsertRoom(ctx, "fox", "r4", t0.Add(3*time.Minute)) },
+		func() (core.Message, error) {
+			return st.InsertPM(ctx, "dog", []string{"fox"}, "p5", t0.Add(4*time.Minute))
+		},
+		func() (core.Message, error) { return st.InsertRoom(ctx, "dog", "r6", t0.Add(5*time.Minute)) },
+	}
+	for _, f := range insert {
+		if _, err := f(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clk.add(10 * time.Minute)
+	cases := []struct {
+		name      string
+		kind      core.Kind
+		after     string
+		maxAge    time.Duration
+		limit     int
+		want      []string
+		truncated bool
+		cursor    string
+	}{
+		{"no cursor is now", core.KindPM, "", 0, 100, nil, false, "6"},
+		{"pms from the start", core.KindPM, "0", 0, 100, []string{"p1", "p3", "p5"}, false, "6"},
+		{"pms after a cursor", core.KindPM, "3", 0, 100, []string{"p5"}, false, "6"},
+		{"room leaves out its own", core.KindRoom, "0", 0, 100, []string{"r2", "r6"}, false, "6"},
+		{"limit stops at the last returned", core.KindPM, "0", 0, 2, []string{"p1", "p3"}, false, "3"},
+		{"max age passes the old ones over", core.KindPM, "0", 7 * time.Minute, 100, []string{"p5"}, false, "6"},
+		{"max age with a limit pages past old ones", core.KindPM, "0", 7 * time.Minute, 1, []string{"p5"}, false, "5"},
+		{"the newest cursor has nothing", core.KindPM, "6", 0, 100, nil, false, "6"},
+		{"a cursor never issued starts from now", core.KindPM, "99", 0, 100, nil, true, "6"},
+		{"not a number starts from now", core.KindPM, "abc", 0, 100, nil, true, "6"},
+		{"not the decimal form starts from now", core.KindPM, "03", 0, 100, nil, true, "6"},
+	}
+	for _, c := range cases {
+		msgs, truncated, cursor, err := svc.After(ctx, "fox", c.kind, c.after, c.maxAge, c.limit)
+		var got []string
+		for _, m := range msgs {
+			got = append(got, m.Body)
+		}
+		if err != nil || !slices.Equal(got, c.want) || truncated != c.truncated || cursor != c.cursor {
+			t.Errorf("%s: %v truncated %v cursor %q err %v; want %v %v %q", c.name, got, truncated, cursor, err,
+				c.want, c.truncated, c.cursor)
+		}
+	}
+	// Retention removed ids 1 and 2: a cursor before them is truncated, one after them is not.
+	st.mu.Lock()
+	st.gone = 3
+	st.mu.Unlock()
+	for _, c := range []struct {
+		after     string
+		want      []string
+		truncated bool
+	}{{"0", []string{"p3", "p5"}, true}, {"1", []string{"p3", "p5"}, true}, {"2", []string{"p3", "p5"}, false}} {
+		msgs, truncated, _, err := svc.After(ctx, "fox", core.KindPM, c.after, 0, 100)
+		var got []string
+		for _, m := range msgs {
+			got = append(got, m.Body)
+		}
+		if err != nil || !slices.Equal(got, c.want) || truncated != c.truncated {
+			t.Errorf("after %s with 1-2 gone: %v truncated %v; want %v %v", c.after, got, truncated, c.want, c.truncated)
+		}
+	}
+	// Nothing was marked read: fox still has its three private messages to read.
+	if msgs, err := svc.Read(ctx, "fox", 0); err != nil || len(msgs) < 3 || msgs[0].Body != "p1" {
+		t.Fatalf("Read after the feed: %v %v", msgs, err)
 	}
 }

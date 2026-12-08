@@ -410,6 +410,74 @@ func TestRoomReads(t *testing.T) {
 	}
 }
 
+// MessagesAfter reads by id for MCP Events: private messages to the reader, room lines not its own, oldest first,
+// and it marks nothing delivered. MessageIDs gives the oldest kept and the newest ever stored.
+func TestMessagesAfterAndMessageIDs(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	agents(ctx, t, s, "fox", "dog", "owl")
+	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != 0 || newest != 0 {
+		t.Fatalf("empty: %d %d %v", oldest, newest, err)
+	}
+	var ids []int64
+	add := func(m core.Message, err error) {
+		t.Helper()
+		must(t, err)
+		ids = append(ids, m.ID)
+	}
+	add(s.InsertRoom(ctx, "fox", "r0", t0))
+	add(s.InsertPM(ctx, "fox", []string{"dog"}, "p1", t0.Add(time.Second)))
+	add(s.InsertRoom(ctx, "dog", "r2", t0.Add(2*time.Second)))
+	add(s.InsertPM(ctx, "owl", []string{"dog", "fox"}, "p3", t0.Add(3*time.Second)))
+	add(s.InsertRoom(ctx, "owl", "r4", t0.Add(4*time.Second)))
+	add(s.InsertPM(ctx, "dog", []string{"fox"}, "p5", t0.Add(5*time.Second)))
+
+	cases := []struct {
+		kind  core.Kind
+		name  string
+		after int64
+		limit int
+		want  []string
+	}{
+		{core.KindPM, "dog", 0, 10, []string{"p1", "p3"}},
+		{core.KindPM, "fox", 0, 10, []string{"p3", "p5"}},
+		{core.KindPM, "fox", ids[3], 10, []string{"p5"}},
+		{core.KindPM, "owl", 0, 10, nil},
+		{core.KindRoom, "dog", 0, 10, []string{"r0", "r4"}},
+		{core.KindRoom, "fox", 0, 1, []string{"r2"}},
+		{core.KindRoom, "fox", ids[2], 10, []string{"r4"}},
+		{core.KindRoom, "fox", ids[5], 10, nil},
+	}
+	for _, c := range cases {
+		got, err := s.MessagesAfter(ctx, c.kind, c.name, c.after, c.limit)
+		must(t, err)
+		if !equal(bodies(got), c.want) {
+			t.Errorf("%s for %s after %d limit %d: %v, want %v", c.kind, c.name, c.after, c.limit, bodies(got), c.want)
+		}
+	}
+	// Reading them marked nothing: dog's private messages are still unread.
+	unread, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
+	must(t, err)
+	if !equal(bodies(unread), []string{"p1", "p3"}) {
+		t.Fatalf("unread after MessagesAfter: %v", bodies(unread))
+	}
+	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != ids[0] || newest != ids[5] {
+		t.Fatalf("MessageIDs = %d %d %v, want %d %d", oldest, newest, err, ids[0], ids[5])
+	}
+	// After a prune the oldest moves up; after everything is gone the newest is still the newest ever stored.
+	_, err = s.Prune(ctx, t0.Add(time.Hour), 24, 2)
+	must(t, err)
+	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != ids[4] || newest != ids[5] {
+		t.Fatalf("after prune: %d %d %v, want %d %d", oldest, newest, err, ids[4], ids[5])
+	}
+	_, err = s.Prune(ctx, t0.Add(48*time.Hour), 24, 2)
+	must(t, err)
+	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != 0 || newest != ids[5] {
+		t.Fatalf("all pruned: %d %d %v, want 0 %d", oldest, newest, err, ids[5])
+	}
+}
+
 func TestPrune(t *testing.T) {
 	ctx := context.Background()
 	t0 := start()
@@ -595,14 +663,15 @@ func TestParseQueries(t *testing.T) {
 		"AgentSeat", "ReleaseSeat", "InsertAgent", "UpdateAgent", "AgentByName", "AgentBySeat", "Agents", "Touch",
 		"InsertMessage", "SetLastPublic", "SetLastPrivate", "InsertDelivery", "UnreadPMs", "MarkDelivered",
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
-		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince",
+		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
+		"MessageIDs",
 	} {
 		if embedded[name] == "" {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 26 {
-		t.Errorf("queries.sql has %d statements, the code uses 26", len(embedded))
+	if len(embedded) != 29 {
+		t.Errorf("queries.sql has %d statements, the code uses 29", len(embedded))
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,6 +85,16 @@ type shim struct {
 	sessionID string // last Mcp-Session-Id seen
 	initLine  []byte // the raw initialize request, for re-initializing after a daemon restart
 	stopWatch func() // ends the open watch, if any
+
+	// Event streams (events/stream) run beside the line loop, so writes to Out are serialized.
+	streams sync.WaitGroup
+	mu      sync.Mutex             // guards Out and open
+	open    map[string]*openStream // by the request id's JSON text
+}
+
+// openStream is one events/stream the shim is forwarding.
+type openStream struct {
+	cancel context.CancelFunc
 }
 
 // healthy reports whether GET /healthz answers within 500 ms.
@@ -103,6 +115,12 @@ func (s *shim) healthy(ctx context.Context) bool {
 
 // loop reads one line at a time and forwards it, strictly in order.
 func (s *shim) loop(ctx context.Context) error {
+	// What the loop starts (event streams) ends with it.
+	ctx, stop := context.WithCancel(ctx)
+	defer func() {
+		stop()
+		s.streams.Wait() // nothing is written after Run returns
+	}()
 	for {
 		line, err := s.br.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
@@ -141,6 +159,13 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 			return s.unavailable(probe.ID)
 		}
 	}
+	if probe.Method == "notifications/cancelled" {
+		s.cancelStream(line) // and the daemon is told as well, as before
+	}
+	if modern != nil && probe.Method == "events/stream" && probe.ID != nil {
+		s.stream(ctx, line, probe.ID, modern)
+		return nil
+	}
 	post := func() (*http.Response, error) { return s.post(ctx, line, isInit, modern) }
 	resp, err := post()
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && s.o.ReadToken != nil {
@@ -174,21 +199,112 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 		s.takeSeat(resp)
 		s.watch(ctx)
 	}
+	return s.answer(resp, probe.ID)
+}
+
+// answer writes the daemon's JSON reply to Out.
+func (s *shim) answer(resp *http.Response, id json.RawMessage) error {
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusBadRequest:
 		// A modern error (unsupported version, header mismatch, invalid _meta) comes with 400 and a JSON-RPC body;
 		// a 400 without one is the daemon refusing the request itself.
 		body, err := io.ReadAll(resp.Body)
 		if err != nil || len(bytes.TrimSpace(body)) == 0 {
-			return s.unavailable(probe.ID)
+			return s.unavailable(id)
 		}
-		_, _ = s.o.Out.Write(append(bytes.TrimRight(body, " \r\n\t"), '\n'))
+		s.write(append(bytes.TrimRight(body, " \r\n\t"), '\n'))
 	case http.StatusAccepted:
 		// A notification: nothing is written.
 	default:
-		return s.unavailable(probe.ID)
+		return s.unavailable(id)
 	}
 	return nil
+}
+
+// write writes one or more whole lines to Out, never interleaved with another writer's.
+func (s *shim) write(b []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _ = s.o.Out.Write(b)
+}
+
+// stream forwards an events/stream request (mairc-sti). The daemon answers it with server-sent events; each one is
+// written to the agent as one line, beside the line loop, until the agent cancels the request
+// (notifications/cancelled), stdin ends, or the daemon ends the stream, which the agent then hears as unavailable.
+// The request is built here, in the loop; the goroutine touches nothing of the shim's but Out and open.
+func (s *shim) stream(ctx context.Context, line []byte, id json.RawMessage, m *modernRequest) {
+	ctx, cancel := context.WithCancel(ctx)
+	req, err := s.request(ctx, line, false, m)
+	if err != nil {
+		cancel()
+		_ = s.unavailable(id)
+		return
+	}
+	key := string(bytes.TrimSpace(id))
+	entry := &openStream{cancel: cancel}
+	s.mu.Lock()
+	if s.open == nil {
+		s.open = make(map[string]*openStream)
+	}
+	s.open[key] = entry
+	s.mu.Unlock()
+	// The same transport as every other request, but without the client's overall time limit.
+	client := &http.Client{Transport: s.client.Transport}
+	s.streams.Add(1)
+	go func() {
+		defer s.streams.Done()
+		defer func() {
+			s.mu.Lock()
+			if s.open[key] == entry {
+				delete(s.open, key)
+			}
+			s.mu.Unlock()
+			cancel()
+		}()
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() == nil {
+				_ = s.unavailable(id)
+			}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			_ = s.answer(resp, id) // it never started: an error, as JSON
+			return
+		}
+		r := bufio.NewReader(resp.Body)
+		for {
+			frame, err := r.ReadBytes('\n')
+			if data, ok := bytes.CutPrefix(bytes.TrimRight(frame, "\r\n"), []byte("data: ")); ok {
+				s.write(append(data, '\n'))
+			}
+			if err != nil {
+				break
+			}
+		}
+		if ctx.Err() == nil {
+			_ = s.unavailable(id)
+		}
+	}()
+}
+
+// cancelStream ends the stream a notifications/cancelled names by its requestId, if the shim has it open.
+func (s *shim) cancelStream(line []byte) {
+	var n struct {
+		Params struct {
+			RequestID json.RawMessage `json:"requestId"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(line, &n) != nil {
+		return
+	}
+	s.mu.Lock()
+	entry := s.open[string(bytes.TrimSpace(n.Params.RequestID))]
+	s.mu.Unlock()
+	if entry != nil {
+		entry.cancel()
+	}
 }
 
 // initialize opens the daemon session for a modern client with the shim's own initialize, and reports whether it
@@ -239,6 +355,15 @@ func modernHeaders(line []byte, method string) *modernRequest {
 // post sends one raw message to POST /mcp with auth, seat/pid on initialize, the session id when one is known, and
 // a modern request's headers.
 func (s *shim) post(ctx context.Context, body []byte, isInit bool, m *modernRequest) (*http.Response, error) {
+	req, err := s.request(ctx, body, isInit, m)
+	if err != nil {
+		return nil, err
+	}
+	return s.client.Do(req)
+}
+
+// request builds post's request.
+func (s *shim) request(ctx context.Context, body []byte, isInit bool, m *modernRequest) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.o.BaseURL+mcpPath, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -265,7 +390,7 @@ func (s *shim) post(ctx context.Context, body []byte, isInit bool, m *modernRequ
 			req.Header.Set("Mcp-Name", m.name)
 		}
 	}
-	return s.client.Do(req)
+	return req, nil
 }
 
 // takeSession remembers the session id off a re-initialize response.
@@ -322,6 +447,6 @@ func (s *shim) unavailable(id json.RawMessage) error {
 	if id == nil {
 		return nil
 	}
-	_, _ = fmt.Fprintf(s.o.Out, `{"jsonrpc":"2.0","id":%s,"error":%s}`+"\n", id, errUnavailable)
+	s.write(fmt.Appendf(nil, `{"jsonrpc":"2.0","id":%s,"error":%s}`+"\n", id, errUnavailable))
 	return nil
 }

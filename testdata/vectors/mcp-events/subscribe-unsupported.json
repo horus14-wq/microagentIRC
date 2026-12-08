@@ -1,0 +1,5 @@
+{
+  "in": "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"events/subscribe\",\"params\":{\"name\":\"mairc.pm\",\"arguments\":{},\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}",
+  "out": "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32026,\"message\":\"unsupported\"}}",
+  "status": 200
+}

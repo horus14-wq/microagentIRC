@@ -1,0 +1,5 @@
+{
+  "in": "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"events/poll\",\"params\":{\"name\":\"mairc.nope\",\"arguments\":{},\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}",
+  "out": "{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32023,\"message\":\"not found\",\"data\":{\"kind\":\"event\"}}}",
+  "status": 200
+}

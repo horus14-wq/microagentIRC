@@ -124,8 +124,12 @@ type server struct {
 	// or the result of irc_name), kept in memory for the hot path and stored through bindings.
 	whoCalls int64      // irc_who calls served since start (status.WhoCalls); guarded by mu
 	attach   sync.Mutex // serializes newSession; taken before mu, never while holding it
-	// stopping is closed when the daemon shuts down, to end the open watches.
+	// stopping is closed when the daemon shuts down, to end the open watches and event streams.
 	stopping chan struct{}
+	// bell wakes the open event streams after a message may have been sent (mairc-sti).
+	bell bell
+	// timer starts a heartbeat interval for an event stream; tests replace it to end one at will.
+	timer    func(d time.Duration) (fired <-chan time.Time, stop func() bool)
 	stopOnce sync.Once
 	bound    map[string]*binding
 	// named is the irc_name call that last set or confirmed each name, for the claim window.
@@ -164,6 +168,36 @@ func newServer(chat core.Chat, mcpServer *mcp.Server, token, version string, rel
 		nameHost: make(map[string]string),
 		reach:    make(map[string]int),
 		stopping: make(chan struct{}),
+		timer: func(d time.Duration) (<-chan time.Time, func() bool) {
+			t := time.NewTimer(d)
+			return t.C, t.Stop
+		},
+	}
+}
+
+// bell wakes whoever waits on it: each ring closes the channel the waiters hold and starts a new one.
+type bell struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+// current returns the channel the next ring closes.
+func (b *bell) current() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch == nil {
+		b.ch = make(chan struct{})
+	}
+	return b.ch
+}
+
+// ring wakes everyone waiting.
+func (b *bell) ring() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch != nil {
+		close(b.ch)
+		b.ch = nil
 	}
 }
 
@@ -401,6 +435,13 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	if req.Modern && req.Method == "events/stream" {
+		reply, streamed := s.stream(w, r, &sess, body)
+		if !streamed {
+			writeReply(w, reply)
+		}
+		return
+	}
 	before := sess.Name
 	reply := s.mcp.Handle(r.Context(), &sess, body)
 	if stored && sess.Name != before {
@@ -417,7 +458,14 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		s.mu.Lock()
 		s.whoCalls++
 		s.mu.Unlock()
+	case "irc_send":
+		s.bell.ring()
 	}
+	writeReply(w, reply)
+}
+
+// writeReply writes an MCP reply as JSON, or 202 for a notification.
+func writeReply(w http.ResponseWriter, reply mcp.Reply) {
 	if reply.Body == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -425,6 +473,59 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(reply.Status)
 	_, _ = w.Write(reply.Body)
+}
+
+// stream serves events/stream as server-sent events, one JSON-RPC notification per event, until the client goes
+// away or the daemon stops (mairc-sti). It reports whether the stream started; when it did not, the reply is the
+// answer to write.
+func (s *server) stream(w http.ResponseWriter, r *http.Request, sess *core.Session, body []byte) (mcp.Reply, bool) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go func() {
+		select {
+		case <-s.stopping:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	rc := http.NewResponseController(w)
+	started := false
+	rung := s.bell.current() // taken before the first read, so no send is missed
+	push := mcp.Push{
+		Emit: func(msg []byte) error {
+			if !started {
+				started = true
+				// This response lasts as long as the stream: the server's limits must not apply, but each write gets
+				// its own, so a client that stops reading does not hold it forever.
+				_ = rc.SetReadDeadline(time.Time{})
+				h := w.Header()
+				h.Set("Content-Type", "text/event-stream")
+				h.Set("Cache-Control", "no-cache")
+				h.Set("X-Accel-Buffering", "no")
+			}
+			_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+			if _, err := w.Write(append(append([]byte("data: "), msg...), '\n', '\n')); err != nil {
+				return err
+			}
+			return rc.Flush()
+		},
+		Wait: func(ctx context.Context, d time.Duration) bool {
+			fired, stop := s.timer(d)
+			defer stop()
+			select {
+			case <-rung:
+				rung = s.bell.current()
+				return true
+			case <-fired:
+				return false
+			case <-ctx.Done():
+				return false
+			}
+		},
+		Clock: s.clock,
+	}
+	reply := s.mcp.Stream(ctx, sess, body, push)
+	return reply, started
 }
 
 // headersMatch reports whether a modern request's headers repeat its body: the protocol version and the method

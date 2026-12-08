@@ -5,8 +5,11 @@
 // initialize, no sessions, server/discover, per-request _meta, resultType) when its params._meta names a protocol
 // version; any other request is legacy (revision 2025-06-18) and is answered exactly as before.
 //
+// Modern requests may also use MCP Events (events.go) when the server has a feed: poll, and a stream the transport
+// carries as server-sent events.
+//
 // Everything here is standard library (encoding/json). The subset is deliberately small so the wire behaviour
-// stays ours: no resources, prompts, sampling, logging, progress, cancellation or SSE.
+// stays ours: no resources, prompts, sampling, logging or progress.
 package mcp
 
 import (
@@ -42,6 +45,9 @@ const (
 	codeInvalidParams      = -32602
 	codeHeaderMismatch     = -32020
 	codeUnsupportedVersion = -32022
+	codeNotFound           = -32023
+	codeForbidden          = -32024
+	codeUnsupported        = -32026
 )
 
 // The HTTP status of a reply: OK, or Bad Request for the errors the modern revision sends with it.
@@ -112,6 +118,17 @@ type Server struct {
 	list       []byte
 	modernList []byte
 	discover   []byte
+	// feed serves MCP Events (WithEvents); nil: the extension is not offered.
+	feed core.Feed
+}
+
+// WithEvents returns a copy of the server that also serves MCP Events (io.modelcontextprotocol/events) from the
+// feed, in the modern era only.
+func (s *Server) WithEvents(feed core.Feed) *Server {
+	c := *s
+	c.feed = feed
+	c.discover = discoverResult(s.name, s.version, feed != nil)
+	return &c
 }
 
 // New returns a server that serves tools under the given server name and version.
@@ -123,7 +140,7 @@ func New(name, version string, tools []core.Tool) *Server {
 	modernList = append(modernList[:len(modernList)-1], ","+cacheTTL+"}"...)
 	return &Server{
 		name: name, version: version, tools: copied, list: list, modernList: modernList,
-		discover: discoverResult(name, version),
+		discover: discoverResult(name, version, false),
 	}
 }
 
@@ -139,10 +156,13 @@ func complete(result []byte) []byte {
 
 // discoverResult builds the server/discover result: the revision served, the capabilities, the instructions and
 // the server's name and version.
-func discoverResult(name, version string) []byte {
+func discoverResult(name, version string, events bool) []byte {
 	var b bytes.Buffer
-	b.WriteString(`{"resultType":"complete","supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{}},` +
-		`"instructions":`)
+	b.WriteString(`{"resultType":"complete","supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{}`)
+	if events {
+		b.WriteString(`,"extensions":{"` + eventsExtension + `":{}}`)
+	}
+	b.WriteString(`},"instructions":`)
 	writeString(&b, Instructions)
 	b.WriteString(`,` + cacheTTL + `,"_meta":{"` + metaServerInfo + `":{"name":`)
 	writeString(&b, name)
@@ -236,6 +256,34 @@ func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.R
 	params json.RawMessage,
 ) Reply {
 	modern := func(body []byte) Reply { return Reply{Body: body, Modern: true, Status: statusOK} }
+	if reply, ok := checkModern(id, params); !ok {
+		return reply
+	}
+	switch method {
+	case "server/discover":
+		return modern(response(id, true, json.RawMessage(s.discover)))
+	case "tools/list":
+		return modern(response(id, true, json.RawMessage(s.modernList)))
+	case "tools/call":
+		return modern(s.call(ctx, sess, id, params, true))
+	}
+	if s.feed != nil {
+		switch method {
+		case "events/list":
+			return modern(response(id, true, json.RawMessage(eventsList)))
+		case "events/poll":
+			return modern(s.poll(ctx, sess, id, params))
+		case "events/subscribe", "events/unsubscribe":
+			// Webhook delivery: a spoke's agents have no address the daemon could call.
+			return modern(failure(id, true, codeUnsupported, "unsupported"))
+		}
+	}
+	return modern(failure(id, true, codeMethodNotFound, "method not found"))
+}
+
+// checkModern checks a modern request's _meta: it must name this revision and carry the client's capabilities.
+// When it does not, the reply is the error, sent with HTTP 400.
+func checkModern(id, params json.RawMessage) (Reply, bool) {
 	var p struct {
 		Meta map[string]json.RawMessage `json:"_meta"`
 	}
@@ -246,21 +294,12 @@ func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.R
 		return Reply{
 			Body:   failureWithData(id, codeUnsupportedVersion, "unsupported protocol version", data),
 			Modern: true, Status: statusBadRequest,
-		}
+		}, false
 	}
 	if caps := bytes.TrimSpace(p.Meta[metaCapabilities]); len(caps) == 0 || caps[0] != '{' {
-		return Reply{Body: failure(id, true, codeInvalidParams, "invalid params"), Modern: true, Status: statusBadRequest}
+		return Reply{Body: failure(id, true, codeInvalidParams, "invalid params"), Modern: true, Status: statusBadRequest}, false
 	}
-	switch method {
-	case "server/discover":
-		return modern(response(id, true, json.RawMessage(s.discover)))
-	case "tools/list":
-		return modern(response(id, true, json.RawMessage(s.modernList)))
-	case "tools/call":
-		return modern(s.call(ctx, sess, id, params, true))
-	default:
-		return modern(failure(id, true, codeMethodNotFound, "method not found"))
-	}
+	return Reply{}, true
 }
 
 // initialize answers the handshake, always with the revision this server serves.

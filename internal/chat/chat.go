@@ -55,7 +55,10 @@ type Service struct {
 	maxRoomID int64
 }
 
-var _ core.Chat = (*Service)(nil)
+var (
+	_ core.Chat = (*Service)(nil)
+	_ core.Feed = (*Service)(nil)
+)
 
 // New returns the rule layer. rnd(n) returns a number in [0, n) and feeds name generation.
 func New(ctx context.Context, store core.Store, clock core.Clock, settings core.Settings, rnd func(n int) int) *Service {
@@ -325,6 +328,67 @@ func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message,
 		return nil, err
 	}
 	return append(pms, tail...), nil
+}
+
+// parseCursor reads a cursor After issued: the decimal form of an id no newer than newest.
+func parseCursor(cursor string, newest int64) (int64, bool) {
+	id, err := strconv.ParseInt(cursor, 10, 64)
+	if err != nil || id < 0 || id > newest || strconv.FormatInt(id, 10) != cursor {
+		return 0, false
+	}
+	return id, true
+}
+
+// After reads name's messages of kind after the cursor for MCP Events (core.Feed). It reads the message log by
+// id and marks nothing read. Messages older than maxAge are passed over, not returned.
+func (s *Service) After(ctx context.Context, name string, kind core.Kind, after string, maxAge time.Duration,
+	limit int,
+) ([]core.Message, bool, string, error) {
+	// newest is read before the messages: every message up to it is in the pages below, so a cursor past the
+	// last one returned can safely be newest when the pages run out.
+	oldest, newest, err := s.store.MessageIDs(ctx)
+	if err != nil {
+		return nil, false, "", err
+	}
+	now := strconv.FormatInt(newest, 10)
+	if after == "" {
+		return nil, false, now, nil
+	}
+	from, ok := parseCursor(after, newest)
+	if !ok {
+		return nil, true, now, nil // not a cursor this feed issued: start from now
+	}
+	// Ids are never reused and only retention removes messages, so some after the cursor are gone exactly when the
+	// first id after it is no longer kept.
+	truncated := from < newest && (oldest == 0 || from+1 < oldest)
+	var cutoff time.Time
+	if maxAge > 0 {
+		cutoff = s.clock.Now().Add(-maxAge)
+	}
+	cursor := from
+	out := make([]core.Message, 0, min(limit, 16))
+	exhausted := false
+	for len(out) < limit {
+		n := limit - len(out)
+		page, err := s.store.MessagesAfter(ctx, kind, name, cursor, n)
+		if err != nil {
+			return nil, false, "", err
+		}
+		for _, m := range page {
+			cursor = m.ID
+			if cutoff.IsZero() || !m.At.Before(cutoff) {
+				out = append(out, m)
+			}
+		}
+		if len(page) < n {
+			exhausted = true
+			break
+		}
+	}
+	if exhausted && newest > cursor {
+		cursor = newest
+	}
+	return out, truncated, strconv.FormatInt(cursor, 10), nil
 }
 
 // Who lists names seen within the retention window, most recent first, at most 50.

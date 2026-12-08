@@ -1,0 +1,5 @@
+{
+  "in": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"events/poll\",\"params\":{\"name\":\"mairc.pm\",\"cursor\":\"3\",\"maxEvents\":1,\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}",
+  "out": "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"resultType\":\"complete\",\"events\":[{\"eventId\":\"4\",\"name\":\"mairc.pm\",\"timestamp\":\"2026-12-08T10:00:00.000Z\",\"data\":{\"from\":\"dog\",\"text\":\"hi fox\",\"line\":\"pm dog: hi fox\"}}],\"cursor\":\"4\",\"truncated\":false,\"hasMore\":true,\"nextPollMs\":2000}}",
+  "status": 200
+}

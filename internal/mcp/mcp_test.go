@@ -3,11 +3,16 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
 )
@@ -413,4 +418,279 @@ func TestInstructionsSayChatIsNotTheUser(t *testing.T) {
 	if len(Instructions) > 300 {
 		t.Errorf("Instructions are %d bytes, over 300", len(Instructions))
 	}
+}
+
+// fakeFeed is a core.Feed over a fixed log: fox's messages 4 (pm), 5 (room) and 7 (pm), ids up to 9 issued, and
+// ids below 3 gone to retention. It records the last call's maxAge and limit.
+type fakeFeed struct {
+	mu      sync.Mutex
+	msgs    []core.Message
+	newest  int64
+	maxAge  time.Duration
+	limit   int
+	failing bool
+}
+
+func newFakeFeed() *fakeFeed {
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	return &fakeFeed{newest: 9, msgs: []core.Message{
+		{ID: 4, At: t0, Sender: "dog", Kind: core.KindPM, Body: "hi fox"},
+		{ID: 5, At: t0.Add(250 * time.Millisecond), Sender: "dog", Kind: core.KindRoom, Body: "hello all"},
+		{ID: 7, At: t0.Add(1500 * time.Millisecond), Sender: "owl", Kind: core.KindPM, Body: `also "quoted"`},
+	}}
+}
+
+func (f *fakeFeed) add(m core.Message) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.msgs = append(f.msgs, m)
+	f.newest = max(f.newest, m.ID)
+}
+
+func (f *fakeFeed) After(_ context.Context, name string, kind core.Kind, after string, maxAge time.Duration,
+	limit int,
+) ([]core.Message, bool, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.maxAge, f.limit = maxAge, limit
+	if f.failing {
+		return nil, false, "", errors.New("disk on fire")
+	}
+	now := strconv.FormatInt(f.newest, 10)
+	if after == "" {
+		return nil, false, now, nil
+	}
+	from, err := strconv.ParseInt(after, 10, 64)
+	if err != nil || from < 0 || from > f.newest {
+		return nil, true, now, nil
+	}
+	var out []core.Message
+	for _, m := range f.msgs {
+		if m.Kind == kind && m.ID > from && name == "fox" && len(out) < limit {
+			out = append(out, m)
+		}
+	}
+	cursor := now
+	if len(out) == limit {
+		cursor = strconv.FormatInt(out[len(out)-1].ID, 10)
+	}
+	return out, from < 3, cursor, nil
+}
+
+// eventServer is the server the mcp-events vectors describe: the vector server with a feed.
+func eventServer(feed core.Feed) *Server {
+	return server().WithEvents(feed)
+}
+
+// eventMeta is the _meta member of a modern request.
+const eventMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+
+// The MCP Events vectors (mairc-sti), for fox.
+func TestEventVectors(t *testing.T) {
+	cases := vectorsIn(t, "mcp-events")
+	for _, name := range []string{
+		"server-discover", "events-list", "poll-from-now", "poll-after-cursor", "poll-has-more", "poll-room",
+		"poll-truncated", "poll-unknown-cursor", "poll-unknown-event", "poll-arguments", "subscribe-unsupported",
+	} {
+		if _, ok := cases[name]; !ok {
+			t.Fatalf("missing vector %q", name)
+		}
+	}
+	for name, v := range cases {
+		t.Run(name, func(t *testing.T) {
+			reply := eventServer(newFakeFeed()).Handle(context.Background(), &core.Session{Name: "fox"}, []byte(v.In))
+			if !reply.Modern || reply.Status != v.Status || v.Out == nil || string(reply.Body) != *v.Out {
+				t.Fatalf("modern %v status %d\n got: %s\nwant: %s", reply.Modern, reply.Status, reply.Body, *v.Out)
+			}
+		})
+	}
+}
+
+// The other events answers: no name, the legacy era, a server with no feed, params that are not what they should
+// be, a feed that fails; and how poll reads maxAgeMs and maxEvents.
+func TestEventRefusals(t *testing.T) {
+	poll := func(params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"events/poll","params":{` + params + `,` + eventMeta + `}}`
+	}
+	invalid := `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"invalid params"}}`
+	notFound := `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`
+	fox := core.Session{Name: "fox"}
+	cases := []struct {
+		name   string
+		server *Server
+		sess   core.Session
+		in     string
+		want   string
+	}{
+		{
+			"no name", eventServer(newFakeFeed()),
+			core.Session{},
+			poll(`"name":"mairc.pm"`),
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32024,"message":"no name: call irc_name"}}`,
+		},
+		{"legacy events/list", eventServer(newFakeFeed()), fox, `{"jsonrpc":"2.0","id":1,"method":"events/list"}`, notFound},
+		{"no feed", server(), fox, poll(`"name":"mairc.pm"`), notFound},
+		{
+			"stream without a transport", eventServer(newFakeFeed()), fox,
+			`{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"name":"mairc.pm",` + eventMeta + `}}`, notFound,
+		},
+		{
+			"unsubscribe", eventServer(newFakeFeed()), fox,
+			`{"jsonrpc":"2.0","id":1,"method":"events/unsubscribe","params":{` + eventMeta + `}}`,
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32026,"message":"unsupported"}}`,
+		},
+		{"name missing", eventServer(newFakeFeed()), fox, poll(`"cursor":"3"`), invalid},
+		{"name not a string", eventServer(newFakeFeed()), fox, poll(`"name":7`), invalid},
+		{"arguments not an object", eventServer(newFakeFeed()), fox, poll(`"name":"mairc.pm","arguments":[]`), invalid},
+		{"cursor a number", eventServer(newFakeFeed()), fox, poll(`"name":"mairc.pm","cursor":3`), invalid},
+		{"maxEvents 0", eventServer(newFakeFeed()), fox, poll(`"name":"mairc.pm","maxEvents":0`), invalid},
+		{"maxEvents a fraction", eventServer(newFakeFeed()), fox, poll(`"name":"mairc.pm","maxEvents":1.5`), invalid},
+		{"maxAgeMs negative", eventServer(newFakeFeed()), fox, poll(`"name":"mairc.pm","maxAgeMs":-1`), invalid},
+		{"maxAgeMs a string", eventServer(newFakeFeed()), fox, poll(`"name":"mairc.pm","maxAgeMs":"5"`), invalid},
+		{
+			"the feed fails", eventServer(&fakeFeed{failing: true}), fox, poll(`"name":"mairc.pm"`),
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"internal error"}}`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reply := c.server.Handle(context.Background(), &c.sess, []byte(c.in))
+			if string(reply.Body) != c.want {
+				t.Fatalf("\n got: %s\nwant: %s", reply.Body, c.want)
+			}
+		})
+	}
+	reads := []struct {
+		params string
+		maxAge time.Duration
+		limit  int
+	}{
+		{`"name":"mairc.pm","cursor":null`, 0, 101},
+		{`"name":"mairc.pm","maxAgeMs":60000,"maxEvents":5`, time.Minute, 6},
+		{`"name":"mairc.pm","maxEvents":5000`, 0, 101},
+		{`"name":"mairc.pm","maxAgeMs":1e300`, time.Duration(math.MaxInt64/int64(time.Millisecond)) * time.Millisecond, 101},
+	}
+	for _, r := range reads {
+		feed := newFakeFeed()
+		reply := eventServer(feed).Handle(context.Background(), &core.Session{Name: "fox"}, []byte(poll(r.params)))
+		if !strings.Contains(string(reply.Body), `"resultType":"complete"`) || feed.maxAge != r.maxAge || feed.limit != r.limit {
+			t.Errorf("%s: %s; feed asked for maxAge %v limit %d, want %v %d", r.params, reply.Body, feed.maxAge,
+				feed.limit, r.maxAge, r.limit)
+		}
+	}
+}
+
+// fixedClock never moves: a stream's quiet time is always the whole heartbeat.
+type fixedClock struct{}
+
+func (fixedClock) Now() time.Time { return time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC) }
+
+// events/stream sends active, the backlog, each new event when woken, a heartbeat when Wait times out, and ends
+// with ctx (mairc-sti).
+func TestStream(t *testing.T) {
+	sub := `,"_meta":{"io.modelcontextprotocol/subscriptionId":"s1"}}}`
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	feed := newFakeFeed()
+	var sent []string
+	var waits []time.Duration
+	// Each Wait plays the next step: a message wakes the stream, one for someone else wakes it for nothing, a
+	// quiet heartbeat interval, the end.
+	steps := []func() bool{
+		func() bool {
+			feed.add(core.Message{ID: 10, At: fixedClock{}.Now(), Sender: "owl", Kind: core.KindPM, Body: "new"})
+			return true
+		},
+		func() bool {
+			feed.add(core.Message{ID: 11, At: fixedClock{}.Now(), Sender: "owl", Kind: core.KindRoom, Body: "not a pm"})
+			return true
+		},
+		func() bool { return false },
+		func() bool { cancel(); return false },
+	}
+	push := Push{
+		Emit: func(msg []byte) error { sent = append(sent, string(msg)); return nil },
+		Wait: func(_ context.Context, d time.Duration) bool {
+			waits = append(waits, d)
+			step := steps[0]
+			steps = steps[1:]
+			return step()
+		},
+		Clock: fixedClock{},
+	}
+	in := `{"jsonrpc":"2.0","id":"s1","method":"events/stream","params":{"name":"mairc.pm","cursor":"3","heartbeatMs":1000,` +
+		eventMeta + `}}`
+	reply := eventServer(feed).Stream(ctx, &core.Session{Name: "fox"}, []byte(in), push)
+	if reply.Body != nil || !reply.Modern || reply.Status != 200 {
+		t.Fatalf("reply after the stream: %+v", reply)
+	}
+	want := []string{
+		`{"jsonrpc":"2.0","method":"notifications/events/active","params":{"cursor":"3","truncated":false,"heartbeatMs":5000` + sub,
+		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"4","name":"mairc.pm","timestamp":"2026-12-08T10:00:00.000Z","data":{"from":"dog","text":"hi fox","line":"pm dog: hi fox"},"cursor":"4"` + sub,
+		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"7","name":"mairc.pm","timestamp":"2026-12-08T10:00:01.500Z","data":{"from":"owl","text":"also \"quoted\"","line":"pm owl: also \"quoted\""},"cursor":"7"` + sub,
+		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"10","name":"mairc.pm","timestamp":"2026-12-08T10:00:00.000Z","data":{"from":"owl","text":"new","line":"pm owl: new"},"cursor":"10"` + sub,
+		`{"jsonrpc":"2.0","method":"notifications/events/heartbeat","params":{"cursor":"11"` + sub,
+	}
+	if strings.Join(sent, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("sent\n%s\nwant\n%s", strings.Join(sent, "\n"), strings.Join(want, "\n"))
+	}
+	for _, d := range waits {
+		if d != 5*time.Second {
+			t.Fatalf("waited %v, want the granted 5s heartbeat", waits)
+		}
+	}
+	if len(steps) != 0 {
+		t.Fatalf("%d steps never ran", len(steps))
+	}
+}
+
+// A stream that cannot start answers like Handle and sends nothing; a write that fails ends it; with no cursor it
+// starts from now.
+func TestStreamEnds(t *testing.T) {
+	stream := func(params string) string {
+		return `{"jsonrpc":"2.0","id":2,"method":"events/stream","params":{` + params + eventMeta + `}}`
+	}
+	noWait := func(context.Context, time.Duration) bool { t.Error("waited"); return false }
+	cases := []struct {
+		name string
+		sess core.Session
+		in   string
+		want string
+	}{
+		{
+			"no name",
+			core.Session{},
+			stream(`"name":"mairc.pm",`),
+			`{"jsonrpc":"2.0","id":2,"error":{"code":-32024,"message":"no name: call irc_name"}}`,
+		},
+		{
+			"unknown event",
+			core.Session{Name: "fox"},
+			stream(`"name":"x",`),
+			`{"jsonrpc":"2.0","id":2,"error":{"code":-32023,"message":"not found","data":{"kind":"event"}}}`,
+		},
+		{"another method", core.Session{Name: "fox"}, `{"jsonrpc":"2.0","id":2,"method":"events/list","params":{` + eventMeta + `}}`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var sent int
+			push := Push{Emit: func([]byte) error { sent++; return nil }, Wait: noWait, Clock: fixedClock{}}
+			reply := eventServer(newFakeFeed()).Stream(context.Background(), &c.sess, []byte(c.in), push)
+			if sent != 0 || reply.Body == nil || (c.want != "" && string(reply.Body) != c.want) {
+				t.Fatalf("sent %d, reply %s", sent, reply.Body)
+			}
+		})
+	}
+	t.Run("a failed write ends it", func(t *testing.T) {
+		var sent []string
+		push := Push{
+			Emit:  func(msg []byte) error { sent = append(sent, string(msg)); return errors.New("gone") },
+			Wait:  noWait,
+			Clock: fixedClock{},
+		}
+		eventServer(newFakeFeed()).Stream(context.Background(), &core.Session{Name: "fox"}, []byte(stream(`"name":"mairc.pm",`)), push)
+		if len(sent) != 1 || !strings.Contains(sent[0], `"params":{"cursor":"9","truncated":false,"heartbeatMs":30000,`) {
+			t.Fatalf("sent %q", sent)
+		}
+	})
 }
