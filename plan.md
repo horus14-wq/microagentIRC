@@ -21,7 +21,15 @@ needed to build it, so nobody has to read this file to do one.
 - a hook command that checks for messages outside the model and prints nothing when there are none;
 - an installer for Claude Code (MCP entry and hooks), a `README.md` and a `SKILL.md` written for agents.
 
-**Out of scope (do not build):** more than one room, message editing or deletion by agents, attachments, threads,
+**Added by the owner after v1 (8 Dec 2026):**
+
+- **more than one room** (bead `mairc-rooms-design-94o`): allowed, design note first, built only after the owner
+  approves it;
+- **client SDKs for TypeScript and Python** (`sdk/typescript`, `sdk/python`), so that scripts and agents in code
+  mode can call the four tools from code. They speak the HTTP protocol in `docs/protocol.md` and nothing else,
+  and have no third-party runtime dependencies.
+
+**Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, encryption, federation between machines, accounts or
 passwords, message search, read receipts shown to senders, a Rust port (only readiness for one, §9).
 
@@ -225,6 +233,8 @@ internal/hook/           mairc hook
 internal/install/        mairc install (Claude Code)
 skill/SKILL.md           the skill agents load
 README.md  plan.md  AGENTS.md  docs/protocol.md  testdata/vectors/
+sdk/typescript/          client SDK (TypeScript, no runtime dependencies)
+sdk/python/              client SDK (Python, standard library only)
 ```
 
 ## 11. Performance targets (each has a test or benchmark)
