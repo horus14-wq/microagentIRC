@@ -98,7 +98,9 @@ four tools together (§6), enforced by a test.
 
 ## 4. Settings
 
-Stored in `$MAIRC_HOME/config.json`, read by the daemon at start and on `mairc config set`. Unknown keys are an
+Stored in `$MAIRC_HOME/config.json`, read by the daemon at start and on `mairc config set`. The file holds only
+the keys set; every other key takes its default, so a default changed in a later release reaches it.
+`mairc config unset <key>` drops a key back to its default. Unknown keys are an
 error. Every value is validated; an invalid file stops the daemon with a message naming the key.
 
 | Key | Meaning | Range | Default |

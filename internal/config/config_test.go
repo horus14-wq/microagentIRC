@@ -156,7 +156,7 @@ func TestHub(t *testing.T) {
 	}
 	s := core.DefaultSettings()
 	s.Hub = "https://hub:8443"
-	if err := Save(path, s); err != nil {
+	if err := Save(path, s, []string{"hub"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := Load(path); err != nil || got.Hub != "https://hub:8443" {
@@ -276,7 +276,7 @@ func TestSaveRoundTripsAndIsAtomic(t *testing.T) {
 	s := core.DefaultSettings()
 	s.KeepHours = 99
 	s.PublicEnabled = false
-	if err := Save(path, s); err != nil {
+	if err := Save(path, s, Keys()); err != nil {
 		t.Fatal(err)
 	}
 	back, err := Load(path)
@@ -296,8 +296,11 @@ func TestSaveRoundTripsAndIsAtomic(t *testing.T) {
 	bad := core.DefaultSettings()
 	bad.KeepHours = 0
 	old, _ := os.ReadFile(path) // #nosec G304 -- test file in t.TempDir
-	if err := Save(path, bad); err == nil || err.Error() != "keep_hours: must be between 1 and 8760" {
+	if err := Save(path, bad, nil); err == nil || err.Error() != "keep_hours: must be between 1 and 8760" {
 		t.Fatalf("Save(invalid) = %v", err)
+	}
+	if err := Save(path, s, []string{"bogus"}); err == nil || err.Error() != "unknown setting: bogus" {
+		t.Fatalf("Save(unknown key) = %v", err)
 	}
 	got, _ := os.ReadFile(path) // #nosec G304 -- test file in t.TempDir
 	if !bytes.Equal(old, got) {
@@ -308,7 +311,7 @@ func TestSaveRoundTripsAndIsAtomic(t *testing.T) {
 func TestGoldenDefault(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	if err := Save(path, core.DefaultSettings()); err != nil {
+	if err := Save(path, core.DefaultSettings(), Keys()); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(path) // #nosec G304 -- test file in t.TempDir
@@ -517,7 +520,7 @@ func TestRun(t *testing.T) {
 		dir := t.TempDir()
 		p := Paths{Home: dir, Config: filepath.Join(dir, "config.json")}
 		var out, errOut bytes.Buffer
-		if err := Save(p.Config, core.DefaultSettings()); err != nil {
+		if err := Save(p.Config, core.DefaultSettings(), nil); err != nil {
 			t.Fatal(err)
 		}
 		return p, &out, &errOut
@@ -573,6 +576,64 @@ func TestRun(t *testing.T) {
 		}
 	})
 
+	// mairc-yol: the file holds only the keys set, in Keys() order, so a default changed later reaches the rest.
+	fileIs := func(t *testing.T, p Paths, want string) {
+		t.Helper()
+		got, err := os.ReadFile(p.Config) // #nosec G304 -- test file in t.TempDir
+		if err != nil || string(got) != want {
+			t.Fatalf("config.json = %q, %v\nwant %q", got, err, want)
+		}
+	}
+	write := func(t *testing.T, p Paths, body string) {
+		t.Helper()
+		if err := os.WriteFile(p.Config, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("set writes one key", func(t *testing.T) {
+		p, out, errOut := newRun(t)
+		fileIs(t, p, "{}\n")
+		if rc := Run([]string{"set", "keep_hours", "48"}, p, out, errOut, nil); rc != 0 {
+			t.Fatalf("rc = %d, errOut = %s", rc, errOut)
+		}
+		fileIs(t, p, "{\n  \"keep_hours\": 48\n}\n")
+		if s, err := Load(p.Config); err != nil || s.MaxPrivateLen != core.DefaultSettings().MaxPrivateLen {
+			t.Fatalf("a key not set follows the default: %+v %v", s, err)
+		}
+	})
+
+	t.Run("set keeps the keys the file has", func(t *testing.T) {
+		p, out, errOut := newRun(t)
+		write(t, p, `{"listen":"127.0.0.1:4848","max_private_len":256}`)
+		if rc := Run([]string{"set", "keep_hours", "48"}, p, out, errOut, nil); rc != 0 {
+			t.Fatalf("rc = %d, errOut = %s", rc, errOut)
+		}
+		fileIs(t, p, "{\n  \"max_private_len\": 256,\n  \"keep_hours\": 48,\n  \"listen\": \"127.0.0.1:4848\"\n}\n")
+	})
+
+	t.Run("unset", func(t *testing.T) {
+		p, out, errOut := newRun(t)
+		write(t, p, `{"max_private_len":256,"keep_hours":48}`)
+		reloads := 0
+		reload := func() error { reloads++; return nil }
+		if rc := Run([]string{"unset", "max_private_len"}, p, out, errOut, reload); rc != 0 {
+			t.Fatalf("rc = %d, errOut = %s", rc, errOut)
+		}
+		if want := "max_private_len = " + strconv.Itoa(core.DefaultSettings().MaxPrivateLen) + "\n"; out.String() != want || reloads != 1 {
+			t.Fatalf("out %q, reloads %d", out.String(), reloads)
+		}
+		fileIs(t, p, "{\n  \"keep_hours\": 48\n}\n")
+		out.Reset()
+		if rc := Run([]string{"unset", "hub"}, p, out, errOut, reload); rc != 0 || out.String() != "hub = \n" {
+			t.Fatalf("unset a key the file lacks: rc %d, out %q", rc, out.String())
+		}
+		fileIs(t, p, "{\n  \"keep_hours\": 48\n}\n")
+		if rc := Run([]string{"unset", "bogus"}, p, out, errOut, reload); rc != 1 || errOut.String() != "unknown setting: bogus\n" {
+			t.Fatalf("unset bogus: rc %d, errOut %q", rc, errOut.String())
+		}
+	})
+
 	t.Run("set invalid", func(t *testing.T) {
 		p, out, errOut := newRun(t)
 		if rc := Run([]string{"set", "keep_hours", "0"}, p, out, errOut, nil); rc != 1 ||
@@ -594,12 +655,17 @@ func TestRun(t *testing.T) {
 
 	t.Run("usage", func(t *testing.T) {
 		p, out, errOut := newRun(t)
-		for _, args := range [][]string{{"bogus"}, {"get"}, {"set", "k"}, {"set", "k", "v", "x"}, {"get", "k", "x"}} {
+		for _, args := range [][]string{
+			{"bogus"}, {"get"}, {"set", "k"}, {"set", "k", "v", "x"}, {"get", "k", "x"}, {"unset"}, {"unset", "k", "x"},
+		} {
 			out.Reset()
 			errOut.Reset()
-			if rc := Run(args, p, out, errOut, nil); rc != 2 {
-				t.Errorf("Run(%v) rc = %d, want 2", args, rc)
+			if rc := Run(args, p, out, errOut, nil); rc != 2 || errOut.String() != configUsage+"\n" {
+				t.Errorf("Run(%v) rc = %d, errOut %q", args, rc, errOut.String())
 			}
+		}
+		if configUsage != "usage: mairc config [get <key> | set <key> <value> | unset <key>]" {
+			t.Fatal(configUsage)
 		}
 	})
 }

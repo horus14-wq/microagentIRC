@@ -245,7 +245,7 @@ func TestADaemonDoesNotStartWhereAHubIsSet(t *testing.T) {
 	}
 	s := core.DefaultSettings()
 	s.Hub = "https://hub.tail1.ts.net"
-	if err := config.Save(paths.Config, s); err != nil {
+	if err := config.Save(paths.Config, s, []string{"hub"}); err != nil {
 		t.Fatal(err)
 	}
 	_, done := startRun(t.Context(), paths)

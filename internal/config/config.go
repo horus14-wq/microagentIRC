@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -81,14 +82,16 @@ func Load(path string) (core.Settings, error) {
 	return s, Validate(s)
 }
 
-// Save writes the settings as indented JSON, atomically (temp file in the same directory, fsync,
-// rename), mode 0600. On Windows the mode bits are not an access control: the file is private because it lives in
-// the per-user data directory (see ResolvePaths).
-func Save(path string, s core.Settings) error {
+// Save writes the named keys of the settings as indented JSON in Keys() order, atomically (temp file in the same
+// directory, fsync, rename), mode 0600. Only those keys are written: a key left out takes its default whenever the
+// file is loaded, so a later change of a default reaches it. Every value of s is validated first, written or not;
+// a key that is not a setting is "unknown setting: <key>". On Windows the mode bits are not an access control: the
+// file is private because it lives in the per-user data directory (see ResolvePaths).
+func Save(path string, s core.Settings, keys []string) error {
 	if err := Validate(s); err != nil {
 		return err
 	}
-	body, err := json.MarshalIndent(s, "", "  ")
+	body, err := encode(s, keys)
 	if err != nil {
 		return err
 	}
@@ -119,6 +122,66 @@ func Save(path string, s core.Settings) error {
 		return err
 	}
 	return nil
+}
+
+// encode renders the named keys of s as an indented JSON object in Keys() order, without a final newline.
+func encode(s core.Settings, keys []string) ([]byte, error) {
+	want := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if !known(key) {
+			return nil, fmt.Errorf("unknown setting: %s", key)
+		}
+		want[key] = true
+	}
+	all, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(all, &values); err != nil {
+		return nil, err
+	}
+	body := []byte("{")
+	for _, key := range Keys() {
+		if !want[key] {
+			continue
+		}
+		if len(body) > 1 {
+			body = append(body, ',')
+		}
+		name, err := json.Marshal(key)
+		if err != nil {
+			return nil, err
+		}
+		body = append(append(append(append(body, "\n  "...), name...), ": "...), values[key]...)
+	}
+	if len(body) > 1 {
+		body = append(body, '\n')
+	}
+	return append(body, '}'), nil
+}
+
+// fileKeys returns the keys the settings file sets, in Keys() order; none when it does not exist. The caller has
+// already loaded the file, so its JSON and its keys are known to be good.
+func fileKeys(path string) ([]string, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is the caller-provided settings file
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	var keys []string
+	for _, key := range Keys() {
+		if _, ok := fields[key]; ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
 }
 
 // A numeric or boolean setting's bounds; kind picks the error text. A text setting (listen, hub) has text instead:
@@ -354,10 +417,12 @@ func emit(w io.Writer, format string, args ...any) {
 }
 
 // Run implements `mairc config`: with no arguments it prints every "key = value" line in Keys()
-// order; `get <key>` prints the value; `set <key> <value>` loads, sets, saves and prints
-// "key = value". It writes to out and errOut and returns the process exit code (0 ok, 1 error,
-// 2 usage). After a successful set it calls reload(), which the caller wires to the daemon; a
-// reload error is printed to errOut as "saved; daemon not reloaded: <err>" and still returns 0.
+// order; `get <key>` prints the value; `set <key> <value>` sets one key and prints "key = value";
+// `unset <key>` drops the key from the file, so it takes its default, and prints "key = <default>". The file
+// holds only the keys set: a default changed in a later release reaches every key not set. It writes to out and
+// errOut and returns the process exit code (0 ok, 1 error, 2 usage). After a successful set or unset it calls
+// reload(), which the caller wires to the daemon; a reload error is printed to errOut as
+// "saved; daemon not reloaded: <err>" and still returns 0.
 func Run(args []string, p Paths, out, errOut io.Writer, reload func() error) int {
 	s, err := Load(p.Config)
 	if err != nil {
@@ -379,25 +444,49 @@ func Run(args []string, p Paths, out, errOut io.Writer, reload func() error) int
 		}
 		emit(out, "%s\n", v)
 		return 0
-	case args[0] == "set" && len(args) == 3:
-		if err := Set(&s, args[1], args[2]); err != nil {
-			emit(errOut, "%s\n", err)
-			return 1
-		}
-		if err := Save(p.Config, s); err != nil {
-			emit(errOut, "%s\n", err)
-			return 1
-		}
-		v, _ := Get(s, args[1])
-		emit(out, "%s = %s\n", args[1], v)
-		if reload != nil {
-			if err := reload(); err != nil {
-				emit(errOut, "saved; daemon not reloaded: %s\n", err)
-			}
-		}
-		return 0
+	case (args[0] == "set" && len(args) == 3) || (args[0] == "unset" && len(args) == 2):
+		return change(args, s, p, out, errOut, reload)
 	default:
-		emit(errOut, "usage: mairc config [get <key> | set <key> <value>]\n")
+		emit(errOut, "%s\n", configUsage)
 		return 2
 	}
+}
+
+// configUsage is the usage line of `mairc config`.
+const configUsage = "usage: mairc config [get <key> | set <key> <value> | unset <key>]"
+
+// change runs `set <key> <value>` or `unset <key>` for Run: the file keeps the keys it set before, plus the key set
+// or minus the key unset, which then takes its default. It prints "key = value" in force and asks for a reload.
+func change(args []string, s core.Settings, p Paths, out, errOut io.Writer, reload func() error) int {
+	key := args[1]
+	keys, err := fileKeys(p.Config)
+	if err == nil {
+		if args[0] == "set" {
+			err = Set(&s, key, args[2])
+			if !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		} else {
+			var def string
+			if def, err = Get(core.DefaultSettings(), key); err == nil {
+				err = Set(&s, key, def)
+				keys = slices.DeleteFunc(keys, func(k string) bool { return k == key })
+			}
+		}
+	}
+	if err == nil {
+		err = Save(p.Config, s, keys)
+	}
+	if err != nil {
+		emit(errOut, "%s\n", err)
+		return 1
+	}
+	v, _ := Get(s, key)
+	emit(out, "%s = %s\n", key, v)
+	if reload != nil {
+		if err := reload(); err != nil {
+			emit(errOut, "saved; daemon not reloaded: %s\n", err)
+		}
+	}
+	return 0
 }

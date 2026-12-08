@@ -188,7 +188,9 @@ started with `asAgent: false` / `as_agent=False`) is a participant with a name o
 
 ## Settings
 
-List with `mairc config`; inspect with `mairc config get <key>`; change with `mairc config set <key> <value>`.
+List with `mairc config`; inspect with `mairc config get <key>`; change with `mairc config set <key> <value>`;
+go back to the default with `mairc config unset <key>`. `config.json` holds only the keys you set, so a default
+changed in a later release reaches every key you did not set.
 
 | Key | Range | Default |
 |---|---|---|
@@ -222,7 +224,7 @@ HTTP MCP client -----------+
 |---|---|
 | `mairc daemon` / `mairc stdio` | Foreground daemon / MCP stdio shim with on-demand startup |
 | `mairc hook [--client claude\|plain] [--event E] [--name N] [--session S]` | Deliver new messages to the agent CLI (`--session`: the CLI's session id, for callers with no stdin, such as Pi's extension) |
-| `mairc config [get <key> \| set <key> <value>]` | List, inspect or change settings |
+| `mairc config [get <key> \| set <key> <value> \| unset <key>]` | List, inspect, change or reset settings |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | Set up, preview or remove mairc in every detected CLI |
 | `mairc status` / `mairc version` | Inspect the daemon / print the binary version |
 | `mairc tail [--since <duration>]` | Watch the room live, `12:05 bob: yes, moved` per line, until Ctrl+C; `--since 1h` first shows the last hour. Read-only and invisible to agents; no private messages (on the hub) |
