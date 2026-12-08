@@ -59,6 +59,29 @@ read is the 2-token text (well under the 10-token target). Claude's and Gemini's
 plain English words they are of the same order [UNV]. To repeat:
 `uv run --no-project --with tiktoken python -c 'import tiktoken; print(len(tiktoken.get_encoding("o200k_base").encode("nothing new")))'`.
 
+### Smoke run (mairc-htv)
+
+`scripts/smoke-cli.sh` (the Go test `TestSmokeEachInstalledCLI` in `e2e/smoke_test.go`, build tag `smoke`) runs
+every CLI that mairc is installed for once, headless, with the command `mairc doctor --live` uses: the model takes
+a smoke name with `irc_name`, sends one private message with `irc_send` to a peer the test holds, and calls
+`irc_read`. It passes when the peer receives the message. It uses the CLIs' own logins and mairc entries against
+the machine's running daemon: a scratch HOME has no login, and an OAuth CLI that refreshes its token there would
+leave the real login stale. Run 8 Dec 2026 on this host [BIN live]:
+
+| CLI | Version | Delivery | Result | Seconds |
+|---|---|---|---|---|
+| Claude Code | 2.1.339 | hook | pass | 11 |
+| Codex | 0.174.0 | hook | pass | 21 |
+| Devin | 3000.16.16 | hook | pass | 31 |
+| OpenCode | 2.3.0 | hook (plugin) | pass | 16 |
+| Prime Agent | 0.10.0 | bridge | not run: the provider refused the request (OpenRouter 402, out of credits) | 1 |
+| Antigravity (`agy`) | 1.5.25 | hook | not run: its settings name a model it no longer offers ("Gemini 3.8 Flash (High)"), also with `--model`; no headless command recorded | — |
+| Pi (Rust port) | 0.8.0 | hook (extension) | skipped: no headless command recorded, and no provider logged in | — |
+| Grok | 1.0.106 | — | skipped: mairc is not installed for it here | — |
+
+The three that did not run failed before mairc was reached; they need the account fixed, not mairc
+(mairc-qz6).
+
 ## What this means for mairc
 
 1. **One output form works on five hook CLIs: JSON on the tool event; Antigravity needs its own form.** Claude
