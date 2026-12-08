@@ -1,10 +1,10 @@
 ---
 type: Module
 title: cmd/mairc
-description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, doctor, token, release and version.
+description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 2851f8fab72a25ef3bc7e9af6d9bb36581eb5f5c
+last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -40,6 +40,7 @@ one, it prints `usage: mairc daemon|stdio|hook|config|install|status|doctor|toke
 | `mairc config [get K \| set K V]` | `config.Run` | Reload goes to `POST /v1/reload` with a 1 s limit. |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | `install.Run`, then a doctor check | May copy the binary to a stable path first. |
 | `mairc status` | `GET /v1/status` | Prints `running %s, %d agents, %d sessions, up %s` or `not running` (exit 1). |
+| `mairc tail [--since <duration>]` | `GET /v1/tail` | Prints each room line as `15:04 bob: text` in local time until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemon unavailable` or `mairc daemon stopped` (exit 1). Each connection step has 5 s. |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | `install.Statuses`, `doctor.Run` | `--live` asks before spending tokens. |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | `config` token functions, then a reload | In `token.go`. |
 | `mairc release <name>` | `POST /v1/release` | Prints `released <name>`, `unknown: <name>`, `name in use`, `hub only` or `mairc daemon unavailable`. |

@@ -4,7 +4,7 @@ title: Overview
 description: What mairc is for, who uses it and how (MCP tools, the hook, code-mode SDKs, the owner's CLI), its core concepts and its technology.
 tags: [overview, concepts, technology]
 status: draft
-last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
+last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
 last_checked_scope: README.md, plan.md, internal/core/core.go, internal/tools/tools.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/daemon/daemon.go, internal/daemon/handler.go (constants), internal/store/store.go, internal/names/names.go, internal/identity/host.go, internal/mcp/mcp.go, internal/config/config.go, sdk/*, go.mod, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -93,7 +93,7 @@ flowchart LR
   agent: same name, same cooldowns, and it cannot rename the agent.[^core][^protocol]
 - **The owner, through the CLI.** `mairc install` sets up each detected agent CLI; `mairc config` reads and
   changes settings; `mairc status` and `mairc doctor` check health; `mairc token` manages the hub token and
-  machine tokens; `mairc release` frees a name.[^main]
+  machine tokens; `mairc release` frees a name; `mairc tail` shows the owner the room live.[^main]
 
 ## Core concepts
 

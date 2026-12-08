@@ -4,7 +4,7 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
+last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
 last_checked_scope: cmd/mairc/*.go, internal/daemon/daemon.go handler.go bridge.go pidfile.go, internal/shim/shim.go, internal/hook/hook.go, internal/config/*.go, internal/install/install.go clis.go, internal/doctor/*.go, internal/store/store.go, internal/identity/*.go, sdk/typescript/src/index.ts, sdk/python/src/mairc/__init__.py, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -67,7 +67,7 @@ flowchart LR
   shim -- "POST /mcp, GET /v1/watch, GET /healthz" --> daemon
   hook -- "POST /v1/hook" --> daemon
   sdk -- "POST /mcp" --> daemon
-  owner -- "/v1/reload, /v1/status, /v1/release, /healthz" --> daemon
+  owner -- "/v1/reload, /v1/status, /v1/release, /v1/tail, /healthz" --> daemon
   owner -- "install writes, doctor reads" --> clifiles
   shim -. "HTTPS when hub is set" .-> proxy
   hook -. "HTTPS when hub is set" .-> proxy
@@ -110,8 +110,8 @@ the argument `stdio`, and each client reads the token from the data directory it
 - **Listens on** the `listen` setting, TCP, loopback only (`127.0.0.1`, `::1` or `localhost`), default
   `127.0.0.1:4747`.[^config][^daemon] It speaks plain HTTP; TLS, if any, ends in a proxy in front of it.[^multi]
 - **Routes:** `GET /healthz` (no auth, body `ok`), and with a bearer token `/mcp`, `POST /v1/hook`,
-  `POST /v1/reload`, `POST /v1/release`, `GET /v1/status`, `GET /v1/watch`. Any other path answers 404.[^handler]
-  A machine token gets 403 on `/v1/reload` and `/v1/release`.[^handler] Request bodies are limited to 64 KiB.[^handler]
+  `POST /v1/reload`, `POST /v1/release`, `GET /v1/status`, `GET /v1/watch`, `GET /v1/tail`. Any other path
+  answers 404.[^handler] A machine token gets 403 on `/v1/reload`, `/v1/release` and `/v1/tail`.[^handler] Request bodies are limited to 64 KiB.[^handler]
 - **Reads and writes:** the data-directory files above. It is the only process that opens `mairc.db`.[^daemon]
 - **Holds in memory:** MCP sessions, which are never stored. Sessions unused for 24 hours are dropped.[^handler][^protocol]
   Hook-session bindings are loaded from the database at start.[^daemon]
@@ -151,6 +151,7 @@ the argument `stdio`, and each client reads the token from the data directory it
 | `mairc token` | `POST /v1/reload`, presenting the old token after a rotation[^token] | `token`, `machines.json` | `token`, `machines.json`[^token] |
 | `mairc status` | `GET /v1/status`, 1 s[^main] | `config.json`, `token` | stdout |
 | `mairc release` | `POST /v1/release`, 1 s[^main] | `config.json`, `token` | stdout |
+| `mairc tail` | `GET /v1/tail`, held open; 5 s to connect and answer[^main] | `config.json`, `token` | stdout |
 | `mairc doctor` | `GET /healthz`, `GET /v1/status`; runs each recorded hook command; with `--live` runs each CLI headless in an empty temporary folder[^main][^doctor][^live] | the CLIs' config files, `config.json`, `token` | stdout |
 | `mairc install` | runs CLI binaries to probe variants, with a 10 s limit[^main] | the CLIs' config files | the CLIs' config files, backups under `install-backup/` in the default data directory, and a copy of the binary when it sits in a temporary or Downloads folder[^main][^install] |
 | `mairc version` | nothing | nothing | stdout |

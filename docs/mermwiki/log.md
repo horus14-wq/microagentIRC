@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: mairc tail (bead mairc-un9)
+
+[Overview](01-overview.md), [C4 containers](03-c4-containers.md), [boundaries](05-boundary-interfaces.md),
+[daemon](modules/daemon.md) and [cmd/mairc](modules/cmd-mairc.md) checked against `884f121cee3cbfe6d5a10f59154208bb1937c7d0`:
+the `mairc tail` command and the `GET /v1/tail` route.
+
 ## 2026-12-08: new defaults (bead mairc-8ql)
 
 [Overview](01-overview.md), [C4 containers](03-c4-containers.md), [boundaries](05-boundary-interfaces.md),

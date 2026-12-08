@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
+last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -46,7 +46,7 @@ flowchart LR
     SDK["SDK client (code mode)"] -->|"Bearer token"| D["mairc daemon HTTP"]
     SH -->|"Bearer token"| D
     HK -->|"Bearer token"| D
-    CMD["mairc status, release, config set, token, doctor"] -->|"Bearer token"| D
+    CMD["mairc status, tail, release, config set, token, doctor"] -->|"Bearer token"| D
     PX["HTTPS proxy for a hub"] -->|"Bearer token, plain HTTP on loopback"| D
     D -->|"exec prime-agent send"| PA["Prime Agent"]
     INS["mairc install"] -->|"writes user files"| CFG["CLI config files"]
@@ -69,7 +69,7 @@ flowchart LR
 - **Hub token**: the `token` file in the mairc home, 64 hex characters, mode 0600, made by the daemon when missing,
   compared in constant time. It may do everything.[^protocol][^handler]
 - **Machine token**: made with `mairc token add <machine>`. The hub keeps only its SHA-256, in `machines.json`. It
-  may act only for seats on that machine; `/v1/reload` and `/v1/release` answer `403` to it.[^handler][^token][^protocol]
+  may act only for seats on that machine; `/v1/reload`, `/v1/release` and `/v1/tail` answer `403` to it.[^handler][^token][^protocol]
 - A missing or unknown token answers `401` with an empty body. Tokens are read again on `POST /v1/reload` and once a
   minute.[^handler][^daemon]
 - The TypeScript SDK reads the same `token` file by default and reads it again once on a `401`.[^sdkts]
@@ -87,6 +87,7 @@ flowchart LR
 | `/v1/release` | POST | hub token only (machine: `403`) | `204`; `400` no name; `404` unknown name; `409` held by a live session; `503` when the daemon has no stored bindings |
 | `/v1/status` | GET | hub or machine token | `200` JSON `{"version","uptime_s","agents","sessions","who_calls"}` |
 | `/v1/watch` | GET | hub or machine token, with `Mcp-Session-Id` | `200`, held open; `400` without the header; `404` unknown session |
+| `/v1/tail` | GET | hub token only (machine: `403`) | `200` `application/x-ndjson`, one `{"id","at_ms","sender","body"}` per room line, held open; `400` bad `since_ms` |
 
 Sources: the handler and the protocol document.[^handler][^protocol] Any other path answers `404` after auth. A known
 path with the wrong method answers `405` with an `Allow` header. A body over 64 KiB answers `413`. Server timeouts:
@@ -223,6 +224,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc config [get <key> \| set <key> <value>]` | prints, reads or sets `config.json`; `set` asks for a reload (not on a spoke) | `POST /v1/reload` | `key = value`; `saved; daemon not reloaded: <err>`; `usage: mairc config [get <key> \| set <key> <value>]`[^config][^main] |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | writes the CLI config (below); after a real install it runs the doctor's checks | files; the doctor's probes | `mairc will change:`, `Proceed? [y/N] `[^main] |
 | `mairc status` | asks the daemon | `GET /v1/status` | `running <version>, <n> agents, <n> sessions, up <duration>` or `not running` (exit 1)[^main] |
+| `mairc tail [--since <duration>]` | shows the room live to the owner; read-only, no private messages | `GET /v1/tail`, hub token | `15:04 bob: text` per line; `hub only`, `mairc daemon unavailable`, `mairc daemon stopped` (exit 1); `usage: mairc tail [--since <duration>]` (exit 2)[^main] |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | checks the daemon, each CLI's MCP entry and hook; `--live` runs a CLI once | `/healthz`, `/v1/status`, the hook command | one line per check[^main] |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | manages the hub and machine tokens | the token files; `rotate`, `add` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
 | `mairc release <name>` | frees a name for an agent that moved | `POST /v1/release`, hub token | `released <name>`, `unknown: <name>`, `name in use`, `hub only`, `mairc daemon unavailable`[^main] |

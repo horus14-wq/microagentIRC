@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -99,6 +99,7 @@ answer is 401.[^handler]
 | POST `/v1/release` | `mairc release <name>` | 204, 404 unknown, 409 held, 400, 503 without bindings. Hub token only. |
 | GET `/v1/status` | `mairc status` and doctor | JSON with `version`, `uptime_s`, `agents`, `sessions`, `who_calls` |
 | GET `/v1/watch` | a shim holds this open so its session stays live | held until close |
+| GET `/v1/tail` | `mairc tail` | NDJSON room lines, held until close; `since_ms` sends the backlog first; 400 bad `since_ms`. Hub token only. |
 
 Any other path gets 404. A wrong method gets 405. A body over `maxBody` (64 KiB) gets 413.[^handler]
 
