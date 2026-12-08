@@ -21,6 +21,16 @@ Work items: beads in `.beads/` (prefix `mairc`). **Each bead is self-contained: 
    in the beads. Tests assert them byte for byte.
 5. **Stay in your package.** A bead names the files it owns. Touch other packages only where the bead says.
 6. Never delete another agent's work, never force-push, never rewrite history. Branch `main` only.
+7. **Comments.** Every package or module has a doc comment (Go `// Package x` or `// Command mairc`; TypeScript a
+   `/** ... @packageDocumentation */` block atop the entry file; Python a module docstring). Every exported or
+   public item has one too: Go starting with its name, TSDoc on each export and public member (constructors
+   included), Python docstrings on names without a leading `_`. The first sentence is a one-line summary of about
+   fifteen words. Then say what the signature cannot: preconditions, side effects, ownership, concurrency, units,
+   limits and how it fails (Go: the sentinel errors; TypeScript: "Throws `MaircError` when ..."; Python: a
+   `Raises:` section). Never restate the name or type. Comments in bodies explain why, not what: no history,
+   design journals or rule tables. Cite a bead id or `plan.md §n` only while it still points at what the comment
+   says; `TODO` only as `TODO(mairc-xxx):` naming an open bead. Plain English; never name other private projects.
+   Checked by golangci-lint (revive `exported`, `package-comments`) and ruff (`D1`); TypeScript is checked by hand.
 
 ## Toolchain
 

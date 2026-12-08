@@ -1,8 +1,9 @@
-// Package install implements `mairc install`: it registers mairc's MCP server and hooks with Claude Code, merging
-// into the user's or the project's files without overwriting anything else, and prints the two snippets for other
-// agent CLIs.
+// Package install implements `mairc install`: it registers mairc's MCP server, and its hook, plugin or extension
+// where the CLI has one, with each supported agent CLI detected on the machine (or named with --only; the list is
+// clis.go), merging into the user's or the project's files without overwriting anything else. --uninstall removes
+// what it added; --print changes nothing and prints the snippets instead.
 //
-// File locations and JSON shapes were checked against the Claude Code documentation on 17 Nov 2026
+// Claude Code's file locations and JSON shapes were checked against the Claude Code documentation on 17 Nov 2026
 // (https://code.claude.com/docs/en/mcp and https://code.claude.com/docs/en/hooks; docs.claude.com redirects there):
 //   - MCP servers: user scope in ~/.claude.json under the top-level "mcpServers"; project scope in <project>/.mcp.json
 //     under "mcpServers". An entry with a "command" and no "type" is a stdio server.
@@ -22,7 +23,7 @@ import (
 	"strings"
 )
 
-// Options is everything one install, uninstall or print needs. The cli bead parses the flags.
+// Options is everything one install, uninstall or print needs. cmd/mairc fills it from the flags.
 type Options struct {
 	Binary    string // absolute path of the mairc binary to reference
 	Scope     string // "user" (default) or "project"

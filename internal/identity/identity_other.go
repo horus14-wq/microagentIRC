@@ -2,9 +2,9 @@
 
 package identity
 
-// On a system mairc has no process-fact reader for, both answers are "unknown" rather than a guess: Seat then falls
-// through to the working directory, and Ancestors stops at the first step. This build must compile: go build ./...
-// is checked for every GOOS in the release.
+// ControllingTTY answers ok=false on a system mairc has no process-fact reader for. The process facts in this file
+// answer "unknown" rather than guess: Seat then falls through to the working directory, and Ancestors stops at the
+// first step. This build must compile: go build ./... is checked for every GOOS in the release.
 func ControllingTTY() (string, bool) {
 	return "", false
 }

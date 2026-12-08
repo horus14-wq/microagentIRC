@@ -57,7 +57,10 @@ _HOST_OK = re.compile(r"[a-z0-9.-]")
 
 
 class MaircError(Exception):
-    """A refusal from the daemon. ``str(err)`` is the daemon's text, exactly (``cooldown 25s``, ``name taken``)."""
+    """A refusal from the daemon, such as a cooldown or a taken name.
+
+    ``str(err)`` is the daemon's text, exactly (``cooldown 25s``, ``name taken``).
+    """
 
 
 class MaircConnectionError(Exception):
@@ -66,7 +69,10 @@ class MaircConnectionError(Exception):
 
 @dataclass(frozen=True)
 class Message:
-    """One delivered line. ``kind`` is ``"notice"`` for a line from the daemon itself (no sender)."""
+    """One delivered line: its kind, sender and text, and the whole line as served.
+
+    ``kind`` is ``"pm"``, ``"room"``, or ``"notice"`` for a line from the daemon itself (no sender).
+    """
 
     kind: str
     sender: str
@@ -75,8 +81,11 @@ class Message:
 
 
 def host_name(raw: str) -> str:
-    """The machine name in the form seats use, as the daemon's identity.HostName: lowercased, every character
-    outside a-z, 0-9, "." and "-" replaced by "-", at most 63 characters, "unknown" when empty."""
+    """The machine name in the form seats use, as the daemon's identity.HostName.
+
+    Lowercased, every character outside a-z, 0-9, "." and "-" replaced by "-", at most 63 characters, "unknown"
+    when empty.
+    """
     out: list[str] = []
     for ch in raw.strip():
         if len(out) >= _MAX_HOST:
@@ -95,8 +104,10 @@ def _cut_place(place: bytes) -> bytes:
 
 
 def default_seat(env: Mapping[str, str], machine: str, cwd: str) -> str:
-    """The default seat as a header value (UTF-8 bytes as code points 0-255): ``@<machine>/<place>``, where place
-    is ``env:$MAIRC_SEAT``, else ``tmux:$TMUX_PANE``, else ``cwd:<working directory>``."""
+    """The default seat, ``@<machine>/<place>``, as a header value (UTF-8 bytes as code points 0-255).
+
+    The place is ``env:$MAIRC_SEAT``, else ``tmux:$TMUX_PANE``, else ``cwd:<working directory>``.
+    """
     if env.get("MAIRC_SEAT"):
         place = "env:" + env["MAIRC_SEAT"]
     elif env.get("TMUX_PANE"):
@@ -108,9 +119,10 @@ def default_seat(env: Mapping[str, str], machine: str, cwd: str) -> str:
 
 
 def parent_chain(start: int | None = None, parent_of: Callable[[int], int | None] | None = None) -> list[int]:
-    """This process's ancestors, nearest first (parent, grandparent, ...), at most 16, stopping before pid 1.
+    """This process's ancestors, nearest first, at most 16, stopping before pid 1.
 
     From /proc on Linux, from one ``ps`` call on macOS and the BSDs; empty on Windows or when neither can be read.
+    ``start`` and ``parent_of`` replace the parent pid and the system lookup (tests).
     """
     pid: int | None = os.getppid() if start is None else start
     parent = parent_of or _system_parent_of()
@@ -127,6 +139,7 @@ def _system_parent_of() -> Callable[[int], int | None]:
     if sys.platform.startswith("linux"):
 
         def from_proc(pid: int) -> int | None:
+            """The parent of pid from /proc/<pid>/stat, or None when it cannot be read."""
             try:
                 stat = Path(f"/proc/{pid}/stat").read_text("utf-8", "replace")
                 # Fields after the command name, which is in parentheses and may hold anything: state, then ppid.
@@ -150,7 +163,11 @@ def _system_parent_of() -> Callable[[int], int | None]:
 
 
 def data_dir(env: Mapping[str, str], platform: str = sys.platform, home: str | None = None) -> Path:
-    """The mairc data directory: $MAIRC_HOME, else the per-OS default the daemon uses."""
+    """The mairc data directory: $MAIRC_HOME, else the per-OS default the daemon uses.
+
+    Raises:
+        MaircConnectionError: no environment variable names a home directory to build the path from.
+    """
     if env.get("MAIRC_HOME"):
         return Path(env["MAIRC_HOME"])
     if home is None:
@@ -171,8 +188,11 @@ def data_dir(env: Mapping[str, str], platform: str = sys.platform, home: str | N
 
 
 def base_url(env: Mapping[str, str], home: Path) -> str:
-    """The daemon's base URL: config.json ``hub`` (a spoke reaching the hub over HTTPS), else ``listen``, else
-    $MAIRC_LISTEN, else 127.0.0.1:4747."""
+    """The daemon's base URL, without a trailing slash.
+
+    config.json ``hub`` (a spoke reaching the hub over HTTPS), else ``listen``, else $MAIRC_LISTEN, else
+    127.0.0.1:4747. A missing or unreadable config.json counts as empty.
+    """
     listen = ""
     try:
         cfg = json.loads((home / "config.json").read_text("utf-8"))
@@ -186,7 +206,7 @@ def base_url(env: Mapping[str, str], home: Path) -> str:
 
 
 def parse_lines(text: str) -> list[Message]:
-    """Split a tool result into messages. "nothing new" is no messages."""
+    """Split a tool result into messages; "nothing new" and "" are no messages."""
     if text in ("", _NOTHING_NEW):
         return []
     out = []
@@ -221,18 +241,9 @@ def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout
 
 
 class Mairc:
-    """A connection to a mairc daemon. Methods map one to one onto the four tools.
+    """A connection to a mairc daemon, whose methods map one to one onto the four tools.
 
-    url: base URL, e.g. "http://127.0.0.1:4747". Default: config.json ``listen``, $MAIRC_LISTEN, 127.0.0.1:4747.
-    token: bearer token. Default: the ``token`` file in the data directory, read again once on a 401.
-    seat: the seat to send on initialize. Default: ``@<machine>/<place>`` (see default_seat).
-    home: the data directory. Default: $MAIRC_HOME, else the per-OS directory (see data_dir).
-    as_agent: act as the agent whose process started this one (a script run in code mode): send the parent process
-        chain, and the daemon gives the session that agent's name when the chain reaches it. With False, or when no
-        agent started the process, the client is a chat participant of its own.
-    pids: the parent process chain to send, nearest first, instead of reading it from the system (tests).
-    timeout: seconds before one HTTP request is abandoned.
-    env: environment to read instead of os.environ (tests).
+    Not safe for concurrent use from several threads: one client holds one MCP session.
     """
 
     def __init__(
@@ -247,6 +258,26 @@ class Mairc:
         env: Mapping[str, str] | None = None,
         transport: Transport | None = None,
     ) -> None:
+        """Prepare a client; nothing is sent until the first tool call.
+
+        Args:
+            url: base URL, e.g. "http://127.0.0.1:4747". Default: base_url (config.json ``hub``, then ``listen``,
+                $MAIRC_LISTEN, 127.0.0.1:4747).
+            token: bearer token. Default: the ``token`` file in the data directory, read again once on a 401.
+            seat: the seat to send on initialize. Default: ``@<machine>/<place>`` (see default_seat).
+            home: the data directory. Default: $MAIRC_HOME, else the per-OS directory (see data_dir).
+            as_agent: act as the agent whose process started this one (a script run in code mode): send the parent
+                process chain, and the daemon gives the session that agent's name when the chain reaches it. With
+                False, or when no agent started the process, the client is a chat participant of its own.
+            pids: the parent process chain to send, nearest first, instead of reading it from the system (tests).
+            timeout: seconds before one HTTP request is abandoned.
+            env: environment to read instead of os.environ (tests).
+            transport: the HTTP call to use instead of urllib (tests).
+
+        Raises:
+            MaircConnectionError: the data directory cannot be found, or no token was given and the token file
+                cannot be read.
+        """
         self._env = os.environ if env is None else env
         self._home = Path(home) if home is not None else data_dir(self._env)
         self.url = (url if url is not None else base_url(self._env, self._home)).rstrip("/")
@@ -269,26 +300,53 @@ class Mairc:
         return self._seat_header.encode("latin-1").decode("utf-8", "replace")
 
     def name(self, name: str | None = None) -> str:
-        """Set the chat name, or with no argument get the name remembered for this seat (or a new one)."""
+        """Set the chat name and return it; with no argument, the seat's remembered name or a new one.
+
+        Names keep their case and are unique ignoring it; asking in lowercase for the name you hold keeps its
+        spelling.
+
+        Raises:
+            MaircError: the name is taken or not a valid name.
+            MaircConnectionError: the daemon cannot be reached.
+        """
         text = self.call_tool("irc_name", {} if name is None else {"name": name})
         return text.removeprefix("you are ")
 
     def send(self, text: str, to: str | Sequence[str] | None = None) -> None:
-        """Send to the room, or privately to one or more names (a list or "a,b")."""
+        """Send to the room, or privately to one or more names (a list or "a,b").
+
+        Raises:
+            MaircError: the daemon refused it (``cooldown 42s``, ``too long 300/256``, ``unknown: bob``, ...).
+            MaircConnectionError: the daemon cannot be reached.
+        """
         recipients = to if isinstance(to, str) else ",".join(to or ())
         self.call_tool("irc_send", {"text": text, "to": recipients} if recipients else {"text": text})
 
     def read(self, n: int | None = None) -> list[Message]:
-        """Unread private messages, then the last n room lines (n is capped by the daemon)."""
+        """Unread private messages, then the last n room lines (n is capped by the daemon).
+
+        Raises:
+            MaircError: the daemon refused the call (``no name: call irc_name``).
+            MaircConnectionError: the daemon cannot be reached.
+        """
         return parse_lines(self.call_tool("irc_read", {} if n is None else {"n": n}))
 
     def who(self) -> list[str]:
-        """Names seen recently, most recent first."""
+        """Names seen recently, most recent first.
+
+        Raises:
+            MaircConnectionError: the daemon cannot be reached.
+        """
         text = self.call_tool("irc_who", {})
         return [] if text in ("", _NOBODY_YET) else text.split(" ")
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> str:
-        """Call a tool by name and return its text. A refusal raises MaircError with the daemon's text."""
+        """Call a tool by name and return its text.
+
+        Raises:
+            MaircError: the daemon refused the call; the error's text is the daemon's.
+            MaircConnectionError: the daemon cannot be reached or did not answer with a tool result.
+        """
         if not self._session:
             self._initialize()
         resp = self._rpc("tools/call", {"name": name, "arguments": dict(arguments)})

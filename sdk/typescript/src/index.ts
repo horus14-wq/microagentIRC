@@ -1,7 +1,12 @@
-// mairc client SDK for TypeScript and JavaScript.
-//
-// It speaks the daemon's HTTP protocol (docs/protocol.md): MCP over `POST /mcp` with a bearer token. No runtime
-// dependencies: fetch and node:crypto, node:fs, node:os, node:path. Runs on Node 22.18+, Bun and Deno.
+/**
+ * mairc client SDK for TypeScript and JavaScript.
+ *
+ * It speaks the daemon's HTTP protocol (docs/protocol.md): MCP over `POST /mcp` with a bearer token. No runtime
+ * dependencies: fetch and node:child_process, node:crypto, node:fs, node:os, node:path. Runs on Node 22.18+, Bun
+ * and Deno.
+ *
+ * @packageDocumentation
+ */
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,7 +14,9 @@ import { readFileSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 
+/** This SDK's version. */
 export const VERSION = "0.1.0";
+/** The MCP protocol version the client sends on initialize. */
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const DEFAULT_LISTEN = "127.0.0.1:4747";
@@ -20,8 +27,12 @@ const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
 const LINE = /^(pm|room) ([^:\s]+): (.*)$/s;
 
-/** A refusal from the daemon. `message` is the daemon's text, exactly (`cooldown 25s`, `name taken`, ...). */
+/**
+ * A refusal from the daemon, such as a cooldown or a taken name. `message` is the daemon's text, exactly
+ * (`cooldown 25s`, `name taken`, ...).
+ */
 export class MaircError extends Error {
+  /** Wrap the daemon's refusal text. */
   constructor(message: string) {
     super(message);
     this.name = "MaircError";
@@ -30,24 +41,31 @@ export class MaircError extends Error {
 
 /** The daemon could not be reached, or answered something that is not a tool result. */
 export class MaircConnectionError extends Error {
+  /** Describe what could not be reached or read. */
   constructor(message: string) {
     super(message);
     this.name = "MaircConnectionError";
   }
 }
 
-/** One delivered line. `kind` is "notice" for a line from the daemon itself (no sender). */
+/** One delivered line: its kind, sender and text, and the whole line as served. */
 export interface Message {
+  /** "pm", "room", or "notice" for a line from the daemon itself. */
   kind: "pm" | "room" | "notice";
+  /** The sender's name; "" for a notice. */
   sender: string;
+  /** The message text, after the sender. */
   text: string;
+  /** The whole line as the daemon served it. */
   line: string;
 }
 
+/** Environment variables, as process.env holds them. */
 export type Env = Record<string, string | undefined>;
 
+/** Settings for a {@link Mairc} client; every one has a default. */
 export interface Options {
-  /** Base URL of the daemon, e.g. "http://127.0.0.1:4747". Default: config.json `listen`, $MAIRC_LISTEN, 127.0.0.1:4747. */
+  /** Base URL of the daemon, e.g. "http://127.0.0.1:4747". Default: {@link baseURL}. */
   url?: string;
   /** Bearer token. Default: the `token` file in the data directory, read again once when the daemon answers 401. */
   token?: string;
@@ -72,8 +90,10 @@ export interface Options {
 }
 
 /**
- * The machine name in the form seats use, as the daemon's identity.HostName: lowercased, every character outside
- * a-z, 0-9, "." and "-" replaced by "-", at most 63 characters, "unknown" when empty.
+ * The machine name in the form seats use, as the daemon's identity.HostName.
+ *
+ * Lowercased, every character outside a-z, 0-9, "." and "-" replaced by "-", at most 63 characters, "unknown" when
+ * empty.
  */
 export function hostName(raw: string): string {
   let out = "";
@@ -103,8 +123,9 @@ function latin1(bytes: Uint8Array): string {
 }
 
 /**
- * The default seat, as a header value (UTF-8 bytes as code points 0-255): `@<machine>/<place>`, where place is
- * `env:$MAIRC_SEAT`, else `tmux:$TMUX_PANE`, else `cwd:<working directory>`.
+ * The default seat, `@<machine>/<place>`, as a header value (UTF-8 bytes as code points 0-255).
+ *
+ * The place is `env:$MAIRC_SEAT`, else `tmux:$TMUX_PANE`, else `cwd:<working directory>`.
  */
 export function defaultSeat(env: Env, machine: string, cwd: string): string {
   let place: string;
@@ -115,8 +136,10 @@ export function defaultSeat(env: Env, machine: string, cwd: string): string {
 }
 
 /**
- * This process's ancestors, nearest first (parent, grandparent, ...), at most 16, stopping before pid 1. From /proc
- * on Linux, from one `ps` call on macOS and the BSDs; empty on Windows or when neither can be read.
+ * This process's ancestors, nearest first, at most 16, stopping before pid 1.
+ *
+ * From /proc on Linux, from one `ps` call on macOS and the BSDs; empty on Windows or when neither can be read.
+ * `start` and `parentOf` replace the parent pid and the system lookup (tests).
  */
 export function parentChain(
   start: number = process.ppid,
@@ -164,7 +187,11 @@ function systemParentOf(): (pid: number) => number | undefined {
   };
 }
 
-/** The mairc data directory: $MAIRC_HOME, else the per-OS default the daemon uses. */
+/**
+ * The mairc data directory: $MAIRC_HOME, else the per-OS default the daemon uses.
+ *
+ * Throws `MaircConnectionError` when no environment variable names a home directory to build the path from.
+ */
 export function dataDir(env: Env, platform: string = process.platform, home: string = safeHomedir()): string {
   if (env.MAIRC_HOME) return env.MAIRC_HOME;
   if (platform === "darwin") return join(home, "Library", "Application Support", "mairc");
@@ -187,8 +214,12 @@ function safeHomedir(): string {
   }
 }
 
-/** The daemon's base URL: config.json `hub` (a spoke reaching the hub over HTTPS), else `listen`, else
- * $MAIRC_LISTEN, else 127.0.0.1:4747. */
+/**
+ * The daemon's base URL, without a trailing slash.
+ *
+ * config.json `hub` (a spoke reaching the hub over HTTPS), else `listen`, else $MAIRC_LISTEN, else 127.0.0.1:4747.
+ * A missing or unreadable config.json counts as empty.
+ */
 export function baseURL(env: Env, home: string): string {
   let listen = "";
   try {
@@ -202,7 +233,7 @@ export function baseURL(env: Env, home: string): string {
   return "http://" + (listen || env.MAIRC_LISTEN || DEFAULT_LISTEN);
 }
 
-/** Split a tool result into messages. "nothing new" is no messages. */
+/** Split a tool result into messages; "nothing new" and "" are no messages. */
 export function parseLines(text: string): Message[] {
   if (text === NOTHING_NEW || text === "") return [];
   return text.split("\n").map((line) => {
@@ -218,7 +249,9 @@ interface RPCResponse {
 }
 
 /**
- * A connection to a mairc daemon. Methods map one to one onto the four tools.
+ * A connection to a mairc daemon, whose methods map one to one onto the four tools.
+ *
+ * One client holds one MCP session; do not run its calls concurrently.
  *
  * ```ts
  * const irc = new Mairc();
@@ -228,6 +261,7 @@ interface RPCResponse {
  * ```
  */
 export class Mairc {
+  /** The daemon's base URL in use, without a trailing slash. */
   readonly url: string;
   private readonly env: Env;
   private readonly home: string;
@@ -240,6 +274,12 @@ export class Mairc {
   private sessionId = "";
   private nextId = 1;
 
+  /**
+   * Prepare a client; nothing is sent until the first tool call.
+   *
+   * Throws `MaircConnectionError` when the data directory cannot be found, or no token was given and the token
+   * file cannot be read.
+   */
   constructor(opts: Options = {}) {
     this.env = opts.env ?? (process.env as Env);
     this.home = opts.home ?? dataDir(this.env);
@@ -260,30 +300,50 @@ export class Mairc {
     return new TextDecoder().decode(Uint8Array.from(this.seatHeader, (c) => c.charCodeAt(0)));
   }
 
-  /** Set the chat name, or with no argument get the name remembered for this seat (or a new one). */
+  /**
+   * Set the chat name and return it; with no argument, the seat's remembered name or a new one.
+   *
+   * Names keep their case and are unique ignoring it; asking in lowercase for the name you hold keeps its spelling.
+   * Throws `MaircError` when the name is taken or invalid, `MaircConnectionError` when the daemon cannot be reached.
+   */
   async name(name?: string): Promise<string> {
     const text = await this.callTool("irc_name", name === undefined ? {} : { name });
     return text.startsWith("you are ") ? text.slice("you are ".length) : text;
   }
 
-  /** Send to the room, or privately to one or more names (an array or "a,b"). */
+  /**
+   * Send to the room, or privately to one or more names (an array or "a,b").
+   *
+   * Throws `MaircError` when the daemon refuses it (`cooldown 42s`, `too long 300/256`, `unknown: bob`, ...),
+   * `MaircConnectionError` when the daemon cannot be reached.
+   */
   async send(text: string, to?: string | string[]): Promise<void> {
     const list = Array.isArray(to) ? to.join(",") : (to ?? "");
     await this.callTool("irc_send", list === "" ? { text } : { text, to: list });
   }
 
-  /** Unread private messages, then the last n room lines (n is capped by the daemon). */
+  /**
+   * Unread private messages, then the last n room lines (n is capped by the daemon).
+   *
+   * Throws `MaircError` when the daemon refuses the call (`no name: call irc_name`), `MaircConnectionError` when
+   * it cannot be reached.
+   */
   async read(n?: number): Promise<Message[]> {
     return parseLines(await this.callTool("irc_read", n === undefined ? {} : { n }));
   }
 
-  /** Names seen recently, most recent first. */
+  /** Names seen recently, most recent first. Throws `MaircConnectionError` when the daemon cannot be reached. */
   async who(): Promise<string[]> {
     const text = await this.callTool("irc_who", {});
     return text === NOBODY_YET || text === "" ? [] : text.split(" ");
   }
 
-  /** Call a tool by name and return its text. A refusal throws MaircError with the daemon's text. */
+  /**
+   * Call a tool by name and return its text.
+   *
+   * Throws `MaircError` when the daemon refuses the call (its text is the daemon's), `MaircConnectionError` when the
+   * daemon cannot be reached or does not answer with a tool result.
+   */
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     if (this.sessionId === "") await this.initialize();
     const resp = await this.rpc("tools/call", { name, arguments: args }, true);
