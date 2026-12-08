@@ -59,6 +59,8 @@ const (
 	claimWindow = 60 * time.Second
 	// bindingIdle is how long an unused hook-session binding is kept.
 	bindingIdle = 7 * 24 * time.Hour
+	// agentKeep is how long a name nobody uses stays taken. It is not a setting.
+	agentKeep = 30 * 24 * time.Hour
 	// bindingSave is how often a binding in use has its last-used time written to the database.
 	bindingSave = time.Hour
 	// maxPids is how many process ids of X-Mairc-Pids are looked at.
@@ -963,10 +965,13 @@ func (s *server) claim(req hookRequest, now time.Time) bool {
 // bindingIdle (in memory and in the database) and claim windows that have closed.
 func (s *server) dropIdle(ctx context.Context, now time.Time) {
 	s.mu.Lock()
+	var live []string // names held by a live session are never forgotten
 	for id, sess := range s.sessions {
 		if now.Sub(sess.lastUsed) > sessionIdle {
 			s.index(sess, -1)
 			delete(s.sessions, id)
+		} else if sess.Name != "" {
+			live = append(live, sess.Name)
 		}
 	}
 	for hookSession, b := range s.bound {
@@ -986,6 +991,9 @@ func (s *server) dropIdle(ctx context.Context, now time.Time) {
 	}
 	if _, err := bindings.PruneHookSessions(ctx, now.Add(-bindingIdle)); err != nil {
 		s.logf("error: prune hook sessions: %v", err)
+	}
+	if _, err := bindings.PruneAgents(ctx, now.Add(-agentKeep), live); err != nil {
+		s.logf("error: prune agents: %v", err)
 	}
 }
 

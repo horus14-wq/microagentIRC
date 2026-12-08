@@ -253,6 +253,44 @@ func TestUpsertAgent(t *testing.T) {
 	}
 }
 
+// mairc-agent-prune-ah5: PruneAgents forgets agents seen before the cutoff, unless one has an unread private
+// message or its name is kept (compared without case); a forgotten agent's bindings go with it.
+func TestPruneAgents(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	old := t0.Add(-time.Hour)
+	for _, name := range []string{"gone", "Kept", "inbox", "sender"} {
+		must(t, s.UpsertAgent(ctx, name, "", old))
+	}
+	must(t, s.UpsertAgent(ctx, "fresh", "", t0))
+	if _, err := s.InsertPM(ctx, "sender", []string{"inbox"}, "unread", old); err != nil {
+		t.Fatal(err)
+	}
+	must(t, s.BindHookSession(ctx, "sess-gone", "GONE", t0))
+	must(t, s.BindHookSession(ctx, "sess-fresh", "fresh", t0))
+
+	n, err := s.PruneAgents(ctx, t0, []string{"kept"})
+	if err != nil || n != 2 {
+		t.Fatalf("PruneAgents = %d %v, want 2 (gone, sender)", n, err)
+	}
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"gone", false}, {"sender", false}, {"Kept", true}, {"inbox", true}, {"fresh", true}} {
+		if _, ok, err := s.Agent(ctx, c.name); err != nil || ok != c.want {
+			t.Errorf("agent %s kept: %v (%v), want %v", c.name, ok, err, c.want)
+		}
+	}
+	bound, err := s.HookSessions(ctx)
+	if err != nil || len(bound) != 1 || bound["sess-fresh"] != "fresh" {
+		t.Fatalf("bindings after the prune: %v (%v)", bound, err)
+	}
+	if n, err := s.PruneAgents(ctx, t0, nil); err != nil || n != 1 {
+		t.Fatalf("with nothing kept: %d %v, want 1 (Kept)", n, err)
+	}
+}
+
 func TestAgentLookupsAndTimes(t *testing.T) {
 	ctx := context.Background()
 	t0 := start()
@@ -1011,7 +1049,7 @@ func TestParseQueries(t *testing.T) {
 	for _, name := range []string{
 		"AgentSeat", "ReleaseSeat", "InsertAgent", "UpdateAgent", "AgentByName", "AgentBySeat", "Agents", "Touch",
 		"InsertMessage", "SetLastPublic", "SetLastPrivate", "InsertDelivery", "UnreadPMs", "MarkDeliveredUpTo", "UnreadCount", "RoomCountSince",
-		"RoomBetween", "AgentCount",
+		"RoomBetween", "AgentCount", "PruneAgents", "DropNameBindings",
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
@@ -1021,8 +1059,8 @@ func TestParseQueries(t *testing.T) {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 39 {
-		t.Errorf("queries.sql has %d statements, the code uses 39", len(embedded))
+	if len(embedded) != 41 {
+		t.Errorf("queries.sql has %d statements, the code uses 41", len(embedded))
 	}
 }
 

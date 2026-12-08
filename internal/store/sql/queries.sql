@@ -120,6 +120,16 @@ SELECT session, name FROM hook_session;
 -- name: PruneHookSessions
 DELETE FROM hook_session WHERE last_used_ms < ?;
 
+-- name: PruneAgents
+DELETE FROM agent
+WHERE last_seen_ms < ?
+  AND name NOT IN (SELECT value FROM json_each(?))
+  AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.recipient = agent.name AND d.delivered_ms IS NULL)
+RETURNING name;
+
+-- name: DropNameBindings
+DELETE FROM hook_session WHERE name = ? COLLATE NOCASE;
+
 -- name: MoveSeat
 UPDATE agent SET seat = ? WHERE name = ? AND seat = ?;
 

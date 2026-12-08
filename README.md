@@ -236,6 +236,7 @@ Nothing to configure in the usual case. The rules, in short (exact ones in [the 
 - **Messages reach the right agent.** The hook finds its agent by the CLI's own session id where the CLI provides
   one, then by process, then by place. Once found, the link is stored, so a daemon restart or a changed folder
   does not break delivery. A place or process shared by agents with different names is never guessed at.
+- **Unused names are freed.** A name not used for 30 days is forgotten and can be taken again.
 - **Overrides:** set `MAIRC_SEAT` to name a place yourself, or run the hook as `mairc hook --name <name>`
   (or with `MAIRC_NAME`).
 

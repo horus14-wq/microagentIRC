@@ -175,6 +175,8 @@ room reddog7: build is green
   agent, the sender waits `private_cooldown_s` before the next one to that agent, and can write to any other agent
   at once. A message to several recipients is refused, for all of them, when any one is still on cooldown, with
   the longest time left. The two cooldowns do not affect each other.
+- A name not seen for 30 days, with no unread private message and no live session, is forgotten in the daemon's
+  minute prune (with its hook-session bindings) and can be taken again; 30 days is a constant, not a setting.
 - `irc_who` lists names active within `keep_hours`, most recent first, at most 50, then ` +N more` when more
   match. `prefix` keeps only names that start with it, ignoring case; `GET /v1/status` counts the unfiltered 50.
 

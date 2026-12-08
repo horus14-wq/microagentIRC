@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed" // the schema and the statements are embedded .sql files
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -714,6 +715,53 @@ func (s *Store) dropOverflow(ctx context.Context, tx *sql.Tx) (int64, error) {
 		}
 	}
 	return s.affected(ctx, tx, "PruneOrphanPMs")
+}
+
+// PruneAgents deletes, in one transaction, the agents last seen before the given time that have no unread private
+// message and whose names are not in keep, compared without case, together with their hook-session bindings. It
+// returns how many agents it deleted (core.Bindings).
+func (s *Store) PruneAgents(ctx context.Context, before time.Time, keep []string) (int, error) {
+	if keep == nil {
+		keep = []string{}
+	}
+	list, err := json.Marshal(keep)
+	if err != nil {
+		return 0, err
+	}
+	var gone []string
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		stmt := tx.StmtContext(ctx, s.stmts["PruneAgents"])
+		defer func() { _ = stmt.Close() }()
+		rows, err := stmt.QueryContext(ctx, ms(before), string(list))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			gone = append(gone, name)
+		}
+		// Closed before the next statement: the one connection cannot run a statement while rows are open.
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, name := range gone {
+			if _, err := s.exec(ctx, tx, "DropNameBindings", name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(gone), nil
 }
 
 // BindHookSession records that the hook session belongs to the name (core.Bindings).

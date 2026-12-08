@@ -196,6 +196,10 @@ type Bindings interface {
 	HookSessions(ctx context.Context) (map[string]string, error)
 	// PruneHookSessions deletes bindings last used before the given time and returns how many it deleted.
 	PruneHookSessions(ctx context.Context, before time.Time) (int, error)
+	// PruneAgents forgets the agents last seen before the given time that have no unread private message and whose
+	// names are not in keep (compared without case), with their bindings, so their names can be taken again. It
+	// returns how many agents it deleted.
+	PruneAgents(ctx context.Context, before time.Time, keep []string) (int, error)
 	// MoveSeat rebinds the name from one seat to another. It changes nothing unless the name is bound to from.
 	MoveSeat(ctx context.Context, name, from, to string) error
 	// SeatOf returns the seat the name is bound to, or "" when the name is unknown or has no seat. The daemon uses

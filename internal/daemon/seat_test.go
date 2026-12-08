@@ -380,6 +380,66 @@ func TestAShimThatKnowsItsSessionBindsIt(t *testing.T) {
 	}
 }
 
+// mairc-agent-prune-ah5: the minute prune forgets a name not seen for 30 days, unless it has an unread private
+// message or a live session holds it; a forgotten name can be taken by another place.
+func TestUnusedNamesAreForgotten(t *testing.T) {
+	ctx := t.Context()
+	f := boundFixture(t)
+	now := f.clock.Now()
+	day := 24 * time.Hour
+	for name, seen := range map[string]time.Duration{"stale": 31 * day, "recent": 29 * day, "inbox": 31 * day} {
+		if err := f.store.UpsertAgent(ctx, name, "@pc/tmux:%"+name, now.Add(-seen)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.InsertPM(ctx, "recent", []string{"inbox"}, "unread", now); err != nil {
+		t.Fatal(err)
+	}
+	// A live session whose name was last seen long ago.
+	held := join(t, f, "held", "@pc/tmux:%held", 0, "")
+	ageHeld := func() {
+		t.Helper()
+		if err := f.store.Touch(ctx, "held", f.clock.Now().Add(-40*day)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ageHeld()
+	known := func() map[string]bool {
+		t.Helper()
+		out := map[string]bool{}
+		for _, name := range []string{"stale", "recent", "inbox", "held"} {
+			_, ok, err := f.store.Agent(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[name] = ok
+		}
+		return out
+	}
+
+	f.srv.dropIdle(ctx, now)
+	if got := known(); got["stale"] || !got["recent"] || !got["inbox"] || !got["held"] {
+		t.Fatalf("after the first prune: %v; want stale forgotten, the rest kept", got)
+	}
+	// The other place takes the freed name.
+	if got := call(t, f.srv, join(t, f, "", "@pc/tmux:%new", 0, ""), "irc_name", `{"name":"stale"}`); got != "you are stale" {
+		t.Fatalf("taking a forgotten name: %q", got)
+	}
+
+	// Once the age prune has removed inbox's unread message, the next tick forgets inbox.
+	set := seatSettings()
+	f.clock.add(time.Duration(set.KeepHours+1) * time.Hour)
+	call(t, f.srv, held, "irc_who", `{}`) // the session stays in use
+	ageHeld()
+	if _, err := f.store.Prune(ctx, f.clock.Now(), set.KeepHours, set.KeepMessages); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.dropIdle(ctx, f.clock.Now())
+	if got := known(); got["inbox"] || !got["held"] {
+		t.Fatalf("after the age prune: %v; want inbox forgotten and held kept", got)
+	}
+}
+
 func TestUnusedBindingsAreDropped(t *testing.T) {
 	f := boundFixture(t)
 	join(t, f, "fox", "@pc/tmux:%1", 100, "")
