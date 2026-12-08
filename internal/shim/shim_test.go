@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -341,14 +343,18 @@ func TestTheShimWatchesItsSessionAndKeepsTheSeatItWasGiven(t *testing.T) {
 	if first, second := <-announced, <-announced; first != "1" || second != "1" {
 		t.Fatalf("X-Mairc-Watch on initialize: %q then %q", first, second)
 	}
-	for _, want := range []string{"sess-1", "sess-2"} {
+	// The session in use, sess-2, is watched. sess-1's watch opens in its own goroutine and is ended when the 404
+	// replaces sess-1, so it reaches the daemon only if it got there first; either way is right.
+	timeout := time.After(5 * time.Second)
+	for watched := []string{}; !slices.Contains(watched, "sess-2"); {
 		select {
 		case got := <-d.watches:
-			if got != want {
-				t.Fatalf("a watch for session %q, want %q", got, want)
+			if got != "sess-1" && got != "sess-2" {
+				t.Fatalf("a watch for session %q", got)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no watch was opened for %s", want)
+			watched = append(watched, got)
+		case <-timeout:
+			t.Fatalf("no watch for sess-2; watches seen: %v", watched)
 		}
 	}
 }
@@ -469,11 +475,33 @@ func TestAModernClientGetsASessionTheShimOpens(t *testing.T) {
 		}
 		return http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[]}}`, h
 	})
+	// stdin stays open until the watch is seen: a watch lives as long as the shim, and one the shim ends on its way
+	// out may never reach the daemon.
 	var out bytes.Buffer
-	in := strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"irc_who","arguments":{},` + meta + `}}` + "\n" +
-			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{` + meta + `}}` + "\n")
-	if err := runShim(Options{BaseURL: srv.URL, Token: "t", Seat: "tmux:%3", AgentPID: 77, In: in, Out: &out}); err != nil {
+	in, feed := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- runShim(Options{BaseURL: srv.URL, Token: "t", Seat: "tmux:%3", AgentPID: 77, In: in, Out: &out})
+	}()
+	stop := sync.OnceValue(func() error {
+		_ = feed.Close()
+		return <-done
+	})
+	defer func() { _ = stop() }()
+	if _, err := io.WriteString(feed,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"irc_who","arguments":{},`+meta+`}}`+"\n"+
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{`+meta+`}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-d.watches:
+		if id != "s1" {
+			t.Fatalf("watch on %q", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no watch was opened")
+	}
+	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
 	lines := outLines(&out)
@@ -483,9 +511,6 @@ func TestAModernClientGetsASessionTheShimOpens(t *testing.T) {
 	init := <-d.seen
 	if !strings.Contains(init.body, `"id":"mairc-stdio"`) || init.seat != "tmux:%3" || init.pid != "77" {
 		t.Fatalf("own initialize: %+v", init)
-	}
-	if id := <-d.watches; id != "s1" {
-		t.Fatalf("watch on %q", id)
 	}
 	for i, want := range []headers{{"2026-07-28", "tools/call", "irc_who"}, {"2026-07-28", "tools/list", ""}} {
 		if s := <-d.seen; s.sessionID != "s1" {
