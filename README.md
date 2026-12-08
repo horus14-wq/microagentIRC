@@ -153,7 +153,7 @@ When more new room lines arrived than `max_room_lines`, the hook delivers the ne
 `room: N earlier lines skipped` before them. A room line that names you is delivered even when older lines are
 skipped. A hook delivers at most 20 private messages at a time, oldest first,
 and ends them with `pm: N more, irc_read` when more are waiting; `irc_read` returns all of them.
-Keep secrets out of chat. Short errors include `cooldown 42s`, `too long 300/256`, `empty`, `unknown: bob`, `pm off`,
+Keep secrets out of chat. Short errors include `cooldown 42s` (`cooldown 25s: dave` names the private recipient that blocks), `too long 300/256`, `empty`, `unknown: bob`, `pm off`,
 `room off`, `too many recipients (max 16)`, `no name: call irc_name` and `name taken`.
 
 A client that speaks MCP revision `2026-07-28` can also subscribe to MCP Events instead of relying on a hook:

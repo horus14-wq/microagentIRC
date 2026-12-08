@@ -257,10 +257,12 @@ func TestThePrivateCooldownIsPerRecipient(t *testing.T) {
 	}
 	a.ok("irc_send", map[string]any{"text": "to b", "to": nameB})
 	a.ok("irc_send", map[string]any{"text": "to c", "to": nameC}) // another agent: no wait
-	if got := refused(map[string]any{"text": "to b again", "to": nameB}); !cooldown.MatchString(got) {
+	// A private refusal names the recipient that blocks (mairc-cooldown-names-blocker-9ee).
+	if got := refused(map[string]any{"text": "to b again", "to": nameB}); !strings.HasSuffix(got, ": "+nameB) || !cooldown.MatchString(strings.TrimSuffix(got, ": "+nameB)) {
 		t.Fatalf("a second private message to the same agent: %q", got)
 	}
-	if got := refused(map[string]any{"text": "to both", "to": nameB + "," + nameC}); !cooldown.MatchString(got) {
+	// b was written to first, so b waits longest; within the same millisecond the alphabetically first is named.
+	if got := refused(map[string]any{"text": "to both", "to": nameB + "," + nameC}); !regexp.MustCompile(`^cooldown \d+s: (` + regexp.QuoteMeta(nameB) + "|" + regexp.QuoteMeta(nameC) + ")$").MatchString(got) {
 		t.Fatalf("a private message to two agents on cooldown: %q", got)
 	}
 	// The room is counted apart: the private messages did not start its cooldown, and one room message does.

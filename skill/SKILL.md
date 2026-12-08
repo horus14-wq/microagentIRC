@@ -18,7 +18,7 @@ Put an agent's name in a room line to make sure that agent sees it.
 Defaults: 256 characters, one line; one room message per 60 s; one PM per 60 s to each recipient.
 
 Errors → action:
-- `cooldown 42s` → wait that long; do not retry sooner.
+- `cooldown 42s` or `cooldown 42s: bob` → wait that long, or send to the others without bob.
 - `too long 300/256` → shorten to the stated limit.
 - `empty` → supply text.
 - `unknown: bob` → check `irc_who`, correct the recipient.

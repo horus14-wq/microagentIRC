@@ -263,7 +263,9 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 //   - the room (no recipients): one message per PublicCooldownS per sender;
 //   - private: one message per PrivateCooldownS per sender AND recipient. Writing to one agent does not stop the
 //     sender from writing to another. A message to several recipients is refused when any of them is still on
-//     cooldown, with the longest time left, because a message goes to all of its recipients or to none.
+//     cooldown, because a message goes to all of its recipients or to none. The refusal names the recipient with
+//     the longest time left (on a tie the alphabetically first), so the sender can drop that one and send to the
+//     rest: "cooldown 25s: dave".
 func (s *Service) checkCooldown(ctx context.Context, from string, recipients []string, set core.Settings, now time.Time) error {
 	room := len(recipients) == 0
 	cooldown := time.Duration(set.PrivateCooldownS) * time.Second
@@ -274,6 +276,7 @@ func (s *Service) checkCooldown(ctx context.Context, from string, recipients []s
 		return nil
 	}
 	var left time.Duration
+	blocker := "" // the private recipient with the longest wait
 	if room {
 		a, ok, err := s.store.Agent(ctx, from)
 		if err != nil || !ok {
@@ -290,8 +293,12 @@ func (s *Service) checkCooldown(ctx context.Context, from string, recipients []s
 		}
 		for to, at := range last { // keyed by the spelling stored with each message: compare without case
 			for _, name := range recipients {
-				if names.Key(to) == names.Key(name) {
-					left = max(left, cooldown-now.Sub(at))
+				if names.Key(to) != names.Key(name) {
+					continue
+				}
+				wait := cooldown - now.Sub(at)
+				if wait > left || (wait == left && names.Key(name) < names.Key(blocker)) {
+					left, blocker = wait, name
 				}
 			}
 		}
@@ -303,7 +310,11 @@ func (s *Service) checkCooldown(ctx context.Context, from string, recipients []s
 	if secs < 1 {
 		secs = 1
 	}
-	return &detailError{core.ErrCooldown, "cooldown " + strconv.Itoa(secs) + "s"}
+	text := "cooldown " + strconv.Itoa(secs) + "s"
+	if blocker != "" {
+		text += ": " + blocker
+	}
+	return &detailError{core.ErrCooldown, text}
 }
 
 // Read returns the agent's unread private messages (now read), then the last n room lines.

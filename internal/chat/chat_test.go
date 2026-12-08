@@ -501,12 +501,13 @@ func TestSendCooldown(t *testing.T) {
 		t.Fatalf("a pm to another agent right after one to bob: %v", err)
 	}
 	clk.add(20 * time.Second)
-	if err := s.Send(ctx, "alice", []string{"bob"}, "again"); err == nil || err.Error() != "cooldown 40s" || !errors.Is(err, core.ErrCooldown) {
+	if err := s.Send(ctx, "alice", []string{"bob"}, "again"); err == nil || err.Error() != "cooldown 40s: bob" || !errors.Is(err, core.ErrCooldown) {
 		t.Fatalf("a second pm to bob at 20s: %v", err)
 	}
-	// One recipient on cooldown refuses the whole message, with the longest time left, and nobody gets it.
+	// One recipient on cooldown refuses the whole message, naming the one with the longest time left (bob and carol
+	// tie: the alphabetically first), and nobody gets it.
 	sent := len(st.pms)
-	if err := s.Send(ctx, "alice", []string{"dave", "bob", "carol"}, "all"); err == nil || err.Error() != "cooldown 40s" {
+	if err := s.Send(ctx, "alice", []string{"dave", "carol", "bob"}, "all"); err == nil || err.Error() != "cooldown 40s: bob" {
 		t.Fatalf("a multi-recipient pm with bob and carol on cooldown: %v", err)
 	}
 	if len(st.pms) != sent || len(st.unread["dave"]) != 0 {
@@ -871,6 +872,59 @@ func TestSendSucceedsAndUpdatesHookStateWhenPruneFails(t *testing.T) {
 	got, _ := s.HookEvent(ctx, "alice")
 	if !slices.Equal(bodies(got), []string{"room bob: kept"}) {
 		t.Fatalf("hook state not updated after a prune failure: %v", bodies(got))
+	}
+}
+
+// mairc-cooldown-names-blocker-9ee: a private cooldown refusal names the recipient with the longest wait, the
+// alphabetically first on a tie; the room text is unchanged.
+func TestCooldownNamesTheBlockingRecipient(t *testing.T) {
+	type send struct {
+		at   time.Duration
+		to   []string // nil for the room
+		want string   // "" for success
+	}
+	cases := []struct {
+		name  string
+		sends []send
+	}{
+		{"one recipient blocks", []send{
+			{0, []string{"b"}, ""},
+			{10 * time.Second, []string{"b", "c"}, "cooldown 50s: b"},
+		}},
+		{"the longest wait is named", []send{
+			{10 * time.Second, []string{"c"}, ""},
+			{20 * time.Second, []string{"b"}, ""},
+			{30 * time.Second, []string{"b", "c"}, "cooldown 50s: b"},
+		}},
+		{"a tie names the alphabetically first", []send{
+			{0, []string{"c", "b"}, ""},
+			{15 * time.Second, []string{"c", "b"}, "cooldown 45s: b"},
+		}},
+		{"the room text is unchanged", []send{
+			{0, nil, ""},
+			{20 * time.Second, nil, "cooldown 10s"},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			set := core.DefaultSettings()
+			set.PrivateCooldownS, set.PublicCooldownS = 60, 30
+			s, _, clk := setup(t, set, "a", "b", "c")
+			var elapsed time.Duration
+			for _, sd := range tc.sends {
+				clk.add(sd.at - elapsed)
+				elapsed = sd.at
+				err := s.Send(ctx, "a", sd.to, "hi")
+				got := ""
+				if err != nil {
+					got = err.Error()
+				}
+				if got != sd.want {
+					t.Fatalf("send at %v to %v: %q, want %q", sd.at, sd.to, got, sd.want)
+				}
+			}
+		})
 	}
 }
 

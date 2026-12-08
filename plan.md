@@ -166,7 +166,7 @@ room reddog7: build is green
   (oldest first); `n` defaults to and is capped at `max_room_lines`. `skip` (default 0; negative counts as 0) pages
   back: the room part is the `n` lines before the newest `skip`, and such a read does not move the room cursor.
   Nothing to show → `nothing new`.
-- `irc_send` errors, verbatim: `cooldown 42s`, `too long 300/256`, `empty`, `unknown: bob,carol`, `pm off`,
+- `irc_send` errors, verbatim: `cooldown 42s` (private: `cooldown 42s: bob`, the recipient with the longest wait), `too long 300/256`, `empty`, `unknown: bob,carol`, `pm off`,
   `room off`, `too many recipients (max 16)`, `no name: call irc_name`.
 - `irc_send` with `to` naming several agents stores one message with one delivery row per recipient. Sending to
   yourself is `unknown: <you>`.
