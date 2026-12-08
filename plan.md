@@ -97,7 +97,7 @@ error. Every value is validated; an invalid file stops the daemon with a message
 | `public_enabled` | room messaging on or off | bool | true |
 | `private_cooldown_s` | seconds an agent waits between private sends to the same recipient | 0–86400 | 60 |
 | `public_cooldown_s` | seconds an agent waits between room sends | 0–86400 | 60 |
-| `keep_messages` | most messages kept in the database | 1–1000000 | 1000 |
+| `keep_messages` | most read messages kept in the database | 1–1000000 | 1000 |
 | `keep_hours` | hours a message is kept | 1–8760 | 24 |
 | `check_private_every` | hook checks private messages every N events | 1–1000 | 1 |
 | `check_room_every` | hook checks the room every N events | 1–1000 | 10 |
@@ -222,8 +222,10 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   messages to a name, or room lines not from it) and `MessageIDs` (the oldest kept, the newest ever stored), and
   core gained `Feed` (`After`: a name's messages after a cursor, implemented by `internal/chat`). Both read the
   message log by id and mark nothing delivered.
-- **Retention:** after every insert and once a minute, delete messages older than `keep_hours` and all but the
-  newest `keep_messages`; their delivery rows go with them.
+- **Retention:** after every insert and once a minute, delete messages older than `keep_hours`, read or not, and
+  all but the newest `keep_messages` of the messages no recipient is still waiting for; their delivery rows go with
+  them. One agent keeps at most 500 unread private messages: the oldest beyond that are dropped and counted, and
+  its next delivery starts with `pm: N older messages dropped` (`pm: 1 older message dropped`).
 - **Stop:** `SIGINT`/`SIGTERM` finish in-flight requests (2 s limit) and close the database.
 
 ## 9. Built in Go, ready for Rust

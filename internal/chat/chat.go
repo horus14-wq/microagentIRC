@@ -306,7 +306,7 @@ func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message,
 		st.hasUnreadPM = false
 	}
 	s.mu.Unlock()
-	pms, err := s.store.UnreadPMs(ctx, name, now)
+	pms, err := s.unreadPMs(ctx, name, now)
 	if err != nil {
 		return nil, err
 	}
@@ -328,6 +328,25 @@ func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message,
 		return nil, err
 	}
 	return append(pms, tail...), nil
+}
+
+// unreadPMs takes the agent's unread private messages from the store, after the notice
+// "pm: N older messages dropped" when the store's per-recipient ceiling dropped some since the last delivery.
+func (s *Service) unreadPMs(ctx context.Context, name string, now time.Time) ([]core.Message, error) {
+	pms, dropped, err := s.store.UnreadPMs(ctx, name, now)
+	if err != nil || dropped == 0 {
+		return pms, err
+	}
+	return append([]core.Message{core.Notice(core.KindPM, count(dropped, "older message", "older messages")+" dropped")},
+		pms...), nil
+}
+
+// count renders n with the singular or plural noun: "1 older message", "3 older messages".
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
 }
 
 // parseCursor reads a cursor After issued: the decimal form of an id no newer than newest.
@@ -429,7 +448,7 @@ func (s *Service) HookEvent(ctx context.Context, name string) ([]core.Message, e
 	if st.privateEvents >= s.settings.CheckPrivateEvery {
 		st.privateEvents = 0
 		if st.hasUnreadPM {
-			pms, err := s.store.UnreadPMs(ctx, name, now)
+			pms, err := s.unreadPMs(ctx, name, now)
 			if err != nil {
 				return nil, err
 			}

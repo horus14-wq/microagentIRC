@@ -50,12 +50,13 @@ type fakeStore struct {
 	gone     int64                   // messages with a smaller id were removed by retention
 	pruneLog int
 	pruneErr error
+	dropped  map[string]int // recipient -> unread private messages the ceiling dropped, not yet told
 	// afterUnread runs once, after UnreadPMs has taken its messages and before it returns (a send racing a read).
 	afterUnread func()
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{agents: map[string]*core.Agent{}, unread: map[string][]int64{}}
+	return &fakeStore{agents: map[string]*core.Agent{}, unread: map[string][]int64{}, dropped: map[string]int{}}
 }
 
 func (f *fakeStore) hit() { f.calls.Add(1) }
@@ -179,9 +180,11 @@ func (f *fakeStore) PrivateSince(_ context.Context, sender string, since time.Ti
 	return out, nil
 }
 
-func (f *fakeStore) UnreadPMs(_ context.Context, recipient string, _ time.Time) ([]core.Message, error) {
+func (f *fakeStore) UnreadPMs(_ context.Context, recipient string, _ time.Time) ([]core.Message, int, error) {
 	f.hit()
 	f.mu.Lock()
+	dropped := f.dropped[recipient]
+	delete(f.dropped, recipient)
 	var out []core.Message
 	for _, id := range f.unread[recipient] {
 		for _, m := range f.pms {
@@ -197,7 +200,7 @@ func (f *fakeStore) UnreadPMs(_ context.Context, recipient string, _ time.Time) 
 	if hook != nil {
 		hook()
 	}
-	return out, nil
+	return out, dropped, nil
 }
 
 func (f *fakeStore) HasUnreadPM(_ context.Context, recipient string) (bool, error) {
@@ -548,6 +551,54 @@ func TestReadPrivateFirstThenRoomAndMovesCursor(t *testing.T) {
 	}
 	if _, err := s.Read(ctx, "", 1); !errors.Is(err, core.ErrNoName) {
 		t.Fatalf("no name: %v", err)
+	}
+}
+
+// When the store's ceiling dropped unread private messages, the next delivery, by hook or by read, starts with the
+// exact notice, singular or plural, and the one after that does not repeat it.
+func TestDroppedNoticeComesFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		dropped int
+		hook    bool
+		want    string
+	}{
+		{"read, plural", 3, false, "pm: 3 older messages dropped"},
+		{"read, singular", 1, false, "pm: 1 older message dropped"},
+		{"hook, plural", 2, true, "pm: 2 older messages dropped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, st, _ := setup(t, noCooldown(), "alice", "bob")
+			if err := s.Send(ctx, "bob", []string{"alice"}, "kept"); err != nil {
+				t.Fatal(err)
+			}
+			st.mu.Lock()
+			st.dropped["alice"] = tc.dropped
+			st.mu.Unlock()
+			deliver := func() []core.Message {
+				var got []core.Message
+				var err error
+				if tc.hook {
+					got, err = s.HookEvent(ctx, "alice")
+				} else {
+					got, err = s.Read(ctx, "alice", 1)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			got := deliver()
+			if len(got) < 2 || got[0].Line() != tc.want || got[1].Line() != "pm bob: kept" {
+				t.Fatalf("first delivery %v", bodies(got))
+			}
+			for _, m := range deliver() {
+				if m.Sender == "" {
+					t.Fatalf("notice repeated: %q", m.Line())
+				}
+			}
+		})
 	}
 }
 

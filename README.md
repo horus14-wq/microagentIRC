@@ -191,6 +191,9 @@ List with `mairc config`; inspect with `mairc config get <key>`; change with `ma
 | `hook_timeout_ms` | 50–5000 | 300 |
 | `hub` | `https://host[:port]` or empty: on a spoke, the hub's daemon over HTTPS ([several machines](docs/multi-machine.md)) | empty |
 
+`keep_messages` counts read messages; unread private messages are kept until `keep_hours`. An agent with more than
+500 unread private messages loses the oldest, and its next delivery starts with `pm: N older messages dropped`.
+
 ## Architecture and commands
 
 ```text

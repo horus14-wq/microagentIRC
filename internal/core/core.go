@@ -61,7 +61,8 @@ const (
 	KindPM Kind = "pm"
 )
 
-// Message is one stored message. ID grows with time; Body is single-line, trimmed text.
+// Message is one stored message. ID grows with time; Body is single-line, trimmed text. A notice from mairc itself
+// (for example "pm: 2 older messages dropped") is a Message with ID 0 and no Sender.
 type Message struct {
 	ID     int64
 	At     time.Time
@@ -70,9 +71,18 @@ type Message struct {
 	Body   string
 }
 
-// Line renders a message the way tools and hooks show it: "pm greenfox1: text" or "room reddog7: text".
+// Line renders a message the way tools and hooks show it: "pm greenfox1: text" or "room reddog7: text", and a
+// notice as "pm: text". A name cannot contain ':', so a notice cannot be mistaken for a sender's line.
 func (m Message) Line() string {
+	if m.Sender == "" {
+		return string(m.Kind) + ": " + m.Body
+	}
 	return string(m.Kind) + " " + m.Sender + ": " + m.Body
+}
+
+// Notice is a line from mairc itself about the given kind of delivery.
+func Notice(kind Kind, body string) Message {
+	return Message{Kind: kind, Body: body}
 }
 
 // Agent is a named participant.
@@ -129,8 +139,10 @@ type Store interface {
 	// send time.
 	InsertPM(ctx context.Context, sender string, recipients []string, body string, now time.Time) (Message, error)
 
-	// UnreadPMs returns the recipient's undelivered private messages, oldest first, and marks them delivered.
-	UnreadPMs(ctx context.Context, recipient string, now time.Time) ([]Message, error)
+	// UnreadPMs returns the recipient's undelivered private messages, oldest first, and marks them delivered. dropped
+	// is how many older unread ones Prune deleted since the last delivery (the per-recipient ceiling); it goes back
+	// to 0 in the same transaction.
+	UnreadPMs(ctx context.Context, recipient string, now time.Time) (msgs []Message, dropped int, err error)
 	// HasUnreadPM reports whether the recipient has an undelivered private message.
 	HasUnreadPM(ctx context.Context, recipient string) (bool, error)
 	// RoomTail returns the newest limit room messages, oldest first.
@@ -154,8 +166,10 @@ type Store interface {
 	// time of the latest one. The private cooldown is per recipient (bead mairc-nan), and this is what it reads.
 	PrivateSince(ctx context.Context, sender string, since time.Time) (map[string]time.Time, error)
 
-	// Prune deletes messages older than keepHours and all but the newest keepMessages, with their delivery rows,
-	// and returns how many messages it deleted.
+	// Prune deletes messages older than keepHours, read or not; a recipient's oldest unread private messages
+	// beyond a fixed ceiling, counted for UnreadPMs' dropped; and all but the newest keepMessages messages that no
+	// recipient is still waiting for. It deletes their delivery rows with them and returns how many messages it
+	// deleted.
 	Prune(ctx context.Context, now time.Time, keepHours, keepMessages int) (int, error)
 	Close() error
 }

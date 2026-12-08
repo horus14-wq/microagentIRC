@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -336,12 +337,15 @@ func TestPrivateMessagesAreDeliveredOnce(t *testing.T) {
 		t.Fatalf("the sender has nothing unread: has=%v err=%v", has, err)
 	}
 
-	got, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
+	got, dropped, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
 	must(t, err)
+	if dropped != 0 {
+		t.Fatalf("dropped = %d with nothing pruned", dropped)
+	}
 	if !equal(bodies(got), []string{"meet at noon", "second"}) || got[0].Sender != "fox" || !got[0].At.Equal(t0) {
 		t.Fatalf("dog's unread, oldest first: %+v", got)
 	}
-	again, err := s.UnreadPMs(ctx, "dog", t0.Add(2*time.Minute))
+	again, _, err := s.UnreadPMs(ctx, "dog", t0.Add(2*time.Minute))
 	must(t, err)
 	if len(again) != 0 {
 		t.Fatalf("a second read returned %d messages", len(again))
@@ -457,11 +461,14 @@ func TestMessagesAfterAndMessageIDs(t *testing.T) {
 		}
 	}
 	// Reading them marked nothing: dog's private messages are still unread.
-	unread, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
+	unread, _, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
 	must(t, err)
 	if !equal(bodies(unread), []string{"p1", "p3"}) {
 		t.Fatalf("unread after MessagesAfter: %v", bodies(unread))
 	}
+	// fox reads too, so no message is still awaited and the count prune may take any of them.
+	_, _, err = s.UnreadPMs(ctx, "fox", t0.Add(time.Minute))
+	must(t, err)
 	if oldest, newest, err := s.MessageIDs(ctx); err != nil || oldest != ids[0] || newest != ids[5] {
 		t.Fatalf("MessageIDs = %d %d %v, want %d %d", oldest, newest, err, ids[0], ids[5])
 	}
@@ -501,23 +508,36 @@ func TestPrune(t *testing.T) {
 		must(t, s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&n))
 		return n
 	}
+	// Ten messages an hour apart: room lines m0, m2, ..., m8 and private messages m1, m3, ..., m9 to dog. When dog
+	// has read, every message counts towards keepMessages; when not, the five private ones wait and only the room
+	// lines are counted and trimmed, while the age limit still takes everything older.
 	tests := []struct {
 		name                      string
+		read                      bool
 		now                       time.Time
 		keepHours, keepMessages   int
 		wantDeleted, wantMessages int
 		wantDeliveries            int
 	}{
-		{"nothing to do", t0.Add(9 * time.Hour), 24, 1000, 0, 10, 5},
-		{"by age: older than 4 hours at hour 9", t0.Add(9 * time.Hour), 4, 1000, 5, 5, 3},
-		{"by count: newest 3", t0.Add(9 * time.Hour), 24, 3, 7, 3, 2},
-		{"both: age leaves 5, count leaves 2", t0.Add(9 * time.Hour), 4, 2, 8, 2, 1},
-		{"count 1 keeps the newest", t0.Add(9 * time.Hour), 24, 1, 9, 1, 1},
+		{"read: nothing to do", true, t0.Add(9 * time.Hour), 24, 1000, 0, 10, 5},
+		{"read: by age, older than 4 hours at hour 9", true, t0.Add(9 * time.Hour), 4, 1000, 5, 5, 3},
+		{"read: by count, newest 3", true, t0.Add(9 * time.Hour), 24, 3, 7, 3, 2},
+		{"read: both, age leaves 5, count leaves 2", true, t0.Add(9 * time.Hour), 4, 2, 8, 2, 1},
+		{"read: count 1 keeps the newest", true, t0.Add(9 * time.Hour), 24, 1, 9, 1, 1},
+		{"unread: nothing to do", false, t0.Add(9 * time.Hour), 24, 1000, 0, 10, 5},
+		{"unread: the age limit takes unread ones too", false, t0.Add(9 * time.Hour), 4, 1000, 5, 5, 3},
+		{"unread: count trims room lines only", false, t0.Add(9 * time.Hour), 24, 3, 2, 8, 5},
+		{"unread: both", false, t0.Add(9 * time.Hour), 4, 2, 5, 5, 3},
+		{"unread: count 1 keeps the newest room line", false, t0.Add(9 * time.Hour), 24, 1, 4, 6, 5},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := memory(ctx, t)
 			fill(t, s)
+			if tc.read {
+				_, _, err := s.UnreadPMs(ctx, "dog", t0.Add(9*time.Hour))
+				must(t, err)
+			}
 			deleted, err := s.Prune(ctx, tc.now, tc.keepHours, tc.keepMessages)
 			must(t, err)
 			if deleted != tc.wantDeleted {
@@ -530,6 +550,140 @@ func TestPrune(t *testing.T) {
 				t.Errorf("delivery rows left = %d, want %d (they follow their message)", got, tc.wantDeliveries)
 			}
 		})
+	}
+}
+
+// keep_messages never deletes an unread private message: five wait through a count prune of 3, and once read they
+// are trimmed like any other message.
+func TestCountPruneWaitsForTheReader(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	agents(ctx, t, s, "fox", "dog")
+	for i := range 5 {
+		_, err := s.InsertPM(ctx, "fox", []string{"dog"}, fmt.Sprintf("p%d", i), t0.Add(time.Duration(i)*time.Second))
+		must(t, err)
+	}
+	deleted, err := s.Prune(ctx, t0.Add(time.Minute), 24, 3)
+	must(t, err)
+	if deleted != 0 {
+		t.Fatalf("deleted %d unread private messages", deleted)
+	}
+	got, _, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
+	must(t, err)
+	if len(got) != 5 {
+		t.Fatalf("dog got %d messages, want 5", len(got))
+	}
+	deleted, err = s.Prune(ctx, t0.Add(2*time.Minute), 24, 3)
+	must(t, err)
+	if deleted != 2 {
+		t.Fatalf("after reading, deleted %d, want 2", deleted)
+	}
+}
+
+// A message to several recipients is kept while any of them has not read it, until it is too old.
+func TestGroupMessageWaitsForEveryRecipient(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	agents(ctx, t, s, "fox", "dog", "cat")
+	group, err := s.InsertPM(ctx, "fox", []string{"dog", "cat"}, "to both", t0)
+	must(t, err)
+	for i := range 3 {
+		_, err := s.InsertRoom(ctx, "fox", fmt.Sprintf("r%d", i), t0.Add(time.Duration(i+1)*time.Second))
+		must(t, err)
+	}
+	_, _, err = s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
+	must(t, err)
+	kept := func() bool {
+		t.Helper()
+		oldest, _, err := s.MessageIDs(ctx)
+		must(t, err)
+		return oldest == group.ID
+	}
+	_, err = s.Prune(ctx, t0.Add(time.Minute), 24, 1)
+	must(t, err)
+	if !kept() {
+		t.Fatal("the group message went while cat had not read it")
+	}
+	_, _, err = s.UnreadPMs(ctx, "cat", t0.Add(time.Minute))
+	must(t, err)
+	_, err = s.Prune(ctx, t0.Add(time.Minute), 24, 1)
+	must(t, err)
+	if kept() {
+		t.Fatal("the group message stayed after every recipient read it")
+	}
+
+	// Unread by cat but older than keep_hours: the age limit takes it.
+	late, err := s.InsertPM(ctx, "fox", []string{"dog", "cat"}, "late", t0.Add(time.Hour))
+	must(t, err)
+	_, _, err = s.UnreadPMs(ctx, "dog", t0.Add(time.Hour))
+	must(t, err)
+	_, err = s.Prune(ctx, t0.Add(26*time.Hour), 24, 1000)
+	must(t, err)
+	if got, err := s.MessagesAfter(ctx, core.KindPM, "cat", late.ID-1, 10); err != nil || len(got) != 0 {
+		t.Fatalf("an unread message older than keep_hours survived: %v %v", bodies(got), err)
+	}
+}
+
+// Past maxUnreadPerRecipient unread private messages, the oldest are dropped and counted, the count arrives with the
+// next delivery and goes back to 0.
+func TestUnreadCeilingDropsTheOldestAndCountsThem(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	agents(ctx, t, s, "fox", "dog")
+	for i := range maxUnreadPerRecipient + 1 {
+		_, err := s.InsertPM(ctx, "fox", []string{"dog"}, fmt.Sprintf("p%d", i), t0.Add(time.Duration(i)*time.Millisecond))
+		must(t, err)
+	}
+	deleted, err := s.Prune(ctx, t0.Add(time.Minute), 24, 1000)
+	must(t, err)
+	if deleted != 1 {
+		t.Fatalf("deleted %d, want the 1 oldest", deleted)
+	}
+	var stored int
+	must(t, s.db.QueryRowContext(ctx, "SELECT pm_dropped FROM agent WHERE name = 'dog'").Scan(&stored))
+	if stored != 1 {
+		t.Fatalf("pm_dropped = %d, want 1", stored)
+	}
+	got, dropped, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute))
+	must(t, err)
+	if dropped != 1 || len(got) != maxUnreadPerRecipient || got[0].Body != "p1" {
+		t.Fatalf("delivery: dropped=%d, %d messages starting %q", dropped, len(got), got[0].Body)
+	}
+	_, dropped, err = s.UnreadPMs(ctx, "dog", t0.Add(2*time.Minute))
+	must(t, err)
+	if dropped != 0 {
+		t.Fatalf("dropped = %d after it was told", dropped)
+	}
+	// fox's own copy of nothing: the sender's state is untouched.
+	must(t, s.db.QueryRowContext(ctx, "SELECT pm_dropped FROM agent WHERE name = 'fox'").Scan(&stored))
+	if stored != 0 {
+		t.Fatalf("fox pm_dropped = %d", stored)
+	}
+}
+
+// A database an older version created, without agent.pm_dropped, gains the column when opened.
+func TestOpenAddsTheDroppedColumnToAnOldDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	must(t, err)
+	_, err = old.ExecContext(ctx, `CREATE TABLE agent (
+  name TEXT PRIMARY KEY, seat TEXT UNIQUE, last_seen_ms INTEGER NOT NULL,
+  last_public_ms INTEGER NOT NULL DEFAULT 0, last_private_ms INTEGER NOT NULL DEFAULT 0,
+  room_cursor INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+INSERT INTO agent (name, last_seen_ms) VALUES ('fox', 1);`)
+	must(t, err)
+	must(t, old.Close())
+	s, err := Open(ctx, path)
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	var dropped int
+	must(t, s.db.QueryRowContext(ctx, "SELECT pm_dropped FROM agent WHERE name = 'fox'").Scan(&dropped))
+	if dropped != 0 {
+		t.Fatalf("pm_dropped = %d", dropped)
 	}
 }
 
@@ -598,7 +752,7 @@ func TestConcurrentUse(t *testing.T) {
 				if _, err := s.InsertPM(ctx, me, []string{peer}, fmt.Sprintf("%s pm %d", me, i), when); err != nil {
 					errs <- err
 				}
-				got, err := s.UnreadPMs(ctx, me, when)
+				got, _, err := s.UnreadPMs(ctx, me, when)
 				if err != nil {
 					errs <- err
 				}
@@ -621,7 +775,7 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	// Whatever was not read during the run is still unread; nothing was delivered twice or lost.
 	for _, name := range names {
-		rest, err := s.UnreadPMs(ctx, name, t0)
+		rest, _, err := s.UnreadPMs(ctx, name, t0)
 		must(t, err)
 		delivered += len(rest)
 	}
@@ -664,14 +818,15 @@ func TestParseQueries(t *testing.T) {
 		"InsertMessage", "SetLastPublic", "SetLastPrivate", "InsertDelivery", "UnreadPMs", "MarkDelivered",
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
-		"MessageIDs",
+		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
+		"PruneOrphanPMs",
 	} {
 		if embedded[name] == "" {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 29 {
-		t.Errorf("queries.sql has %d statements, the code uses 29", len(embedded))
+	if len(embedded) != 35 {
+		t.Errorf("queries.sql has %d statements, the code uses 35", len(embedded))
 	}
 }
 

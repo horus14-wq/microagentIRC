@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS agent (
   last_seen_ms    INTEGER NOT NULL,
   last_public_ms  INTEGER NOT NULL DEFAULT 0,
   last_private_ms INTEGER NOT NULL DEFAULT 0,
-  room_cursor     INTEGER NOT NULL DEFAULT 0
+  room_cursor     INTEGER NOT NULL DEFAULT 0,
+  pm_dropped      INTEGER NOT NULL DEFAULT 0  -- unread private messages dropped by the ceiling, not yet told
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS message (

@@ -69,7 +69,33 @@ SELECT COALESCE(MAX(id), 0) FROM message WHERE kind = 'room';
 DELETE FROM message WHERE at_ms < ?;
 
 -- name: PruneByCount
-DELETE FROM message WHERE id < (SELECT id FROM message ORDER BY id DESC LIMIT 1 OFFSET ?);
+DELETE FROM message
+WHERE NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = message.id AND d.delivered_ms IS NULL)
+  AND id < (
+    SELECT m.id FROM message m
+    WHERE NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = m.id AND d.delivered_ms IS NULL)
+    ORDER BY m.id DESC LIMIT 1 OFFSET ?
+  );
+
+-- name: UnreadOverflow
+SELECT recipient, COUNT(*) - ? FROM delivery WHERE delivered_ms IS NULL GROUP BY recipient HAVING COUNT(*) > ?;
+
+-- name: DropOldestUnread
+DELETE FROM delivery WHERE recipient = ? AND delivered_ms IS NULL AND message_id IN (
+  SELECT message_id FROM delivery WHERE recipient = ? AND delivered_ms IS NULL ORDER BY message_id LIMIT ?
+);
+
+-- name: AddPMDropped
+UPDATE agent SET pm_dropped = pm_dropped + ? WHERE name = ?;
+
+-- name: PMDropped
+SELECT COALESCE((SELECT pm_dropped FROM agent WHERE name = ?), 0);
+
+-- name: ClearPMDropped
+UPDATE agent SET pm_dropped = 0 WHERE name = ? AND pm_dropped <> 0;
+
+-- name: PruneOrphanPMs
+DELETE FROM message WHERE kind = 'pm' AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = message.id);
 
 -- name: BindHookSession
 INSERT INTO hook_session (session, name, last_used_ms) VALUES (?, ?, ?)

@@ -30,6 +30,10 @@ var queriesSQL string
 
 const nameMarker = "-- name:"
 
+// maxUnreadPerRecipient bounds one agent's unread backlog. Prune drops the oldest unread private messages beyond it
+// and counts them in agent.pm_dropped, so the agent is told at its next delivery.
+const maxUnreadPerRecipient = 500
+
 // Store is the database. It implements core.Store.
 type Store struct {
 	db    *sql.DB
@@ -94,6 +98,10 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := addColumn(ctx, db, "agent", "pm_dropped", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply schema: %w", err)
+	}
 	queries, err := parseQueries(queriesSQL)
 	if err != nil {
 		_ = db.Close()
@@ -109,6 +117,20 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		s.stmts[name] = stmt
 	}
 	return s, nil
+}
+
+// addColumn adds a column that schema.sql declares to a table an older version created without it. SQLite has no
+// ADD COLUMN IF NOT EXISTS, so it asks pragma table_info first. Table and column names are constants of this
+// package, never input.
+func addColumn(ctx context.Context, db *sql.DB, table, column, decl string) error {
+	var has bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)", table, column).
+		Scan(&has)
+	if err != nil || has {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl) //nolint:gosec // constants
+	return err
 }
 
 // parseQueries splits the statements file at its "-- name: X" markers.
@@ -370,24 +392,41 @@ func (s *Store) unread(ctx context.Context, tx *sql.Tx, recipient string) ([]cor
 	return scanMessages(rows)
 }
 
-// UnreadPMs returns the recipient's undelivered private messages, oldest first, and marks them delivered, in one
-// transaction, so two readers never both get a message (core.Store).
-func (s *Store) UnreadPMs(ctx context.Context, recipient string, now time.Time) ([]core.Message, error) {
-	var out []core.Message
+// UnreadPMs returns the recipient's undelivered private messages, oldest first, and how many older ones Prune
+// dropped since the last delivery. It marks the messages delivered and clears the dropped count in one transaction,
+// so two readers never both get a message (core.Store).
+func (s *Store) UnreadPMs(ctx context.Context, recipient string, now time.Time) ([]core.Message, int, error) {
+	var (
+		out     []core.Message
+		dropped int
+	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		count := tx.StmtContext(ctx, s.stmts["PMDropped"])
+		defer func() { _ = count.Close() }()
+		if err := count.QueryRowContext(ctx, recipient).Scan(&dropped); err != nil {
+			return err
+		}
 		var err error
 		// The rows are read and closed inside unread, before the update: the one connection cannot run a
 		// statement while rows are open.
-		if out, err = s.unread(ctx, tx, recipient); err != nil || len(out) == 0 {
+		if out, err = s.unread(ctx, tx, recipient); err != nil {
 			return err
+		}
+		if dropped > 0 {
+			if _, err := s.exec(ctx, tx, "ClearPMDropped", recipient); err != nil {
+				return err
+			}
+		}
+		if len(out) == 0 {
+			return nil
 		}
 		_, err = s.exec(ctx, tx, "MarkDelivered", ms(now), recipient)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return out, nil
+	return out, dropped, nil
 }
 
 // HasUnreadPM reports whether the recipient has an undelivered private message (core.Store).
@@ -460,33 +499,65 @@ func (s *Store) MessageIDs(ctx context.Context) (oldest, newest int64, err error
 	return oldest, newest, err
 }
 
-// Prune deletes messages older than keepHours and all but the newest keepMessages; delivery rows follow by the
-// foreign key. It returns how many messages it deleted (core.Store).
+// Prune deletes, in one transaction, every message older than keepHours, read or not; the oldest unread private
+// messages beyond maxUnreadPerRecipient for one recipient, counted in that agent's pm_dropped; and all but the
+// newest keepMessages messages that nobody is still waiting for, so an unread private message is never deleted by
+// count. Delivery rows follow by the foreign key. It returns how many messages it deleted (core.Store).
 func (s *Store) Prune(ctx context.Context, now time.Time, keepHours, keepMessages int) (int, error) {
 	var deleted int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		cutoff := now.Add(-time.Duration(keepHours) * time.Hour)
-		byAge, err := s.exec(ctx, tx, "PruneByAge", ms(cutoff))
+		n, err := s.affected(ctx, tx, "PruneByAge", ms(cutoff))
 		if err != nil {
 			return err
 		}
-		aged, err := byAge.RowsAffected()
-		if err != nil {
+		deleted += n
+		if n, err = s.dropOverflow(ctx, tx); err != nil {
 			return err
 		}
-		// The keepMessages-th newest message sits at offset keepMessages-1; everything below it goes.
-		byCount, err := s.exec(ctx, tx, "PruneByCount", max(keepMessages, 1)-1)
-		if err != nil {
+		deleted += n
+		// The keepMessages-th newest settled message sits at offset keepMessages-1; settled ones below it go.
+		if n, err = s.affected(ctx, tx, "PruneByCount", max(keepMessages, 1)-1); err != nil {
 			return err
 		}
-		counted, err := byCount.RowsAffected()
-		if err != nil {
-			return err
-		}
-		deleted = aged + counted
+		deleted += n
 		return nil
 	})
 	return int(deleted), err
+}
+
+// affected runs the named statement inside the transaction and returns how many rows it changed.
+func (s *Store) affected(ctx context.Context, tx *sql.Tx, name string, args ...any) (int64, error) {
+	res, err := s.exec(ctx, tx, name, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// dropOverflow deletes each recipient's oldest unread delivery rows beyond maxUnreadPerRecipient, adds the number
+// to the recipient's pm_dropped, and deletes the private messages left with no recipient. It returns how many
+// messages it deleted.
+func (s *Store) dropOverflow(ctx context.Context, tx *sql.Tx) (int64, error) {
+	// Read and closed inside overflowing, before the deletes: the one connection cannot run a statement while rows
+	// are open.
+	over, err := s.overflowing(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if len(over) == 0 {
+		return 0, nil
+	}
+	for _, o := range over {
+		n, err := s.affected(ctx, tx, "DropOldestUnread", o.recipient, o.recipient, o.excess)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := s.exec(ctx, tx, "AddPMDropped", n, o.recipient); err != nil {
+			return 0, err
+		}
+	}
+	return s.affected(ctx, tx, "PruneOrphanPMs")
 }
 
 // BindHookSession records that the hook session belongs to the name (core.Bindings).
@@ -509,6 +580,32 @@ func (s *Store) HookSessions(ctx context.Context) (map[string]string, error) {
 			return nil, err
 		}
 		out[session] = name
+	}
+	return out, rows.Err()
+}
+
+// overflow is one recipient with more unread private messages than maxUnreadPerRecipient, and by how many.
+type overflow struct {
+	recipient string
+	excess    int64
+}
+
+// overflowing lists the recipients over maxUnreadPerRecipient inside the transaction.
+func (s *Store) overflowing(ctx context.Context, tx *sql.Tx) ([]overflow, error) {
+	stmt := tx.StmtContext(ctx, s.stmts["UnreadOverflow"])
+	defer func() { _ = stmt.Close() }()
+	rows, err := stmt.QueryContext(ctx, maxUnreadPerRecipient, maxUnreadPerRecipient)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []overflow
+	for rows.Next() {
+		var o overflow
+		if err := rows.Scan(&o.recipient, &o.excess); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
 	}
 	return out, rows.Err()
 }
