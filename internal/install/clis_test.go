@@ -362,7 +362,7 @@ func TestTOMLRowsWriteTheBlock(t *testing.T) {
 func TestFallbackSnippetsMatchSkill(t *testing.T) {
 	skill := string(read(t, filepath.Join("..", "..", "skills", "mairc", "fallback.md")))
 	for name, snippet := range map[string]string{
-		"opencode": openCodeFallback, "prime-agent": primeAgentFallback, "codex": codexFallback,
+		"opencode": relyFallback, "prime-agent": primeAgentFallback, "codex": relyFallback,
 	} {
 		if !strings.Contains(skill, "```markdown\n"+snippet+"```") {
 			t.Fatalf("the %s snippet is not in skills/mairc/fallback.md verbatim:\n%s", name, snippet)
@@ -374,9 +374,9 @@ func TestFallbackSnippetsMatchSkill(t *testing.T) {
 // by uninstall, and a project scope never writes a shared AGENTS.md.
 func TestNoHookRowsWriteTheFallbackSnippet(t *testing.T) {
 	for _, tc := range []struct{ cli, rel, snippet string }{
-		{"opencode", filepath.Join(".config", "opencode", "AGENTS.md"), openCodeFallback},
+		{"opencode", filepath.Join(".config", "opencode", "AGENTS.md"), relyFallback},
 		{"prime-agent", filepath.Join(".prime", "agent", "AGENTS.md"), primeAgentFallback},
-		{"pi", filepath.Join(".pi", "agent", "AGENTS.md"), openCodeFallback},
+		{"pi", filepath.Join(".pi", "agent", "AGENTS.md"), relyFallback},
 	} {
 		home, project := t.TempDir(), t.TempDir()
 		agents := filepath.Join(home, tc.rel)
@@ -520,7 +520,7 @@ func TestCodexGetsTheHookTheApprovalLineAndTheNote(t *testing.T) {
 	if got, want := string(read(t, hooks)), string(read(t, filepath.Join(claudeHome, ".claude", "settings.json"))); got != want {
 		t.Fatalf("hooks.json:\n%s\nwant the Claude hook entries:\n%s", got, want)
 	}
-	if got := string(read(t, filepath.Join(home, ".codex", "AGENTS.md"))); !strings.Contains(got, codexFallback) {
+	if got := string(read(t, filepath.Join(home, ".codex", "AGENTS.md"))); !strings.Contains(got, relyFallback) {
 		t.Fatalf("AGENTS.md:\n%s", got)
 	}
 	if code, out := runRaw(o); code != 0 || out != "already installed\n" {

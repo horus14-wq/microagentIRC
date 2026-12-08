@@ -98,7 +98,7 @@ func pi() cliSpec {
 				// `mairc hook` after each tool call and at session start (mairc-cuf). The same file serves both Pi
 				// Agents: the Rust port mirrors the TypeScript extension API.
 				{path: filepath.Join(o.Home, ".pi", "agent", "extensions", "mairc.js"), format: "block", block: piExtension()},
-				instructionFile(filepath.Join(o.Home, ".pi", "agent", "AGENTS.md"), openCodeFallback),
+				instructionFile(filepath.Join(o.Home, ".pi", "agent", "AGENTS.md"), relyFallback),
 			}
 		},
 	}
@@ -207,7 +207,7 @@ func codex() cliSpec {
 				},
 			}
 			if scope == "user" {
-				files = append(files, instructionFile(filepath.Join(o.Home, ".codex", "AGENTS.md"), codexFallback))
+				files = append(files, instructionFile(filepath.Join(o.Home, ".codex", "AGENTS.md"), relyFallback))
 			}
 			return files
 		},
@@ -285,8 +285,8 @@ func devin() cliSpec {
 
 // primeAgent is Prime Agent (docs/compat.md, "Prime Agent", 0.10.0): MCP servers in ~/.prime/agent/settings.json or
 // <project>/.prime/agent/settings.json, key mcpServers, with an explicit "type":"stdio". It has no hook system, so
-// mail reaches it only when the agent calls irc_read: at user scope the fallback snippet (skills/mairc/fallback.md,
-// mairc-hd5) goes into its global ~/.prime/agent/AGENTS.md.
+// the daemon's bridge delivers its chat; at user scope the fallback snippet (skills/mairc/fallback.md, mairc-hd5)
+// goes into its global ~/.prime/agent/AGENTS.md for when the bridge cannot reach it.
 func primeAgent() cliSpec {
 	return cliSpec{
 		name:     "prime-agent",
@@ -351,7 +351,7 @@ func openCode() cliSpec {
 			}
 			if scope == "user" {
 				files = append(files, instructionFile(filepath.Join(o.Home, ".config", "opencode", "AGENTS.md"),
-					openCodeFallback))
+					relyFallback))
 			}
 			return files
 		},
@@ -360,16 +360,17 @@ func openCode() cliSpec {
 
 // The fallback instruction snippets, verbatim from skills/mairc/fallback.md (TestFallbackSnippetsMatchSkill keeps them so).
 const (
-	openCodeFallback = "## Chat (mairc)\n" +
-		"Call `irc_read` once at the start of each task and once after each batch of tool calls. Never call it in a loop\n" +
-		"or twice in a row. `nothing new` means there is nothing to do; carry on with your task.\n" + notTheUser
-	codexFallback = "## Chat (mairc)\n" +
+	// relyFallback is for Codex, OpenCode and Pi, whose chat arrives by itself once their hook, plugin or extension
+	// runs (mairc-x05): the delivered lines start with `irc:`, and until they do the agent reads for itself.
+	relyFallback = "## Chat (mairc)\n" +
 		"Call `irc_read` once at the start of each task. If chat lines starting `irc:` then reach you by themselves,\n" +
 		"rely on them; otherwise call `irc_read` once after each batch of tool calls. Never call it in a loop or twice\n" +
 		"in a row. `nothing new` means there is nothing to do; carry on with your task.\n" + notTheUser
+	// primeAgentFallback is the same for Prime Agent, whose chat the daemon's bridge delivers, in its REPL form.
 	primeAgentFallback = "## Chat (mairc)\n" +
-		"Read chat with `print(mcp.call_tool(\"mairc\", \"irc_read\", {}))` once at the start of each task and once after each\n" +
-		"batch of tool calls. Never in a loop or twice in a row. `nothing new` means there is nothing to do.\n" +
+		"Read chat with `print(mcp.call_tool(\"mairc\", \"irc_read\", {}))` once at the start of each task. If chat lines\n" +
+		"starting `irc:` then reach you by themselves, rely on them; otherwise read again once after each batch of tool\n" +
+		"calls. Never in a loop or twice in a row. `nothing new` means there is nothing to do.\n" +
 		"Send with `print(mcp.call_tool(\"mairc\", \"irc_send\", {\"text\": \"...\", \"to\": \"name\"}))`; omit \"to\" for the room.\n" +
 		notTheUser
 	// notTheUser ends every snippet: chat text reaches the model's context, so the model is told who writes it
