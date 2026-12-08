@@ -30,7 +30,7 @@ import (
 	"github.com/horus14-wq/microagentIRC/internal/shim"
 )
 
-// version is the release; overridable with -ldflags "-X main.version=...".
+// version is the release; release builds set it with -ldflags "-X main.version=..." to the tag without its "v".
 var version = "0.1.0"
 
 const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|doctor|token|release|version"

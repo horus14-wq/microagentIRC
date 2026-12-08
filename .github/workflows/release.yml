@@ -33,7 +33,8 @@ jobs:
           CGO_ENABLED: '0'
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-        run: go build -trimpath -ldflags "-s -w" -o stage/mairc${{ matrix.suffix }} ./cmd/mairc
+          TAG: ${{ github.ref_name }}
+        run: go build -trimpath -ldflags "-s -w -X main.version=${TAG#v}" -o stage/mairc${{ matrix.suffix }} ./cmd/mairc
       - name: Archive with LICENSE and NOTICE
         shell: bash
         run: |
@@ -114,6 +115,10 @@ jobs:
             mkdir pkg && tar -xzf "${name}.tar.gz" -C pkg
           fi
           chmod +x "pkg/mairc${{ matrix.suffix }}" 2>/dev/null || true
-          "pkg/mairc${{ matrix.suffix }}" version
+          got="$("pkg/mairc${{ matrix.suffix }}" version | tr -d '\r')"
+          if [ "$got" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "mairc version says $got, the tag is $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
           "pkg/mairc${{ matrix.suffix }}" install --dry-run --yes || true
           "pkg/mairc${{ matrix.suffix }}" doctor || true
