@@ -136,7 +136,7 @@ func runHook(args []string, getenv func(string) string, stdin io.Reader, stdout 
 		in = stdin
 	}
 	return hook.Run(context.Background(), hook.Options{
-		BaseURL: "http://" + settings.Listen,
+		BaseURL: config.BaseURL(settings),
 		Token:   token,
 		Timeout: time.Duration(settings.HookTimeoutMS) * time.Millisecond,
 		Client:  *client,
@@ -186,13 +186,17 @@ func runStdio(getenv func(string) string, stdin io.Reader, stdout io.Writer) int
 	}
 	settings, _ := config.Load(p.Config)
 	start := func() error { return startDaemon(p) }
+	if settings.Hub != "" {
+		// A spoke: the daemon is the hub's, never one started here; an unreachable hub is an unavailable daemon.
+		start = nil
+	}
 	token, err := config.ReadToken(p.Token)
-	if err != nil {
+	if err != nil && start != nil {
 		_ = start()
 		token = waitForToken(ctx, p.Token)
 	}
 	_ = shim.Run(ctx, shim.Options{
-		BaseURL:     "http://" + settings.Listen,
+		BaseURL:     config.BaseURL(settings),
 		Token:       token,
 		Seat:        identity.HostSeat(identity.Seat(getenv, identity.ControllingTTY, os.Getwd), os.Hostname),
 		AgentPID:    os.Getppid(),
@@ -264,7 +268,12 @@ func runConfig(args []string, getenv func(string) string, stdout, stderr io.Writ
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	return config.Run(args, p, stdout, stderr, func() error { return reload(p) })
+	return config.Run(args, p, stdout, stderr, func() error {
+		if settings, err := config.Load(p.Config); err == nil && settings.Hub != "" {
+			return nil // a spoke: its settings are its own file; the hub's daemon reads the hub's
+		}
+		return reload(p)
+	})
 }
 
 // errNotRunning is the reload error when the daemon does not answer.
@@ -288,7 +297,7 @@ func reloadWith(p config.Paths, token string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+settings.Listen+"/v1/reload", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.BaseURL(settings)+"/v1/reload", nil)
 	if err != nil {
 		return err
 	}
@@ -518,7 +527,7 @@ func fetchStatus(getenv func(string) string) (daemonStatus, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+settings.Listen+"/v1/status", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, config.BaseURL(settings)+"/v1/status", nil)
 	if err != nil {
 		return st, false
 	}
@@ -584,7 +593,7 @@ func runDoctor(args []string, getenv func(string) string, stdin io.Reader, stdou
 		Exec: probeExec,
 		Only: onlyList,
 	})
-	base := "http://" + settings.Listen
+	base := config.BaseURL(settings)
 	probes := doctor.Probes{
 		Health: func() error { return daemonHealth(base) },
 		Status: func() (int, int, error) { return daemonCounts(base, token) },

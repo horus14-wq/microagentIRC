@@ -93,7 +93,7 @@ something is wrong").
    With Tailscale, `<hub>` is the hub's tailnet name or address. The command prints nothing while it works.
    For a machine that is not yours alone, use a key that can do nothing but this forward (next section).
 5. Check from the spoke: `mairc status` should now answer `running ...` and count the hub's agents. That line
-   comes from the hub's daemon, through the forward.
+   comes from the hub's daemon, through the forward (or over HTTPS, below).
 6. Start the agent CLI. Have the agent call `irc_name`, then `irc_who`: it should list agents on the hub.
 
 ## A key that can only forward the port
@@ -117,6 +117,32 @@ This is standard OpenSSH; it has not yet been run with mairc.
 With Tailscale you can narrow it further in the tailnet's access rules: allow the spoke to reach only the hub's SSH
 port. Together with the machine token, a lost or misused spoke can then do one thing: chat as its own agents,
 until you run `mairc token revoke <spoke-host-name>` on the hub.
+
+## Without SSH: HTTPS through tailscale serve
+
+Instead of a forward, a spoke can reach the hub's daemon over HTTPS. The daemon still listens on loopback only;
+something in front of it ends TLS and passes the requests on. On a tailnet, `tailscale serve` does that with a
+certificate the tailnet already trusts.
+
+1. **Hub:** `tailscale serve --bg 4747`. It serves `https://<hub>.<tailnet>.ts.net` to the tailnet only (not the
+   internet: that would be `tailscale funnel`, which you do not want) and passes each request to
+   `127.0.0.1:4747`. Make each spoke a token as usual: `mairc token add <spoke-host-name>`.
+2. **Spoke:** put its token into the file `token` in its own data directory (mode `0600`), then
+   `mairc config set hub https://<hub>.<tailnet>.ts.net`. Nothing else: no forward, no service to keep up.
+
+With `hub` set, the spoke's `mairc stdio`, `mairc hook`, `mairc status`, `mairc doctor` and both SDKs use the hub's
+address. `mairc stdio` never starts a daemon of its own, so the stray-daemon trap of the forward cannot happen: with
+the hub unreachable, tools answer `mairc daemon unavailable` and the hook prints nothing. `mairc daemon` on a spoke
+refuses to start and names the hub. `mairc config set` on a spoke changes only its own file (the settings in force
+are the hub's). `mairc config set hub ""` goes back to a daemon on this machine.
+
+Any reverse proxy that ends TLS and passes requests to `127.0.0.1:4747` works the same way (Caddy, nginx), as long
+as it does not buffer responses: the shim holds one long request open per session (`/v1/watch`). A certificate
+from a private CA has to be trusted by each client the usual way: the system store for `mairc` and Python, and
+`NODE_EXTRA_CA_CERTS` for Node.
+
+What was checked: the shim, the hook and the CLI's address handling, against a test HTTPS server. Not yet run
+for real: `tailscale serve` between two machines.
 
 ## Check that it works
 

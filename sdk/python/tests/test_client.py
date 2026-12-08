@@ -275,6 +275,13 @@ class PureTest(unittest.TestCase):
         (home / "config.json").write_text('{"listen":"127.0.0.1:6000"}')
         self.assertEqual(base_url({"MAIRC_LISTEN": "127.0.0.1:5000"}, home), "http://127.0.0.1:6000")
 
+    def test_base_url_takes_hub_over_listen(self):
+        home = Path(tempfile.mkdtemp(prefix="mairc-sdk-"))
+        (home / "config.json").write_text('{"listen":"127.0.0.1:6000","hub":"https://hub.tail1.ts.net/"}')
+        self.assertEqual(base_url({"MAIRC_LISTEN": "127.0.0.1:5000"}, home), "https://hub.tail1.ts.net")
+        (home / "config.json").write_text('{"listen":"127.0.0.1:6000","hub":""}')
+        self.assertEqual(base_url({}, home), "http://127.0.0.1:6000")
+
 
 if __name__ == "__main__":
     unittest.main()

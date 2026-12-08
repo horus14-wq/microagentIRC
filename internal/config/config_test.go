@@ -42,6 +42,7 @@ func table() []struct {
 		{"check_room_every", 1, 1000, "10", false},
 		{"listen", 0, 0, "127.0.0.1:4747", false},
 		{"hook_timeout_ms", 50, 5000, "300", false},
+		{"hub", 0, 0, "", false},
 	}
 }
 
@@ -69,7 +70,7 @@ func TestDefaultsMatchTheTable(t *testing.T) {
 
 func TestValidateRanges(t *testing.T) {
 	for _, row := range table() {
-		if row.boolean || row.key == "listen" {
+		if row.boolean || row.key == "listen" || row.key == "hub" {
 			continue
 		}
 		for _, v := range []int{row.min, row.max} {
@@ -107,6 +108,74 @@ func TestValidateRejectsNonLoopbackListen(t *testing.T) {
 		if err := Set(&s, "listen", good); err != nil {
 			t.Errorf("listen %q refused: %v", good, err)
 		}
+	}
+}
+
+// hub takes an https address with nothing after host and port, or nothing; one refusal text for the rest.
+func TestHub(t *testing.T) {
+	const refused = "hub: must be https://host[:port] or empty"
+	cases := []struct{ in, stored, err string }{
+		{"", "", ""},
+		{"https://hub.tail1.ts.net", "https://hub.tail1.ts.net", ""},
+		{"https://hub:8443", "https://hub:8443", ""},
+		{"https://hub/", "https://hub", ""},
+		{"https://[fd7a::1]:443", "https://[fd7a::1]:443", ""},
+		{"http://hub", "", refused},
+		{"hub:443", "", refused},
+		{"https://", "", refused},
+		{"https://u@hub", "", refused},
+		{"https://hub/x", "", refused},
+		{"https://hub?q", "", refused},
+		{"https://hub?", "", refused},
+		{"https://hub#f", "", refused},
+		{"https://hub:", "", refused},
+		{"https://hub:0", "", refused},
+		{"https://hub:70000", "", refused},
+		{"HTTPS://hub", "https://hub", ""},
+	}
+	for _, c := range cases {
+		s := core.DefaultSettings()
+		err := Set(&s, "hub", c.in)
+		if c.err != "" {
+			if err == nil || err.Error() != c.err || s.Hub != "" {
+				t.Errorf("Set hub %q: %v, hub %q; want %q", c.in, err, s.Hub, c.err)
+			}
+			continue
+		}
+		if err != nil || s.Hub != c.stored {
+			t.Errorf("Set hub %q: %v, hub %q; want %q", c.in, err, s.Hub, c.stored)
+		}
+	}
+	// The file is checked the same way, and a stored value round-trips.
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"hub":"http://hub"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || err.Error() != refused {
+		t.Fatalf("Load: %v", err)
+	}
+	s := core.DefaultSettings()
+	s.Hub = "https://hub:8443"
+	if err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path); err != nil || got.Hub != "https://hub:8443" {
+		t.Fatalf("round trip: %+v %v", got, err)
+	}
+	s.Hub = "https://hub/x"
+	if err := Validate(s); err == nil || err.Error() != refused {
+		t.Fatalf("Validate: %v", err)
+	}
+}
+
+func TestBaseURL(t *testing.T) {
+	s := core.DefaultSettings()
+	if got := BaseURL(s); got != "http://127.0.0.1:4747" {
+		t.Fatal(got)
+	}
+	s.Hub = "https://hub.tail1.ts.net"
+	if got := BaseURL(s); got != "https://hub.tail1.ts.net" {
+		t.Fatal(got)
 	}
 }
 
@@ -464,8 +533,8 @@ func TestRun(t *testing.T) {
 			t.Fatalf("%d lines", len(lines))
 		}
 		for i, row := range table() {
-			want := row.key + " = " + row.def
-			if lines[i] != want {
+			want := strings.TrimSpace(row.key + " = " + row.def) // the last line loses its trailing space to TrimSpace
+			if strings.TrimSpace(lines[i]) != want {
 				t.Errorf("line %d = %q, want %q", i, lines[i], want)
 			}
 		}

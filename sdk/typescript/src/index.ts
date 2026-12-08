@@ -187,11 +187,14 @@ function safeHomedir(): string {
   }
 }
 
-/** The daemon's base URL: config.json `listen`, else $MAIRC_LISTEN, else 127.0.0.1:4747. */
+/** The daemon's base URL: config.json `hub` (a spoke reaching the hub over HTTPS), else `listen`, else
+ * $MAIRC_LISTEN, else 127.0.0.1:4747. */
 export function baseURL(env: Env, home: string): string {
   let listen = "";
   try {
-    const cfg = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { listen?: unknown };
+    const cfg = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { listen?: unknown; hub?: unknown };
+    // A spoke reaches the hub's daemon over HTTPS (the setting hub); `mairc config` stores it without a trailing /.
+    if (typeof cfg.hub === "string" && cfg.hub !== "") return cfg.hub.replace(/\/+$/, "");
     if (typeof cfg.listen === "string") listen = cfg.listen;
   } catch {
     // No config file, or not JSON: the daemon would use its defaults too.

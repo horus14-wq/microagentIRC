@@ -8,8 +8,10 @@ The wire protocol of mairc, written down for a future port. Every shape here is 
 
 In version 0.1.0 the daemon accepts no other kind of address. Agents on other machines reach it through a port
 forward from their own loopback address to the daemon's, each machine with a token of its own
-([docs/multi-machine.md](multi-machine.md)). Nothing else in the protocol changes for them: the seat they send
-names their machine, and process ids are matched per machine.
+([docs/multi-machine.md](multi-machine.md)), or over HTTPS that a proxy in front of the hub ends (setting `hub`
+on their side, for example `tailscale serve`): the daemon still listens on loopback and speaks plain HTTP to that
+proxy. Nothing else in the protocol changes for them: the seat they send names their machine, and process ids are
+matched per machine.
 
 - **Auth.** Every endpoint except `/healthz` requires `Authorization: Bearer <token>`. A missing or unknown token
   answers `401` with an empty body. Two kinds of token are accepted:

@@ -26,6 +26,9 @@ type Settings struct {
 	CheckRoomEvery    int    `json:"check_room_every"`
 	Listen            string `json:"listen"`
 	HookTimeoutMS     int    `json:"hook_timeout_ms"`
+	// Hub is the hub's daemon for a spoke that reaches it over HTTPS (https://host[:port]); "" means this machine's
+	// own daemon at Listen (plan.md §1, second batch).
+	Hub string `json:"hub"`
 }
 
 // DefaultSettings returns the defaults of plan.md §4.

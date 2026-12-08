@@ -99,6 +99,10 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 	if err != nil {
 		return err
 	}
+	if settings.Hub != "" {
+		// A spoke reaches the hub's daemon; a daemon of its own would hold the port and be found by nobody.
+		return fmt.Errorf("hub is set: this machine uses the daemon at %s; unset hub to run one here", settings.Hub)
+	}
 	if err := ensureToken(o.Paths.Token); err != nil {
 		return err
 	}

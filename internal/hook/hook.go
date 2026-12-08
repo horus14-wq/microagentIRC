@@ -40,6 +40,9 @@ type Options struct {
 	Stdout  io.Writer     // where the delivery is printed
 	Host    string        // the CLI actually running the hook (HostFrom): "", HostGrok or HostDevin
 	Session string        // the CLI session id from the environment (identity.SessionFromEnv); stdin's wins
+	// Transport carries the request; nil means a fresh one without proxy or keep-alive (tests pass one that trusts
+	// their HTTPS stand-in for a hub).
+	Transport http.RoundTripper
 
 	claimed string // the name read from an irc_name result on stdin; set by Run
 }
@@ -287,8 +290,11 @@ func ask(ctx context.Context, o Options, event string) (string, bool) {
 	}
 	req.Header.Set("Authorization", "Bearer "+o.Token)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
-	resp, err := client.Do(req)
+	transport := o.Transport
+	if transport == nil {
+		transport = &http.Transport{Proxy: nil, DisableKeepAlives: true}
+	}
+	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
 		return "", false
 	}

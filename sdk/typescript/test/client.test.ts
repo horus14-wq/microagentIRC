@@ -316,4 +316,11 @@ describe("dataDir and baseURL", () => {
     writeFileSync(join(home, "config.json"), '{"listen":"127.0.0.1:6000"}');
     assert.equal(baseURL({ MAIRC_LISTEN: "127.0.0.1:5000" }, home), "http://127.0.0.1:6000");
   });
+  it("takes hub over listen: a spoke reaches the hub over HTTPS", () => {
+    const home = mkdtempSync(join(tmpdir(), "mairc-sdk-"));
+    writeFileSync(join(home, "config.json"), '{"listen":"127.0.0.1:6000","hub":"https://hub.tail1.ts.net/"}');
+    assert.equal(baseURL({ MAIRC_LISTEN: "127.0.0.1:5000" }, home), "https://hub.tail1.ts.net");
+    writeFileSync(join(home, "config.json"), '{"listen":"127.0.0.1:6000","hub":""}');
+    assert.equal(baseURL({}, home), "http://127.0.0.1:6000");
+  });
 });

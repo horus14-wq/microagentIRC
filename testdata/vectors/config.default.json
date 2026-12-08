@@ -11,5 +11,6 @@
   "check_private_every": 1,
   "check_room_every": 10,
   "listen": "127.0.0.1:4747",
-  "hook_timeout_ms": 300
+  "hook_timeout_ms": 300,
+  "hub": ""
 }

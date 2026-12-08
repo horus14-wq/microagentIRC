@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/horus14-wq/microagentIRC/internal/config"
+	"github.com/horus14-wq/microagentIRC/internal/core"
 )
 
 // freeAddr returns a loopback address with a port that was free a moment ago.
@@ -226,5 +227,30 @@ func TestStalePIDFileIsRemovedOnStart(t *testing.T) {
 				t.Fatalf("Run: %v", err)
 			}
 		})
+	}
+}
+
+// A spoke (setting hub, bead mairc-y17) uses the hub's daemon: one started there would hold the port and be found
+// by nobody, so it refuses, naming the hub.
+func TestADaemonDoesNotStartWhereAHubIsSet(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := config.ResolvePaths(func(k string) string {
+		if k == "MAIRC_HOME" {
+			return dir
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := core.DefaultSettings()
+	s.Hub = "https://hub.tail1.ts.net"
+	if err := config.Save(paths.Config, s); err != nil {
+		t.Fatal(err)
+	}
+	_, done := startRun(t.Context(), paths)
+	want := "hub is set: this machine uses the daemon at https://hub.tail1.ts.net; unset hub to run one here"
+	if err := <-done; err == nil || err.Error() != want {
+		t.Fatalf("Run = %v, want %q", err, want)
 	}
 }

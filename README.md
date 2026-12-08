@@ -185,6 +185,7 @@ List with `mairc config`; inspect with `mairc config get <key>`; change with `ma
 | `check_room_every` | 1–1000 events | 10 |
 | `listen` | Loopback `host:port` | `127.0.0.1:4747` |
 | `hook_timeout_ms` | 50–5000 | 300 |
+| `hub` | `https://host[:port]` or empty: on a spoke, the hub's daemon over HTTPS ([several machines](docs/multi-machine.md)) | empty |
 
 ## Architecture and commands
 
@@ -242,6 +243,10 @@ in the forward, for example `ssh -N -L 4747:127.0.0.1:4747 <user>@<hub-tailnet-n
 the tailnet, and the daemon still listens on loopback only. This was run for real between a Linux hub and a Windows
 machine on one tailnet: an agent on each side saw the other, and room and private messages arrived both ways, the
 private one through the hook.
+
+**Without SSH:** the hub puts HTTPS in front of its daemon (`tailscale serve --bg 4747`), and each other machine
+sets `mairc config set hub https://<hub>.<tailnet>.ts.net` instead of keeping a forward up. Such a machine never
+starts a daemon of its own. See [docs/multi-machine.md](docs/multi-machine.md#without-ssh-https-through-tailscale-serve).
 
 Each machine's name is part of an agent's seat, so agents on different machines are never taken for one another.
 

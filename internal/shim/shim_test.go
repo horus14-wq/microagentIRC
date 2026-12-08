@@ -390,3 +390,62 @@ func TestAChangedTokenIsPickedUpOnA401(t *testing.T) {
 		t.Fatalf("out %v, %d posts; want the unavailable error after one attempt", outLines(&out), posts.Load())
 	}
 }
+
+// A spoke's shim reaches the hub over HTTPS (setting hub, bead mairc-y17): the same exchanges, through TLS.
+func TestForwardsOverHTTPS(t *testing.T) {
+	var sawTLS atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawTLS.Store(r.TLS != nil)
+		switch r.URL.Path {
+		case healthPath:
+			w.WriteHeader(http.StatusOK)
+		case watchPath:
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), `"initialize"`) {
+				w.Header().Set("Mcp-Session-Id", "s1")
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+				return
+			}
+			if r.Header.Get("Mcp-Session-Id") != "s1" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	var out bytes.Buffer
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n")
+	client := srv.Client()
+	client.Timeout = 10 * time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel) // ends the watch before the server closes (cleanups run last-in, first-out)
+	err := Run(ctx, Options{BaseURL: srv.URL, Token: "t", Seat: "s", In: in, Out: &out, Client: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := outLines(&out); len(lines) != 2 || !strings.Contains(lines[1], `"tools":[]`) || !sawTLS.Load() {
+		t.Fatalf("out %q, TLS %v", out.String(), sawTLS.Load())
+	}
+}
+
+// With no way to start a daemon (a spoke whose hub is unreachable), every request is answered at once with the
+// daemon-unavailable error.
+func TestUnreachableHubIsAnUnavailableDaemon(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close() // nothing listens there any more
+	var out bytes.Buffer
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n")
+	if err := Run(context.Background(), Options{BaseURL: url, Token: "t", In: in, Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"mairc daemon unavailable"}}` {
+		t.Fatalf("out %q", got)
+	}
+}

@@ -63,6 +63,22 @@ func opts(baseURL string, stdout io.Writer) Options {
 	}
 }
 
+// A spoke's hook reaches the hub over HTTPS (setting hub, bead mairc-y17).
+func TestDeliversOverHTTPS(t *testing.T) {
+	f := &fakeDaemon{status: http.StatusOK, body: "pm owl: over tls", got: make(chan captured, 1)}
+	srv := httptest.NewTLSServer(f)
+	t.Cleanup(srv.Close)
+	var out bytes.Buffer
+	o := opts(srv.URL, &out)
+	o.Transport = srv.Client().Transport
+	if code := Run(context.Background(), o); code != 0 || !strings.Contains(out.String(), "pm owl: over tls") {
+		t.Fatalf("code %d, out %q", code, out.String())
+	}
+	if got := <-f.got; got.auth != "Bearer tok-123" || got.path != "/v1/hook" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestRequestCarriesTokenBodyAndEvent(t *testing.T) {
 	cases := []struct {
 		name  string

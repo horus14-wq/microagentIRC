@@ -171,10 +171,13 @@ def data_dir(env: Mapping[str, str], platform: str = sys.platform, home: str | N
 
 
 def base_url(env: Mapping[str, str], home: Path) -> str:
-    """The daemon's base URL: config.json ``listen``, else $MAIRC_LISTEN, else 127.0.0.1:4747."""
+    """The daemon's base URL: config.json ``hub`` (a spoke reaching the hub over HTTPS), else ``listen``, else
+    $MAIRC_LISTEN, else 127.0.0.1:4747."""
     listen = ""
     try:
         cfg = json.loads((home / "config.json").read_text("utf-8"))
+        if isinstance(cfg, dict) and isinstance(cfg.get("hub"), str) and cfg["hub"]:
+            return cfg["hub"].rstrip("/")
         if isinstance(cfg, dict) and isinstance(cfg.get("listen"), str):
             listen = cfg["listen"]
     except (OSError, ValueError):

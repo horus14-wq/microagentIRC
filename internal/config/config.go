@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -120,11 +121,13 @@ func Save(path string, s core.Settings) error {
 	return nil
 }
 
-// A numeric or boolean setting's bounds; kind picks the error text.
+// A numeric or boolean setting's bounds; kind picks the error text. A text setting (listen, hub) has text instead:
+// it checks a value and returns the form stored.
 type field struct {
 	min, max int
 	boolean  bool
-	listen   bool
+	text     func(value string) (string, error)
+	setText  func(*core.Settings, string)
 	set      func(*core.Settings, int)
 	get      func(*core.Settings) string
 }
@@ -144,8 +147,9 @@ func fields() map[string]field {
 		"keep_hours":          {min: 1, max: 8760, set: func(s *core.Settings, v int) { s.KeepHours = v }, get: func(s *core.Settings) string { return strconv.Itoa(s.KeepHours) }},
 		"check_private_every": {min: 1, max: 1000, set: func(s *core.Settings, v int) { s.CheckPrivateEvery = v }, get: func(s *core.Settings) string { return strconv.Itoa(s.CheckPrivateEvery) }},
 		"check_room_every":    {min: 1, max: 1000, set: func(s *core.Settings, v int) { s.CheckRoomEvery = v }, get: func(s *core.Settings) string { return strconv.Itoa(s.CheckRoomEvery) }},
-		"listen":              {listen: true, get: func(s *core.Settings) string { return s.Listen }},
+		"listen":              {text: listenValue, setText: func(s *core.Settings, v string) { s.Listen = v }, get: func(s *core.Settings) string { return s.Listen }},
 		"hook_timeout_ms":     {min: 50, max: 5000, set: func(s *core.Settings, v int) { s.HookTimeoutMS = v }, get: func(s *core.Settings) string { return strconv.Itoa(s.HookTimeoutMS) }},
+		"hub":                 {text: hubValue, setText: func(s *core.Settings, v string) { s.Hub = v }, get: func(s *core.Settings) string { return s.Hub }},
 	}
 }
 
@@ -157,15 +161,16 @@ func known(key string) bool {
 // setJSON decodes one JSON value strictly into its field; the error names the key.
 func setJSON(s *core.Settings, key string, raw json.RawMessage) error {
 	f := fields()[key]
-	if f.listen {
+	if f.text != nil {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return fmt.Errorf("%s: invalid value", key)
 		}
-		if !loopback(v) {
-			return errors.New("listen: must be a loopback host:port")
+		stored, err := f.text(v)
+		if err != nil {
+			return err
 		}
-		s.Listen = v
+		f.setText(s, stored)
 		return nil
 	}
 	if f.boolean {
@@ -189,11 +194,19 @@ func setJSON(s *core.Settings, key string, raw json.RawMessage) error {
 
 // Validate checks every field against its range.
 func Validate(s core.Settings) error {
-	if !loopback(s.Listen) {
-		return errors.New("listen: must be a loopback host:port")
-	}
-	for key, f := range fields() {
-		if f.listen || f.boolean {
+	for _, key := range Keys() {
+		f := fields()[key]
+		if f.text != nil {
+			if v := f.get(&s); v != "" || key == "listen" {
+				if stored, err := f.text(v); err != nil {
+					return err
+				} else if stored != v {
+					return fmt.Errorf("%s: invalid value", key)
+				}
+			}
+			continue
+		}
+		if f.boolean {
 			continue
 		}
 		v, _ := strconv.Atoi(f.get(&s))
@@ -202,6 +215,47 @@ func Validate(s core.Settings) error {
 		}
 	}
 	return nil
+}
+
+// listenValue checks a listen address: it must be loopback.
+func listenValue(value string) (string, error) {
+	if !loopback(value) {
+		return "", errors.New("listen: must be a loopback host:port")
+	}
+	return value, nil
+}
+
+// errHub is the one refusal of a hub value.
+var errHub = errors.New("hub: must be https://host[:port] or empty")
+
+// hubValue checks a hub address and returns it as stored: "" (this machine's own daemon), or https://host[:port]
+// with nothing after it. Only HTTPS: a hub is reached across machines, and the daemon's plain HTTP stays on
+// loopback (plan.md §1).
+func hubValue(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil || u.Hostname() == "" ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		strings.HasSuffix(u.Host, ":") {
+		return "", errHub
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", errHub
+		}
+	}
+	return "https://" + u.Host, nil
+}
+
+// BaseURL is where this machine's clients find the daemon: the hub when one is set, else this machine's own
+// daemon at http://<listen>.
+func BaseURL(s core.Settings) string {
+	if s.Hub != "" {
+		return s.Hub
+	}
+	return "http://" + s.Listen
 }
 
 // loopback reports whether value is host:port with a loopback host and a port in 1–65535.
@@ -235,6 +289,7 @@ func Keys() []string {
 		"check_room_every",
 		"listen",
 		"hook_timeout_ms",
+		"hub",
 	}
 }
 
@@ -254,11 +309,12 @@ func Set(s *core.Settings, key, value string) error {
 	if !ok {
 		return fmt.Errorf("unknown setting: %s", key)
 	}
-	if f.listen {
-		if !loopback(value) {
-			return errors.New("listen: must be a loopback host:port")
+	if f.text != nil {
+		stored, err := f.text(value)
+		if err != nil {
+			return err
 		}
-		s.Listen = value
+		f.setText(s, stored)
 		return Validate(*s)
 	}
 	if f.boolean {
