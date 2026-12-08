@@ -253,6 +253,22 @@ func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, li
 	return out, nil
 }
 
+func (f *fakeStore) RoomBetween(_ context.Context, after, before int64, exclude string, limit int) (
+	[]core.Message, error,
+) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Message
+	for i := len(f.room) - 1; i >= 0 && len(out) < limit; i-- {
+		m := f.room[i]
+		if m.ID > after && m.ID < before && m.ID >= f.gone && names.Key(m.Sender) != names.Key(exclude) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) RoomCountSince(_ context.Context, after int64, exclude string) (int, error) {
 	f.hit()
 	f.counts.Add(1)
@@ -887,6 +903,101 @@ func TestHookDefaultsPrivateNextEventRoomEveryTenth(t *testing.T) {
 
 // A room delivery cut by max_room_lines starts with "room: N earlier lines skipped"; one that was not cut runs no
 // count query. Own lines and lines retention removed are not counted.
+// mairc-room-mentions-1m2: when the hook's room delivery is cut, the skipped lines that name the reader are
+// delivered too (the newest MaxRoomLines of them), in id order, and the notice counts only what was not delivered.
+func TestHookRoomMentions(t *testing.T) {
+	cases := []struct {
+		name    string
+		limit   int
+		lines   int
+		mention map[int]string // line number (from 1) -> its body, instead of "rN"
+		want    []string
+	}{
+		{
+			"one mention among 20 skipped", 10, 30,
+			map[int]string{5: "bob: can you look"},
+			append([]string{"room: 19 earlier lines skipped", "room carol: bob: can you look"}, rooms(21, 30)...),
+		},
+		{
+			"more mentions than the limit", 3, 10,
+			map[int]string{1: "bob 1", 2: "bob 2", 3: "BOB, 3", 4: "ask Bob", 6: "bobby is not bob's... wait"},
+			[]string{
+				"room: 4 earlier lines skipped", "room carol: BOB, 3", "room carol: ask Bob",
+				"room carol: bobby is not bob's... wait", "room carol: r8", "room carol: r9", "room carol: r10",
+			},
+		},
+		{
+			"not a mention", 3, 6,
+			map[int]string{1: "bobby", 2: "red-bob", 3: "bob_2"},
+			[]string{"room: 3 earlier lines skipped", "room carol: r4", "room carol: r5", "room carol: r6"},
+		},
+		{
+			"not cut: as before", 3, 3,
+			map[int]string{1: "bob: hi"},
+			[]string{"room carol: bob: hi", "room carol: r2", "room carol: r3"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			set := noCooldown()
+			set.CheckRoomEvery, set.MaxRoomLines = 1, tc.limit
+			s, _, _ := setup(t, set, "bob", "carol")
+			for i := 1; i <= tc.lines; i++ {
+				body, ok := tc.mention[i]
+				if !ok {
+					body = fmt.Sprintf("r%d", i)
+				}
+				if err := s.Send(ctx, "carol", nil, body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := s.HookEvent(ctx, "bob")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(bodies(got), tc.want) {
+				t.Fatalf("got %q,\nwant %q", bodies(got), tc.want)
+			}
+		})
+	}
+}
+
+// rooms is carol's room lines rN for N from first to last.
+func rooms(first, last int) []string {
+	out := make([]string, 0, last-first+1)
+	for i := first; i <= last; i++ {
+		out = append(out, fmt.Sprintf("room carol: r%d", i))
+	}
+	return out
+}
+
+func TestMentions(t *testing.T) {
+	cases := []struct {
+		body, name string
+		want       bool
+	}{
+		{"bob: can you look", "bob", true},
+		{"BOB, look", "bob", true},
+		{"ask Bob.", "bob", true},
+		{"bob", "Bob", true},
+		{"bobby says hi", "bob", false},
+		{"bob_1 and x-bob", "bob", false},
+		{"ping red-dog", "red-dog", true},
+		{"ping red-dog", "red", false},
+		{"ping red-dog", "dog", false},
+		{"red, dog", "dog", true},
+		{"", "bob", false},
+		{"bobbob bob", "bob", true},
+		{"caf\u00e9 bob", "bob", true},
+	}
+	for _, c := range cases {
+		if got := mentions(c.body, c.name); got != c.want {
+			t.Errorf("mentions(%q, %q) = %v, want %v", c.body, c.name, got, c.want)
+		}
+	}
+}
+
 func TestHookRoomSkippedNotice(t *testing.T) {
 	cases := []struct {
 		name   string

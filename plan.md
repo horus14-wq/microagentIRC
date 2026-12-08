@@ -189,7 +189,9 @@ room reddog7: build is green
      first, then `pm: N more, irc_read` when more are waiting; reset the counter;
    - if the room counter reached `check_room_every`: take room lines newer than the agent's room cursor (the
      newest `max_room_lines` of them, never the agent's own, after `room: N earlier lines skipped` when there
-     were more), advance the cursor, reset the counter;
+     were more), advance the cursor, reset the counter. When lines were skipped, the newest `max_room_lines` of
+     them that name the agent (a whole word, ignoring case; the newest 500 skipped lines are scanned) are
+     delivered too, in id order, and the notice counts only the lines not delivered;
    - nothing taken → `204 No Content`; otherwise `200` with the lines, which are now marked delivered.
 4. `204`, a timeout, a refused connection or any error → the hook prints **nothing** and exits 0.
 5. `200` → prints the lines for the client:

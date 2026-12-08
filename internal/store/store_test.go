@@ -429,6 +429,26 @@ func TestRoomReads(t *testing.T) {
 		t.Fatalf("nothing is newer than the newest: %v", bodies(none))
 	}
 
+	// RoomBetween returns the lines strictly between two ids, not the reader's own, newest first, at most limit.
+	for _, c := range []struct {
+		exclude string
+		limit   int
+		want    []int64
+	}{
+		{"dog", 10, []int64{ids[4], ids[2]}},
+		{"fox", 10, []int64{ids[3]}},
+		{"nobody", 2, []int64{ids[4], ids[3]}},
+	} {
+		got, err := s.RoomBetween(ctx, ids[1], ids[5], c.exclude, c.limit)
+		must(t, err)
+		gotIDs := make([]int64, 0, len(got))
+		for _, m := range got {
+			gotIDs = append(gotIDs, m.ID)
+		}
+		if !slices.Equal(gotIDs, c.want) {
+			t.Fatalf("RoomBetween(line 1, line 5, not %s, %d) = %v, want %v", c.exclude, c.limit, gotIDs, c.want)
+		}
+	}
 	// RoomCountSince counts what RoomSince would return without a limit: not the reader's own, not pruned.
 	for _, c := range []struct {
 		exclude string
@@ -962,6 +982,7 @@ func TestParseQueries(t *testing.T) {
 	for _, name := range []string{
 		"AgentSeat", "ReleaseSeat", "InsertAgent", "UpdateAgent", "AgentByName", "AgentBySeat", "Agents", "Touch",
 		"InsertMessage", "SetLastPublic", "SetLastPrivate", "InsertDelivery", "UnreadPMs", "MarkDeliveredUpTo", "UnreadCount", "RoomCountSince",
+		"RoomBetween",
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
@@ -971,8 +992,8 @@ func TestParseQueries(t *testing.T) {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 37 {
-		t.Errorf("queries.sql has %d statements, the code uses 37", len(embedded))
+	if len(embedded) != 38 {
+		t.Errorf("queries.sql has %d statements, the code uses 38", len(embedded))
 	}
 }
 

@@ -5,6 +5,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -386,8 +387,55 @@ func (s *Service) roomSince(ctx context.Context, name string, cursor int64) ([]c
 	if skipped <= 0 {
 		return lines, nil
 	}
-	return append([]core.Message{core.Notice(core.KindRoom, count(skipped, "earlier line", "earlier lines")+" skipped")},
-		lines...), nil
+	// The line addressed to the reader is the one it must not miss: of the skipped lines (the newest mentionScan
+	// of them), the newest limit that name the reader are delivered too.
+	older, err := s.store.RoomBetween(ctx, cursor, lines[0].ID, name, mentionScan)
+	if err != nil {
+		return nil, err
+	}
+	var named []core.Message
+	for _, m := range older {
+		if len(named) == limit {
+			break
+		}
+		if mentions(m.Body, name) {
+			named = append(named, m)
+		}
+	}
+	slices.Reverse(named)
+	skipped -= len(named)
+	out := make([]core.Message, 0, 1+len(named)+len(lines))
+	if skipped > 0 {
+		out = append(out, core.Notice(core.KindRoom, count(skipped, "earlier line", "earlier lines")+" skipped"))
+	}
+	return append(append(out, named...), lines...), nil
+}
+
+// mentionScan is how many skipped room lines a hook scans for mentions of the reader, newest first.
+const mentionScan = 500
+
+// mentions reports whether body names name as a whole word, ignoring case. Word characters are those of a name:
+// letters, digits, '_' and '-'; so "bobby" does not mention bob, "BOB," does, and "red-dog" mentions red-dog but
+// not red.
+func mentions(body, name string) bool {
+	body, name = names.Key(body), names.Key(name) // ASCII-only lowercasing keeps every byte offset
+	for i := 0; i+len(name) <= len(body); {
+		j := strings.Index(body[i:], name)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(name)
+		if (start == 0 || !nameByte(body[start-1])) && (end == len(body) || !nameByte(body[end])) {
+			return true
+		}
+		i = start + 1
+	}
+	return false
+}
+
+// nameByte reports whether c may appear in a name.
+func nameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
 
 // count renders n with the singular or plural noun: "1 older message", "3 older messages".

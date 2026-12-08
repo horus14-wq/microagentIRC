@@ -589,6 +589,17 @@ func (s *Store) RoomCountSince(ctx context.Context, after int64, exclude string)
 	return n, err
 }
 
+// RoomBetween returns at most limit room messages with after < id < before that exclude did not send, newest first
+// (core.Store).
+func (s *Store) RoomBetween(ctx context.Context, after, before int64, exclude string, limit int) ([]core.Message, error) {
+	rows, err := s.stmts["RoomBetween"].QueryContext(ctx, after, before, exclude, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanMessages(rows)
+}
+
 // SetRoomCursor records the newest room message id delivered to the agent by a hook (core.Store).
 func (s *Store) SetRoomCursor(ctx context.Context, name string, id int64) error {
 	_, err := s.stmts["SetRoomCursor"].ExecContext(ctx, id, name)
