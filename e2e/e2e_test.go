@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -63,14 +65,7 @@ type world struct {
 // newWorld writes the settings (cooldowns off unless set) and starts the daemon.
 func newWorld(t *testing.T, settings map[string]any) *world {
 	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
+	addr := quietPort(t)
 	config := map[string]any{"listen": addr, "private_cooldown_s": 0, "public_cooldown_s": 0}
 	for key, value := range settings {
 		config[key] = value
@@ -86,6 +81,34 @@ func newWorld(t *testing.T, settings map[string]any) *world {
 	w.startDaemon()
 	t.Cleanup(w.stopDaemon)
 	return w
+}
+
+// The range quietPort picks from lies below every common ephemeral range (Linux from 32768, macOS and Windows from
+// 49152). A port the system hands out for port 0, or to an outgoing connection, never falls in it, so no other test
+// running at the same time can take a world's port while its daemon is stopped for a restart (mairc-t05).
+const (
+	quietPortLow  = 20000
+	quietPortHigh = 32000
+)
+
+// quietPort returns a loopback address whose port is free now, chosen at random in the quiet range.
+func quietPort(t *testing.T) string {
+	t.Helper()
+	span := quietPortHigh - quietPortLow
+	start := rand.IntN(span) // #nosec G404 -- spreads test ports; nothing depends on it being unguessable
+	for i := range span {
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(quietPortLow+(start+i)%span))
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+		if err != nil {
+			continue // in use, or reserved by the system
+		}
+		if err := ln.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return addr
+	}
+	t.Fatalf("no free port in %d-%d", quietPortLow, quietPortHigh)
+	return ""
 }
 
 func (w *world) env(extra ...string) []string {
@@ -142,6 +165,10 @@ func (w *world) startDaemon() {
 		w.t.Fatal(err)
 	}
 	w.until("the daemon to answer /healthz", w.healthy)
+	// Any mairc daemon answers /healthz; only this world's accepts this world's token.
+	if code := w.statusAs(w.token()); code != http.StatusOK {
+		w.t.Fatalf("the daemon at %s is not this world's: /v1/status answered %d to its token", w.base, code)
+	}
 }
 
 // stopDaemon asks the daemon to stop (SIGTERM; a console break on Windows) and requires a clean exit within three
