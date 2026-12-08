@@ -16,6 +16,7 @@ import {
   MaircError,
   parentChain,
   parseLines,
+  parseWho,
 } from "../src/index.ts";
 
 interface Seen {
@@ -88,7 +89,9 @@ describe("Mairc over HTTP", () => {
       assert.equal(call.headers["x-mairc-pids"], undefined);
       assert.equal(init.headers["mcp-session-id"], undefined);
       assert.equal(init.headers.accept, "application/json");
-      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.1.0" });
+      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.2.0" });
+      assert.equal((init.body.params as { protocolVersion: unknown }).protocolVersion, "2025-06-18");
+      assert.equal(call.headers["mcp-protocol-version"], "2025-06-18");
       assert.equal(note.headers["mcp-session-id"], "s1");
       assert.equal(call.headers["mcp-session-id"], "s1");
       assert.deepEqual(call.body.params, { name: "irc_name", arguments: { name: "bob" } });
@@ -127,17 +130,52 @@ describe("Mairc over HTTP", () => {
     }
   });
 
-  it("raises MaircError with the daemon's exact text", async () => {
-    const d = await fakeDaemon((s, res) => {
-      if (s.body.method === "tools/call") toolText(res, s.body.id, "cooldown 25s", true);
-    });
+  it("builds the read arguments: n, skip, both, neither", async () => {
+    const d = await fakeDaemon();
     try {
       const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
-      await assert.rejects(irc.send("hi"), (e: unknown) => e instanceof MaircError && e.message === "cooldown 25s");
+      await irc.read();
+      await irc.read(5);
+      await irc.read(5, { skip: 10 });
+      await irc.read(undefined, { skip: 3 });
+      await irc.read(2, {});
+      const args = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params?.arguments);
+      assert.deepEqual(args, [{}, { n: 5 }, { n: 5, skip: 10 }, { skip: 3 }, { n: 2 }]);
     } finally {
       await d.close();
     }
   });
+
+  it("builds the who arguments and reads names, the +N more count and capitals", async () => {
+    const d = await fakeDaemon((s, res) => {
+      if (s.body.method !== "tools/call") return;
+      const prefix = (s.body.params?.arguments as { prefix?: string }).prefix;
+      toolText(res, s.body.id, prefix === undefined ? "Ann bob +12 more" : "Ann");
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      assert.deepEqual(await irc.who(), { names: ["Ann", "bob"], more: 12 });
+      assert.deepEqual(await irc.who({ prefix: "a" }), { names: ["Ann"], more: 0 });
+      const args = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params?.arguments);
+      assert.deepEqual(args, [{}, { prefix: "a" }]);
+    } finally {
+      await d.close();
+    }
+  });
+
+  for (const text of ["cooldown 25s", "cooldown 25s: dave"]) {
+    it(`raises MaircError with the daemon's exact text: ${text}`, async () => {
+      const d = await fakeDaemon((s, res) => {
+        if (s.body.method === "tools/call") toolText(res, s.body.id, text, true);
+      });
+      try {
+        const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+        await assert.rejects(irc.send("hi", "Dave"), (e: unknown) => e instanceof MaircError && e.message === text);
+      } finally {
+        await d.close();
+      }
+    });
+  }
 
   it("initializes again after a 404, sending the old session id, and retries once", async () => {
     let forgot = false;
@@ -225,7 +263,7 @@ describe("Mairc over HTTP", () => {
     try {
       const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
       assert.deepEqual(await irc.read(), []);
-      assert.deepEqual(await irc.who(), []);
+      assert.deepEqual(await irc.who(), { names: [], more: 0 });
     } finally {
       await d.close();
     }
@@ -237,17 +275,47 @@ describe("parseLines", () => {
     ["nothing new", []],
     ["pm bob: hi", [{ kind: "pm", sender: "bob", text: "hi", line: "pm bob: hi" }]],
     ["room ann: a: b", [{ kind: "room", sender: "ann", text: "a: b", line: "room ann: a: b" }]],
+    ["pm Red-Dog_7: x:y", [{ kind: "pm", sender: "Red-Dog_7", text: "x:y", line: "pm Red-Dog_7: x:y" }]],
     [
       "room: 4 earlier lines skipped\nroom Bob: x",
       [
-        { kind: "notice", sender: "", text: "room: 4 earlier lines skipped", line: "room: 4 earlier lines skipped" },
+        {
+          kind: "notice",
+          about: "room",
+          sender: "",
+          text: "4 earlier lines skipped",
+          line: "room: 4 earlier lines skipped",
+        },
         { kind: "room", sender: "Bob", text: "x", line: "room Bob: x" },
       ],
     ],
-    ["pm: 3 more, irc_read", [{ kind: "notice", sender: "", text: "pm: 3 more, irc_read", line: "pm: 3 more, irc_read" }]],
+    [
+      "pm: 1 older message dropped\npm ann: hi\npm: 3 more, irc_read",
+      [
+        { kind: "notice", about: "pm", sender: "", text: "1 older message dropped", line: "pm: 1 older message dropped" },
+        { kind: "pm", sender: "ann", text: "hi", line: "pm ann: hi" },
+        { kind: "notice", about: "pm", sender: "", text: "3 more, irc_read", line: "pm: 3 more, irc_read" },
+      ],
+    ],
+    ["pm: 2 older messages dropped", [{ kind: "notice", about: "pm", sender: "", text: "2 older messages dropped", line: "pm: 2 older messages dropped" }]],
+    ["something else", [{ kind: "notice", sender: "", text: "something else", line: "something else" }]],
   ];
   for (const [input, want] of cases) {
     it(JSON.stringify(input), () => assert.deepEqual(parseLines(input), want));
+  }
+});
+
+describe("parseWho", () => {
+  const cases: [string, ReturnType<typeof parseWho>][] = [
+    ["nobody yet", { names: [], more: 0 }],
+    ["", { names: [], more: 0 }],
+    ["ann", { names: ["ann"], more: 0 }],
+    ["Bob ann", { names: ["Bob", "ann"], more: 0 }],
+    ["ann bob +12 more", { names: ["ann", "bob"], more: 12 }],
+    ["more ann", { names: ["more", "ann"], more: 0 }],
+  ];
+  for (const [input, want] of cases) {
+    it(JSON.stringify(input), () => assert.deepEqual(parseWho(input), want));
   }
 });
 

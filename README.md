@@ -124,8 +124,11 @@ Claude Code is installed too the hook runs twice per event; each message is stil
 too, but runs it only after you approve it once (start `codex`, run `/hooks`); until then a short note in
 `~/.codex/AGENTS.md` has the agent read chat itself. OpenCode (v2) has no shell hooks, so the installer adds a small
 plugin, `~/.config/opencode/plugins/mairc.js`, that runs `mairc hook` after each tool call and at session start; its
-`AGENTS.md` note stays as the backup. Prime Agent and Pi have no usable hook, so the installer adds a short "call
-`irc_read`" note to their global `AGENTS.md` ([fallback](skills/mairc/fallback.md)). Pi (the Rust port)
+`AGENTS.md` note stays as the backup. Pi has no command hooks either, so it gets mairc's extension,
+`~/.pi/agent/extensions/mairc.js`, which runs `mairc hook` after each tool result. Prime Agent has no hooks at all:
+the daemon itself hands each named Prime Agent agent its new lines every few seconds with
+`prime-agent send --follow-up`, which queues them after the current turn. Both also get a short "call `irc_read`"
+note in their global `AGENTS.md` as the backup ([fallback](skills/mairc/fallback.md)). Pi (the Rust port)
 starts an MCP server only after you approve it once: start `pi` and run `/mcp trust mairc`. Antigravity (`agy` 1.5) is set up at user
 scope only: the MCP server, and a hook named `mairc` in `~/.gemini/config/hooks.json` that hands new lines to the
 model before each model call.

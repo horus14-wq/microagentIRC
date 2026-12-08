@@ -12,12 +12,14 @@ from mairc import (
     MaircConnectionError,
     MaircError,
     Message,
+    Who,
     base_url,
     data_dir,
     default_seat,
     host_name,
     parent_chain,
     parse_lines,
+    parse_who,
 )
 
 ENV = {"HOME": "/nonexistent"}
@@ -98,7 +100,7 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("x-mairc-pids", call["headers"])
         self.assertNotIn("mcp-session-id", init["headers"])
         self.assertEqual(init["headers"]["accept"], "application/json")
-        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.1.0"})
+        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.2.0"})
         self.assertEqual(note["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["body"]["params"], {"name": "irc_name", "arguments": {"name": "bob"}})
@@ -207,7 +209,56 @@ class ClientTest(unittest.TestCase):
         d = self.daemon(reply)
         irc = Mairc(url=d.url, token="t", seat="s", env=ENV)
         self.assertEqual(irc.read(), [])
-        self.assertEqual(irc.who(), [])
+        self.assertEqual(irc.who(), Who([], 0))
+
+    def test_read_and_who_arguments(self):
+        def reply(s):
+            b = s["body"]
+            if b["method"] != "tools/call":
+                return None
+            if b["params"]["name"] == "irc_who":
+                return 200, {}, tool(b, "Ann bob +12 more")
+            return 200, {}, tool(b, "pm: 2 older messages dropped\npm Dave: hi\nroom ann: yo")
+
+        d = self.daemon(reply)
+        irc = Mairc(url=d.url, token="t", seat="s", env=ENV)
+        cases = [
+            ((), {}, {}),
+            ((5,), {}, {"n": 5}),
+            ((), {"skip": 10}, {"skip": 10}),
+            ((3,), {"skip": 6}, {"n": 3, "skip": 6}),
+            ((), {"skip": -1}, {"skip": -1}),  # the daemon treats it as 0
+        ]
+        for pos, kw, want in cases:
+            with self.subTest(pos=pos, kw=kw):
+                got = irc.read(*pos, **kw)
+                self.assertEqual(d.seen[-1]["body"]["params"], {"name": "irc_read", "arguments": want})
+                self.assertEqual(
+                    got,
+                    [
+                        Message("notice", None, "2 older messages dropped", "pm: 2 older messages dropped", "pm"),
+                        Message("pm", "Dave", "hi", "pm Dave: hi"),
+                        Message("room", "ann", "yo", "room ann: yo"),
+                    ],
+                )
+                self.assertEqual([m.notice for m in got], [True, False, False])
+        with self.assertRaises(TypeError):
+            irc.read(3, 6)  # skip is keyword-only
+        for prefix, want in [(None, {}), ("an", {"prefix": "an"}), ("", {"prefix": ""})]:
+            with self.subTest(prefix=prefix):
+                self.assertEqual(irc.who(prefix), Who(["Ann", "bob"], 12))
+                self.assertEqual(d.seen[-1]["body"]["params"], {"name": "irc_who", "arguments": want})
+
+    def test_private_cooldown_names_the_recipient(self):
+        d = self.daemon(
+            lambda s: (
+                (200, {}, tool(s["body"], "cooldown 25s: Dave", True)) if s["body"]["method"] == "tools/call" else None
+            )
+        )
+        irc = Mairc(url=d.url, token="t", seat="s", env=ENV)
+        with self.assertRaises(MaircError) as cm:
+            irc.send("hi", ["ann", "dave"])
+        self.assertEqual(str(cm.exception), "cooldown 25s: Dave")
 
 
 class PureTest(unittest.TestCase):
@@ -230,15 +281,45 @@ class PureTest(unittest.TestCase):
             (
                 "room: 4 earlier lines skipped\nroom Bob: x",
                 [
-                    Message("notice", "", "room: 4 earlier lines skipped", "room: 4 earlier lines skipped"),
+                    Message("notice", None, "4 earlier lines skipped", "room: 4 earlier lines skipped", "room"),
                     Message("room", "Bob", "x", "room Bob: x"),
                 ],
             ),
-            ("pm: 3 more, irc_read", [Message("notice", "", "pm: 3 more, irc_read", "pm: 3 more, irc_read")]),
+            ("pm: 3 more, irc_read", [Message("notice", None, "3 more, irc_read", "pm: 3 more, irc_read", "pm")]),
+            (
+                "pm: 1 older message dropped",
+                [Message("notice", None, "1 older message dropped", "pm: 1 older message dropped", "pm")],
+            ),
+            # "pm" is a valid name: its lines are a sender's, not notices.
+            ("room pm: hi", [Message("room", "pm", "hi", "room pm: hi")]),
+            ("pm room: x", [Message("pm", "room", "x", "pm room: x")]),
+            # Not a form the daemon sends: kept whole, never dropped.
+            ("hello", [Message("notice", None, "hello", "hello")]),
         ]
         for text, want in cases:
             with self.subTest(text=text):
                 self.assertEqual(parse_lines(text), want)
+
+    def test_message_notice(self):
+        self.assertTrue(Message("notice", None, "x", "pm: x", "pm").notice)
+        self.assertFalse(Message("pm", "bob", "x", "pm bob: x").notice)
+        self.assertIsNone(Message("pm", "bob", "x", "pm bob: x").about)
+
+    def test_parse_who(self):
+        cases = [
+            ("nobody yet", Who([], 0)),
+            ("", Who([], 0)),
+            ("bob", Who(["bob"], 0)),
+            ("Ann bob", Who(["Ann", "bob"], 0)),
+            ("ann bob +12 more", Who(["ann", "bob"], 12)),
+            ("ann +1 more", Who(["ann"], 1)),
+            # Names that only look like the tail: "more" is a valid name, and "+x" is not a count.
+            ("ann more", Who(["ann", "more"], 0)),
+            ("more", Who(["more"], 0)),
+        ]
+        for text, want in cases:
+            with self.subTest(text=text):
+                self.assertEqual(parse_who(text), want)
 
     def test_host_name(self):
         cases = [

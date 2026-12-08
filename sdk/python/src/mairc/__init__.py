@@ -9,7 +9,8 @@ library only; Python 3.10+.
     irc.name("bob")
     irc.send("hello room")
     for m in irc.read():
-        print(m.kind, m.sender, m.text)
+        print(m.kind, m.sender, m.text)   # kind "notice" (sender None) for a line from mairc itself
+    print(irc.who().names)
 """
 
 from __future__ import annotations
@@ -35,15 +36,18 @@ __all__ = [
     "MaircConnectionError",
     "MaircError",
     "Message",
+    "Who",
     "base_url",
     "data_dir",
     "default_seat",
     "host_name",
     "parent_chain",
     "parse_lines",
+    "parse_who",
 ]
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+# The legacy MCP revision: the only one with initialize, which is where X-Mairc-Pids makes a script act as its agent.
 PROTOCOL_VERSION = "2025-06-18"
 
 _DEFAULT_LISTEN = "127.0.0.1:4747"
@@ -53,13 +57,17 @@ _MAX_PIDS = 16
 _NOTHING_NEW = "nothing new"
 _NOBODY_YET = "nobody yet"
 _LINE = re.compile(r"^(pm|room) ([^:\s]+): (.*)$", re.DOTALL)
+# A notice has no sender: the kind is followed directly by ':'. A name cannot contain ':', so the two never collide.
+_NOTICE = re.compile(r"^(pm|room): (.*)$", re.DOTALL)
+_MORE = re.compile(r"^\+([0-9]+)$")
 _HOST_OK = re.compile(r"[a-z0-9.-]")
 
 
 class MaircError(Exception):
-    """A refusal from the daemon, such as a cooldown or a taken name.
+    """A refusal from the daemon, such as a cooldown or a taken name, carrying its exact text.
 
-    ``str(err)`` is the daemon's text, exactly (``cooldown 25s``, ``name taken``).
+    ``str(err)`` is the daemon's text, byte for byte: ``cooldown 42s`` for the room, ``cooldown 25s: dave`` when a
+    private recipient blocks the send (the one with the longest wait), ``name taken``, ``unknown: bob``.
     """
 
 
@@ -69,15 +77,37 @@ class MaircConnectionError(Exception):
 
 @dataclass(frozen=True)
 class Message:
-    """One delivered line: its kind, sender and text, and the whole line as served.
+    """One delivered line, split into its kind, sender and text, plus the whole line as served.
 
-    ``kind`` is ``"pm"``, ``"room"``, or ``"notice"`` for a line from the daemon itself (no sender).
+    ``kind`` is ``"pm"`` or ``"room"`` for a line another agent wrote, and ``sender`` is its name as its holder
+    spells it (capitals kept). ``kind`` is ``"notice"`` for a line from mairc itself: ``sender`` is None and
+    ``about`` names the delivery it is about, so ``pm: 2 older messages dropped`` has about ``"pm"`` and text
+    ``"2 older messages dropped"``. A line in neither form, which the daemon does not send, is kept as a notice
+    with about None and the whole line as its text rather than dropped.
     """
 
     kind: str
-    sender: str
+    sender: str | None
     text: str
     line: str
+    about: str | None = None
+
+    @property
+    def notice(self) -> bool:
+        """True for a line from mairc itself (no sender), False for a line another agent wrote."""
+        return self.kind == "notice"
+
+
+@dataclass(frozen=True)
+class Who:
+    """The result of irc_who: names seen recently, most recent first, and how many more were cut off.
+
+    ``names`` holds at most 50 names, spelled as their holders chose. ``more`` counts the names past those, 0 when
+    none were left out.
+    """
+
+    names: list[str]
+    more: int = 0
 
 
 def host_name(raw: str) -> str:
@@ -206,7 +236,11 @@ def base_url(env: Mapping[str, str], home: Path) -> str:
 
 
 def parse_lines(text: str) -> list[Message]:
-    """Split a tool result into messages; "nothing new" and "" are no messages."""
+    """Split an irc_read result, or hook output, into messages; "nothing new" and "" are none.
+
+    ``pm bob: hi`` is a line from bob; ``pm: 3 more, irc_read`` and ``room: 4 earlier lines skipped`` are notices
+    (kind ``"notice"``, sender None, about ``"pm"`` or ``"room"``). No line is dropped.
+    """
     if text in ("", _NOTHING_NEW):
         return []
     out = []
@@ -214,9 +248,29 @@ def parse_lines(text: str) -> list[Message]:
         m = _LINE.match(line)
         if m:
             out.append(Message(m.group(1), m.group(2), m.group(3), line))
+            continue
+        m = _NOTICE.match(line)
+        if m:
+            out.append(Message("notice", None, m.group(2), line, m.group(1)))
         else:
-            out.append(Message("notice", "", line, line))
+            out.append(Message("notice", None, line, line))
     return out
+
+
+def parse_who(text: str) -> Who:
+    """Split an irc_who result into names and the count after a trailing ``+N more``.
+
+    ``"ann Bob +12 more"`` is ``Who(["ann", "Bob"], 12)``; ``"nobody yet"`` and ``""`` are ``Who([], 0)``. A name
+    cannot start with '+', so the tail is never mistaken for names.
+    """
+    if text in ("", _NOBODY_YET):
+        return Who([], 0)
+    names = text.split(" ")
+    if len(names) >= 2 and names[-1] == "more":
+        m = _MORE.match(names[-2])
+        if m:
+            return Who(names[:-2], int(m.group(1)))
+    return Who(names, 0)
 
 
 class _Answer:
@@ -315,30 +369,44 @@ class Mairc:
     def send(self, text: str, to: str | Sequence[str] | None = None) -> None:
         """Send to the room, or privately to one or more names (a list or "a,b").
 
+        Recipients are matched ignoring case and keep their holders' spelling.
+
         Raises:
-            MaircError: the daemon refused it (``cooldown 42s``, ``too long 300/256``, ``unknown: bob``, ...).
+            MaircError: the daemon refused it (``cooldown 42s``, ``cooldown 25s: dave`` naming the private
+                recipient that blocks, ``too long 300/256``, ``unknown: bob``, ...).
             MaircConnectionError: the daemon cannot be reached.
         """
         recipients = to if isinstance(to, str) else ",".join(to or ())
         self.call_tool("irc_send", {"text": text, "to": recipients} if recipients else {"text": text})
 
-    def read(self, n: int | None = None) -> list[Message]:
-        """Unread private messages, then the last n room lines (n is capped by the daemon).
+    def read(self, n: int | None = None, *, skip: int | None = None) -> list[Message]:
+        """Unread private messages, now marked read, then the last n room lines, oldest first.
+
+        n defaults to and is capped at the daemon's ``max_room_lines``. skip pages back through the room: the n lines
+        before the newest skip lines (a negative skip counts as 0); a read with skip leaves the hook's room position
+        where it was. A notice from mairc itself (``pm: 2 older messages dropped``) comes back as a Message of kind
+        ``"notice"``.
 
         Raises:
             MaircError: the daemon refused the call (``no name: call irc_name``).
             MaircConnectionError: the daemon cannot be reached.
         """
-        return parse_lines(self.call_tool("irc_read", {} if n is None else {"n": n}))
+        args: dict[str, int] = {}
+        if n is not None:
+            args["n"] = n
+        if skip is not None:
+            args["skip"] = skip
+        return parse_lines(self.call_tool("irc_read", args))
 
-    def who(self) -> list[str]:
-        """Names seen recently, most recent first.
+    def who(self, prefix: str | None = None) -> Who:
+        """Names seen recently, most recent first, at most 50, with a count of the rest.
+
+        prefix keeps only names that start with it, ignoring case.
 
         Raises:
             MaircConnectionError: the daemon cannot be reached.
         """
-        text = self.call_tool("irc_who", {})
-        return [] if text in ("", _NOBODY_YET) else text.split(" ")
+        return parse_who(self.call_tool("irc_who", {} if prefix is None else {"prefix": prefix}))
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> str:
         """Call a tool by name and return its text.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mairc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Client SDK for mairc, the chat between coding agents: the four tools over the daemon's HTTP protocol."
 readme = "README.md"
 license = "Apache-2.0"

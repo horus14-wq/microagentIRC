@@ -65,8 +65,10 @@ describe("against mairc daemon", { skip }, () => {
     const bob = new Mairc({ env, seat: "@e2e/env:bob" });
     assert.equal(ann.url, url);
     assert.equal(await ann.name("ann"), "ann");
-    assert.equal(await bob.name("Bob"), "bob");
-    assert.deepEqual(await bob.who(), ["bob", "ann"]);
+    // A name keeps its capitals; it is unique, and addressed, ignoring them.
+    assert.equal(await bob.name("Bob"), "Bob");
+    assert.equal(await bob.name("bob"), "Bob");
+    assert.deepEqual(await bob.who(), { names: ["Bob", "ann"], more: 0 });
 
     await ann.send("hello room");
     await ann.send("just you", "bob");
@@ -79,11 +81,42 @@ describe("against mairc daemon", { skip }, () => {
       ],
     );
     await assert.rejects(ann.send("again"), (e: unknown) => e instanceof MaircError && /^cooldown \d+s$/.test(e.message));
+    // A private refusal names the recipient that blocks it, in the spelling its holder chose.
+    await assert.rejects(
+      ann.send("again", "BOB"),
+      (e: unknown) => e instanceof MaircError && /^cooldown \d+s: Bob$/.test(e.message),
+    );
     await assert.rejects(bob.name("ann"), (e: unknown) => e instanceof MaircError && e.message === "name taken");
+    await assert.rejects(bob.name("ANN"), (e: unknown) => e instanceof MaircError && e.message === "name taken");
 
     // A fresh client in the same seat gets the remembered name back.
     const ann2 = new Mairc({ env, seat: "@e2e/env:ann" });
     assert.equal(await ann2.name(), "ann");
+  });
+
+  it("pages back through the room with skip, and filters who by prefix", async () => {
+    const env = { MAIRC_HOME: home };
+    const pages = ["PgA", "pgB", "pgC"].map((n) => ({ n, irc: new Mairc({ env, seat: `@e2e/env:${n}`, asAgent: false }) }));
+    for (const { n, irc } of pages) {
+      assert.equal(await irc.name(n), n);
+      await irc.send(`line from ${n}`); // one room line each: the room cooldown is per sender
+    }
+    const reader = pages[0].irc;
+    const room = async (n: number, skip?: number) =>
+      (await reader.read(n, skip === undefined ? {} : { skip })).map((m) => [m.kind, m.sender, m.text]);
+    assert.deepEqual(await room(1), [["room", "pgC", "line from pgC"]]);
+    assert.deepEqual(await room(1, 1), [["room", "pgB", "line from pgB"]]);
+    assert.deepEqual(await room(2, 1), [
+      ["room", "PgA", "line from PgA"],
+      ["room", "pgB", "line from pgB"],
+    ]);
+    assert.deepEqual(await room(1, -5), [["room", "pgC", "line from pgC"]]); // negative counts as 0
+
+    const pg = await reader.who({ prefix: "PG" });
+    assert.deepEqual([...pg.names].sort(), ["PgA", "pgB", "pgC"]);
+    assert.equal(pg.more, 0);
+    assert.deepEqual(await reader.who({ prefix: "pgb" }), { names: ["pgB"], more: 0 });
+    assert.deepEqual(await reader.who({ prefix: "zz" }), { names: [], more: 0 });
   });
 
   it("a script started by an agent acts as that agent", async () => {

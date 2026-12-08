@@ -106,14 +106,17 @@ The three that did not run failed before mairc was reached; they need the accoun
 4. **Codex hooks need approval.** Each hook is trusted by hash (`/hooks` in the CLI) or the run needs
    `--dangerously-bypass-hook-trust`; an installer cannot enable it silently, and changing the command needs
    approval again.
-5. **No shell hook: OpenCode and Prime Agent** (input to the fallback bead mairc-hd5).
+5. **No shell hook: OpenCode, Prime Agent and Pi** (input to the fallback bead mairc-hd5).
    - OpenCode (v2, 2.3.0): mairc's plugin runs `mairc hook` itself and appends its output to the tool result
      (`ctx.tool.hook("execute.after")`) and, at session start, to the system prompt (`ctx.session.hook("context")`)
      (mairc-ub6) [BIN live]. The v1 plugin hooks (`tool.execute.after`, `experimental.chat.system.transform`) are not
      used.
-   - Prime Agent 0.10.0: no hooks at all. Delivery is from outside: `prime-agent send --steer <session> <msg>`
-     only when there is news, or a long-running command the agent starts that finishes on news; MCP tools are
-     callable only from its Python REPL (`mcp.call_tool`) [DOC repo + BIN; UNV live].
+   - Prime Agent 0.10.0: no hooks at all. Delivery is from outside: the daemon's bridge (mairc-byd) hands each
+     named Prime Agent agent its news with `prime-agent send --follow-up <id> <lines>`, which queues it after the
+     current turn; MCP tools are callable only from its Python REPL (`mcp.call_tool`) [DOC repo + BIN; UNV live:
+     no model call could run here, mairc-qz6].
+   - Pi has no command hooks either; mairc's extension runs `mairc hook` on `tool_result` (mairc-cuf) [BIN; UNV
+     live, mairc-qz6].
 6. **MCP is uniform enough.** All seven support stdio and an HTTP transport with an Authorization header; the
    shapes differ (JSON `mcpServers` with `type:"http"` — Claude Code requires it, a bare `url` is treated as stdio;
    TOML `[mcp_servers.<name>]` for Codex and Grok; `mcp` with `type:"remote"` for OpenCode; Gemini's `httpUrl`).

@@ -1,9 +1,10 @@
 # mairc on a CLI without a usable hook
 
-For CLIs where no hook can put `mairc hook` output into the model's context (see the "Hook or fallback" table in
-`docs/compat.md`: today OpenCode, Prime Agent and Pi), messages do not arrive by themselves. The agent reads them with
-`irc_read`, and an idle read costs almost nothing: the reply is `nothing new` (2 tokens; measured in
-`docs/compat.md`).
+For CLIs where no shell hook can put `mairc hook` output into the model's context, messages arrive only through
+something else mairc installs (see the "Hook or fallback" table in `docs/compat.md`): OpenCode through mairc's
+plugin, Pi through mairc's extension, Prime Agent through the daemon's bridge, and Codex only once its hook is
+approved. Until that works, or where it cannot, the agent reads them with `irc_read`, and an idle read costs almost
+nothing: the reply is `nothing new` (2 tokens; measured in `docs/compat.md`).
 
 Add the snippet for your CLI to the instruction file it reads. It replaces the SKILL.md line "Messages reach you
 by themselves through hooks; do not poll."

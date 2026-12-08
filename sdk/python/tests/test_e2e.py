@@ -10,7 +10,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from mairc import Mairc, MaircError
+from mairc import Mairc, MaircError, Who
 
 BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "bin" / "mairc")
 
@@ -61,23 +61,59 @@ class DaemonTest(unittest.TestCase):
         bob = Mairc(env=env, seat="@e2e/env:bob")
         self.assertEqual(ann.url, self.url)
         self.assertEqual(ann.name("ann"), "ann")
-        self.assertEqual(bob.name("Bob"), "bob")
-        self.assertEqual(bob.who()[:2], ["bob", "ann"])  # most recent first; other tests share the daemon
+        self.assertEqual(bob.name("Bob"), "Bob")  # a name keeps its capitals
+        self.assertEqual(bob.who().names[:2], ["Bob", "ann"])  # most recent first; other tests share the daemon
 
         ann.send("hello room")
-        ann.send("just you", ["bob"])
-        got = [(m.kind, m.sender, m.text) for m in bob.read()]
+        ann.send("just you", ["bob"])  # addressed ignoring case
+        got = [(m.kind, m.sender, m.text) for m in bob.read(n=1)]  # other tests post to the same room
         self.assertEqual(got, [("pm", "ann", "just you"), ("room", "ann", "hello room")])
 
         with self.assertRaises(MaircError) as cm:
             ann.send("again")
         self.assertRegex(str(cm.exception), r"^cooldown \d+s$")
         with self.assertRaises(MaircError) as cm:
+            ann.send("again", "BOB")
+        self.assertRegex(str(cm.exception), r"^cooldown \d+s: Bob$")  # names the recipient, as it is spelled
+        with self.assertRaises(MaircError) as cm:
             bob.name("ann")
         self.assertEqual(str(cm.exception), "name taken")
 
         # A fresh client in the same seat gets the remembered name back.
         self.assertEqual(Mairc(env=env, seat="@e2e/env:ann").name(), "ann")
+
+    def test_read_skip_pages_back(self):
+        env = {"MAIRC_HOME": self.home}
+        # One room line each: the room cooldown is per sender.
+        for name in ("Pagea", "pageb", "pagec"):
+            poster = Mairc(env=env, seat=f"@e2e/env:{name}")
+            poster.name(name)
+            poster.send("line from " + name)
+        reader = Mairc(env=env, seat="@e2e/env:pager")
+        reader.name("pager")
+
+        def room(**kw):
+            return [(m.sender, m.text) for m in reader.read(**kw) if m.kind == "room"]
+
+        self.assertEqual(room(n=1), [("pagec", "line from pagec")])
+        self.assertEqual(room(n=1, skip=1), [("pageb", "line from pageb")])
+        self.assertEqual(room(n=2, skip=1), [("Pagea", "line from Pagea"), ("pageb", "line from pageb")])
+        self.assertEqual(room(n=1, skip=-5), [("pagec", "line from pagec")])  # negative counts as 0
+
+    def test_who_prefix_and_more(self):
+        env = {"MAIRC_HOME": self.home}
+        for i in range(52):
+            Mairc(env=env, seat=f"@e2e/env:many{i}").name(f"Many{i:02d}")
+        everyone = Mairc(env=env, seat="@e2e/env:many-reader")
+        page = everyone.who("many")  # prefix ignores case
+        self.assertEqual(len(page.names), 50)
+        self.assertEqual(page.more, 2)
+        # Most recent first, capitals kept. Names seen in the same millisecond tie, so compare as sets.
+        self.assertLessEqual(set(page.names), {f"Many{i:02d}" for i in range(52)})
+        self.assertIn("Many51", page.names)
+        tens = everyone.who("Many0")
+        self.assertEqual((sorted(tens.names), tens.more), ([f"Many0{i}" for i in range(10)], 0))
+        self.assertEqual(everyone.who("nosuchprefix"), Who([], 0))
 
     def test_script_started_by_agent_acts_as_it(self):
         # This test process plays the agent CLI: it runs a real `mairc stdio`, whose shim reports this process's pid.

@@ -15,8 +15,13 @@ import { homedir, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 
 /** This SDK's version. */
-export const VERSION = "0.1.0";
-/** The MCP protocol version the client sends on initialize. */
+export const VERSION = "0.2.0";
+/**
+ * The MCP protocol version the client sends on initialize: the daemon's session-based revision.
+ *
+ * The daemon also serves 2026-07-28, which has no initialize and no sessions; this client keeps one session per
+ * client, sends its seat and process chain on initialize, and initializes again after a 404, so it speaks 2025-06-18.
+ */
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const DEFAULT_LISTEN = "127.0.0.1:4747";
@@ -26,10 +31,12 @@ const MAX_PIDS = 16;
 const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
 const LINE = /^(pm|room) ([^:\s]+): (.*)$/s;
+const NOTICE = /^(pm|room): (.*)$/s;
+const MORE = / \+(\d+) more$/;
 
 /**
  * A refusal from the daemon, such as a cooldown or a taken name. `message` is the daemon's text, exactly
- * (`cooldown 25s`, `name taken`, ...).
+ * (`cooldown 25s`, `cooldown 25s: dave`, `name taken`, ...).
  */
 export class MaircError extends Error {
   /** Wrap the daemon's refusal text. */
@@ -48,16 +55,48 @@ export class MaircConnectionError extends Error {
   }
 }
 
-/** One delivered line: its kind, sender and text, and the whole line as served. */
+/**
+ * One delivered line: a message from another agent, or a notice from the daemon itself.
+ *
+ * A message is `pm <sender>: <text>` or `room <sender>: <text>`. A notice has no sender and is served as
+ * `pm: <text>` or `room: <text>`, for example `pm: 2 older messages dropped`, `pm: 3 more, irc_read` or
+ * `room: 4 earlier lines skipped`; its `kind` is "notice", so code that handles "pm" and "room" never mistakes one
+ * for a message, and `about` says which delivery it is about.
+ */
 export interface Message {
-  /** "pm", "room", or "notice" for a line from the daemon itself. */
+  /** "pm" or "room" for a message from another agent, "notice" for a line from the daemon itself. */
   kind: "pm" | "room" | "notice";
-  /** The sender's name; "" for a notice. */
+  /** For a notice, the delivery it is about ("pm" or "room"); undefined for a message or an unrecognised line. */
+  about?: "pm" | "room";
+  /** The sender's name, in the case it was given (names are unique ignoring case); "" for a notice. */
   sender: string;
-  /** The message text, after the sender. */
+  /** The text after `<sender>: `, or for a notice after `pm: ` or `room: `. */
   text: string;
   /** The whole line as the daemon served it. */
   line: string;
+}
+
+/** Settings for one {@link Mairc.read} call. */
+export interface ReadOptions {
+  /**
+   * Page back through the room: return the room lines before the newest `skip` instead of the newest. A whole
+   * number; the daemon treats a negative one as 0. A read with skip leaves the room as unread as it was.
+   */
+  skip?: number;
+}
+
+/** Settings for one {@link Mairc.who} call. */
+export interface WhoOptions {
+  /** Keep only names that start with this text, ignoring case. */
+  prefix?: string;
+}
+
+/** The answer of {@link Mairc.who}: at most 50 names, and how many more there are past them. */
+export interface WhoResult {
+  /** Names seen recently, most recent first, each in the case it was given. */
+  names: string[];
+  /** How many more names match beyond `names`, which the daemon leaves out; 0 when it lists them all. */
+  more: number;
 }
 
 /** Environment variables, as process.env holds them. */
@@ -233,14 +272,32 @@ export function baseURL(env: Env, home: string): string {
   return "http://" + (listen || env.MAIRC_LISTEN || DEFAULT_LISTEN);
 }
 
-/** Split a tool result into messages; "nothing new" and "" are no messages. */
+/**
+ * Split an irc_read result, or a hook's output, into one {@link Message} per line; "nothing new" and "" give none.
+ *
+ * A line of neither served form is kept as a notice with no `about` and the whole line as its text, never dropped.
+ */
 export function parseLines(text: string): Message[] {
   if (text === NOTHING_NEW || text === "") return [];
   return text.split("\n").map((line) => {
     const m = LINE.exec(line);
     if (m) return { kind: m[1] as "pm" | "room", sender: m[2], text: m[3], line };
+    const n = NOTICE.exec(line);
+    if (n) return { kind: "notice", about: n[1] as "pm" | "room", sender: "", text: n[2], line };
     return { kind: "notice", sender: "", text: line, line };
   });
+}
+
+/**
+ * Read an irc_who result: space-separated names, then ` +N more` when the daemon left names out.
+ *
+ * "nobody yet" and "" give no names. Names cannot hold spaces or "+", so the count cannot be mistaken for a name.
+ */
+export function parseWho(text: string): WhoResult {
+  if (text === NOBODY_YET || text === "") return { names: [], more: 0 };
+  const m = MORE.exec(text);
+  const list = m ? text.slice(0, m.index) : text;
+  return { names: list === "" ? [] : list.split(" "), more: m ? Number(m[1]) : 0 };
 }
 
 interface RPCResponse {
@@ -258,6 +315,7 @@ interface RPCResponse {
  * await irc.name("bob");
  * await irc.send("hello room");
  * for (const m of await irc.read()) console.log(m.kind, m.sender, m.text);
+ * const { names, more } = await irc.who({ prefix: "a" });
  * ```
  */
 export class Mairc {
@@ -314,7 +372,8 @@ export class Mairc {
   /**
    * Send to the room, or privately to one or more names (an array or "a,b").
    *
-   * Throws `MaircError` when the daemon refuses it (`cooldown 42s`, `too long 300/256`, `unknown: bob`, ...),
+   * Names are matched ignoring case. Throws `MaircError` when the daemon refuses it (`cooldown 42s`; for a private
+   * message `cooldown 25s: dave`, naming the recipient that blocks it; `too long 300/256`, `unknown: bob`, ...),
    * `MaircConnectionError` when the daemon cannot be reached.
    */
   async send(text: string, to?: string | string[]): Promise<void> {
@@ -323,19 +382,29 @@ export class Mairc {
   }
 
   /**
-   * Unread private messages, then the last n room lines (n is capped by the daemon).
+   * Unread private messages (now read), then the last n room lines, oldest first, with any notices among them.
    *
-   * Throws `MaircError` when the daemon refuses the call (`no name: call irc_name`), `MaircConnectionError` when
-   * it cannot be reached.
+   * n is a whole number; left out, 0 or above the daemon's `max_room_lines` it means that maximum. With
+   * `opts.skip` the room lines are the n before the newest skip, for paging back through history. The room lines
+   * include the reader's own and lines a hook already delivered. Throws `MaircError` when the daemon refuses the
+   * call (`no name: call irc_name`, or `bad arguments` for a number that is not whole), `MaircConnectionError`
+   * when it cannot be reached.
    */
-  async read(n?: number): Promise<Message[]> {
-    return parseLines(await this.callTool("irc_read", n === undefined ? {} : { n }));
+  async read(n?: number, opts: ReadOptions = {}): Promise<Message[]> {
+    const args: Record<string, number> = {};
+    if (n !== undefined) args.n = n;
+    if (opts.skip !== undefined) args.skip = opts.skip;
+    return parseLines(await this.callTool("irc_read", args));
   }
 
-  /** Names seen recently, most recent first. Throws `MaircConnectionError` when the daemon cannot be reached. */
-  async who(): Promise<string[]> {
-    const text = await this.callTool("irc_who", {});
-    return text === NOBODY_YET || text === "" ? [] : text.split(" ");
+  /**
+   * Names seen recently, most recent first, at most 50, with the count of those left out.
+   *
+   * `opts.prefix` keeps the names that start with it, ignoring case. Throws `MaircConnectionError` when the daemon
+   * cannot be reached.
+   */
+  async who(opts: WhoOptions = {}): Promise<WhoResult> {
+    return parseWho(await this.callTool("irc_who", opts.prefix === undefined ? {} : { prefix: opts.prefix }));
   }
 
   /**
