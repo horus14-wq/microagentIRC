@@ -227,6 +227,40 @@ func TestUpsertAgent(t *testing.T) {
 			wantSeat: map[string]string{"fox": "tmux:%1"},
 		},
 		{
+			name: "mairc-f7w: another own seat of the same place takes the name over",
+			steps: func(s *Store) error {
+				_ = s.UpsertAgent(ctx, "fox", "@pc/cwd:/w#dcbe4907", t0)
+				return s.UpsertAgent(ctx, "fox", "@pc/cwd:/w#2fe7c71c", later)
+			},
+			wantSeat: map[string]string{"fox": "@pc/cwd:/w#2fe7c71c"},
+		},
+		{
+			name: "mairc-f7w: the place itself takes the name back from an own seat of it",
+			steps: func(s *Store) error {
+				_ = s.UpsertAgent(ctx, "fox", "@pc/cwd:/w#dcbe4907", t0)
+				return s.UpsertAgent(ctx, "fox", "@pc/cwd:/w", later)
+			},
+			wantSeat: map[string]string{"fox": "@pc/cwd:/w"},
+		},
+		{
+			name: "mairc-f7w: an own seat of another place is still refused",
+			steps: func(s *Store) error {
+				_ = s.UpsertAgent(ctx, "fox", "@pc/cwd:/w#dcbe4907", t0)
+				return s.UpsertAgent(ctx, "fox", "@pc/cwd:/x#dcbe4907", later)
+			},
+			wantErr:  core.ErrNameTaken,
+			wantSeat: map[string]string{"fox": "@pc/cwd:/w#dcbe4907"},
+		},
+		{
+			name: "mairc-f7w: the same place on another machine is still refused",
+			steps: func(s *Store) error {
+				_ = s.UpsertAgent(ctx, "fox", "@pc/cwd:/w", t0)
+				return s.UpsertAgent(ctx, "fox", "@laptop/cwd:/w", later)
+			},
+			wantErr:  core.ErrNameTaken,
+			wantSeat: map[string]string{"fox": "@pc/cwd:/w"},
+		},
+		{
 			name: "a new name in a seat releases the seat's old name",
 			steps: func(s *Store) error {
 				_ = s.UpsertAgent(ctx, "fox", "tmux:%1", t0)

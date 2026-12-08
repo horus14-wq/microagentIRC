@@ -122,7 +122,8 @@ type Clock interface {
 // A method that finds nothing returns a zero value and a nil error unless stated otherwise.
 type Store interface {
 	// UpsertAgent creates the agent or updates its seat and last-seen time. It returns ErrNameTaken when the name
-	// exists and is bound to a different, non-empty seat.
+	// exists and is bound to a non-empty seat of another place; a seat of the same place (identity.SharedSeat equal,
+	// such as a restarted agent's) takes the name over.
 	UpsertAgent(ctx context.Context, name, seat string, now time.Time) error
 	// Agent returns the agent, or ok=false.
 	Agent(ctx context.Context, name string) (a Agent, ok bool, err error)
@@ -248,6 +249,10 @@ type Session struct {
 	// Acting is true for a code-mode client that acts as the agent whose process started it (X-Mairc-Pids,
 	// docs/protocol.md): it has that agent's name and may not change it.
 	Acting bool
+	// HeldByOther reports whether another live session has the name (compared without case); irc_name then
+	// refuses it with ErrNameTaken. nil means no session is known to hold it. The daemon sets it; it is safe to
+	// call from the tool call that received the session.
+	HeldByOther func(name string) bool
 }
 
 // ToolResult is the outcome of one tool call: the text served and whether it is an error.

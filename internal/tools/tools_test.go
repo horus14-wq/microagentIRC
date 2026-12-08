@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +175,37 @@ func TestIrcName(t *testing.T) {
 	res = tool(t, f, "irc_name").Call(t.Context(), s, []byte(`{"name":"bob"}`))
 	if !res.IsError || res.Text != "name taken" || s.Name != "alice" {
 		t.Fatalf("failed rename changed the session: %+v %+v", res, s)
+	}
+}
+
+// mairc-f7w: a name another live session holds is refused before the store is asked; an empty name (keep or
+// generate) never asks.
+func TestIrcNameHeldByAnother(t *testing.T) {
+	cases := []struct {
+		args    string
+		text    string
+		isError bool
+		asked   bool // the held check saw the name
+	}{
+		{`{"name":"Fox"}`, "name taken", true, true},
+		{`{"name":" fox "}`, "name taken", true, true},
+		{`{"name":"wolf"}`, "you are wolf", false, true},
+		{`{}`, "you are wolf", false, false},
+	}
+	for _, c := range cases {
+		f := &fakeChat{name: "wolf"}
+		var asked []string
+		s := &core.Session{Seat: "seatA", HeldByOther: func(name string) bool {
+			asked = append(asked, name)
+			return strings.EqualFold(name, "fox")
+		}}
+		res := tool(t, f, "irc_name").Call(t.Context(), s, []byte(c.args))
+		if res.Text != c.text || res.IsError != c.isError || (len(asked) > 0) != c.asked {
+			t.Errorf("args %q: %+v, held asked %q", c.args, res, asked)
+		}
+		if c.isError && (f.gotSeat != "" || s.Name != "") {
+			t.Errorf("args %q: a refused name reached the store (seat %q) or the session (%q)", c.args, f.gotSeat, s.Name)
+		}
 	}
 }
 

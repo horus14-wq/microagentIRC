@@ -446,6 +446,7 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		return
 	}
 	before := sess.Name
+	sess.HeldByOther = func(name string) bool { return s.heldByOther(id, name) }
 	reply := s.mcp.Handle(r.Context(), &sess, body)
 	if stored && sess.Name != before {
 		s.rename(r.Context(), id, sess.Name)
@@ -843,6 +844,20 @@ func (s *server) rename(ctx context.Context, id, name string) {
 	for _, hookSession := range moved {
 		s.bind(ctx, hookSession, name, now)
 	}
+}
+
+// heldByOther reports whether a session other than id that is known to be live (core.Session.HeldByOther) has the
+// name. A code-mode client acting for an agent does not hold its name: its agent does.
+func (s *server) heldByOther(id, name string) bool {
+	now := s.clock.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for other, sess := range s.sessions {
+		if other != id && !sess.Acting && sess.live(now) && names.Key(sess.Name) == names.Key(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // nameInUse reports whether a live session has the name. Callers hold mu.

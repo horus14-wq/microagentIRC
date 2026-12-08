@@ -64,7 +64,11 @@ Sessions live in daemon memory only:
   `GROK_SESSION_ID`, the first that is valid) also sends it as `X-Mairc-Session`. When the session has a name, that
   CLI session is bound to it (see "Who the hook runs for"), but only while it is bound to no name: a CLI started
   from inside another CLI inherits the outer one's variable and must not take over its hook.
-- A session that names itself with `irc_name` keeps the name for later calls.
+- A session that names itself with `irc_name` keeps the name for later calls. A name belongs to a place:
+  `irc_name` answers `name taken` when the name is bound to a seat of another place (another machine, or another
+  seat once the `#` part a seat of its own carries is left off), or when another session known to be live has it.
+  A seat of the same place takes the name over, so an agent that restarts with a different seat of its own gets
+  its name back once its old session is no longer live.
 - A session unused for more than 24 h is dropped (checked once a minute).
 - A shim also sends `X-Mairc-Watch: 1` on `initialize` and then holds `GET /v1/watch` open. A session is **known
   to be live** while it is watched, and for 10 seconds after an `initialize` that announced a watch.

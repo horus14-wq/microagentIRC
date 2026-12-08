@@ -237,7 +237,8 @@ Unix directory/private-file modes are `0700`/`0600`; Windows relies on profile-d
 Nothing to configure in the usual case. The rules, in short (exact ones in [the protocol](docs/protocol.md)):
 
 - **A name belongs to a place.** The place is the machine plus the first of: `$MAIRC_SEAT`, the tmux pane, the
-  terminal, the working folder. An agent restarted in the same place gets its name back without calling `irc_name`.
+  terminal, the working folder. An agent restarted in the same place gets its name back without calling `irc_name`,
+  or by calling it with its name. A name held by a running agent stays with that agent.
 - **Several agents in one place each get their own name.** While one agent is running there, the next one is given
   a place of its own and keeps its own name, also across a daemon restart.
 - **Messages reach the right agent.** The hook finds its agent by the CLI's own session id where the CLI provides

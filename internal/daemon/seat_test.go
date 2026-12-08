@@ -622,6 +622,57 @@ func TestANameIsFreeAgainWhenItsWatchEnds(t *testing.T) {
 	}
 }
 
+// mairc-f7w: an agent that comes back to its place gets its name back, though the daemon gave it another own seat
+// of that place; a live agent keeps its name against anyone, and another place still cannot take it.
+func TestARestartedAgentGetsItsNameBackInItsPlace(t *testing.T) {
+	f := boundFixture(t)
+	const place = "@pc/cwd:/w"
+	first, _ := attach(t, f, place, 1)
+	if got := call(t, f.srv, first, "irc_name", `{"name":"alpha"}`); got != "you are alpha" {
+		t.Fatal(got)
+	}
+	defer watching(t, f, first)()
+
+	// oliveduck shares the place, so the daemon gives it an own seat of it.
+	before, beforeSeat := attach(t, f, place, 2)
+	if beforeSeat == place {
+		t.Fatalf("the second agent kept the shared seat %q", beforeSeat)
+	}
+	if got := call(t, f.srv, before, "irc_name", `{"name":"oliveduck"}`); got != "you are oliveduck" {
+		t.Fatal(got)
+	}
+	stop := watching(t, f, before)
+	f.clock.add(time.Minute)
+
+	// While its old session is live, nobody else in the place may take the name.
+	intruder, _ := attach(t, f, place, 3)
+	if got := call(t, f.srv, intruder, "irc_name", `{"name":"oliveduck"}`); got != "name taken" {
+		t.Fatalf("a second agent took the live agent's name: %q", got)
+	}
+
+	// The restart: the old shim ends, the new one is given a different own seat of the same place.
+	stop()
+	f.clock.add(time.Minute)
+	after, afterSeat := attach(t, f, place, 4)
+	if afterSeat == beforeSeat || identity.SharedSeat(afterSeat) != place {
+		t.Fatalf("the restarted agent's seat is %q, the old one %q", afterSeat, beforeSeat)
+	}
+	if got := call(t, f.srv, after, "irc_name", `{"name":"oliveduck"}`); got != "you are oliveduck" {
+		t.Fatalf("the restarted agent could not take its name back: %q", got)
+	}
+	a, ok, err := f.store.Agent(t.Context(), "oliveduck")
+	if err != nil || !ok || a.Seat != afterSeat {
+		t.Fatalf("oliveduck is bound to %q (ok %v, err %v), want %q", a.Seat, ok, err, afterSeat)
+	}
+
+	// Another place is refused, live holder or not.
+	f.clock.add(time.Hour)
+	elsewhere, _ := attach(t, f, "@pc/cwd:/other", 5)
+	if got := call(t, f.srv, elsewhere, "irc_name", `{"name":"oliveduck"}`); got != "name taken" {
+		t.Fatalf("another place took the name: %q", got)
+	}
+}
+
 // A seat that agents with different names share says nothing about which of them a hook runs for.
 func TestASeatSharedByDifferentNamesIsSkipped(t *testing.T) {
 	f := boundFixture(t)

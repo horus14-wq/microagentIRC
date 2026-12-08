@@ -44,6 +44,10 @@ func All(chat core.Chat) []core.Tool {
 					}
 					return fail(core.ErrNameTaken.Error())
 				}
+				// A name a live agent holds stays with it, even when the place is the same (mairc-f7w).
+				if t := strings.TrimSpace(want); t != "" && s.HeldByOther != nil && s.HeldByOther(t) {
+					return fail(core.ErrNameTaken.Error())
+				}
 				name, err := chat.SetName(ctx, want, s.Seat)
 				if err != nil {
 					return fail(err.Error())

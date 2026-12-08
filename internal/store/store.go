@@ -21,6 +21,7 @@ import (
 	_ "modernc.org/sqlite" // the pure-Go SQLite driver, registered as "sqlite"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
+	"github.com/horus14-wq/microagentIRC/internal/identity"
 )
 
 //go:embed sql/schema.sql
@@ -348,7 +349,9 @@ func (s *Store) UpsertAgent(ctx context.Context, name, seat string, now time.Tim
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if exists && seat != "" && current.Valid && current.String != seat {
+		// The name belongs to a place: a seat that differs only in the per-session part OwnSeat adds is the same
+		// place coming back (a restarted agent), and takes the name over (mairc-f7w).
+		if exists && seat != "" && current.Valid && identity.SharedSeat(current.String) != identity.SharedSeat(seat) {
 			return core.ErrNameTaken
 		}
 		if seat != "" {
