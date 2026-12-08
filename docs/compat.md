@@ -101,7 +101,7 @@ Docs were read on 2026-11-17: https://code.claude.com/docs/en/mcp, /hooks, /memo
 
 ### (a) MCP servers
 - Scopes and files. **local** (the default) and **user** are stored in `~/.claude.json`. **project** is stored in `<project root>/.mcp.json`. The top-level key is `mcpServers` in both. [DOC mcp] The same file paths apply on every OS (home-relative). [UNV: the docs list no OS-specific paths]
-- [BIN] In a read-only parse of `~/.claude.json`, user servers are in top-level `mcpServers`, and local servers are in `projects["/data/projects/fleksprime"].mcpServers`. Both hold an existing entry `{"type":"http","url":"http://127.0.0.1:8765/mcp/","headers":{"Authorization":…}}`. That is a live example of HTTP with a Bearer header in use today.
+- [BIN] In a read-only parse of `~/.claude.json`, user servers are in top-level `mcpServers`, and local servers are in `projects["<project>"].mcpServers`. Both hold an existing entry `{"type":"http","url":"http://127.0.0.1:8765/mcp/","headers":{"Authorization":…}}`. That is a live example of HTTP with a Bearer header in use today.
 - Precedence: local > project > user > plugin > claude.ai connectors. Managed `managedMcpServers` ranks above all of them. One definition wins whole; fields are not merged across scopes. [DOC mcp]
 - Stdio shape: `{"mcpServers":{"mairc":{"command":"mairc","args":["stdio"],"env":{}}}}`. An entry with no `type` is treated as stdio, so an entry with `url` but no `type` is a config error. [DOC mcp]
 - Streamable HTTP shape: `{"mcpServers":{"mairc":{"type":"http","url":"http://127.0.0.1:4747/mcp","headers":{"Authorization":"Bearer ${MAIRC_TOKEN}"}}}}` [DOC mcp]
@@ -411,8 +411,8 @@ Sources. Official web docs: https://docs.x.ai/build/features/hooks and https://d
 - MCP tool results are capped at 20,000 bytes by default (`GROK_MAX_MCP_OUTPUT_BYTES`). [DOC: 07 §stdio Transport note]
 
 ### (b) Hooks
-- Hook sources: `~/.grok/hooks/*.json`, `<project>/.grok/hooks/*.json`, `[[hooks.<Event>]]` tables in `~/.grok/config.toml`, plugin `hooks.json`, and Claude Code compat files `~/.claude/settings.json`, `.claude/settings.json` and `settings.local.json` (on by default; `GROK_CLAUDE_HOOKS_ENABLED`, `[compat.claude] hooks`). [DOC: 10-hooks.md §Hook Locations; README §Hooks] [BIN: `grok inspect` in /data/projects/fleksprime lists `Hooks (6) … user [claude]`, which are the hooks in `~/.claude/settings.json`]
-- Trust gate: user hooks, Claude-compat hooks included, run only in a trusted folder (`~/.grok/trusted_folders.toml`, `/hooks-trust` or `--trust`). A headless `-p` run treats the folder as trusted for user hooks only. [DOC: 10 §Hook Locations] [BIN: `grok inspect` in an untrusted sandbox dir prints `Project trusted: no` and `Hooks (None)`; in trusted fleksprime it prints `Hooks (6)`]
+- Hook sources: `~/.grok/hooks/*.json`, `<project>/.grok/hooks/*.json`, `[[hooks.<Event>]]` tables in `~/.grok/config.toml`, plugin `hooks.json`, and Claude Code compat files `~/.claude/settings.json`, `.claude/settings.json` and `settings.local.json` (on by default; `GROK_CLAUDE_HOOKS_ENABLED`, `[compat.claude] hooks`). [DOC: 10-hooks.md §Hook Locations; README §Hooks] [BIN: `grok inspect` in a trusted project lists `Hooks (6) … user [claude]`, which are the hooks in `~/.claude/settings.json`]
+- Trust gate: user hooks, Claude-compat hooks included, run only in a trusted folder (`~/.grok/trusted_folders.toml`, `/hooks-trust` or `--trust`). A headless `-p` run treats the folder as trusted for user hooks only. [DOC: 10 §Hook Locations] [BIN: `grok inspect` in an untrusted sandbox dir prints `Project trusted: no` and `Hooks (None)`; in a trusted project it prints `Hooks (6)`]
 - Format (same as Claude): `{"hooks":{"PostToolUse":[{"matcher":"…","hooks":[{"type":"command","command":"mairc hook","timeout":10}]}]}}`. The handler type can also be `http` (POSTs the envelope; https or loopback http only). Optional `args` array, `env` map. [DOC: 10 §The Hook JSON Format, §HTTP Hooks]
 - Events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied`, `Stop`, `StopFailure`, `StopCancelled`, `Notification` (`idle_prompt` and others), `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`. [DOC: 10 §Hook Events]
 - Stdin: one JSON line with `hookEventName`, `sessionId`, `cwd`, `workspaceRoot`, `timestamp`, `permissionMode` and `promptId`, plus Claude snake_case aliases (`session_id`, `transcript_path`, `tool_name`, …). [DOC: 10 §Input, §Porting Claude Code stop hooks]
@@ -439,7 +439,7 @@ Sources. Official web docs: https://docs.x.ai/build/features/hooks and https://d
 - Names checked in each directory: `Agents.md`, `Claude.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENT.md`, `AGENTS.md`. All matches load. [DOC: 12-project-rules.md §Supported File Names]
 - Rules dirs `.grok/rules/*.md` (plus `.claude/rules`, `.cursor/rules`) and `~/.grok/rules/`.
 - Order: home rules (`~/.grok`, then `~/.claude`, `~/.cursor`, `[paths] extra_rule_dirs`), then repo root down to cwd; deeper files come later and win. Startup loading needs folder trust. Each file is capped at 10,000 chars (README §AGENTS.md). `--rules` appends more. [DOC: 12 §How Discovery Works; README §AGENTS.md]
-- [BIN: `grok inspect` in fleksprime lists `~/.claude/CLAUDE.md (global)`, `fleksprime/CLAUDE.md`, `fleksprime/AGENTS.md`]
+- [BIN: `grok inspect` in a trusted project lists `~/.claude/CLAUDE.md (global)`, `<project>/CLAUDE.md`, `<project>/AGENTS.md`]
 - No `GROK.md`. [BIN: `strings` finds no `GROK.md`; finds AGENTS.md/CLAUDE.md/CLAUDE.local.md/AGENT.md/Agents.md/Claude.md]
 
 ### (e) Not possible, and what it means for mairc
@@ -464,9 +464,9 @@ grep -n ... ~/.grok/docs/user-guide/*.md    # GROK_SESSION_ID, leader, daemon ro
 strings -n 6 $(readlink -f ~/.grok/bin/grok) | grep -oE '\bGROK_[A-Z0-9_]{3,}\b' | sort -u
 strings -n 5 $(readlink -f ~/.grok/bin/grok) | grep -oE '(AGENTS|Agents|AGENT|CLAUDE|Claude|GROK|Grok)(\.local)?\.md' | sort | uniq -c
 cd <scratch>/grok-sandbox && grok inspect      # untrusted dir: Hooks (None)
-cd /data/projects/fleksprime && grok inspect                    # trusted: Hooks (6) [claude], MCP from ~/.claude.json
+cd <trusted project> && grok inspect                           # trusted: Hooks (6) [claude], MCP from ~/.claude.json
 python3 -I -c '...hooks keys of ~/.claude/settings.json; type/url/header names of mcp-agent-mail in ~/.claude.json'
-awk '/^### 4.9/,/^### 4.10/' /data/projects/fleksprime/ops/interagent-communication-research-2026-11-10.md
+awk '/^### 4.9/,/^### 4.10/' <an earlier research note, outside this repository>
 WebSearch "xAI Grok Build CLI docs hooks MCP config.toml"; WebFetch docs.x.ai/build/features/hooks, docs.x.ai/build/settings/reference
 ```
 No model call was made and no config, auth or HOME file was modified. The empty dir `<scratch>/grok-sandbox` was created as the cwd for `inspect`.
@@ -555,7 +555,7 @@ mcp-servers.mdx, rules.mdx, config.mdx), read 2026-11-17.
   - OAuth auto-detection is on by default; set `oauth:false` for a bearer-only server. [DOC v1 §OAuth]
   - The transport tries StreamableHTTP first, then SSE, and sends `headers` on both. [BIN: `MCP.connectRemote` holds `[{name:"StreamableHTTP",...requestInit:{headers}},{name:"SSE",...}]`]
 - CLI: `opencode mcp add [name] [--url U] [--header K=V] [--env K=V]`; `mcp list|auth|logout|debug`. [BIN `opencode mcp add --help`]
-- This host already uses the shape in /data/projects/fleksprime/opencode.json: a `type:"remote"` server with `headers.Authorization`. [BIN, read only]
+- This host already uses the shape in another project's opencode.json: a `type:"remote"` server with `headers.Authorization`. [BIN, read only]
 
 ### (b) Hooks / plugins
 - No declarative shell-command hooks. There are no config hook keys; the strings contain no legacy `experimental.hook` / `session_completed`. [BIN strings]
@@ -605,7 +605,7 @@ mcp-servers.mdx, rules.mdx, config.mdx), read 2026-11-17.
 cat <scratch>/BRIEF.md
 ~/.opencode/bin/opencode --version              # 1.19.3
 opencode --help; opencode mcp --help; opencode mcp add --help; opencode run --help; opencode debug --help
-cat /data/projects/fleksprime/opencode.json ~/.config/opencode/opencode.jsonc   # read only
+cat <project>/opencode.json ~/.config/opencode/opencode.jsonc   # read only
 head -c 3000 ~/.config/opencode/plugins/dcg-guard.js
 cat ~/.config/opencode/node_modules/@opencode-ai/plugin/dist/index.d.ts
 strings -n 8 ~/.opencode/bin/opencode > .oc-strings.txt   # then python3 regex for OPENCODE_*,
@@ -673,7 +673,7 @@ Sources. No Prime Agent page exists on docs.primeintellect.ai (checked `https://
 - Load order: the global file from agentDir (`~/.prime/agent/`) first, then every ancestor of cwd, root first. `-nc/--no-context-files` disables discovery. [DOC: same; BIN: `--help`]
 - The system prompt is replaced by `<cwd>/.prime/SYSTEM.md`, else `agentDir/SYSTEM.md`, and appended to by `APPEND_SYSTEM.md` (same lookup). Flags: `--system-prompt`, `--append-system-prompt`. [DOC: resources/mod.rs]
   - UNVERIFIED: `CONFIG_DIR_NAME` is assumed to be `.prime`, based on project settings living at `.prime/agent/settings.json`.
-- `prime-agent prompt --cwd /data/projects/fleksprime` shows the layer `project-context  AGENTS.md discovery  72515 chars`. [BIN]
+- `prime-agent prompt --cwd <project>` shows the layer `project-context  AGENTS.md discovery  72515 chars`. [BIN]
 
 (e) Not possible, and what it means for mairc
 - There is no after-tool, session-start, or turn-end hook whose stdout reaches the model, so `mairc hook` cannot be wired as on Claude Code or Codex. [DOC][BIN]
@@ -688,13 +688,13 @@ Sources. No Prime Agent page exists on docs.primeintellect.ai (checked `https://
 ### Commands used
 ```
 cat <scratch>/BRIEF.md
-awk '/^### 4.4/,/^### 4.5/' /data/projects/fleksprime/ops/interagent-communication-research-2026-11-10.md
+awk '/^### 4.4/,/^### 4.5/' <an earlier research note, outside this repository>
 cat ~/.local/bin/prime-agent                      # launcher: PRIME_AGENT_CODING_AGENT_DIR, daemon socket
 prime-agent --version ; prime-agent --help
 prime-agent help mcp|send|package|config|prompt|session ; prime-agent help mcp add
 prime-agent mcp list
 prime-agent list --all --json ; prime-agent status
-prime-agent prompt --cwd /data/projects/fleksprime   # layer breakdown + harness text (no model call)
+prime-agent prompt --cwd <project>   # layer breakdown + harness text (no model call)
 cat ~/.local/share/prime-agent/README.md
 python3 -I -c '<print settings.json key paths, secrets redacted>'   # ~/.prime/agent/settings.json, read only
 strings -n 6 ~/.local/share/prime-agent/prime-agent | grep -oE 'PRIME_AGENT_[A-Z0-9_]+' | sort -u
