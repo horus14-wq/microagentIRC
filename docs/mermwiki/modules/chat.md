@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -74,8 +74,10 @@ from here.
   - Returns all unread private messages, then the last `n` room lines. `n` is capped at `MaxRoomLines`.
   - With `skip > 0` it pages back and leaves the room cursor alone. Otherwise it moves the cursor and stores it
     with `SetRoomCursor`.
-- **Who(prefix).** Returns names seen since `now - KeepHours`, most recent first, at most 50. The rest are
-  counted in `more`.[^chat]
+- **Who(prefix).** Returns agents seen since `now - KeepHours`, most recent first, at most 50, as `core.Seen`:
+  the name, its status and the time since the status was set. The rest are counted in `more`.[^chat]
+- **SetDoing(name, doing).** Checks the status with `core.CheckDoing` and stores it with the time now; `""`
+  clears it.[^chat]
 - **HookEvent(name).** See the next section.
 - **After (Feed).** Reads the message log by id for MCP Events and marks nothing read.[^chat]
   - An empty cursor returns no messages and a cursor at "now".

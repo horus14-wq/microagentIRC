@@ -4,7 +4,7 @@ title: internal/hook
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: internal/hook/*.go, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -42,7 +42,7 @@ daemon and never retries.[^hook]
   `HostDevin` (`devin`) when `DEVIN_PROJECT_DIR` is set. `CLAUDE_*` variables are not used.[^hook]
 - `readStdin` reads at most `maxStdin` (64 KiB) of the CLI's JSON. It takes the session id (`session_id`,
   `sessionId` or `conversationId`), the event, and the tool name and response.[^hook]
-- `claimedName` picks `you are <name>` out of an `irc_name` result. That lets the daemon bind this CLI session to
+- `claimedName` picks `you are <name>`, or `you are <name>, doing: <status>`, out of an `irc_name` result. That lets the daemon bind this CLI session to
   the name at once. `isNameTool` accepts prefixed names such as `mcp__mairc__irc_name` and `mairc.irc_name`, but
   not another server's tool that merely ends in the same letters.[^hook]
 - `ask` POSTs `{pids, seat, name, event, session, claimed}` to `/v1/hook`, with no proxy and no keep-alive. Only

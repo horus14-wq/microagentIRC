@@ -1,10 +1,10 @@
 ---
 type: Module
 title: internal/core
-description: The contract package - shared types, the settings, the ten sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
+description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -58,7 +58,11 @@ The ranges of these values are checked in [config](config.md), not here.
   - `Line()` renders it as served, for example `pm greenfox1: text`.
   - A notice has no sender and renders as `pm: text`.
   - `Notice(kind, body)` builds a notice with ID 0.[^core]
-- `Agent` has `Name`, `Seat`, `LastSeen`, `LastPublicAt`, `LastPrivateAt` and `RoomCursor`.[^core]
+- `Agent` has `Name`, `Seat`, `LastSeen`, `LastPublicAt`, `LastPrivateAt`, `RoomCursor`, and `Doing` and `DoingAt`,
+  its one-line status and when it was set.[^core]
+- `Seen` is one agent as `irc_who` lists it: `Name`, `Doing` and `Age`, the time since the status was set.[^core]
+- `CheckDoing(doing)` trims a status and refuses a control character (`ErrDoingInvalid`) or more than
+  `MaxDoingLen = 60` characters (`ErrTooLong`).[^core]
 - `Session` is what the daemon knows about one caller of a tool:[^core]
   - `Name` is `""` until the agent has a name.
   - `Seat` is where the caller sits.
@@ -83,6 +87,7 @@ The error texts are user-visible. Tests compare them byte for byte.[^core][^agen
 | `ErrTooManyRecipients` | `too many recipients (max 16)` |
 | `ErrNameInvalid` | `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first` |
 | `ErrNameTaken` | `name taken` |
+| `ErrDoingInvalid` | `bad doing` |
 | `ErrCooldown` | `cooldown` |
 | `ErrTooLong` | `too long` |
 | `ErrUnknown` | `unknown` |
@@ -104,6 +109,7 @@ first wherever it appears.[^core]
 - `Agents(ctx, since time.Time, prefix string, limit int) ([]Agent, error)`
 - `AgentCount(ctx, since time.Time, prefix string) (int, error)`
 - `Touch(ctx, name string, now time.Time) error`
+- `SetDoing(ctx, name, doing string, now time.Time) error`
 - `InsertRoom(ctx, sender, body string, now time.Time) (Message, error)`
 - `InsertPM(ctx, sender string, recipients []string, body string, now time.Time) (Message, error)`
 - `UnreadPMs(ctx, recipient string, now time.Time, limit int) (msgs []Message, more, dropped int, err error)`
@@ -145,7 +151,8 @@ empty.[^core]
 - `NameForSeat(ctx, seat string) (string, error)`
 - `Send(ctx, from string, to []string, text string) error`
 - `Read(ctx, name string, n, skip int) ([]Message, error)`
-- `Who(ctx, prefix string) (names []string, more int, err error)`
+- `SetDoing(ctx, name, doing string) (string, error)`
+- `Who(ctx, prefix string) (seen []Seen, more int, err error)`
 - `HookEvent(ctx, name string) ([]Message, error)`
 - `Reload(s Settings)`
 
@@ -157,6 +164,7 @@ classDiagram
     +NameForSeat()
     +Send()
     +Read()
+    +SetDoing()
     +Who()
     +HookEvent()
     +Reload()

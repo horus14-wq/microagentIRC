@@ -4,7 +4,7 @@ title: Modules
 description: Every module page of the wiki - the mairc binary, each Go package under internal, the end-to-end tests and the two client SDKs - with what each one does and the import graph between them.
 tags: [modules, packages, index]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: docs/mermwiki/modules/*.md, go list ./... (imports)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -38,7 +38,7 @@ in `e2e`. The SDKs live under `sdk`.[^gomod][^cmd][^internal][^e2e][^sdk]
 
 | Page | What it covers |
 |---|---|
-| [core](core.md) | The contract package. It holds the shared types, the settings, the ten sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces that every other package builds against. |
+| [core](core.md) | The contract package. It holds the shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces that every other package builds against. |
 | [chat](chat.md) | The rule layer (core.Chat and core.Feed). It covers names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store. |
 | [store](store.md) | The SQLite implementation of core.Store and core.Bindings. It has one connection, 4 tables and 42 named queries, and prunes with a per-recipient unread ceiling of 500. |
 | [identity and names](identity-and-names.md) | Who and where an agent is: seats, host-qualified seats, ancestor process ids, CLI session ids and Prime Agent sessions. Also the agent name rule and the colour-animal-digit name generator. |

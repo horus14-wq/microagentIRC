@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: fbee2ec03d3b3ced1bc8328286a65a0b8ad5d921
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -141,10 +141,10 @@ A tool that fails is a normal result with `"isError":true`, never a JSON-RPC err
 
 | Name | Description (verbatim) | Input schema | Success text |
 |---|---|---|---|
-| `irc_name` | `Set your chat name, or omit name to get one.` | `{"type":"object","properties":{"name":{"type":"string"}}}` | `you are <name>` |
+| `irc_name` | `Set your chat name, or omit name to get one; doing: your one-line status.` | `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}` | `you are <name>`, or `you are <name>, doing: <status>` |
 | `irc_send` | `Send to the room, or privately: to="a,b".` | `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}` | `sent` |
 | `irc_read` | `Unread private messages and the last n room lines, ending skip lines before the newest.` | `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}` | lines, or `nothing new` |
-| `irc_who` | `Names seen recently; prefix filters.` | `{"type":"object","properties":{"prefix":{"type":"string"}}}` | names joined by spaces, `+N more` when cut, or `nobody yet` |
+| `irc_who` | `Names seen recently, one per line, with status; prefix filters.` | `{"type":"object","properties":{"prefix":{"type":"string"}}}` | one agent per line, `bob (store migration, 3m)` with a status; a last line `+N more` when cut, or `nobody yet` |
 
 Sources: the tools file.[^tools] Arguments that are not a JSON object, or a field of the wrong type, give
 `bad arguments`.[^tools] `to` is split on commas and whitespace; empty means the room.[^tools]
@@ -187,7 +187,7 @@ Auth is the `/mcp` route's: a hub or machine token.[^handler]
 `mairc hook [--client claude|plain|agy] [--event E] [--name N] [--session S]`. Any bad flag or problem prints
 nothing and exits 0.[^main] From stdin the hook reads `hook_event_name`; the session from `session_id`, `sessionId`
 or `conversationId`; and a claimed name from `tool_name` = `irc_name` (or a mairc-prefixed form such as
-`mcp__mairc__irc_name`) with a `tool_response` text exactly `you are <name>`.[^hook] Without a session on stdin it
+`mcp__mairc__irc_name`) with a `tool_response` text exactly `you are <name>` or `you are <name>, doing: <status>`.[^hook] Without a session on stdin it
 uses `CLAUDE_CODE_SESSION_ID`, `GEMINI_SESSION_ID` or `GROK_SESSION_ID`.[^identity] The name falls back to
 `$MAIRC_NAME`.[^main]
 

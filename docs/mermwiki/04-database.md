@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -41,8 +41,8 @@ rules: cooldowns, limits and names live in [internal/chat](modules/chat.md).[^st
 - At every open it runs the whole of `schema.sql`. Every statement there is `IF NOT EXISTS`, so this is
   idempotent.[^schema][^store]
 - Two one-time upgrades run after that. `caseless` rebuilds `agent`, `message` and `delivery` once when the stored
-  `agent` table has no `COLLATE NOCASE`, keeping the message id sequence. `addColumn` adds `agent.pm_dropped` to a
-  table made without it.[^store]
+  `agent` table has no `COLLATE NOCASE`, keeping the message id sequence. `addColumn` adds `agent.pm_dropped`, `agent.doing`
+  and `agent.doing_ms` to a table made without them.[^store]
 - All statements in `queries.sql` are parsed at the `-- name:` markers and prepared once. A duplicate or empty
   statement fails the open.[^store]
 
@@ -61,6 +61,8 @@ erDiagram
         INTEGER last_private_ms "default 0"
         INTEGER room_cursor "default 0"
         INTEGER pm_dropped "default 0"
+        TEXT doing "status, default empty"
+        INTEGER doing_ms "default 0"
     }
     message {
         INTEGER id PK "AUTOINCREMENT"
@@ -131,6 +133,7 @@ Indexes:[^schema]
 | `Agents` | names seen since a time, by prefix, newest first, with a limit | `Agents` (`irc_who`) |
 | `AgentCount` | how many such names | `AgentCount` (`irc_who`) |
 | `Touch` | sets last-seen time | `Touch` |
+| `SetDoing` | sets or clears the status and its time | `SetDoing` (`irc_name doing`) |
 | `ReleaseName` | unbinds a name from its seat | `ReleaseName` |
 | `MoveSeat` | moves a name from one seat to another | `MoveSeat` |
 

@@ -18,6 +18,14 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: a one-line status per agent (bead mairc-84r)
+
+[Overview](01-overview.md), [database](04-database.md), [boundaries](05-boundary-interfaces.md),
+[core](modules/core.md) and the [modules index](modules/index.md), [chat](modules/chat.md), [store](modules/store.md), [tools](modules/tools.md),
+[hook](modules/hook.md), [SDKs](modules/sdks.md) and the [agent session](flows/agent-session.md) checked against
+`27d316d5e8eae3e635cc5471327ced9db42e1029`: `irc_name` takes `doing`, `irc_who` lists one agent per line with its status, the
+`agent.doing` and `agent.doing_ms` columns, and the hook's claim from a result with a status.
+
 ## 2026-12-08: config.json keeps only the keys set (bead mairc-yol)
 
 [Boundaries](05-boundary-interfaces.md) and [internal/config](modules/config.md) checked against

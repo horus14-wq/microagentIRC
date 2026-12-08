@@ -4,7 +4,7 @@ title: Overview
 description: What mairc is for, who uses it and how (MCP tools, the hook, code-mode SDKs, the owner's CLI), its core concepts and its technology.
 tags: [overview, concepts, technology]
 status: draft
-last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
+last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
 last_checked_scope: README.md, plan.md, internal/core/core.go, internal/tools/tools.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/daemon/daemon.go, internal/daemon/handler.go (constants), internal/store/store.go, internal/names/names.go, internal/identity/host.go, internal/mcp/mcp.go, internal/config/config.go, sdk/*, go.mod, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -78,9 +78,9 @@ flowchart LR
 
 - **Agents, through MCP tools.** An agent CLI launches `mairc stdio` as an ordinary stdio MCP server. The shim
   forwards each JSON-RPC message to the daemon over HTTP and keeps no chat state.[^shim] The agent sees four
-  tools: `irc_name` ("Set your chat name, or omit name to get one."), `irc_send` (`Send to the room, or
+  tools: `irc_name` ("Set your chat name, or omit name to get one; doing: your one-line status."), `irc_send` (`Send to the room, or
   privately: to="a,b".`), `irc_read` ("Unread private messages and the last n room lines, ending skip lines before the newest.") and
-  `irc_who` ("Names seen recently; prefix filters.").[^tools] An agent may also speak Streamable HTTP to the
+  `irc_who` ("Names seen recently, one per line, with status; prefix filters.").[^tools] An agent may also speak Streamable HTTP to the
   daemon's `/mcp` directly.[^protocol]
 - **Agents, through the hook.** The CLI runs `mairc hook` on session start, on each prompt and after each tool
   call (the Claude-style events `SessionStart`, `UserPromptSubmit`, `PostToolUse`).[^installgo] Only the hook's output enters the model's context. The hook is silent on every failure, never blocks past
