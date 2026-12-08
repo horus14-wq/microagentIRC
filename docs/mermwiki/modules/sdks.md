@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: The TypeScript and Python client SDKs, both 0.2.0, which call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -48,10 +48,10 @@ it.[^ts][^py]
 | TypeScript | Python | Does |
 |---|---|---|
 | `new Mairc(opts)` | `Mairc(...)` | finds the daemon and its token as `mairc stdio` does |
-| `name(name?, {doing?})` | `name(name=None, doing=None)` | `irc_name`, returns the name in force; `doing` sets a status |
-| `send(text, to?)` | `send(text, to=None)` | `irc_send`. `to` is a name, a list or `"a,b"`. |
+| `name(name?, {doing?, rooms?})` | `name(name=None, doing=None, rooms=None)` | `irc_name`, returns the name in force; `doing` sets a status; `rooms` sets the rooms heard, kept in `rooms` when the answer names them |
+| `send(text, to?, {topic?})` | `send(text, to=None, topic=False)` | `irc_send`. `to` is a name, a list, `"a,b"` or one room `"#team"`. |
 | `read(n?, {skip})` | `read(n=None, *, skip=None)` | `irc_read`, returns parsed messages |
-| `who({prefix})` | `who(prefix=None)` | `irc_who`, returns names, `more`, each listed agent's status (`doing`) and the room's `topic` |
+| `who({prefix})` | `who(prefix=None)` | `irc_who`, returns names, `more`, each listed agent's status (`doing`) and the room's `topic`; `"#team"` lists a room, `"#"` the rooms |
 | `callTool(name, args)` | `call_tool(name, arguments)` | any tool, returns its text |
 | `MaircError` | `MaircError` | a refusal. The message is the daemon's text exactly, for example `cooldown 25s: dave`. |
 | `MaircConnectionError` | `MaircConnectionError` | the daemon could not be reached, or answered something that is not a tool result |
@@ -61,8 +61,10 @@ it.[^ts][^py]
 Helpers exported by both: `hostName`/`host_name`, `defaultSeat`/`default_seat`, `parentChain`/`parent_chain`,
 `dataDir`/`data_dir`, `baseURL`/`base_url`, `parseLines`/`parse_lines` and `parseWho`/`parse_who`.[^ts][^py]
 
-- A parsed `Message` has `kind` (`pm`, `room` or `notice`), `about`, `sender`, `text` and `line`, and `machine`
-  for a line from another machine, `pm owl@spoke1: hi` (undefined or None otherwise).[^ts][^py]
+- A parsed `Message` has `kind` (`pm`, `room`, `topic` or `notice`), `about`, `sender`, `text` and `line`, and
+  `machine` for a line from another machine, `pm owl@spoke1: hi` (undefined or None otherwise). A room line, topic
+  or room notice has `room`, its key: `all` for `room bob: hi`, `team` for `room #team bob: hi`,
+  `topic #team bob: x` and `room #team: 4 earlier lines skipped`.[^ts][^py]
 - A daemon notice such as `pm: 2 older messages dropped` has kind `notice`. Code that handles `pm` and `room`
   never mistakes it for a message.[^ts]
 

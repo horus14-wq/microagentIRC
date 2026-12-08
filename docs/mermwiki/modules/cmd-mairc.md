@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -41,8 +41,8 @@ one, it prints `usage: mairc daemon|stdio|hook|config|install|status|doctor|toke
 | `mairc config [get K \| set K V]` | `config.Run` | Reload goes to `POST /v1/reload` with a 1 s limit. |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | `install.Run`, then a doctor check | May copy the binary to a stable path first. |
 | `mairc status` | `GET /v1/status` | Prints `running %s, %d agents, %d sessions, up %s` or `not running` (exit 1). |
-| `mairc tail [--since <duration>] [--screen]` | `GET /v1/tail`; `--screen` also `GET /v1/status?who=1` | Prints each room line as `15:04 bob: text` in local time, `15:04 owl@spoke1: text` for a line from another
-machine than this one, until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemon unavailable` or `mairc daemon stopped` (exit 1). Each connection step has 5 s. `--screen` draws a full-screen view instead (below); stdout not a terminal is `not a terminal` (exit 2). |
+| `mairc tail [--since <duration>] [--room <#name>] [--screen]` | `GET /v1/tail` (with `room=` for `--room`); `--screen` also `GET /v1/status?who=1&room=` | Prints each room line as `15:04 bob: text` in local time, `15:04 owl@spoke1: text` for a line from another
+machine than this one, `15:04 #team bob: text` for a room other than `#all` and the one tailed, until Ctrl+C (exit 0). A `--room` that is no room name prints the usage (exit 2). Ends with `hub only`, `mairc daemon unavailable` or `mairc daemon stopped` (exit 1). Each connection step has 5 s. `--screen` draws a full-screen view instead (below); stdout not a terminal is `not a terminal` (exit 2). |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | `install.Statuses`, `doctor.Run` | `--live` asks before spending tokens. |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | `config` token functions, then a reload | In `token.go`. |
 | `mairc release <name>` | `POST /v1/release` | Prints `released <name>`, `unknown: <name>`, `name in use`, `hub only` or `mairc daemon unavailable`. |
@@ -78,13 +78,13 @@ machine than this one, until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemo
     `machines-used.json` (`last used 3m ago`, `5h`, `2d`, or `never used` when none is recorded for this token).
   - Every change is put in force by asking the daemon to reload.
 - `screen.go` is `mairc tail --screen`:[^screen][^unix][^windows]
-  - `screenView.frame(cols, rows)` lays out a frame: `mairc on <hub>  <n> agents  15:04`, the topic line, who is
-    here as `tools.WhoLine` renders them in at most a third of the rows (the last `+N more` when not all fit), a
+  - `screenView.frame(cols, rows)` lays out a frame: `mairc on <hub> #all  <n> agents  15:04` (the `--room`
+    room instead of `#all`), that room's topic line, its members as `tools.WhoLine` renders them in at most a third of the rows (the last `+N more` when not all fit), a
     rule, then the newest room lines; every row is cut at the width with `…`. `paint` turns it into escape codes.
   - `showScreen` enters the alternate screen with the cursor hidden, draws at the start and on each
     one-second tick when the frame changed, and on Ctrl+C or the end of the stream restores the terminal.
   - `runScreen` feeds it: the tail stream's lines (`tailLine`, shared with plain `mairc tail`), who is here every
-    5 s from `GET /v1/status?who=1` (`fetchWho`), and a ticker. It starts from the last 24 hours
+    5 s from `GET /v1/status?who=1&room=<key>` (`fetchWho`), and a ticker. It starts from the last 24 hours
     (`screenSince`) and keeps 500 lines.
   - The size is `COLUMNS` and `LINES`, else `termSize` (ioctl `TIOCGWINSZ` on unix, `GetConsoleScreenBufferInfo`
     on Windows), else 80x24, read on every tick, so a resize needs no signal. On Windows `enableVT` turns on

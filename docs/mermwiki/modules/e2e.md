@@ -4,7 +4,7 @@ title: e2e
 description: End-to-end tests that build the real mairc binary and run a daemon, stdio shims as agents and hook runs, with nothing faked; plus an opt-in performance run and an opt-in smoke test of each installed CLI.
 tags: [e2e, tests, smoke, performance]
 status: draft
-last_checked_commit: 3e9e336ea356c8bd32b821f720858fbf5b204da2
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: e2e/*_test.go, scripts/smoke-cli.sh
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -58,16 +58,17 @@ flowchart LR
 
 ## Tests
 
-At the checked commit, `grep -c '^func Test'` finds 22 matches. One of them is `TestMain`, so there are 21
+At the checked commit, `grep -c '^func Test'` finds 26 matches. One of them is `TestMain`, so there are 25
 tests.[^e2e][^seat][^events][^perf][^smoke]
 
 | File | Tests | Covers |
 |---|---|---|
-| `e2e_test.go` | 10, plus `TestMain` | round trip, the empty hook costing nothing, room lines every tenth event, limits answered verbatim, a name remembered for its seat, a daemon restart, a silent hook without a daemon, Claude Code hook output, retention, Streamable HTTP |
+| `e2e_test.go` | 12, plus `TestMain` | round trip, the empty hook costing nothing, room lines every tenth event, an urgent line at the next event, limits answered verbatim, a name remembered for its seat, a daemon restart, a silent hook without a daemon, Claude Code hook output, retention, Streamable HTTP, and a room reaching only its members (hook, `irc_read`, `irc_who`, a topic per room, `mairc tail` with and without `--room`) |
 | `seat_test.go` | 9 | agents sharing a seat told apart by session, a moved seat and a restart, two machines with the same seat and pid, an older client, the per-recipient private cooldown, own names in one seat, hub token rotation without a restart, a machine token added, confined and revoked, a read-only machine that hears but cannot send until its mode changes |
 | `events_test.go` | 1 | a modern (`2026-07-28`) client polls and streams MCP Events through the real shim and daemon |
 | `perf_test.go` | 1 | `TestPerformance`, a measurement that runs only with `MAIRC_PERF=1` and never fails on a number |
 | `smoke_test.go` | 1 | `TestSmokeEachInstalledCLI`, only with `-tags smoke` |
+| `mermwiki_test.go` | 1 | `TestMermwikiSourcesFootnotesAndLinks`, the wiki's own test (below) |
 
 [^e2e][^seat][^events][^perf][^smoke]
 

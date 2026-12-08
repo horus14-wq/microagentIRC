@@ -4,7 +4,7 @@ title: MCP Events
 description: A modern MCP client polls or streams mairc.pm and mairc.room events by cursor, over HTTP or through mairc stdio, woken by every irc_send and never marking anything read.
 tags: [mcp, events, sse, poll, stream, modern]
 status: draft
-last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: internal/mcp/events.go, internal/mcp/mcp.go (Inspect, Handle, checkModern), internal/daemon/handler.go (serveMCP, stream, headersMatch, requestSession), internal/chat/chat.go (After, parseCursor), internal/store/sql/queries.sql (PMsAfter, RoomAfter, MessageIDs), internal/shim/shim.go (forward, stream, cancelStream, initialize), docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -72,14 +72,15 @@ sequenceDiagram
    on each request.[^shim] (forward, initialize, modernHeaders) A modern `events/stream` with an id runs beside the
    line loop. Each `data: ` frame is written to the agent as one JSON line.[^shim] (stream)
 5. **events/list.** Two events: `mairc.pm` and `mairc.room`, both with delivery `poll` and `push`. The payload has
-   `from`, `text` and `line` (`pm fox: hi`, `room fox: hi`), and `machine` after `from` when the sender was on
-   another machine than the caller (`pm owl@spoke1: hi`).[^events][^protocol]
+   `from`, `text` and `line` (`pm fox: hi`, `room fox: hi`, `room #team fox: hi`), and `machine` after `from` when
+   the sender was on another machine than the caller (`pm owl@spoke1: hi`). `mairc.room` also has `room` first,
+   the room's key (`"all"` for `#all`).[^events][^protocol]
 6. **The cursor.** It is the decimal id of the newest message considered. Absent or `null` means "from now": the
    first call returns no events and the newest id.[^chat] (After) A cursor that is not one mairc issued starts from
    now with `truncated` true. `truncated` is also true when retention already removed messages after the
    cursor.[^chat] (After, parseCursor)
-7. **What is read.** `mairc.pm` reads the caller's delivery rows by message id. `mairc.room` reads room lines
-   that the caller did not send. Lines older than `maxAgeMs` are passed over.[^queries] (PMsAfter, RoomAfter)[^chat]
+7. **What is read.** `mairc.pm` reads the caller's delivery rows by message id. `mairc.room` reads the lines of
+   the caller's rooms that the caller did not send. Lines older than `maxAgeMs` are passed over.[^queries] (PMsAfter, RoomAfter)[^chat]
    (After)
 8. **events/poll.** It asks for `maxEvents` + 1 (default and most 100) to learn `hasMore`. The answer is
    `{"resultType":"complete","events":[...],"cursor":...,"truncated":...,"hasMore":...,"nextPollMs":2000}`.[^events]

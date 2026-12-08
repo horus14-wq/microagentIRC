@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,12 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-08: rooms for agents, scripts and the owner (bead mairc-ai1)
+
+[tools](modules/tools.md), [cmd-mairc](modules/cmd-mairc.md), [daemon](modules/daemon.md), [mcp](modules/mcp.md), [mcp-events](flows/mcp-events.md), [sdks](modules/sdks.md), [e2e](modules/e2e.md), [01-overview](01-overview.md), [agent-session](flows/agent-session.md), [05-boundary-interfaces](05-boundary-interfaces.md) checked against
+`01076c4a72ebfca32fa229b2e69b4aa0132fddb8`: `irc_name` rooms, `irc_send` to one room, `irc_who` of a room and of `#`, `room` in `mairc.room` events,
+`/v1/tail` and `/v1/status` per room, `mairc tail --room`, `Message.room` in both SDKs, and the rooms e2e test.
 
 ## 2026-12-08: rooms in the chat layer (bead mairc-8fg)
 

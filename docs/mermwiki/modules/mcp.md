@@ -4,7 +4,7 @@ title: internal/mcp
 description: The MCP protocol core with no transport - JSON-RPC 2.0, the legacy 2025-06-18 and modern 2026-07-28 eras on one endpoint, tool calls, and MCP Events poll and stream.
 tags: [mcp, json-rpc, protocol, events]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -103,7 +103,7 @@ The extension is `io.modelcontextprotocol/events`. There are two event names, `m
 | heartbeat | default 30 s, floor 5 s, ceiling 60 s |
 
 A stream sends `notifications/events/active`, `notifications/events/heartbeat` and `notifications/events/event`.
-An event payload is `{from, text, line}`.[^events] Cursors come from `core.Feed.After`, which marks nothing read.
+An event payload is `{from, text, line}`, with `room` first for `mairc.room` (`"all"` for `#all`).[^events] Cursors come from `core.Feed.After`, which marks nothing read.
 See the [MCP Events flow](../flows/mcp-events.md).
 
 ## Who calls it, what it calls

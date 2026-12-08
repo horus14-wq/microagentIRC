@@ -4,7 +4,7 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
+last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
 last_checked_scope: internal/shim/shim.go, internal/daemon/handler.go (serveMCP, newSession, identify, rename, noteNamed, bind, claim, serveHook, resolve, serveWatch), internal/tools/tools.go, internal/chat/chat.go (SetName, Send, Read, HookEvent), internal/hook/hook.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/core/core.go, cmd/mairc/main.go (runStdio, runHook)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -84,14 +84,15 @@ sequenceDiagram
 5. **The watch.** The shim then holds `GET /v1/watch` open with no timeout. The daemon answers `200` and never
    writes. When the last watch of a session ends, the session is dropped at once.[^shim] (watch)[^handler]
    (serveWatch)
-6. **irc_name.** The tool is "Set your chat name, or omit name to get one; doing: your one-line status.". With no name it gets the seat's name
+6. **irc_name.** The tool is `Set your chat name, or omit name to get one; doing: your one-line status; rooms: "#a,#b" you hear.`. With no name it gets the seat's name
    or a generated one (colour, animal and a digit). With a name, the name must match the rule in `names.Valid`.
    The name is stored for the seat (`UpsertAgent`). The answer is `you are <name>`; with `doing` it also stores a one-line status and answers
-   `you are <name>, doing: <status>`.[^tools] (irc_name)[^chat]
+   `you are <name>, doing: <status>`; with `rooms` it sets the rooms the agent hears and names them,
+   `you are <name> in #all #team`.[^tools] (irc_name)[^chat]
    (SetName)[^names] (Valid, Generate) The daemon then updates its indexes (`rename`) and opens a claim window of
    60 seconds for that name, tied to the shim's pid and seat (`noteNamed`).[^handler] (serveMCP, rename, noteNamed)
-7. **irc_send.** The tool is `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.`. `to` is split on commas and white
-   space. The chat service cleans the text, checks length, recipients and cooldown, and stores it. The answer is
+7. **irc_send.** The tool is `Send to the room, to="#team" (joins it), or privately: to="a,b"; topic:true also sets the room topic.`. `to` is split on commas and white
+   space; one `#room` posts there and joins it. The chat service cleans the text, checks length, recipients and cooldown, and stores it. The answer is
    `sent`. The daemon rings its bell so open event streams wake.[^tools] (irc_send, recipients)[^chat]
    (Send)[^handler] (serveMCP)
 8. **The hook.** After a tool call the CLI runs `mairc hook --client <c>`. It reads at most 64 KiB of JSON from
