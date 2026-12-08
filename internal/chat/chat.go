@@ -54,7 +54,7 @@ type Service struct {
 
 	mu        sync.Mutex
 	settings  core.Settings
-	agents    map[string]*agentState
+	agents    map[string]*agentState // by names.Key
 	maxRoomID int64
 }
 
@@ -111,7 +111,9 @@ func clean(text string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// SetName binds a name to the seat. An empty want keeps the seat's name or generates a free one.
+// SetName binds a name to the seat. An empty want keeps the seat's name or generates a free one. Names keep their
+// case and are unique without it: an all-lowercase want keeps the spelling already stored for that name, and a want
+// with a capital letter replaces it.
 func (s *Service) SetName(ctx context.Context, want, seat string) (string, error) {
 	now := s.clock.Now()
 	if want == "" {
@@ -140,9 +142,16 @@ func (s *Service) SetName(ctx context.Context, want, seat string) (string, error
 		}
 		return "", core.ErrNameTaken
 	}
-	name := names.Normalize(want)
+	name := strings.TrimSpace(want)
 	if err := names.Check(name); err != nil {
 		return "", err
+	}
+	if name == names.Key(name) {
+		if a, ok, err := s.store.Agent(ctx, name); err != nil {
+			return "", err
+		} else if ok {
+			name = a.Name
+		}
 	}
 	if err := s.store.UpsertAgent(ctx, name, seat, now); err != nil {
 		return "", err
@@ -187,25 +196,28 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 	if !room {
 		seen := make(map[string]bool, len(to))
 		for _, raw := range to {
-			name := names.Normalize(raw)
-			if !seen[name] {
-				seen[name] = true
+			name := strings.TrimSpace(raw)
+			if !seen[names.Key(name)] {
+				seen[names.Key(name)] = true
 				recipients = append(recipients, name)
 			}
 		}
 		if len(recipients) > core.MaxRecipients {
 			return core.ErrTooManyRecipients
 		}
+		// Recipients are addressed without case and stored in the spelling their holder chose.
 		var unknown []string
-		for _, name := range recipients {
-			if name == from {
+		for i, name := range recipients {
+			if names.Key(name) == names.Key(from) {
 				unknown = append(unknown, name)
 				continue
 			}
-			if _, ok, err := s.store.Agent(ctx, name); err != nil {
+			if a, ok, err := s.store.Agent(ctx, name); err != nil {
 				return err
 			} else if !ok {
 				unknown = append(unknown, name)
+			} else {
+				recipients[i] = a.Name
 			}
 		}
 		if len(unknown) > 0 {
@@ -236,7 +248,7 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 		}
 	} else {
 		for _, name := range recipients {
-			if st, ok := s.agents[name]; ok {
+			if st, ok := s.agents[names.Key(name)]; ok {
 				st.hasUnreadPM = true
 			}
 		}
@@ -275,9 +287,11 @@ func (s *Service) checkCooldown(ctx context.Context, from string, recipients []s
 		if err != nil {
 			return err
 		}
-		for _, name := range recipients {
-			if at, ok := last[name]; ok {
-				left = max(left, cooldown-now.Sub(at))
+		for to, at := range last { // keyed by the spelling stored with each message: compare without case
+			for _, name := range recipients {
+				if names.Key(to) == names.Key(name) {
+					left = max(left, cooldown-now.Sub(at))
+				}
 			}
 		}
 	}
@@ -305,7 +319,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 	// the next hook delivers it. Clearing it afterwards would lose that message for the hook (a spurious true only
 	// costs one empty UnreadPMs).
 	s.mu.Lock()
-	if st := s.agents[name]; st != nil {
+	if st := s.agents[names.Key(name)]; st != nil {
 		st.hasUnreadPM = false
 	}
 	s.mu.Unlock()
@@ -326,7 +340,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 		cursor = tail[len(tail)-1].ID
 		s.maxRoomID = cursor
 	}
-	if st := s.agents[name]; st != nil {
+	if st := s.agents[names.Key(name)]; st != nil {
 		st.roomCursor = cursor
 	}
 	s.mu.Unlock()
@@ -469,13 +483,14 @@ func (s *Service) HookEvent(ctx context.Context, name string) ([]core.Message, e
 	now := s.clock.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.agents[name]
+	key := names.Key(name)
+	st := s.agents[key]
 	if st == nil {
 		var err error
 		if st, err = s.load(ctx, name); err != nil {
 			return nil, err
 		}
-		s.agents[name] = st
+		s.agents[key] = st
 	}
 	st.privateEvents++
 	st.roomEvents++

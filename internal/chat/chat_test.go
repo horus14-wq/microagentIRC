@@ -35,7 +35,8 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// fakeStore is an in-memory core.Store that counts every call.
+// fakeStore is an in-memory core.Store that counts every call. Like the real one it compares names without case:
+// its maps are keyed by names.Key.
 type fakeStore struct {
 	mu       sync.Mutex
 	calls    atomic.Int64
@@ -66,14 +67,14 @@ func (f *fakeStore) UpsertAgent(_ context.Context, name, seat string, now time.T
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a, ok := f.agents[name]; ok {
+	if a, ok := f.agents[names.Key(name)]; ok {
 		if a.Seat != "" && seat != "" && a.Seat != seat {
 			return core.ErrNameTaken
 		}
-		a.Seat, a.LastSeen = seat, now
+		a.Name, a.Seat, a.LastSeen = name, seat, now
 		return nil
 	}
-	f.agents[name] = &core.Agent{Name: name, Seat: seat, LastSeen: now}
+	f.agents[names.Key(name)] = &core.Agent{Name: name, Seat: seat, LastSeen: now}
 	return nil
 }
 
@@ -81,7 +82,7 @@ func (f *fakeStore) Agent(_ context.Context, name string) (core.Agent, bool, err
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a, ok := f.agents[name]; ok {
+	if a, ok := f.agents[names.Key(name)]; ok {
 		return *a, true, nil
 	}
 	return core.Agent{}, false, nil
@@ -125,7 +126,7 @@ func (f *fakeStore) Touch(_ context.Context, name string, now time.Time) error {
 	f.touches.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a, ok := f.agents[name]; ok {
+	if a, ok := f.agents[names.Key(name)]; ok {
 		a.LastSeen = now
 	}
 	return nil
@@ -138,7 +139,7 @@ func (f *fakeStore) InsertRoom(_ context.Context, sender, body string, now time.
 	f.nextID++
 	m := core.Message{ID: f.nextID, At: now, Sender: sender, Kind: core.KindRoom, Body: body}
 	f.room = append(f.room, m)
-	if a, ok := f.agents[sender]; ok {
+	if a, ok := f.agents[names.Key(sender)]; ok {
 		a.LastPublicAt = now
 	}
 	return m, nil
@@ -159,10 +160,10 @@ func (f *fakeStore) InsertPM(_ context.Context, sender string, to []string, body
 	}
 	f.pmTo[m.ID] = append([]string(nil), to...)
 	for _, r := range to {
-		f.unread[r] = append(f.unread[r], m.ID)
-		f.lastPM[[2]string{sender, r}] = now
+		f.unread[names.Key(r)] = append(f.unread[names.Key(r)], m.ID)
+		f.lastPM[[2]string{names.Key(sender), r}] = now
 	}
-	if a, ok := f.agents[sender]; ok {
+	if a, ok := f.agents[names.Key(sender)]; ok {
 		a.LastPrivateAt = now
 	}
 	return m, nil
@@ -174,7 +175,7 @@ func (f *fakeStore) PrivateSince(_ context.Context, sender string, since time.Ti
 	defer f.mu.Unlock()
 	out := map[string]time.Time{}
 	for pair, last := range f.lastPM {
-		if pair[0] == sender && !last.Before(since) {
+		if pair[0] == names.Key(sender) && !last.Before(since) {
 			out[pair[1]] = last
 		}
 	}
@@ -186,6 +187,7 @@ func (f *fakeStore) UnreadPMs(_ context.Context, recipient string, _ time.Time, 
 ) {
 	f.hit()
 	f.mu.Lock()
+	recipient = names.Key(recipient)
 	dropped := f.dropped[recipient]
 	delete(f.dropped, recipient)
 	ids := f.unread[recipient]
@@ -223,7 +225,7 @@ func (f *fakeStore) HasUnreadPM(_ context.Context, recipient string) (bool, erro
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.unread[recipient]) > 0, nil
+	return len(f.unread[names.Key(recipient)]) > 0, nil
 }
 
 func (f *fakeStore) RoomTail(_ context.Context, limit, skip int) ([]core.Message, error) {
@@ -241,7 +243,7 @@ func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, li
 	defer f.mu.Unlock()
 	var out []core.Message
 	for _, m := range f.room {
-		if m.ID > after && m.ID >= f.gone && m.Sender != exclude {
+		if m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(exclude) {
 			out = append(out, m)
 		}
 	}
@@ -258,7 +260,7 @@ func (f *fakeStore) RoomCountSince(_ context.Context, after int64, exclude strin
 	defer f.mu.Unlock()
 	n := 0
 	for _, m := range f.room {
-		if m.ID > after && m.ID >= f.gone && m.Sender != exclude {
+		if m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(exclude) {
 			n++
 		}
 	}
@@ -269,7 +271,7 @@ func (f *fakeStore) SetRoomCursor(_ context.Context, name string, id int64) erro
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if a, ok := f.agents[name]; ok {
+	if a, ok := f.agents[names.Key(name)]; ok {
 		a.RoomCursor = id
 	}
 	return nil
@@ -304,13 +306,13 @@ func (f *fakeStore) MessagesAfter(_ context.Context, kind core.Kind, name string
 	switch kind {
 	case core.KindRoom:
 		for _, m := range f.room {
-			if m.ID > after && m.ID >= f.gone && m.Sender != name {
+			if m.ID > after && m.ID >= f.gone && names.Key(m.Sender) != names.Key(name) {
 				out = append(out, m)
 			}
 		}
 	case core.KindPM:
 		for _, m := range f.pms {
-			if m.ID > after && m.ID >= f.gone && slices.Contains(f.pmTo[m.ID], name) {
+			if m.ID > after && m.ID >= f.gone && slices.ContainsFunc(f.pmTo[m.ID], func(to string) bool { return names.Key(to) == names.Key(name) }) {
 				out = append(out, m)
 			}
 		}
@@ -545,11 +547,40 @@ func TestSetName(t *testing.T) {
 		t.Fatalf("taken: %v", err)
 	}
 	name, err := s.SetName(ctx, "  Alice ", "seatA")
-	if err != nil || name != "alice" {
+	if err != nil || name != "Alice" {
 		t.Fatalf("rename: %q %v", name, err)
 	}
-	if name, err := s.SetName(ctx, "alice", "seatA"); err != nil || name != "alice" {
+	// Names keep their case; asking again in lowercase keeps the stored spelling, a capital letter replaces it.
+	if name, err := s.SetName(ctx, "alice", "seatA"); err != nil || name != "Alice" {
 		t.Fatalf("same name again: %q %v", name, err)
+	}
+	if name, err := s.SetName(ctx, "ALICE", "seatA"); err != nil || name != "ALICE" {
+		t.Fatalf("respelled: %q %v", name, err)
+	}
+	if _, err := s.SetName(ctx, "alice", "seatB"); !errors.Is(err, core.ErrNameTaken) {
+		t.Fatalf("taken without case: %v", err)
+	}
+}
+
+// Addressing ignores case: a private message to BOB reaches Bob, and lines show the spelling Bob chose.
+func TestSendAddressesNamesWithoutCase(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := setup(t, noCooldown(), "alice")
+	if _, err := s.SetName(ctx, "Bob", "seatB"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(ctx, "alice", []string{"BOB", "bob"}, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Read(ctx, "bob", 0, 0)
+	if err != nil || len(got) != 1 || got[0].Line() != "pm alice: hi" {
+		t.Fatalf("Read = %v %v", got, err)
+	}
+	if err := s.Send(ctx, "Bob", []string{"ALICE"}, "back"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(ctx, "bob", []string{"BOB"}, "me"); !errors.Is(err, core.ErrUnknown) || err.Error() != "unknown: BOB" {
+		t.Fatalf("to self in another case: %v", err)
 	}
 }
 

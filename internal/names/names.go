@@ -5,7 +5,6 @@ package names
 import (
 	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
 )
@@ -24,25 +23,27 @@ var animals = [...]string{
 	"seal", "deer", "frog", "hare", "mole", "swan", "toad", "wren",
 }
 
-// Valid reports whether name is acceptable: it matches ^[a-z][a-z0-9_-]{1,23}$ (2 to 24 characters,
-// a lowercase letter first) and is not reserved.
+// Valid reports whether name is acceptable: it matches ^[A-Za-z][A-Za-z0-9_-]{1,23}$ (2 to 24 characters, a
+// letter first) and is not reserved in any case.
 func Valid(name string) bool {
-	if len(name) < 2 || len(name) > 24 || name[0] < 'a' || name[0] > 'z' {
+	if len(name) < 2 || len(name) > 24 || !letter(name[0]) {
 		return false
 	}
 	for i := 1; i < len(name); i++ {
 		c := name[i]
-		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' {
+		if letter(c) || c >= '0' && c <= '9' || c == '_' || c == '-' {
 			continue
 		}
 		return false
 	}
-	switch name {
+	switch Key(name) {
 	case "room", "all", "system", "irc":
 		return false
 	}
 	return true
 }
+
+func letter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 // Check returns nil for a valid name and core.ErrNameInvalid otherwise.
 func Check(name string) error {
@@ -52,17 +53,21 @@ func Check(name string) error {
 	return core.ErrNameInvalid
 }
 
-// Normalize trims surrounding whitespace and lowercases ASCII letters. It does not make an invalid
-// name valid.
-func Normalize(name string) string {
-	name = strings.TrimSpace(name)
-	b := []byte(name)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
+// Key is the form names are compared in: ASCII letters lowercased. A name keeps the case it was given, but Bob and
+// bob are one name, so maps and comparisons of names use Key.
+func Key(name string) string {
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c >= 'A' && c <= 'Z' {
+			b := []byte(name)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
 		}
 	}
-	return string(b)
+	return name
 }
 
 // Generate returns a name the taken function does not report as taken.

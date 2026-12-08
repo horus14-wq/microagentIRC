@@ -98,6 +98,10 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := caseless(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("compare names without case: %w", err)
+	}
 	if err := addColumn(ctx, db, "agent", "pm_dropped", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
@@ -117,6 +121,118 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		s.stmts[name] = stmt
 	}
 	return s, nil
+}
+
+// caseless rebuilds, once, the tables an older version created with names compared in their case: SQLite cannot
+// change a column's collation in place. In one transaction, with foreign keys off so that no delivery cascades
+// away, it renames the old tables aside, creates them from schema.sql, copies every row (only the columns both
+// have) and keeps the message id sequence, so ids are never reused. Names were all lowercase then, so none clash.
+func caseless(ctx context.Context, db *sql.DB) error {
+	var ddl string
+	err := db.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent'").Scan(&ddl)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "COLLATE NOCASE") {
+		return nil
+	}
+	var foreignKeys bool
+	if err := db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+		return err
+	}
+	if foreignKeys {
+		if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+			return err
+		}
+		defer func() { _, _ = db.ExecContext(ctx, "PRAGMA foreign_keys = ON") }()
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := rebuild(ctx, tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// rebuild is caseless's transaction. Table names are this package's constants, never input.
+//
+//nolint:gosec // statements built from constant table and column names
+func rebuild(ctx context.Context, tx *sql.Tx) error {
+	// The tables with name columns, in the order they are copied: a delivery refers to its message.
+	tables := [...]string{"agent", "message", "delivery"}
+	indexes, err := column(ctx, tx, "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL "+
+		"AND tbl_name IN ('agent', 'message', 'delivery')")
+	if err != nil {
+		return err
+	}
+	for _, index := range indexes { // schema.sql creates them again on the new tables
+		if _, err := tx.ExecContext(ctx, `DROP INDEX "`+index+`"`); err != nil {
+			return err
+		}
+	}
+	for _, table := range tables {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" RENAME TO old_"+table); err != nil {
+			return err
+		}
+	}
+	seq, err := column(ctx, tx, "SELECT seq FROM sqlite_sequence WHERE name = 'old_message'")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+		return err
+	}
+	for _, table := range tables {
+		cols, err := column(ctx, tx, "SELECT o.name FROM pragma_table_info('old_"+table+"') o "+
+			"JOIN pragma_table_info('"+table+"') n ON n.name = o.name ORDER BY o.cid")
+		if err != nil {
+			return err
+		}
+		list := strings.Join(cols, ", ")
+		if _, err := tx.ExecContext(ctx, "INSERT INTO "+table+" ("+list+") SELECT "+list+" FROM old_"+table); err != nil {
+			return err
+		}
+	}
+	if len(seq) == 1 {
+		if _, err := tx.ExecContext(ctx, "UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'message'",
+			seq[0]); err != nil {
+			return err
+		}
+	}
+	for i := len(tables) - 1; i >= 0; i-- {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE old_"+tables[i]); err != nil {
+			return err
+		}
+	}
+	broken, err := column(ctx, tx, "SELECT \"table\" FROM pragma_foreign_key_check")
+	if err != nil {
+		return err
+	}
+	if len(broken) > 0 {
+		return fmt.Errorf("foreign key check failed in %s", broken[0])
+	}
+	return nil
+}
+
+// column runs a query that returns one text column and collects it.
+func column(ctx context.Context, tx *sql.Tx, query string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // addColumn adds a column that schema.sql declares to a table an older version created without it. SQLite has no
@@ -244,7 +360,7 @@ func (s *Store) UpsertAgent(ctx context.Context, name, seat string, now time.Tim
 			_, err = s.exec(ctx, tx, "InsertAgent", name, seat, ms(now))
 			return err
 		}
-		_, err = s.exec(ctx, tx, "UpdateAgent", ms(now), seat, name)
+		_, err = s.exec(ctx, tx, "UpdateAgent", name, ms(now), seat, name) // the spelling given replaces the stored one
 		return err
 	})
 }

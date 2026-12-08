@@ -132,6 +132,7 @@ type server struct {
 	timer    func(d time.Duration) (fired <-chan time.Time, stop func() bool)
 	stopOnce sync.Once
 	bound    map[string]*binding
+	// named, nameHost and reach are keyed by names.Key: Bob and bob are one name.
 	// named is the irc_name call that last set or confirmed each name, for the claim window.
 	named map[string]namedBy
 	// nameHost remembers which machine a name's seat is on, for hooks that ask with a machine token.
@@ -306,7 +307,7 @@ func (s *server) setTokens(hub string, machines map[string]string) {
 // (rename) and looked up again.
 func (s *server) nameOnMachine(ctx context.Context, name, machine string) bool {
 	s.mu.Lock()
-	host, known := s.nameHost[name]
+	host, known := s.nameHost[names.Key(name)]
 	bindings := s.bindings
 	s.mu.Unlock()
 	if !known {
@@ -320,7 +321,7 @@ func (s *server) nameOnMachine(ctx context.Context, name, machine string) bool {
 		}
 		host = identity.HostOf(seat)
 		s.mu.Lock()
-		s.nameHost[name] = host
+		s.nameHost[names.Key(name)] = host
 		s.mu.Unlock()
 	}
 	return host == machine
@@ -697,7 +698,7 @@ func (s *server) identify(r *http.Request, machine, id string, now time.Time) (c
 	s.mu.Lock()
 	taken := false
 	for _, other := range s.sessions {
-		if other.live(now) && (other.Seat == who.Seat || (name != "" && other.Name == name)) {
+		if other.live(now) && (other.Seat == who.Seat || (name != "" && names.Key(other.Name) == names.Key(name))) {
 			taken = true
 			break
 		}
@@ -814,8 +815,8 @@ func (s *server) rename(ctx context.Context, id, name string) {
 	sess.Name = name
 	s.index(sess, 1)
 	// The name now sits in this session's seat, and the old name may have left its seat.
-	delete(s.nameHost, name)
-	delete(s.nameHost, old)
+	delete(s.nameHost, names.Key(name))
+	delete(s.nameHost, names.Key(old))
 	// The shim's own report of its agent CLI session is used only while that session is bound to nobody: a CLI
 	// started from inside another CLI inherits the outer one's session id in its environment, and must not take
 	// the outer agent's hook with it.
@@ -845,7 +846,7 @@ func (s *server) rename(ctx context.Context, id, name string) {
 // nameInUse reports whether a live session has the name. Callers hold mu.
 func (s *server) nameInUse(name string) bool {
 	for _, sess := range s.sessions {
-		if sess.Name == name && !sess.Acting {
+		if names.Key(sess.Name) == names.Key(name) && !sess.Acting {
 			return true
 		}
 	}
@@ -895,11 +896,11 @@ func (s *server) noteNamed(id, name string) {
 	if sess == nil {
 		return
 	}
-	s.named[name] = namedBy{
+	s.named[names.Key(name)] = namedBy{
 		at: s.clock.Now(), host: identity.HostOf(sess.Seat), pid: sess.pid, seat: identity.SharedSeat(sess.Seat),
 	}
 	// A new irc_name call may come from a different process tree (a restarted CLI): its hooks set the depth anew.
-	delete(s.reach, name)
+	delete(s.reach, names.Key(name))
 }
 
 // bind records that the agent CLI session's hook runs for the name, in memory and, when the binding is new or
@@ -939,7 +940,7 @@ func (s *server) claim(req hookRequest, now time.Time) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	by, ok := s.named[name]
+	by, ok := s.named[names.Key(name)]
 	if !ok || now.Sub(by.at) > claimWindow || now.Before(by.at) {
 		return false
 	}
@@ -951,7 +952,7 @@ func (s *server) claim(req hookRequest, now time.Time) bool {
 		return false
 	}
 	for hookSession, b := range s.bound {
-		if b.name == name {
+		if names.Key(b.name) == names.Key(name) {
 			delete(s.bound, hookSession) // one agent CLI session per name; the claimant is bound by the caller
 		}
 	}
@@ -1188,8 +1189,8 @@ func (s *server) noteReach(host, name string, pids []int) {
 	if depth < 0 {
 		return
 	}
-	if old, ok := s.reach[name]; !ok || depth < old {
-		s.reach[name] = depth
+	if old, ok := s.reach[names.Key(name)]; !ok || depth < old {
+		s.reach[names.Key(name)] = depth
 	}
 }
 
@@ -1198,7 +1199,7 @@ func (s *server) noteReach(host, name string, pids []int) {
 func (s *server) inferable(name string, depth int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	own, ok := s.reach[name]
+	own, ok := s.reach[names.Key(name)]
 	return !ok || depth <= own
 }
 

@@ -103,7 +103,7 @@ var (
 	ErrPMOff             = errors.New("pm off")
 	ErrRoomOff           = errors.New("room off")
 	ErrTooManyRecipients = errors.New("too many recipients (max 16)")
-	ErrNameInvalid       = errors.New("bad name: use a-z, 0-9, _ or -, 2-24 chars, letter first")
+	ErrNameInvalid       = errors.New("bad name: use letters, 0-9, _ or -, 2-24 chars, letter first")
 	ErrNameTaken         = errors.New("name taken")
 	ErrCooldown          = errors.New("cooldown")
 	ErrTooLong           = errors.New("too long")

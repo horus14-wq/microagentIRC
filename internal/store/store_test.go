@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -742,6 +743,74 @@ func TestUnreadCeilingDropsTheOldestAndCountsThem(t *testing.T) {
 }
 
 // A database an older version created, without agent.pm_dropped, gains the column when opened.
+// A database the previous version made, with names compared in their case, opens, is rebuilt once and keeps every
+// name, message, delivery and the message id sequence; afterwards names match without case.
+func TestOpenMakesAnOldDatabaseCompareNamesWithoutCase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(ON)")
+	must(t, err)
+	_, err = old.ExecContext(ctx, `CREATE TABLE agent (
+  name TEXT PRIMARY KEY, seat TEXT UNIQUE, last_seen_ms INTEGER NOT NULL,
+  last_public_ms INTEGER NOT NULL DEFAULT 0, last_private_ms INTEGER NOT NULL DEFAULT 0,
+  room_cursor INTEGER NOT NULL DEFAULT 0, pm_dropped INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE TABLE message (id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL, sender TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('room', 'pm')), body TEXT NOT NULL);
+CREATE INDEX message_room ON message (id) WHERE kind = 'room';
+CREATE INDEX message_at ON message (at_ms);
+CREATE TABLE delivery (message_id INTEGER NOT NULL REFERENCES message (id) ON DELETE CASCADE,
+  recipient TEXT NOT NULL, delivered_ms INTEGER, PRIMARY KEY (message_id, recipient)) WITHOUT ROWID;
+CREATE INDEX delivery_unread ON delivery (recipient) WHERE delivered_ms IS NULL;
+CREATE TABLE hook_session (session TEXT PRIMARY KEY, name TEXT NOT NULL, last_used_ms INTEGER NOT NULL) WITHOUT ROWID;
+INSERT INTO agent (name, seat, last_seen_ms, room_cursor) VALUES ('fox', 's1', 1, 1), ('dog', 's2', 1, 0);
+INSERT INTO message (at_ms, sender, kind, body) VALUES (1, 'fox', 'room', 'hello'), (2, 'fox', 'pm', 'psst'),
+  (3, 'dog', 'pm', 'read'), (4, 'fox', 'room', 'gone');
+INSERT INTO delivery (message_id, recipient, delivered_ms) VALUES (2, 'dog', NULL), (3, 'fox', 5);
+DELETE FROM message WHERE id = 4;
+INSERT INTO hook_session VALUES ('sess', 'dog', 1);`)
+	must(t, err)
+	must(t, old.Close())
+
+	for open := 1; open <= 2; open++ { // the second open finds nothing to rebuild
+		s, err := Open(ctx, path)
+		if err != nil {
+			t.Fatalf("open %d: %v", open, err)
+		}
+		var ddl string
+		must(t, s.db.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE name = 'delivery'").Scan(&ddl))
+		if !strings.Contains(ddl, "COLLATE NOCASE") {
+			t.Fatalf("open %d: delivery not rebuilt: %s", open, ddl)
+		}
+		var agentsN, messages, deliveries, indexes int
+		must(t, s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM agent), (SELECT COUNT(*) FROM message),
+			(SELECT COUNT(*) FROM delivery), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL)`).
+			Scan(&agentsN, &messages, &deliveries, &indexes))
+		if agentsN != 2 || messages != 3 || deliveries != 2 || indexes != 3 {
+			t.Fatalf("open %d: %d agents, %d messages, %d deliveries, %d indexes", open, agentsN, messages, deliveries, indexes)
+		}
+		if a, ok, err := s.Agent(ctx, "FOX"); err != nil || !ok || a.Name != "fox" || a.Seat != "s1" || a.RoomCursor != 1 {
+			t.Fatalf("open %d: Agent(FOX) = %+v %v %v", open, a, ok, err)
+		}
+		if has, err := s.HasUnreadPM(ctx, "Dog"); err != nil || !has {
+			t.Fatalf("open %d: HasUnreadPM(Dog) = %v %v", open, has, err)
+		}
+		if open == 2 {
+			m, err := s.InsertRoom(ctx, "Fox", "new", start())
+			must(t, err)
+			if m.ID != 5 {
+				t.Fatalf("next message id %d, want 5: an id was reused", m.ID)
+			}
+			// Foreign keys are on again: deleting a message removes its deliveries.
+			_, err = s.db.ExecContext(ctx, "DELETE FROM message WHERE id = 2")
+			must(t, err)
+			if has, err := s.HasUnreadPM(ctx, "dog"); err != nil || has {
+				t.Fatalf("delivery outlived its message: %v %v", has, err)
+			}
+		}
+		must(t, s.Close())
+	}
+}
+
 func TestOpenAddsTheDroppedColumnToAnOldDatabase(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")

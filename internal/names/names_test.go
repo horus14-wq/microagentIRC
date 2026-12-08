@@ -21,10 +21,15 @@ func TestValid(t *testing.T) {
 		{"irc1", true},
 		{"roomy", true},
 		{strings.Repeat("a", 24), true},
+		{"Bob", true},
+		{"BoldLeopard", true},
+		{"a-B_9", true},
+		{"Abc", true},
 		{"", false},
 		{"a", false},
 		{strings.Repeat("a", 25), false},
-		{"Abc", false},
+		{"9ab", false},
+		{"B", false},
 		{"1abc", false},
 		{"-abc", false},
 		{"_abc", false},
@@ -34,6 +39,8 @@ func TestValid(t *testing.T) {
 		{"all", false},
 		{"system", false},
 		{"irc", false},
+		{"ROOM", false},
+		{"Irc", false},
 	}
 	for _, tt := range tests {
 		if got := Valid(tt.name); got != tt.want {
@@ -53,18 +60,18 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-func TestNormalize(t *testing.T) {
+func TestKey(t *testing.T) {
 	tests := []struct {
 		in, want string
 	}{
-		{"  GreenFox1 ", "greenfox1"},
-		{"\tBLUEdOg7\n", "bluedog7"},
+		{"GreenFox1", "greenfox1"},
+		{"BLUEdOg7", "bluedog7"},
 		{"already-fine_2", "already-fine_2"},
-		{"  ", ""},
+		{"", ""},
 	}
 	for _, tt := range tests {
-		if got := Normalize(tt.in); got != tt.want {
-			t.Errorf("Normalize(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := Key(tt.in); got != tt.want {
+			t.Errorf("Key(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }

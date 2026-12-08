@@ -11,7 +11,7 @@ UPDATE agent SET seat = NULL WHERE seat = ? AND name <> ?;
 INSERT INTO agent (name, seat, last_seen_ms) VALUES (?, NULLIF(?, ''), ?);
 
 -- name: UpdateAgent
-UPDATE agent SET last_seen_ms = ?, seat = COALESCE(NULLIF(?, ''), seat) WHERE name = ?;
+UPDATE agent SET name = ?, last_seen_ms = ?, seat = COALESCE(NULLIF(?, ''), seat) WHERE name = ?;
 
 -- name: AgentByName
 SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor FROM agent WHERE name = ?;

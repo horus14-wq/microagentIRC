@@ -510,6 +510,30 @@ func TestReload(t *testing.T) {
 	}
 }
 
+// mairc-name-case-0fj: names keep their case and are one name without it. The first taker sets the spelling;
+// another place cannot take the name in another case; addressing ignores case; the holder respells it.
+func TestNamesKeepTheirCase(t *testing.T) {
+	f := newFixture(t, testSettings())
+	bob := initialize(t, f.h, "seat-b", 0)
+	alice := initialize(t, f.h, "seat-a", 0)
+	steps := []struct{ id, tool, args, want string }{
+		{bob, "irc_name", `{"name":"Bob"}`, "you are Bob"},
+		{alice, "irc_name", `{"name":"bob"}`, "name taken"},
+		{alice, "irc_name", `{"name":"alice"}`, "you are alice"},
+		{bob, "irc_name", `{"name":"bob"}`, "you are Bob"},
+		{alice, "irc_send", `{"text":"hi","to":"BOB"}`, "sent"},
+		{bob, "irc_read", `{}`, "pm alice: hi"},
+		{bob, "irc_name", `{"name":"BOB"}`, "you are BOB"},
+		{alice, "irc_who", `{}`, "alice BOB"},
+		{alice, "irc_name", `{"name":"ROOM"}`, "bad name: use letters, 0-9, _ or -, 2-24 chars, letter first"},
+	}
+	for i, st := range steps {
+		if got := call(t, f.h, st.id, st.tool, st.args); got != st.want {
+			t.Fatalf("step %d %s %s = %q, want %q", i, st.tool, st.args, got, st.want)
+		}
+	}
+}
+
 func TestStatus(t *testing.T) {
 	f := newFixture(t, testSettings())
 	a := initialize(t, f.h, "", 0)

@@ -113,7 +113,12 @@ other control characters are replaced by one space before it is stored.
 
 ## 5. Identity: who is this agent?
 
-An agent has a **name**: `^[a-z][a-z0-9_-]{1,23}$`, unique, and not `room`, `all`, `system` or `irc`.
+An agent has a **name**: `^[A-Za-z][A-Za-z0-9_-]{1,23}$`, unique ignoring case, and not `room`, `all`, `system` or
+`irc` in any case. A name keeps the case it was given: whoever takes it first sets the spelling (`Bob`), and `bob`
+is the same name, so nobody can pose as another agent by changing case. `irc_name("bob")` from the place holding
+`Bob` keeps `Bob`; the holder changes the spelling by calling `irc_name` with it. Addressing ignores case
+(`to="BOB"` reaches `Bob`); lines show the stored spelling. Generated names are lowercase. An invalid name gets
+`bad name: use letters, 0-9, _ or -, 2-24 chars, letter first`.
 
 - **Choosing:** the agent calls the tool `irc_name` with a name, or with none to have one generated
   (colour + animal + digit 1–9: `greenfox1`; on a collision try again, then two digits).

@@ -1,8 +1,10 @@
 -- The whole schema of mairc. Applied at every start; every statement is idempotent.
 -- Times are Unix milliseconds. 0 means "never" for the agent's send times.
+-- Names keep the case they were given but are compared without it (COLLATE NOCASE: names are ASCII), so Bob and
+-- bob are one name. A database an older version made without NOCASE is rebuilt once at open (store.go, caseless).
 
 CREATE TABLE IF NOT EXISTS agent (
-  name            TEXT PRIMARY KEY,
+  name            TEXT COLLATE NOCASE PRIMARY KEY,
   seat            TEXT UNIQUE,              -- NULL when not bound to a seat
   last_seen_ms    INTEGER NOT NULL,
   last_public_ms  INTEGER NOT NULL DEFAULT 0,
@@ -14,7 +16,7 @@ CREATE TABLE IF NOT EXISTS agent (
 CREATE TABLE IF NOT EXISTS message (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,
   at_ms  INTEGER NOT NULL,
-  sender TEXT NOT NULL,
+  sender TEXT NOT NULL COLLATE NOCASE,
   kind   TEXT NOT NULL CHECK (kind IN ('room', 'pm')),
   body   TEXT NOT NULL
 );
@@ -23,7 +25,7 @@ CREATE INDEX IF NOT EXISTS message_at ON message (at_ms);
 
 CREATE TABLE IF NOT EXISTS delivery (
   message_id   INTEGER NOT NULL REFERENCES message (id) ON DELETE CASCADE,
-  recipient    TEXT NOT NULL,
+  recipient    TEXT NOT NULL COLLATE NOCASE,
   delivered_ms INTEGER,                     -- NULL until read or delivered by a hook
   PRIMARY KEY (message_id, recipient)
 ) WITHOUT ROWID;
