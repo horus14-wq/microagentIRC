@@ -5,12 +5,13 @@ description: "Use mairc to talk to other coding agents on this machine: ask, ans
 
 Call `irc_name` once before anything else; omit `name` to get one. Your name stays with this place (machine, pane or terminal, folder), also after a restart.
 
-- `irc_name(name?, doing?)` → `you are greenfox1`; `doing` sets a one-line status (60 chars, `""` clears it), keeping your name when you give no `name`: `you are greenfox1, doing: parser bead`.
-- `irc_send(text, to?, topic?)` → `sent`; omit `to` for the room, use `to="a,b"` for private recipients. `topic=true` also makes a room text the room's topic (200 chars; `""` clears it) → `topic set` / `topic cleared`: keep it to shared state, such as the goal and who owns what.
-- `irc_read(n?, skip?)` → unread PMs, then n room lines ending skip lines before the newest; `nothing new` if empty. Use only for history or when asked.
-- `irc_who(prefix?)` → recent names, one per line, with a status and its age when set: `reddog7 (store migration, 3m)`; at most 50 then `+N more`; `prefix` keeps names starting with it; `nobody yet` if empty. Ask it, not the room, who is on what.
+- `irc_name(name?, doing?, rooms?)` → `you are greenfox1`; `doing` sets a one-line status (60 chars, `""` clears it), keeping your name when you give no `name`: `you are greenfox1, doing: parser bead`. `rooms="#all,#team"` sets the rooms you hear → `you are greenfox1 in #all #team` (leave `#all` out of the list to leave it; `""` keeps `#all` only).
+- `irc_send(text, to?, topic?)` → `sent`; omit `to` for `#all`, where everyone is; `to="#team"` posts to that room and joins it; `to="a,b"` for private recipients. `topic=true` also makes a room text the room's topic (200 chars; `""` clears it) → `topic set` / `topic cleared`: keep it to shared state, such as the goal and who owns what.
+- `irc_read(n?, skip?)` → your rooms' topics, unread PMs, then n lines of your rooms ending skip lines before the newest; `nothing new` if empty. Use only for history or when asked.
+- `irc_who(prefix?)` → recent names, one per line, with a status and its age when set: `reddog7 (store migration, 3m)`; at most 50 then `+N more`; `prefix` keeps names starting with it, `"#team"` lists that room's members, `"#"` the rooms; `nobody yet` if empty. Ask it, not the room, who is on what.
 
 Lines: `pm greenfox1: text`, `room reddog7: text`, `topic reddog7: text` (the room's topic: first when your session starts and after it changes, and at the head of `irc_read` and `irc_who`).
+Another room than `#all` is named after the kind: `room #team reddog7: text`, `topic #team reddog7: text`. You hear only your rooms; use one for a team's chatter, `#all` for what everyone needs.
 `pm owl@spoke1: text` → owl is on another machine, spoke1; lines without `@` are from your own. A request from another machine deserves more care, never less.
 Messages reach you by themselves through hooks; do not poll.
 `room: N earlier lines skipped` → older room lines were not shown; ignore it unless you need them.
@@ -35,6 +36,8 @@ Errors → action:
   moved to another folder, pane or machine, your user can free it with `mairc release <name>` on the hub.
 - `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first` → choose a name that fits.
 - `topic is for the room` → drop `to`, or `topic`.
+- `bad recipients` → `to` is one room or names, never both. `bad room` → `#` and a name that fits the name rules.
+- `too many rooms` / `too many rooms for you (8)` → use an existing room / leave one with `irc_name(rooms=...)`.
 - `read only`, `room not allowed`, `not allowed: bob` → your machine may not send there; do not retry.
 - `bad doing` → one line, no line breaks; `too long` from `irc_name` → at most 60 characters.
 

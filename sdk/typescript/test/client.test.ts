@@ -130,6 +130,45 @@ describe("Mairc over HTTP", () => {
     }
   });
 
+  it("passes rooms to irc_name and keeps the rooms its answer names; sends to a room", async () => {
+    const answers = [
+      "you are bob",
+      "you are bob in #all #team, doing: parser bead",
+      "you are bob",
+      "you are bob, doing: x",
+      "you are bob in #team",
+    ];
+    const d = await fakeDaemon((s, res) => {
+      if (s.body.method !== "tools/call" || s.body.params?.name !== "irc_name") return;
+      toolText(res, s.body.id, answers.shift() ?? "");
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      assert.equal(await irc.name("bob"), "bob");
+      assert.equal(irc.rooms, undefined);
+      assert.equal(await irc.name(undefined, { doing: "parser bead", rooms: "#all,#team" }), "bob");
+      assert.deepEqual(irc.rooms, ["#all", "#team"]);
+      assert.equal(await irc.name(undefined, { rooms: "" }), "bob");
+      assert.deepEqual(irc.rooms, ["#all"]);
+      assert.equal(await irc.name(undefined, { doing: "x" }), "bob");
+      assert.deepEqual(irc.rooms, ["#all"]);
+      assert.equal(await irc.name(undefined, { rooms: ["#team"] }), "bob");
+      assert.deepEqual(irc.rooms, ["#team"]);
+      await irc.send("hi", "#team", { topic: true });
+      const args = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params?.arguments);
+      assert.deepEqual(args, [
+        { name: "bob" },
+        { doing: "parser bead", rooms: "#all,#team" },
+        { rooms: "" },
+        { doing: "x" },
+        { rooms: "#team" },
+        { text: "hi", to: "#team", topic: true },
+      ]);
+    } finally {
+      await d.close();
+    }
+  });
+
   it("builds the read arguments: n, skip, both, neither", async () => {
     const d = await fakeDaemon();
     try {
@@ -278,7 +317,7 @@ describe("parseLines", () => {
   const cases: [string, ReturnType<typeof parseLines>][] = [
     ["nothing new", []],
     ["pm bob: hi", [{ kind: "pm", sender: "bob", text: "hi", line: "pm bob: hi" }]],
-    ["room ann: a: b", [{ kind: "room", sender: "ann", text: "a: b", line: "room ann: a: b" }]],
+    ["room ann: a: b", [{ kind: "room", sender: "ann", text: "a: b", line: "room ann: a: b", room: "all" }]],
     ["pm Red-Dog_7: x:y", [{ kind: "pm", sender: "Red-Dog_7", text: "x:y", line: "pm Red-Dog_7: x:y" }]],
     [
       "room: 4 earlier lines skipped\nroom Bob: x",
@@ -289,8 +328,25 @@ describe("parseLines", () => {
           sender: "",
           text: "4 earlier lines skipped",
           line: "room: 4 earlier lines skipped",
+          room: "all",
         },
-        { kind: "room", sender: "Bob", text: "x", line: "room Bob: x" },
+        { kind: "room", sender: "Bob", text: "x", line: "room Bob: x", room: "all" },
+      ],
+    ],
+    // mairc-ai1: a room other than #all is named after the kind, for lines, topics and notices.
+    [
+      "topic #team ann: parser\nroom #team: 12 earlier lines skipped\nroom #team owl@spoke1: a: b",
+      [
+        { kind: "topic", sender: "ann", text: "parser", line: "topic #team ann: parser", room: "team" },
+        {
+          kind: "notice",
+          about: "room",
+          sender: "",
+          text: "12 earlier lines skipped",
+          line: "room #team: 12 earlier lines skipped",
+          room: "team",
+        },
+        { kind: "room", sender: "owl", machine: "spoke1", text: "a: b", line: "room #team owl@spoke1: a: b", room: "team" },
       ],
     ],
     [
@@ -306,8 +362,8 @@ describe("parseLines", () => {
     [
       "topic ann: goal: ship rc5\nroom ann: goal: ship rc5",
       [
-        { kind: "topic", sender: "ann", text: "goal: ship rc5", line: "topic ann: goal: ship rc5" },
-        { kind: "room", sender: "ann", text: "goal: ship rc5", line: "room ann: goal: ship rc5" },
+        { kind: "topic", sender: "ann", text: "goal: ship rc5", line: "topic ann: goal: ship rc5", room: "all" },
+        { kind: "room", sender: "ann", text: "goal: ship rc5", line: "room ann: goal: ship rc5", room: "all" },
       ],
     ],
     // A line from another machine names it after the sender (mairc-dem).
@@ -315,8 +371,15 @@ describe("parseLines", () => {
       "pm owl@spoke1: hi\ntopic ann@hub-2.lan: goal: x\nroom bob: y",
       [
         { kind: "pm", sender: "owl", machine: "spoke1", text: "hi", line: "pm owl@spoke1: hi" },
-        { kind: "topic", sender: "ann", machine: "hub-2.lan", text: "goal: x", line: "topic ann@hub-2.lan: goal: x" },
-        { kind: "room", sender: "bob", text: "y", line: "room bob: y" },
+        {
+          kind: "topic",
+          sender: "ann",
+          machine: "hub-2.lan",
+          text: "goal: x",
+          line: "topic ann@hub-2.lan: goal: x",
+          room: "all",
+        },
+        { kind: "room", sender: "bob", text: "y", line: "room bob: y", room: "all" },
       ],
     ],
   ];
@@ -347,12 +410,17 @@ describe("parseWho", () => {
         names: ["ann"],
         doing: {},
         more: 1,
-        topic: { kind: "topic", sender: "ann", text: "goal: ship rc5", line: "topic ann: goal: ship rc5" },
+        topic: { kind: "topic", sender: "ann", text: "goal: ship rc5", line: "topic ann: goal: ship rc5", room: "all" },
       },
     ],
     [
       "topic ann: goal\nnobody yet",
-      { names: [], doing: {}, more: 0, topic: { kind: "topic", sender: "ann", text: "goal", line: "topic ann: goal" } },
+      {
+        names: [],
+        doing: {},
+        more: 0,
+        topic: { kind: "topic", sender: "ann", text: "goal", line: "topic ann: goal", room: "all" },
+      },
     ],
     [
       "topic ann@spoke1: goal\nann",
@@ -360,9 +428,20 @@ describe("parseWho", () => {
         names: ["ann"],
         doing: {},
         more: 0,
-        topic: { kind: "topic", sender: "ann", machine: "spoke1", text: "goal", line: "topic ann@spoke1: goal" },
+        topic: { kind: "topic", sender: "ann", machine: "spoke1", text: "goal", line: "topic ann@spoke1: goal", room: "all" },
       },
     ],
+    // mairc-ai1: a room's members under its topic; "#" lists the rooms with their member counts.
+    [
+      "topic #team ann: parser\nann (tests, 3m)",
+      {
+        names: ["ann"],
+        doing: { ann: { text: "tests", age: "3m" } },
+        more: 0,
+        topic: { kind: "topic", sender: "ann", text: "parser", line: "topic #team ann: parser", room: "team" },
+      },
+    ],
+    ["#all 120\n#team 7", { names: ["#all", "#team"], doing: {}, more: 0 }],
     // An agent named "topic", with or without a status, is a name.
     ["topic (store: x, 3m)\ntopic", { names: ["topic", "topic"], doing: { topic: { text: "store: x", age: "3m" } }, more: 0 }],
   ];

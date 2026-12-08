@@ -211,6 +211,7 @@ func TestEventsStreamOverHTTP(t *testing.T) {
 type tailRecord struct {
 	ID      int64  `json:"id"`
 	AtMS    int64  `json:"at_ms"`
+	Room    string `json:"room"`
 	Sender  string `json:"sender"`
 	Machine string `json:"machine"`
 	Body    string `json:"body"`
@@ -275,7 +276,8 @@ func TestTailOverHTTP(t *testing.T) {
 	}
 	r := bufio.NewReader(resp.Body)
 	// Each line names its sender's machine, for the reader to compare with its own (mairc-dem).
-	if got := next(r); got.Sender != "owl" || got.Machine != "pc" || got.Body != "before" || got.AtMS != f.clock.Now().UnixMilli() {
+	if got := next(r); got.Sender != "owl" || got.Machine != "pc" || got.Body != "before" || got.AtMS != f.clock.Now().UnixMilli() ||
+		got.Room != core.AllRoom {
 		t.Fatalf("backlog: %+v", got)
 	}
 	send("fox", `{"text":"live"}`)
@@ -301,6 +303,21 @@ func TestTailOverHTTP(t *testing.T) {
 		t.Fatalf("fox's irc_read after the tail: %q", got)
 	}
 
+	// mairc-ai1: each line names its room; room=<key> sends that room's lines only.
+	f.clock.add(10 * time.Minute)
+	send("fox", `{"text":"in team","to":"#team"}`)
+	resp = open(t.Context(), "?room=team&since_ms=60000")
+	r = bufio.NewReader(resp.Body)
+	if got := next(r); got.Room != "team" || got.Sender != "fox" || got.Body != "in team" {
+		t.Fatalf("room backlog: %+v", got)
+	}
+	send("hen", `{"text":"to all"}`)
+	send("owl", `{"text":"to team","to":"#Team"}`)
+	if got := next(r); got.Room != "team" || got.Sender != "owl" || got.Body != "to team" {
+		t.Fatalf("room live: %+v", got)
+	}
+	_ = resp.Body.Close()
+
 	// Without since_ms it starts from now; the daemon stopping ends it.
 	resp = open(t.Context(), "")
 	r = bufio.NewReader(resp.Body)
@@ -324,6 +341,8 @@ func TestTailOverHTTP(t *testing.T) {
 		{"no token", http.MethodGet, "", "", http.StatusUnauthorized},
 		{"since 0", http.MethodGet, "?since_ms=0", testToken, http.StatusBadRequest},
 		{"since not a number", http.MethodGet, "?since_ms=1h", testToken, http.StatusBadRequest},
+		{"room not a room", http.MethodGet, "?room=1team", testToken, http.StatusBadRequest},
+		{"room just #", http.MethodGet, "?room=%23", testToken, http.StatusBadRequest},
 		{"post", http.MethodPost, "", testToken, http.StatusMethodNotAllowed},
 	} {
 		rec := do(f.srv, c.method, "/v1/tail"+c.query, map[string]string{"Authorization": "Bearer " + c.token}, "")

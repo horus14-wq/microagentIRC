@@ -72,6 +72,7 @@ type fakeDaemon struct {
 	// tailBody is what /v1/tail sends before it ends (or holds); tailQuery is the query it was asked with.
 	tailBody, tailQuery string
 	hold                bool
+	statusQuery         string // the query /v1/status was last asked with
 }
 
 func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +99,9 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 		}
 	case "/v1/status":
+		f.mu.Lock()
+		f.statusQuery = r.URL.RawQuery
+		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, f.status)
 	case "/v1/hook":
@@ -431,9 +435,14 @@ func TestTail(t *testing.T) {
 		// mairc-dem: a line from another machine names it; one from this machine does not.
 		`{"id":9,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"owl","machine":"spoke1x","body":"far"}` + "\n" +
 		`{"id":10,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"hen","machine":"` +
-		identity.HostName(os.Hostname) + `","body":"near"}` + "\n"
+		identity.HostName(os.Hostname) + `","body":"near"}` + "\n" +
+		// mairc-ai1: a line of a room other than #all names it, as the hook does, unless that room is tailed.
+		`{"id":11,"at_ms":` + strconv.FormatInt(at, 10) + `,"room":"all","sender":"bob","body":"to all"}` + "\n" +
+		`{"id":12,"at_ms":` + strconv.FormatInt(at, 10) + `,"room":"team","sender":"owl","machine":"spoke1x","body":"to team"}` + "\n"
 	printed := hhmm + " bob: yes, moved\n" + hhmm + " greenfox1: thanks\n" + hhmm + " owl@spoke1x: far\n" +
-		hhmm + " hen: near\n"
+		hhmm + " hen: near\n" + hhmm + " bob: to all\n" + hhmm + " #team owl@spoke1x: to team\n"
+	inTeam := hhmm + " bob: yes, moved\n" + hhmm + " greenfox1: thanks\n" + hhmm + " owl@spoke1x: far\n" +
+		hhmm + " hen: near\n" + hhmm + " bob: to all\n" + hhmm + " owl@spoke1x: to team\n"
 	cases := []struct {
 		name           string
 		args           []string
@@ -444,6 +453,9 @@ func TestTail(t *testing.T) {
 	}{
 		{"lines, then the daemon stops", []string{"tail"}, http.StatusOK, 1, "", printed, "mairc daemon stopped\n"},
 		{"since", []string{"tail", "--since", "1h"}, http.StatusOK, 1, "since_ms=3600000", "", "mairc daemon stopped\n"},
+		{"room", []string{"tail", "--room", "#Team"}, http.StatusOK, 1, "room=team", inTeam, "mairc daemon stopped\n"},
+		{"since and room", []string{"tail", "--room", "#all", "--since", "1m"}, http.StatusOK, 1, "room=all&since_ms=60000", "", "mairc daemon stopped\n"},
+		{"bad room", []string{"tail", "--room", "team"}, http.StatusOK, 2, "", "", tailUsage + "\n"},
 		{"machine token", []string{"tail"}, http.StatusForbidden, 1, "", "", "hub only\n"},
 		{"other answer", []string{"tail"}, http.StatusNotFound, 1, "", "", "daemon answered 404\n"},
 		{"no daemon", []string{"tail"}, 0, 1, "", "", "mairc daemon unavailable\n"},
@@ -454,7 +466,7 @@ func TestTail(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeDaemon{tail: c.status}
-			if c.query == "" && c.status == http.StatusOK {
+			if c.stdout != "" {
 				f.tailBody = body
 			}
 			addr := refused(t)

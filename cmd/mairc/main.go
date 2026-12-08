@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/config"
+	"github.com/horus14-wq/microagentIRC/internal/core"
 	"github.com/horus14-wq/microagentIRC/internal/daemon"
 	"github.com/horus14-wq/microagentIRC/internal/doctor"
 	"github.com/horus14-wq/microagentIRC/internal/hook"
@@ -619,22 +620,28 @@ func fetchStatus(getenv func(string) string) (daemonStatus, bool) {
 }
 
 // tailUsage is the usage line of `mairc tail`.
-const tailUsage = "usage: mairc tail [--since <duration>] [--screen]"
+const tailUsage = "usage: mairc tail [--since <duration>] [--room <#name>] [--screen]"
 
-// runTail prints the room as it happens until ctx ends (Ctrl+C, exit 0): GET /v1/tail with the token, one line
-// per room message, "15:04 bob: text" in local time, "15:04 owl@spoke1: text" for a line from another machine than
-// this one. --since first prints the kept lines of that long ago. --screen shows a full-screen view instead
-// (screen.go); with stdout not a terminal it prints "not a terminal" and exits 2. It
-// prints "mairc daemon unavailable" when the daemon cannot be asked, "hub only" for a machine token, and "mairc
-// daemon stopped" when the daemon ends the stream; each exits 1.
+// runTail prints the rooms as they happen until ctx ends (Ctrl+C, exit 0): GET /v1/tail with the token, one line
+// per room message, "15:04 bob: text" in local time, "15:04 #team bob: text" for a room other than #all,
+// "15:04 owl@spoke1: text" for a line from another machine than this one. --since first prints the kept lines of
+// that long ago; --room shows one room only, and its lines do not name it. --screen shows a full-screen view of
+// #all, or of the --room room, instead (screen.go); with stdout not a terminal it prints "not a terminal" and
+// exits 2. It prints "mairc daemon unavailable" when the daemon cannot be asked, "hub only" for a machine token,
+// and "mairc daemon stopped" when the daemon ends the stream; each exits 1.
 func runTail(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tail", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	since := fs.Duration("since", 0, "")
+	roomName := fs.String("room", "", "")
 	screen := fs.Bool("screen", false, "")
-	if fs.Parse(args) != nil || fs.NArg() > 0 || *since < 0 {
+	if fs.Parse(args) != nil || fs.NArg() > 0 || *since < 0 || (*roomName != "" && !core.ValidRoom(*roomName)) {
 		_, _ = fmt.Fprintln(stderr, tailUsage)
 		return 2
+	}
+	room := core.RoomKey(*roomName)
+	if *screen && room == "" {
+		room = core.AllRoom
 	}
 	var term *os.File
 	if *screen {
@@ -656,6 +663,7 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 	target, err := tailTarget(getenv)
 	var resp *http.Response
 	if err == nil {
+		target.room = room
 		resp, err = openTail(ctx, target, *since)
 	}
 	if err != nil {
@@ -684,7 +692,7 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 	}
 	lines := bufio.NewScanner(resp.Body)
 	for lines.Scan() {
-		if line, ok := tailLine(lines.Bytes(), target.here); ok {
+		if line, ok := tailLine(lines.Bytes(), target.here, target.room); ok {
 			_, _ = fmt.Fprintln(stdout, line)
 		}
 	}
@@ -696,10 +704,12 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 }
 
 // tailLine renders one line of GET /v1/tail, "15:04 bob: text" in local time, with "@<machine>" after the sender
-// when it is not here; false for a line that does not decode.
-func tailLine(raw []byte, here string) (string, bool) {
+// when it is not here and "#<room> " before it for a room other than #all and the one tailed (room, a key); false
+// for a line that does not decode.
+func tailLine(raw []byte, here, room string) (string, bool) {
 	var m struct {
 		AtMS    int64  `json:"at_ms"`
+		Room    string `json:"room"`
 		Sender  string `json:"sender"`
 		Machine string `json:"machine"`
 		Body    string `json:"body"`
@@ -710,6 +720,9 @@ func tailLine(raw []byte, here string) (string, bool) {
 	if m.Machine != "" && m.Machine != here {
 		m.Sender += "@" + m.Machine
 	}
+	if m.Room != "" && m.Room != core.AllRoom && m.Room != room {
+		m.Sender = "#" + m.Room + " " + m.Sender
+	}
 	// The daemon stores only cleaned text (no control characters), so a line cannot drive the terminal.
 	return time.UnixMilli(m.AtMS).Format("15:04") + " " + m.Sender + ": " + m.Body, true
 }
@@ -718,10 +731,10 @@ func tailLine(raw []byte, here string) (string, bool) {
 // headers); the body then lasts as long as the user watches.
 const tailConnect = 5 * time.Second
 
-// target is the daemon `mairc tail` asks: its base URL, the token, the hub's name for the screen's header and this
-// machine's name.
+// target is the daemon `mairc tail` asks: its base URL, the token, the hub's name for the screen's header, this
+// machine's name, and the key of the one room tailed ("" for every room).
 type target struct {
-	base, token, hub, here string
+	base, token, hub, here, room string
 }
 
 // tailTarget reads the settings and the token. The hub is the host of the hub setting, else this machine.
@@ -748,9 +761,16 @@ func tailTarget(getenv func(string) string) (target, error) {
 
 // openTail asks GET /v1/tail with the token. The body of the answer lasts until ctx ends or the daemon stops.
 func openTail(ctx context.Context, t target, since time.Duration) (*http.Response, error) {
-	u := t.base + "/v1/tail"
+	q := url.Values{}
 	if since > 0 {
-		u += "?since_ms=" + strconv.FormatInt(max(since.Milliseconds(), 1), 10)
+		q.Set("since_ms", strconv.FormatInt(max(since.Milliseconds(), 1), 10))
+	}
+	if t.room != "" {
+		q.Set("room", t.room)
+	}
+	u := t.base + "/v1/tail"
+	if len(q) > 0 {
+		u += "?" + q.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {

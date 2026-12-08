@@ -435,9 +435,10 @@ func newFakeFeed() *fakeFeed {
 	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	return &fakeFeed{newest: 9, msgs: []core.Message{
 		{ID: 4, At: t0, Sender: "dog", Kind: core.KindPM, Body: "hi fox"},
-		{ID: 5, At: t0.Add(250 * time.Millisecond), Sender: "dog", Kind: core.KindRoom, Body: "hello all"},
+		{ID: 5, At: t0.Add(250 * time.Millisecond), Sender: "dog", Kind: core.KindRoom, Room: core.AllRoom, Body: "hello all"},
 		// owl is on another machine than fox: its event names the machine (mairc-dem).
 		{ID: 7, At: t0.Add(1500 * time.Millisecond), Sender: "owl", Machine: "spoke1", Kind: core.KindPM, Body: `also "quoted"`},
+		{ID: 8, At: t0.Add(2 * time.Second), Sender: "dog", Kind: core.KindRoom, Room: "team", Body: "hello team"},
 	}}
 }
 

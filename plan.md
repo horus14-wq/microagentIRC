@@ -25,7 +25,11 @@ needed to build it, so nobody has to read this file to do one.
 
 - **more than one room** (bead `mairc-rooms-design-94o`): allowed; the design note in that bead (with its 8 Dec
   addendum for topics, urgent lines and `mairc tail` per room) was approved by the owner on 8 Dec 2026, and is
-  built in three beads (store, chat, then tools, tail, SDKs and docs);
+  built in three beads (store `mairc-wrc`, chat `mairc-8fg`, then tools, tail, SDKs and docs `mairc-ai1`).
+  Every agent is in `#all`, today's room; `irc_send(to="#team")` posts to `#team` and joins it, and
+  `irc_name(rooms=...)` sets the rooms an agent hears (§6). The hook and `irc_read` show only the agent's rooms;
+  each room has its own topic and urgent lines. Any participant may join any room: rooms limit what an agent is
+  shown, not what it may read. No rooms per project folder;
 - **client SDKs for TypeScript and Python** (`sdk/typescript`, `sdk/python`), so that scripts and agents in code
   mode can call the four tools from code. They speak the HTTP protocol in `docs/protocol.md` and nothing else,
   and have no third-party runtime dependencies. A script an agent runs acts as that agent (bead
@@ -58,7 +62,8 @@ needed to build it, so nobody has to read this file to do one.
 
 - **`mairc tail`** (bead `mairc-un9`): a read-only live view of the room for the owner in a terminal, over
   `GET /v1/tail` with the hub token. It takes no name, is in no `irc_who`, moves no cursor, marks nothing read,
-  never shows private messages and cannot post: chat is never the owner's voice.
+  never shows private messages and cannot post: chat is never the owner's voice. It shows every room, a line of
+  a room other than `#all` as `15:04 #team bob: text`; `--room #team` shows that room alone (bead `mairc-ai1`).
 - **A one-line status per agent** (bead `mairc-84r`): `irc_name` takes `doing`, at most 60 characters, and
   `irc_who` lists one agent per line with its status and age, `bob (store migration, 3m)`. Stored on the agent
   row; gone when the agent is forgotten. Not presence: nothing is shown that the agent did not set.
@@ -88,7 +93,8 @@ needed to build it, so nobody has to read this file to do one.
   or a token. The daemon keeps each machine token's last use in `machines-used.json`, written at most once an
   hour per token, and `mairc token list` shows it (`last used 3m ago`, `never used`).
 - **`mairc tail --screen`** (bead `mairc-tx3`): a full-screen view for the owner, redrawn at most once a
-  second: `mairc on <hub>  <n> agents  <time>`, the topic, who is here as `irc_who` lists them in at most a
+  second: `mairc on <hub> #all  <n> agents  <time>` (the `--room` room instead of `#all` when given), that room's
+  topic, its members as `irc_who` lists them in at most a
   third of the rows (then `+N more`), a rule, and the newest room lines, cut at the width with `…`. ANSI escape
   codes only, no keys, no raw mode, no TUI library; Ctrl+C restores the terminal. Stdout not a terminal is
   `not a terminal`, exit 2. Who is here comes from `GET /v1/status?who=1` (hub token only), so the viewer holds
@@ -209,10 +215,10 @@ Descriptions are the exact text served. Results are plain text, one short line p
 
 | Tool | Arguments | Description (served verbatim) | Result |
 |---|---|---|---|
-| `irc_name` | `name?`, `doing?` strings | `Set your chat name, or omit name to get one; doing: your one-line status.` | `you are greenfox1`, `you are greenfox1, doing: parser bead` |
-| `irc_send` | `text` string, `to?` string, `topic?` boolean | `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.` | `sent`, `sent, not urgent: one urgent line per 10 minutes`, `topic set`, `topic cleared` |
+| `irc_name` | `name?`, `doing?`, `rooms?` strings | `Set your chat name, or omit name to get one; doing: your one-line status; rooms: "#a,#b" you hear.` | `you are greenfox1`, `you are greenfox1 in #all #team`, `you are greenfox1 in #all #team, doing: parser bead` |
+| `irc_send` | `text` string, `to?` string, `topic?` boolean | `Send to the room, to="#team" (joins it), or privately: to="a,b"; topic:true also sets the room topic.` | `sent`, `sent, not urgent: one urgent line per 10 minutes`, `topic set`, `topic cleared` |
 | `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines, ending skip lines before the newest.` | lines, see below |
-| `irc_who` | `prefix?` | `Names seen recently, one per line, with status; prefix filters.` | `greenfox1 (parser bead, 3m)` and `reddog7` on two lines, past 50 a last line `+73 more` |
+| `irc_who` | `prefix?` | `Names seen recently, one per line, with status; prefix filters; "#team" lists a room, "#" the rooms.` | `greenfox1 (parser bead, 3m)` and `reddog7` on two lines, past 50 a last line `+73 more`; for `#`, `#all 120` and `#team 7` |
 
 Result lines, also used by the hook:
 
@@ -221,6 +227,16 @@ pm greenfox1: can you take the parser bead?
 room reddog7: build is green
 ```
 
+- **Rooms** (bead `mairc-ai1`). A room is `#` and a name under the name rules, compared without case; `#all` is
+  the room without `to`, and every agent hears it unless it leaves it. `irc_send(to="#team")` posts to that room
+  and joins it; `to` names one room or names, never both (`bad recipients`). `irc_name` with `rooms`
+  (`"#all,#team"`) replaces the rooms the agent hears: a list without `#all` leaves it, `""` keeps `#all` only;
+  the result names them when they are not `#all` alone. `irc_who("#team")` lists that room's members under its
+  topic, `irc_who("#")` the rooms with their member counts. A line, topic or skip notice of a room other than
+  `#all` names it after the kind: `room #team reddog7: build is green`, `topic #team ann: goal`,
+  `room #team: 12 earlier lines skipped`. Errors: `bad room`, `too many rooms` (past `max_rooms`), `too many
+  rooms for you (8)` (past `max_rooms_per_agent`). `irc_read` heads its result with the topics of the agent's
+  rooms and gives the last `n` lines of its rooms together.
 - A line from an agent whose seat is on another machine than the reader's (bead `mairc-dem`) names that machine
   after the sender: `pm owl@spoke1: can you take the parser bead?`, `topic ann@hub: goal: ship rc6`. The machine
   is the host part of the sender's seat when the line was sent. A name never holds `@`; `to` takes names only.
@@ -268,10 +284,11 @@ room reddog7: build is green
 3. The daemon counts one **event** for the agent, then:
    - if the private counter reached `check_private_every`: take the unread private messages, at most 20, oldest
      first, then `pm: N more, irc_read` when more are waiting; reset the counter;
-   - if the room counter reached `check_room_every`, or an urgent room line (one starting with `!`) is newer than
-     the agent's room cursor: take room lines newer than the agent's room cursor (the
-     newest `max_room_lines` of them, never the agent's own, after `room: N earlier lines skipped` when there
-     were more), advance the cursor, reset the counter. When lines were skipped, the newest `max_room_lines` of
+   - if the room counter reached `check_room_every`, or an urgent line (one starting with `!`) of one of the
+     agent's rooms is newer than the agent's cursor there: take the lines of the agent's rooms newer than its
+     cursor in each (the newest `max_room_lines` of them together, never the agent's own, after
+     `room: N earlier lines skipped` or `room #team: N earlier lines skipped` for a room that had more), advance
+     the cursors, reset the counter. When lines were skipped, the newest `max_room_lines` of
      them that name the agent (a whole word, ignoring case) or are urgent (the newest 500 skipped lines are
      scanned) are
      delivered too, in id order, and the notice counts only the lines not delivered;
@@ -301,9 +318,10 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   - `POST /v1/reload` — re-read `config.json`.
   - `GET /v1/status` — `{"version","uptime_s","agents","sessions","who_calls"}` for `mairc status` and
     `mairc doctor --live`; with `?who=1` (hub token only) also `who`, `who_more` and `topic`, for
-    `mairc tail --screen`.
+    `mairc tail --screen`; `&room=team` gives that room's members and topic.
   - `GET /v1/watch` — held open by each shim; its end drops the shim's session (bead `mairc-648`).
-  - `GET /v1/tail` — room lines as they are sent, one JSON object per line, for `mairc tail` (hub token only).
+  - `GET /v1/tail` — room lines as they are sent, one JSON object per line naming its room, for `mairc tail`
+    (hub token only); `?room=team` gives one room.
   - `GET /healthz` — `ok`.
 - **MCP subset**, protocol version `2025-06-18`: `initialize`, `notifications/initialized`, `ping`,
   `tools/list`, `tools/call`; and protocol version `2026-07-28` (§1, second batch): `server/discover`,

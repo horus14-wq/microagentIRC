@@ -181,11 +181,17 @@ describe("against mairc daemon", { skip }, () => {
       (e: unknown) => e instanceof MaircError && e.message === "topic is for the room",
     );
     await setter.send("goal: e2e", undefined, { topic: true });
-    const topic = { kind: "topic", sender: "tset", text: "goal: e2e", line: "topic tset: goal: e2e" };
+    const topic = { kind: "topic", sender: "tset", text: "goal: e2e", line: "topic tset: goal: e2e", room: "all" };
     assert.deepEqual((await clearer.who({ prefix: "tclr" })).topic, topic);
     const read = await clearer.read(1);
     assert.deepEqual(read[0], topic);
-    assert.deepEqual(read[1], { kind: "room", sender: "tset", text: "goal: e2e", line: "room tset: goal: e2e" });
+    assert.deepEqual(read[1], {
+      kind: "room",
+      sender: "tset",
+      text: "goal: e2e",
+      line: "room tset: goal: e2e",
+      room: "all",
+    });
     await clearer.send("", undefined, { topic: true }); // its first room send: no cooldown yet
     assert.equal((await clearer.who()).topic, undefined);
   });

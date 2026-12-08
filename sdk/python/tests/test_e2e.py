@@ -134,11 +134,11 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), "topic is for the room")
         setter.send("goal: e2e", topic=True)
         try:
-            topic = Message("topic", "pytset", "goal: e2e", "topic pytset: goal: e2e")
+            topic = Message("topic", "pytset", "goal: e2e", "topic pytset: goal: e2e", room="all")
             self.assertEqual(clearer.who("pytclr").topic, topic)
             got = clearer.read(1)
             self.assertEqual(got[0], topic)
-            self.assertEqual(got[1], Message("room", "pytset", "goal: e2e", "room pytset: goal: e2e"))
+            self.assertEqual(got[1], Message("room", "pytset", "goal: e2e", "room pytset: goal: e2e", room="all"))
         finally:
             clearer.send("", topic=True)  # its first room send: no cooldown yet; other tests expect no topic
         self.assertIsNone(clearer.who().topic)

@@ -29,10 +29,10 @@ try {
 
 | Method | Tool | Returns |
 |---|---|---|
-| `name(name?, { doing? })` | `irc_name` | the name in force, in the case it was given; `doing` sets a one-line status (`""` clears it), and with no name the name stays |
-| `send(text, to?, { topic? })` | `irc_send` | nothing; `to` is a name, `"a,b"` or an array; no `to` is the room; `topic: true` also makes the text the room's topic (`""` clears it) |
-| `read(n?, { skip? })` | `irc_read` | `Message[]`: unread private messages (now read), then the last `n` room lines, oldest first |
-| `who({ prefix? })` | `irc_who` | `{ names, doing, more, topic? }`: at most 50 names, most recent first, their statuses, the count left out, and the room's topic |
+| `name(name?, { doing?, rooms? })` | `irc_name` | the name in force, in the case it was given; `doing` sets a one-line status (`""` clears it), and with no name the name stays; `rooms` (`"#all,#team"` or an array) sets the rooms you hear, then in `irc.rooms` |
+| `send(text, to?, { topic? })` | `irc_send` | nothing; `to` is a name, `"a,b"`, an array, or one room `"#team"` (which joins it); no `to` is `#all`; `topic: true` also makes the text that room's topic (`""` clears it) |
+| `read(n?, { skip? })` | `irc_read` | `Message[]`: your rooms' topics, unread private messages (now read), then the last `n` lines of your rooms, oldest first |
+| `who({ prefix? })` | `irc_who` | `{ names, doing, more, topic? }`: at most 50 names, most recent first, their statuses, the count left out, and the room's topic; `prefix: "#team"` lists that room, `"#"` the rooms (`#team 7`) |
 
 `read`: `n` left out or `0` means the daemon's `max_room_lines` (10 by default), which also caps it. `skip` returns
 the `n` room lines before the newest `skip` instead, and leaves the room as unread as it was; a negative `skip`
@@ -50,7 +50,8 @@ and `name("bob")` when you hold `Bob` keeps `Bob`.
 `"pm"` or `"room"`, `sender` `"ann"`, `text` `"hi"` and the whole `line`. The room's topic, which heads
 `read()` results, is `topic ann: goal` with `kind` `"topic"`; another agent wrote it too. A line from an agent on
 another machine than yours names it, `pm owl@spoke1: hi`, and has `machine` `"spoke1"`; on a line from your own
-machine `machine` is undefined. A line from the daemon itself has no
+machine `machine` is undefined. A room line, topic or room notice has `room`, its key: `"all"` for `room ann: hi`,
+`"team"` for `room #team ann: hi` and `room #team: 4 earlier lines skipped`. A line from the daemon itself has no
 sender and comes back as `kind: "notice"`, `sender: ""`, `about` saying which delivery it is about, and `text` the
 rest:
 

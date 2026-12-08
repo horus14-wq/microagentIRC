@@ -667,3 +667,119 @@ func TestStreamableHTTP(t *testing.T) {
 		t.Fatalf("hook --name printed %q", out)
 	}
 }
+
+// mairc-ai1: two agents in #team and one in #all only. #team's lines and topic reach only #team's members, through
+// the hook and irc_read; each room has its own topic; `mairc tail --room #team` shows #team alone.
+func TestARoomReachesOnlyItsMembers(t *testing.T) {
+	w := newWorld(t, map[string]any{"check_room_every": 1})
+	a, b, c := w.newAgent("seat-a"), w.newAgent("seat-b"), w.newAgent("seat-c")
+	nameA, nameB, nameC := a.join(), b.join(), c.join()
+
+	if got := b.ok("irc_name", map[string]any{"rooms": "#all,#team"}); got != "you are "+nameB+" in #all #team" {
+		t.Fatalf("B joining #team: %q", got)
+	}
+	// A joins #team by sending to it, and makes the line #team's topic.
+	if got := a.ok("irc_send", map[string]any{"text": "parser is mine", "to": "#Team", "topic": true}); got != "topic set" {
+		t.Fatalf("A's #team topic: %q", got)
+	}
+	if got := c.ok("irc_send", map[string]any{"text": "hello all"}); got != "sent" {
+		t.Fatalf("C's line to #all: %q", got)
+	}
+
+	teamTopic := "topic #team " + nameA + ": parser is mine"
+	teamLine := "room #team " + nameA + ": parser is mine"
+	allLine := "room " + nameC + ": hello all"
+	if out, _, _ := w.hook("seat-b", "--client", "plain"); out != "irc:\n"+teamTopic+"\n"+teamLine+"\n"+allLine+"\n" {
+		t.Fatalf("B's hook printed %q", out)
+	}
+	if out, _, _ := w.hook("seat-a", "--client", "plain"); out != "irc:\n"+allLine+"\n" {
+		t.Fatalf("A's hook printed %q", out)
+	}
+	w.silent("seat-c", "--client", "plain") // C is not in #team, and its own line is not delivered back
+	if got := c.ok("irc_read", nil); got != allLine {
+		t.Fatalf("C's irc_read: %q", got)
+	}
+	if got := b.ok("irc_read", nil); got != teamTopic+"\n"+teamLine+"\n"+allLine {
+		t.Fatalf("B's irc_read: %q", got)
+	}
+
+	// #all's topic is apart from #team's.
+	if got := c.ok("irc_send", map[string]any{"text": "ship rc6", "topic": true}); got != "topic set" {
+		t.Fatalf("C's #all topic: %q", got)
+	}
+	allTopic := "topic " + nameC + ": ship rc6"
+	if out, _, _ := w.hook("seat-b", "--client", "plain"); out != "irc:\n"+allTopic+"\nroom "+nameC+": ship rc6\n" {
+		t.Fatalf("B's hook after the #all topic printed %q", out)
+	}
+	if got := c.ok("irc_who", map[string]any{"prefix": "#team"}); !strings.HasPrefix(got, teamTopic+"\n") ||
+		strings.Contains(got, nameC) || !strings.Contains(got, nameA) || !strings.Contains(got, nameB) {
+		t.Fatalf("irc_who #team: %q", got)
+	}
+	if got := c.ok("irc_who", map[string]any{"prefix": "#"}); got != "#all 3\n#team 2" {
+		t.Fatalf("irc_who #: %q", got)
+	}
+
+	// The whole history first (--since), in the hook's format; tailing #team, its lines need no room name.
+	every := w.tail("--since", "1h")
+	clock := `^[0-2][0-9]:[0-5][0-9] `
+	every.expect(clock + regexp.QuoteMeta("#team "+nameA+": parser is mine") + `$`)
+	every.expect(clock + regexp.QuoteMeta(nameC+": hello all") + `$`)
+	every.expect(clock + regexp.QuoteMeta(nameC+": ship rc6") + `$`)
+	team := w.tail("--since", "1h", "--room", "#team")
+	team.expect(clock + regexp.QuoteMeta(nameA+": parser is mine") + `$`)
+	c.ok("irc_send", map[string]any{"text": "not for the team"})
+	b.ok("irc_send", map[string]any{"text": "tests next", "to": "#team"})
+	team.expect(clock + regexp.QuoteMeta(nameB+": tests next") + `$`) // C's #all line in between is not shown
+	every.expect(clock + regexp.QuoteMeta(nameC+": not for the team") + `$`)
+	every.expect(clock + regexp.QuoteMeta("#team "+nameB+": tests next") + `$`)
+}
+
+// tailer is a running `mairc tail`, read line by line.
+type tailer struct {
+	t     *testing.T
+	lines chan string
+}
+
+// tail starts `mairc tail` with args; the test's end stops it.
+func (w *world) tail(args ...string) *tailer {
+	w.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, binary, append([]string{"tail"}, args...)...)
+	cmd.Env = w.env()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	tl := &tailer{t: w.t, lines: make(chan string, 64)}
+	go func() {
+		scanner := bufio.NewScanner(out)
+		for scanner.Scan() {
+			tl.lines <- scanner.Text()
+		}
+		close(tl.lines)
+	}()
+	w.t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+	})
+	return tl
+}
+
+// expect requires the next line to match pattern.
+func (tl *tailer) expect(pattern string) {
+	tl.t.Helper()
+	select {
+	case line, ok := <-tl.lines:
+		if !ok {
+			tl.t.Fatalf("mairc tail ended before a line matching %s", pattern)
+		}
+		if !regexp.MustCompile(pattern).MatchString(line) {
+			tl.t.Fatalf("mairc tail printed %q, want %s", line, pattern)
+		}
+	case <-time.After(wait):
+		tl.t.Fatalf("mairc tail printed no line matching %s within %s", pattern, wait)
+	}
+}

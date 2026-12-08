@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -16,8 +17,8 @@ import (
 	"github.com/horus14-wq/microagentIRC/internal/tools"
 )
 
-// `mairc tail --screen` (mairc-tx3) is a full-screen view of the room for the hub's owner: a header, who is here,
-// the topic, and below a rule the newest room lines. It uses ANSI escape codes only, reads no keys and needs no raw
+// `mairc tail --screen` (mairc-tx3) is a full-screen view of one room (#all, or the --room room) for the hub's
+// owner: a header naming the room, its topic, its members, and below a rule its newest lines. It uses ANSI escape codes only, reads no keys and needs no raw
 // mode, so it works in the terminals of Linux, macOS and Windows 10 and later alike.
 const (
 	// screenSince is how far back the screen starts when --since is not given: the default retention.
@@ -42,17 +43,18 @@ type screenWho struct {
 // screenView is what one frame shows.
 type screenView struct {
 	hub   string
+	room  string // the room key
 	now   time.Time
 	who   screenWho
 	lines []string // the newest last
 }
 
 // frame lays the view out on a cols x rows terminal, one string per row, none wider than cols characters: the
-// header, the topic, who is here in at most a third of the rows (the last of them "+N more" when not all fit), a
-// rule, then the newest room lines that fit.
+// header naming the room, its topic, who is in it in at most a third of the rows (the last of them "+N more" when
+// not all fit), a rule, then the newest room lines that fit.
 func (v screenView) frame(cols, rows int) []string {
 	total := len(v.who.who) + v.who.more
-	out := []string{fmt.Sprintf("mairc on %s  %d agents  %s", v.hub, total, v.now.Format("15:04"))}
+	out := []string{fmt.Sprintf("mairc on %s #%s  %d agents  %s", v.hub, v.room, total, v.now.Format("15:04"))}
 	if v.who.topic != "" {
 		out = append(out, v.who.topic)
 	}
@@ -117,10 +119,10 @@ type screenFeed struct {
 // showScreen draws the screen on out from first to the end of ctx (Ctrl+C) or of the stream, and then restores the
 // terminal: the alternate screen off, the cursor shown. A frame is drawn at the start and on a tick when it differs
 // from the last one, so at most once a tick. It reports whether the stream ended (the daemon stopped).
-func showScreen(ctx context.Context, out io.Writer, hub string, first time.Time, f screenFeed) (stopped bool) {
+func showScreen(ctx context.Context, out io.Writer, hub, room string, first time.Time, f screenFeed) (stopped bool) {
 	_, _ = io.WriteString(out, screenEnter)
 	defer func() { _, _ = io.WriteString(out, screenLeave) }()
-	v := screenView{hub: hub, now: first}
+	v := screenView{hub: hub, room: room, now: first}
 	drawn := ""
 	draw := func() {
 		if s := paint(v.frame(f.size())); s != drawn {
@@ -160,7 +162,7 @@ func runScreen(ctx context.Context, term *os.File, getenv func(string) string, t
 		defer close(lines)
 		scan := bufio.NewScanner(body)
 		for scan.Scan() {
-			if line, ok := tailLine(scan.Bytes(), t.here); ok {
+			if line, ok := tailLine(scan.Bytes(), t.here, t.room); ok {
 				select {
 				case lines <- line:
 				case <-ctx.Done():
@@ -191,7 +193,7 @@ func runScreen(ctx context.Context, term *os.File, getenv func(string) string, t
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	size := func() (int, int) { return screenSize(term, getenv) }
-	return showScreen(ctx, term, t.hub, time.Now(), screenFeed{lines: lines, who: who, tick: tick.C, size: size})
+	return showScreen(ctx, term, t.hub, t.room, time.Now(), screenFeed{lines: lines, who: who, tick: tick.C, size: size})
 }
 
 // screenSize is the terminal's size: COLUMNS and LINES when both are set, else what the terminal says, else 80x24.
@@ -207,12 +209,12 @@ func screenSize(term *os.File, getenv func(string) string) (cols, rows int) {
 	return 80, 24
 }
 
-// fetchWho asks GET /v1/status?who=1 with the token, 1 s, and renders who is here as irc_who does and the topic as
-// the hook does, with the setter's machine when it is not here.
+// fetchWho asks GET /v1/status?who=1 for the room with the token, 1 s, and renders its members as irc_who does and
+// its topic as the hook does, with the setter's machine when it is not here.
 func fetchWho(ctx context.Context, t target) (screenWho, error) {
 	ctx, cancel := context.WithTimeout(ctx, controlTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.base+"/v1/status?who=1", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.base+"/v1/status?who=1&room="+url.QueryEscape(t.room), nil)
 	if err != nil {
 		return screenWho{}, err
 	}
@@ -250,7 +252,9 @@ func fetchWho(ctx context.Context, t target) (screenWho, error) {
 		if topic.Machine == t.here {
 			topic.Machine = ""
 		}
-		w.topic = topic.Message().Line()
+		m := topic.Message()
+		m.Room = t.room
+		w.topic = m.Line()
 	}
 	return w, nil
 }

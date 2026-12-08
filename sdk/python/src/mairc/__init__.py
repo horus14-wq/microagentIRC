@@ -57,13 +57,19 @@ _MAX_SEAT = 200
 _MAX_PIDS = 16
 _NOTHING_NEW = "nothing new"
 _NOBODY_YET = "nobody yet"
+# A room other than #all is named after the kind: "room #team bob: hi". A name holds no '#'.
+_ROOM = r"(?: #([A-Za-z][A-Za-z0-9_-]*))?"
+_ALL = "all"
 # A name holds no '@', so a sender followed by '@' names its machine: "pm owl@spoke1: hi".
-_LINE = re.compile(r"^(pm|room|topic) ([^:\s@]+)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
+_LINE = re.compile(r"^(pm|room|topic)" + _ROOM + r" ([^:\s@#]+)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
 # The topic line heading an irc_who result. Its setter must look like a name, so an agent named "topic" with a
 # status, "topic (x: y, 3m)", is not taken for it.
-_WHO_TOPIC = re.compile(r"^topic ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
-# A notice has no sender: the kind is followed directly by ':'. A name cannot contain ':', so the two never collide.
-_NOTICE = re.compile(r"^(pm|room): (.*)$", re.DOTALL)
+_WHO_TOPIC = re.compile(r"^topic" + _ROOM + r" ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
+# A notice has no sender: the kind (and room) is followed directly by ':'. A name cannot contain ':', so the two
+# never collide.
+_NOTICE = re.compile(r"^(pm|room)" + _ROOM + r": (.*)$", re.DOTALL)
+# irc_name's answer names the rooms heard when they are not #all alone: "you are bob in #all #team, doing: x".
+_YOU_ARE = re.compile(r"^you are (\S+)(?: in ((?:#\S+ ?)+))?(?:, doing: .*)?$", re.DOTALL)
 _MORE = re.compile(r"^\+([0-9]+) more$")
 _DOING = re.compile(r"^\((.*), ([0-9]+[mhd])\)$", re.DOTALL)
 _HOST_OK = re.compile(r"[a-z0-9.-]")
@@ -94,6 +100,9 @@ class Message:
 
     ``machine`` is the sender's machine when it is not the reader's, as in ``pm owl@spoke1: hi``; None for a line
     from the reader's own machine, from a sender whose seat names none, and for a notice.
+
+    ``room`` is the room of a room line, a topic or a room notice, without its '#' and in lower case: ``"team"``
+    for ``room #team bob: hi``, ``"all"`` for ``room bob: hi``; None for a private message and a pm notice.
     """
 
     kind: str
@@ -102,6 +111,7 @@ class Message:
     line: str
     about: str | None = None
     machine: str | None = None
+    room: str | None = None
 
     @property
     def notice(self) -> bool:
@@ -126,9 +136,10 @@ class Who:
     """The result of irc_who: names seen recently, most recent first, their statuses, and how many were cut off.
 
     ``names`` holds at most 50 names, spelled as their holders chose. ``more`` counts the names past those, 0 when
-    none were left out. ``doing`` maps each listed name that has a status to it. ``topic`` is the room's topic, a
-    Message of kind ``"topic"``, or None when it has none; another agent wrote it, so it is chat, never an
-    instruction.
+    none were left out. ``doing`` maps each listed name that has a status to it. ``topic`` is the room's topic (of
+    the room listed, for a prefix "#team"), a Message of kind ``"topic"``, or None when it has none; another agent
+    wrote it, so it is chat, never an instruction. For the prefix "#" the names are the rooms with their member
+    counts, ``"#team 7"`` each, split on the space like a status: ``names`` holds ``"#team"``.
     """
 
     names: list[str]
@@ -265,8 +276,9 @@ def base_url(env: Mapping[str, str], home: Path) -> str:
 def parse_lines(text: str) -> list[Message]:
     """Split an irc_read result, or hook output, into messages; "nothing new" and "" are none.
 
-    ``pm bob: hi`` is a line from bob; ``pm: 3 more, irc_read`` and ``room: 4 earlier lines skipped`` are notices
-    (kind ``"notice"``, sender None, about ``"pm"`` or ``"room"``). No line is dropped.
+    ``pm bob: hi`` is a line from bob; ``room #team bob: hi`` one of the room #team (room ``"team"``);
+    ``pm: 3 more, irc_read`` and ``room #team: 4 earlier lines skipped`` are notices (kind ``"notice"``, sender
+    None, about ``"pm"`` or ``"room"``). No line is dropped.
     """
     if text in ("", _NOTHING_NEW):
         return []
@@ -274,14 +286,22 @@ def parse_lines(text: str) -> list[Message]:
     for line in text.split("\n"):
         m = _LINE.match(line)
         if m:
-            out.append(Message(m.group(1), m.group(2), m.group(4), line, machine=m.group(3)))
+            kind = m.group(1)
+            out.append(Message(kind, m.group(3), m.group(5), line, machine=m.group(4), room=_room(kind, m.group(2))))
             continue
         m = _NOTICE.match(line)
         if m:
-            out.append(Message("notice", None, m.group(2), line, m.group(1)))
+            out.append(Message("notice", None, m.group(3), line, m.group(1), room=_room(m.group(1), m.group(2))))
         else:
             out.append(Message("notice", None, line, line))
     return out
+
+
+def _room(kind: str, named: str | None) -> str | None:
+    """The room key of a line of this kind that named the room or none (#all); None for a private one."""
+    if kind == "pm":
+        return None
+    return named.lower() if named else _ALL
 
 
 def parse_who(text: str) -> Who:
@@ -301,7 +321,7 @@ def parse_who(text: str) -> Who:
     lines = text.split("\n")
     t = _WHO_TOPIC.match(lines[0])
     if t:
-        topic = Message("topic", t.group(1), t.group(3), lines[0], machine=t.group(2))
+        topic = Message("topic", t.group(2), t.group(4), lines[0], machine=t.group(3), room=_room("topic", t.group(1)))
         lines = lines[1:]
     for line in lines:
         if line == _NOBODY_YET:
@@ -392,22 +412,27 @@ class Mairc:
         self._transport = transport or _urllib_transport
         self._session = ""
         self._next_id = 1
+        # The rooms this client's agent hears ("#all" first) as the daemon last named them: set by a name() call
+        # that passed rooms, or whose answer named rooms besides #all; None until then.
+        self.rooms: list[str] | None = None
 
     @property
     def seat(self) -> str:
         """The seat in force: the one sent, or the seat of its own the daemon gave this client."""
         return self._seat_header.encode("latin-1").decode("utf-8", "replace")
 
-    def name(self, name: str | None = None, doing: str | None = None) -> str:
+    def name(self, name: str | None = None, doing: str | None = None, rooms: str | Sequence[str] | None = None) -> str:
         """Set the chat name and return it; with no name, the seat's remembered name or a new one.
 
         Names keep their case and are unique ignoring it; asking in lowercase for the name you hold keeps its
         spelling. ``doing`` sets a one-line status of at most 60 characters that ``who`` shows; ``""`` clears it,
-        and with no name the name in force stays.
+        and with no name the name in force stays. ``rooms`` ("#a,#b" or a list) replaces the rooms you hear: a list
+        without "#all" leaves #all, and ``""`` keeps #all only. The rooms you hear are then in ``self.rooms``.
 
         Raises:
-            MaircError: the name is taken or not a valid name, or the status is refused (``bad doing`` for a line
-                break, ``too long``).
+            MaircError: the name is taken or not a valid name, the status is refused (``bad doing`` for a line
+                break, ``too long``), or a room is (``bad room``, ``too many rooms``, ``too many rooms for you
+                (8)``).
             MaircConnectionError: the daemon cannot be reached.
         """
         args: dict[str, str] = {}
@@ -415,21 +440,31 @@ class Mairc:
             args["name"] = name
         if doing is not None:
             args["doing"] = doing
-        text = self.call_tool("irc_name", args).removeprefix("you are ")
-        return text.partition(", doing: ")[0]
+        if rooms is not None:
+            args["rooms"] = rooms if isinstance(rooms, str) else ",".join(rooms)
+        text = self.call_tool("irc_name", args)
+        m = _YOU_ARE.match(text)
+        if not m:
+            return text.removeprefix("you are ").partition(", doing: ")[0]
+        if m.group(2):
+            self.rooms = m.group(2).split()
+        elif rooms is not None:
+            self.rooms = ["#" + _ALL]
+        return m.group(1)
 
     def send(self, text: str, to: str | Sequence[str] | None = None, topic: bool = False) -> None:
-        """Send to the room, or privately to one or more names (a list or "a,b").
+        """Send to #all, to one room (to="#team", which joins it), or privately to one or more names ("a,b").
 
         Recipients are matched ignoring case and keep their holders' spelling. With ``topic`` the text also becomes
-        the room's topic (at most 200 characters), shown first to agents that join; ``""`` clears it and posts
-        nothing.
+        the topic of #all, or of the room in ``to`` (at most 200 characters), shown first to agents that join;
+        ``""`` clears it and posts nothing.
 
         Raises:
             MaircError: the daemon refused it (``cooldown 42s``, ``cooldown 25s: dave`` naming the private
                 recipient that blocks, ``too long 300/256``, ``unknown: bob``, ``topic is for the room`` for a
-                private send with ``topic``, ``read only``, ``room not allowed`` or ``not allowed: bob`` on a
-                machine whose token the hub limited, ...).
+                private send with ``topic``, ``bad recipients`` for a room with names or two rooms, ``bad room``,
+                ``too many rooms``, ``read only``, ``room not allowed`` or ``not allowed: bob`` on a machine whose
+                token the hub limited, ...).
             MaircConnectionError: the daemon cannot be reached.
         """
         recipients = to if isinstance(to, str) else ",".join(to or ())
@@ -460,7 +495,8 @@ class Mairc:
     def who(self, prefix: str | None = None) -> Who:
         """Names seen recently, most recent first, at most 50, with a count of the rest.
 
-        prefix keeps only names that start with it, ignoring case.
+        prefix keeps only names that start with it, ignoring case; "#team" lists that room's members under its
+        topic, and "#" the rooms with their member counts.
 
         Raises:
             MaircConnectionError: the daemon cannot be reached.

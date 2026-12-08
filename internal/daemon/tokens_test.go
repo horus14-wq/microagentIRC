@@ -425,4 +425,46 @@ func TestStatusWho(t *testing.T) {
 			t.Errorf("%s: topic %+v", tc.name, st.Topic)
 		}
 	}
+
+	// mairc-ai1: with room=<key>, that room's members and topic; #all's are irc_who's and #all's.
+	if _, got := callAs(f, pc2, owl, "irc_send", `{"text":"parser","to":"#team","topic":true}`); got != "topic set" {
+		t.Fatal(got)
+	}
+	_, fox := attachAs(f, pc2, "@pc2/tmux:%2")
+	if _, got := callAs(f, pc2, fox, "irc_name", `{"name":"fox"}`); got != "you are fox" {
+		t.Fatal(got)
+	}
+	for _, tc := range []struct {
+		path  string
+		code  int
+		who   []string
+		topic topic
+	}{
+		{"/v1/status?who=1&room=team", http.StatusOK, []string{"owl"}, topic{"owl", "pc2", "parser"}},
+		{"/v1/status?who=1&room=all", http.StatusOK, []string{"fox", "owl"}, topic{"owl", "pc2", "goal: ship rc5"}},
+		{"/v1/status?who=1&room=%23", http.StatusBadRequest, nil, topic{}},
+	} {
+		rec := as(f.srv, testToken, http.MethodGet, tc.path, nil, "")
+		if rec.Code != tc.code {
+			t.Fatalf("%s: %d", tc.path, rec.Code)
+		}
+		if rec.Code != http.StatusOK {
+			continue
+		}
+		var st struct {
+			Who   []who  `json:"who"`
+			Topic *topic `json:"topic"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		names := make([]string, 0, len(st.Who))
+		for _, e := range st.Who {
+			names = append(names, e.Name)
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, tc.who) || st.Topic == nil || *st.Topic != tc.topic {
+			t.Errorf("%s: who %v, topic %+v", tc.path, names, st.Topic)
+		}
+	}
 }

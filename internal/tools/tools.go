@@ -34,15 +34,24 @@ func All(chat core.Chat) []core.Tool {
 	return []core.Tool{
 		{
 			Name:        "irc_name",
-			Description: "Set your chat name, or omit name to get one; doing: your one-line status.",
-			InputSchema: `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}`,
+			Description: `Set your chat name, or omit name to get one; doing: your one-line status; rooms: "#a,#b" you hear.`,
+			InputSchema: `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"},` +
+				`"rooms":{"type":"string"}}}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {
 					Name  *string `json:"name"`
 					Doing *string `json:"doing"`
+					Rooms *string `json:"rooms"`
 				}
 				if !parse(args, &in) {
 					return fail(badArguments)
+				}
+				var rooms []string // nil: the rooms stay as they are; empty: #all only
+				if in.Rooms != nil {
+					rooms = recipients(*in.Rooms)
+					if rooms == nil {
+						rooms = []string{}
+					}
 				}
 				// The status is checked before the name changes, so a bad one changes nothing.
 				doing := ""
@@ -53,25 +62,29 @@ func All(chat core.Chat) []core.Tool {
 					}
 					doing = d
 				}
-				name, res, named := takeName(ctx, chat, s, in.Name, in.Doing != nil)
+				name, heard, res, named := takeName(ctx, chat, s, in.Name, in.Doing != nil, rooms)
 				if !named {
 					return res
 				}
+				you := "you are " + name
+				if len(heard) > 1 || (len(heard) == 1 && heard[0] != "#"+core.AllRoom) {
+					you += " in " + strings.Join(heard, " ")
+				}
 				if in.Doing == nil {
-					return ok("you are " + name)
+					return ok(you)
 				}
 				if _, err := chat.SetDoing(ctx, name, doing); err != nil {
 					return fail(err.Error())
 				}
 				if doing == "" {
-					return ok("you are " + name)
+					return ok(you)
 				}
-				return ok("you are " + name + ", doing: " + doing)
+				return ok(you + ", doing: " + doing)
 			},
 		},
 		{
 			Name:        "irc_send",
-			Description: `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.`,
+			Description: `Send to the room, to="#team" (joins it), or privately: to="a,b"; topic:true also sets the room topic.`,
 			InputSchema: `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"},` +
 				`"topic":{"type":"boolean"}},"required":["text"]}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
@@ -95,10 +108,14 @@ func All(chat core.Chat) []core.Tool {
 					return fail(refused)
 				}
 				if in.Topic {
-					if len(to) > 0 {
+					room := ""
+					switch {
+					case len(to) == 1 && strings.HasPrefix(to[0], "#"):
+						room = to[0]
+					case len(to) > 0:
 						return fail(topicForRoom)
 					}
-					topic, err := chat.SetTopic(ctx, s.Name, "", text)
+					topic, err := chat.SetTopic(ctx, s.Name, room, text)
 					if err != nil {
 						return fail(err.Error())
 					}
@@ -152,7 +169,7 @@ func All(chat core.Chat) []core.Tool {
 		},
 		{
 			Name:        "irc_who",
-			Description: "Names seen recently, one per line, with status; prefix filters.",
+			Description: `Names seen recently, one per line, with status; prefix filters; "#team" lists a room, "#" the rooms.`,
 			InputSchema: `{"type":"object","properties":{"prefix":{"type":"string"}}}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {
@@ -165,13 +182,20 @@ func All(chat core.Chat) []core.Tool {
 				if err != nil {
 					return fail(err.Error())
 				}
-				topic, err := chat.Topic(ctx, s.Name, "")
+				// A room's members come under that room's topic; "#" (the rooms) has none.
+				room := ""
+				if strings.HasPrefix(in.Prefix, "#") {
+					room = in.Prefix
+				}
+				topic, err := chat.Topic(ctx, s.Name, room)
 				if err != nil {
 					return fail(err.Error())
 				}
 				lines := make([]string, 0, len(seen)+2)
 				if topic.Text != "" {
-					lines = append(lines, topic.Message().Line())
+					m := topic.Message()
+					m.Room = core.RoomKey(room)
+					lines = append(lines, m.Line())
 				}
 				if len(seen) == 0 {
 					lines = append(lines, nobodyYet)
@@ -188,35 +212,48 @@ func All(chat core.Chat) []core.Tool {
 	}
 }
 
-// takeName is irc_name's naming step: it returns the name in force, or named=false and the error result. With
-// only a status given (keepName) a session that has a name keeps it without asking the store.
-func takeName(ctx context.Context, chat core.Chat, s *core.Session, wantName *string, keepName bool) (
-	name string, res core.ToolResult, named bool,
+// takeName is irc_name's naming step: it returns the name in force and the rooms the agent hears, or named=false
+// and the error result. rooms nil leaves the rooms as they are; heard is then nil when the store was not asked.
+// With only a status given (keepName) a session that has a name keeps it without asking the store, unless its
+// rooms change.
+func takeName(ctx context.Context, chat core.Chat, s *core.Session, wantName *string, keepName bool, rooms []string) (
+	name string, heard []string, res core.ToolResult, named bool,
 ) {
 	want := ""
 	if wantName != nil {
 		want = *wantName
 	}
 	if s.Acting {
-		// A code-mode client shares its agent's name: it may confirm it, never change it.
-		if t := strings.TrimSpace(want); t == "" || strings.EqualFold(t, s.Name) {
-			return s.Name, core.ToolResult{}, true
+		// A code-mode client shares its agent's name: it may confirm it, never change it. It may change the
+		// agent's rooms; the seat ("") stays as it is.
+		if t := strings.TrimSpace(want); t != "" && !strings.EqualFold(t, s.Name) {
+			return "", nil, fail(core.ErrNameTaken.Error()), false
 		}
-		return "", fail(core.ErrNameTaken.Error()), false
-	}
-	if wantName == nil && keepName && s.Name != "" {
-		return s.Name, core.ToolResult{}, true
+		if rooms == nil {
+			return s.Name, nil, core.ToolResult{}, true
+		}
+		_, heard, err := chat.SetName(ctx, s.Name, "", rooms)
+		if err != nil {
+			return "", nil, fail(err.Error()), false
+		}
+		return s.Name, heard, core.ToolResult{}, true
 	}
 	// A name a live agent holds stays with it, even when the place is the same (mairc-f7w).
 	if t := strings.TrimSpace(want); t != "" && s.HeldByOther != nil && s.HeldByOther(t) {
-		return "", fail(core.ErrNameTaken.Error()), false
+		return "", nil, fail(core.ErrNameTaken.Error()), false
 	}
-	name, _, err := chat.SetName(ctx, want, s.Seat, nil)
+	if wantName == nil && keepName && s.Name != "" {
+		if rooms == nil {
+			return s.Name, nil, core.ToolResult{}, true
+		}
+		want = s.Name
+	}
+	name, heard, err := chat.SetName(ctx, want, s.Seat, rooms)
 	if err != nil {
-		return "", fail(err.Error()), false
+		return "", nil, fail(err.Error()), false
 	}
 	s.Name = name
-	return name, core.ToolResult{}, true
+	return name, heard, core.ToolResult{}, true
 }
 
 // WhoLine renders one agent as irc_who lists it: "bob", or "bob (store migration, 3m)" with its status and the time

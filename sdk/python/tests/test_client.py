@@ -127,6 +127,51 @@ class ClientTest(unittest.TestCase):
             args, [{"text": "hi"}, {"text": "hi", "to": "a,b"}, {"text": "hi", "to": "c,d"}, {"text": "hi"}]
         )
 
+    def test_name_rooms(self):
+        # mairc-ai1: rooms reach irc_name as "#a,#b"; the answer's rooms land in irc.rooms, and a send to a room
+        # passes it as to.
+        answers = iter(
+            [
+                "you are bob",
+                "you are bob in #all #team, doing: parser bead",
+                "you are bob",
+                "you are bob, doing: x",
+                "you are bob in #team",
+            ]
+        )
+
+        def reply(s):
+            b = s["body"]
+            if b["method"] == "tools/call" and b["params"]["name"] == "irc_name":
+                return 200, {}, tool(b, next(answers))
+            return None
+
+        d = self.daemon(reply)
+        irc = Mairc(url=d.url, token="t", seat="s", env=ENV)
+        self.assertEqual(irc.name("bob"), "bob")
+        self.assertIsNone(irc.rooms)
+        self.assertEqual(irc.name(doing="parser bead", rooms="#all,#team"), "bob")
+        self.assertEqual(irc.rooms, ["#all", "#team"])
+        self.assertEqual(irc.name(rooms=""), "bob")
+        self.assertEqual(irc.rooms, ["#all"])
+        self.assertEqual(irc.name(doing="x"), "bob")
+        self.assertEqual(irc.rooms, ["#all"])
+        self.assertEqual(irc.name(rooms=["#team"]), "bob")
+        self.assertEqual(irc.rooms, ["#team"])
+        irc.send("hi", "#team", topic=True)
+        args = [s["body"]["params"]["arguments"] for s in d.seen if s["body"]["method"] == "tools/call"]
+        self.assertEqual(
+            args,
+            [
+                {"name": "bob"},
+                {"doing": "parser bead", "rooms": "#all,#team"},
+                {"rooms": ""},
+                {"doing": "x"},
+                {"rooms": "#team"},
+                {"text": "hi", "to": "#team", "topic": True},
+            ],
+        )
+
     def test_refusal_is_mairc_error_with_exact_text(self):
         d = self.daemon(
             lambda s: (200, {}, tool(s["body"], "cooldown 25s", True)) if s["body"]["method"] == "tools/call" else None
@@ -239,7 +284,7 @@ class ClientTest(unittest.TestCase):
                     [
                         Message("notice", None, "2 older messages dropped", "pm: 2 older messages dropped", "pm"),
                         Message("pm", "Dave", "hi", "pm Dave: hi"),
-                        Message("room", "ann", "yo", "room ann: yo"),
+                        Message("room", "ann", "yo", "room ann: yo", room="all"),
                     ],
                 )
                 self.assertEqual([m.notice for m in got], [True, False, False])
@@ -278,12 +323,30 @@ class PureTest(unittest.TestCase):
         cases = [
             ("nothing new", []),
             ("pm bob: hi", [Message("pm", "bob", "hi", "pm bob: hi")]),
-            ("room ann: a: b", [Message("room", "ann", "a: b", "room ann: a: b")]),
+            ("room ann: a: b", [Message("room", "ann", "a: b", "room ann: a: b", room="all")]),
             (
                 "room: 4 earlier lines skipped\nroom Bob: x",
                 [
-                    Message("notice", None, "4 earlier lines skipped", "room: 4 earlier lines skipped", "room"),
-                    Message("room", "Bob", "x", "room Bob: x"),
+                    Message(
+                        "notice", None, "4 earlier lines skipped", "room: 4 earlier lines skipped", "room", room="all"
+                    ),
+                    Message("room", "Bob", "x", "room Bob: x", room="all"),
+                ],
+            ),
+            # mairc-ai1: a room other than #all is named after the kind, for lines, topics and notices.
+            (
+                "topic #team ann: parser\nroom #team: 12 earlier lines skipped\nroom #team owl@spoke1: a: b",
+                [
+                    Message("topic", "ann", "parser", "topic #team ann: parser", room="team"),
+                    Message(
+                        "notice",
+                        None,
+                        "12 earlier lines skipped",
+                        "room #team: 12 earlier lines skipped",
+                        "room",
+                        room="team",
+                    ),
+                    Message("room", "owl", "a: b", "room #team owl@spoke1: a: b", machine="spoke1", room="team"),
                 ],
             ),
             ("pm: 3 more, irc_read", [Message("notice", None, "3 more, irc_read", "pm: 3 more, irc_read", "pm")]),
@@ -292,15 +355,15 @@ class PureTest(unittest.TestCase):
                 [Message("notice", None, "1 older message dropped", "pm: 1 older message dropped", "pm")],
             ),
             # "pm" is a valid name: its lines are a sender's, not notices.
-            ("room pm: hi", [Message("room", "pm", "hi", "room pm: hi")]),
+            ("room pm: hi", [Message("room", "pm", "hi", "room pm: hi", room="all")]),
             ("pm room: x", [Message("pm", "room", "x", "pm room: x")]),
             # Not a form the daemon sends: kept whole, never dropped.
             ("hello", [Message("notice", None, "hello", "hello")]),
             (
                 "topic ann: goal: ship rc5\nroom ann: goal: ship rc5",
                 [
-                    Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5"),
-                    Message("room", "ann", "goal: ship rc5", "room ann: goal: ship rc5"),
+                    Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5", room="all"),
+                    Message("room", "ann", "goal: ship rc5", "room ann: goal: ship rc5", room="all"),
                 ],
             ),
             # A line from another machine names it after the sender (mairc-dem).
@@ -308,8 +371,8 @@ class PureTest(unittest.TestCase):
                 "pm owl@spoke1: hi\ntopic ann@hub-2.lan: goal: x\nroom bob: y",
                 [
                     Message("pm", "owl", "hi", "pm owl@spoke1: hi", machine="spoke1"),
-                    Message("topic", "ann", "goal: x", "topic ann@hub-2.lan: goal: x", machine="hub-2.lan"),
-                    Message("room", "bob", "y", "room bob: y"),
+                    Message("topic", "ann", "goal: x", "topic ann@hub-2.lan: goal: x", machine="hub-2.lan", room="all"),
+                    Message("room", "bob", "y", "room bob: y", room="all"),
                 ],
             ),
         ]
@@ -343,13 +406,32 @@ class PureTest(unittest.TestCase):
             ),
             (
                 "topic ann: goal: ship rc5\nann\n+1 more",
-                Who(["ann"], 1, {}, Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5")),
+                Who(["ann"], 1, {}, Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5", room="all")),
             ),
-            ("topic ann: goal\nnobody yet", Who([], 0, {}, Message("topic", "ann", "goal", "topic ann: goal"))),
+            (
+                "topic ann: goal\nnobody yet",
+                Who([], 0, {}, Message("topic", "ann", "goal", "topic ann: goal", room="all")),
+            ),
             (
                 "topic ann@spoke1: goal\nann",
-                Who(["ann"], 0, {}, Message("topic", "ann", "goal", "topic ann@spoke1: goal", machine="spoke1")),
+                Who(
+                    ["ann"],
+                    0,
+                    {},
+                    Message("topic", "ann", "goal", "topic ann@spoke1: goal", machine="spoke1", room="all"),
+                ),
             ),
+            # mairc-ai1: a room's members under its topic; "#" lists the rooms with their member counts.
+            (
+                "topic #team ann: parser\nann (tests, 3m)",
+                Who(
+                    ["ann"],
+                    0,
+                    {"ann": Doing("tests", "3m")},
+                    Message("topic", "ann", "parser", "topic #team ann: parser", room="team"),
+                ),
+            ),
+            ("#all 120\n#team 7", Who(["#all", "#team"], 0)),
             # An agent named "topic", with or without a status, is a name.
             ("topic (store: x, 3m)\ntopic", Who(["topic", "topic"], 0, {"topic": Doing("store: x", "3m")})),
         ]

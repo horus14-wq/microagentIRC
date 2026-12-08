@@ -643,23 +643,45 @@ const (
 
 // tailLine is one room line as GET /v1/tail sends it: a JSON object on a line of its own. Machine is the sender's
 // machine as its seat named it when it sent the line, absent when the seat named none; the reader compares it
-// with its own.
+// with its own. Room is the line's room key ("all" for #all).
 type tailLine struct {
 	ID      int64  `json:"id"`
 	AtMS    int64  `json:"at_ms"`
+	Room    string `json:"room"`
 	Sender  string `json:"sender"`
 	Machine string `json:"machine,omitempty"`
 	Body    string `json:"body"`
 }
 
+// queryRoom reads the room key of ?room= ("team", or "#team"): "" when absent, ok=false when it names no valid
+// room.
+func queryRoom(r *http.Request) (key string, ok bool) {
+	v := r.URL.Query().Get("room")
+	if v == "" {
+		return "", true
+	}
+	if !strings.HasPrefix(v, "#") {
+		v = "#" + v
+	}
+	if !core.ValidRoom(v) {
+		return "", false
+	}
+	return core.RoomKey(v), true
+}
+
 // serveTail serves GET /v1/tail for `mairc tail`: room lines as they are sent, one JSON object per line, until the
 // client goes away or the daemon stops. With since_ms it first sends the kept lines of the last that many
-// milliseconds. It reads the message log by id, as MCP Events do: it takes no name, is in no irc_who, moves no
-// cursor and marks nothing read. Private messages are never sent. A since_ms that is not a positive integer is
-// 400.
+// milliseconds; with room=<key> only that room's lines. It reads the message log by id, as MCP Events do: it
+// takes no name, is in no irc_who, moves no cursor and marks nothing read. Private messages are never sent. A
+// since_ms that is not a positive integer, or a room that is not a valid room name, is 400.
 func (s *server) serveTail(w http.ResponseWriter, r *http.Request) {
 	if s.feed == nil {
 		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	room, ok := queryRoom(r)
+	if !ok {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	cursor := "" // from now on
@@ -708,8 +730,11 @@ func (s *server) serveTail(w http.ResponseWriter, r *http.Request) {
 		if len(msgs) > 0 {
 			var buf []byte
 			for _, m := range msgs {
+				if room != "" && m.Room != room {
+					continue
+				}
 				line, err := json.Marshal(tailLine{
-					ID: m.ID, AtMS: m.At.UnixMilli(), Sender: m.Sender, Machine: m.Machine, Body: m.Body,
+					ID: m.ID, AtMS: m.At.UnixMilli(), Room: m.Room, Sender: m.Sender, Machine: m.Machine, Body: m.Body,
 				})
 				if err != nil {
 					s.logf("error: tail: %v", err)
@@ -717,9 +742,11 @@ func (s *server) serveTail(w http.ResponseWriter, r *http.Request) {
 				}
 				buf = append(append(buf, line...), '\n')
 			}
-			_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-			if _, err := w.Write(buf); err != nil || rc.Flush() != nil {
-				return
+			if len(buf) > 0 {
+				_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+				if _, err := w.Write(buf); err != nil || rc.Flush() != nil {
+					return
+				}
 			}
 		}
 		cursor = next
@@ -1511,11 +1538,17 @@ type statusTopic struct {
 }
 
 // serveStatus serves GET /v1/status. With ?who=1, for the hub token only (else 403), it adds the agents of
-// irc_who and the room's topic.
+// irc_who and #all's topic; with room=<key> as well, that room's members and topic instead (400 for a room name
+// that is not valid).
 func (s *server) serveStatus(w http.ResponseWriter, r *http.Request, machine string) {
 	withWho := r.URL.Query().Get("who") == "1"
 	if withWho && machine != "" {
 		s.forbid(w, r, machine) // the screen is the hub owner's, like /v1/tail
+		return
+	}
+	room, ok := queryRoom(r)
+	if !ok {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	names, more, err := s.chat.Who(r.Context(), "")
@@ -1535,11 +1568,22 @@ func (s *server) serveStatus(w http.ResponseWriter, r *http.Request, machine str
 		WhoCalls: whoCalls,
 	}
 	if withWho {
+		if room != "" && room != core.AllRoom {
+			if names, more, err = s.chat.Who(r.Context(), "#"+room); err != nil {
+				s.logf("error: status: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		}
 		for _, e := range names {
 			st.Who = append(st.Who, statusWho{Name: e.Name, Doing: e.Doing, AgeS: int64(e.Age / time.Second)})
 		}
 		st.WhoMore = more
-		topic, err := s.chat.Topic(r.Context(), "", "")
+		topicRoom := ""
+		if room != "" {
+			topicRoom = "#" + room
+		}
+		topic, err := s.chat.Topic(r.Context(), "", topicRoom)
 		if err != nil {
 			s.logf("error: status: %v", err)
 			w.WriteHeader(http.StatusInternalServerError)

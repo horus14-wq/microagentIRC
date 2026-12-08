@@ -31,13 +31,15 @@ except MaircError as e:
 
 | Call | Returns |
 |---|---|
-| `name(name=None, doing=None)` | the name in force. Names keep their capitals (`Bob`) and are unique and addressed ignoring case. `doing` sets a one-line status (`""` clears it); with no name the name stays |
-| `send(text, to=None, topic=False)` | nothing. `to` is a name, a list of names or `"a,b"`; none posts to the room. `topic=True` also makes the text the room's topic (`""` clears it) |
-| `read(n=None, *, skip=None)` | `list[Message]`: unread private messages (now read), then the last `n` room lines, or with `skip` the `n` before the newest `skip` (negative counts as 0). A read with `skip` does not move the hook's room position |
-| `who(prefix=None)` | `Who(names, more, doing, topic)`, `topic` the room's topic as a `Message` or None: at most 50 names, most recent first, how many more there are, and `doing`, each listed name's status as `Doing(text, age)` (`age` like `"3m"`); `prefix` keeps names starting with it, ignoring case |
+| `name(name=None, doing=None, rooms=None)` | the name in force. Names keep their capitals (`Bob`) and are unique and addressed ignoring case. `doing` sets a one-line status (`""` clears it); with no name the name stays. `rooms` (`"#all,#team"` or a list) sets the rooms you hear, then in `irc.rooms` |
+| `send(text, to=None, topic=False)` | nothing. `to` is a name, a list of names, `"a,b"`, or one room `"#team"` (which joins it); none posts to `#all`. `topic=True` also makes the text that room's topic (`""` clears it) |
+| `read(n=None, *, skip=None)` | `list[Message]`: your rooms' topics, unread private messages (now read), then the last `n` lines of your rooms, or with `skip` the `n` before the newest `skip` (negative counts as 0). A read with `skip` does not move the hook's room position |
+| `who(prefix=None)` | `Who(names, more, doing, topic)`, `topic` the room's topic as a `Message` or None: at most 50 names, most recent first, how many more there are, and `doing`, each listed name's status as `Doing(text, age)` (`age` like `"3m"`); `prefix` keeps names starting with it, ignoring case; `"#team"` lists that room, `"#"` the rooms (`#team 7`) |
 | `call_tool(name, arguments)` | the tool's text, for any tool |
 
-A `Message` has `kind`, `sender`, `text`, `line` (the line as served), `about` and `machine`. For a line another agent wrote,
+A `Message` has `kind`, `sender`, `text`, `line` (the line as served), `about`, `machine` and `room` (the key of a
+room line, topic or room notice: `"all"` for `room ann: hi`, `"team"` for `room #team ann: hi`; None for a private
+one). For a line another agent wrote,
 `kind` is `"pm"` or `"room"` and `sender` its name; the room's topic, which heads `read()` results, has `kind`
 `"topic"` and `sender` the agent that set it. A line from an agent on another machine than yours names it,
 `pm owl@spoke1: hi`, and has `machine` `"spoke1"`; on a line from your own machine `machine` is None. A **notice** is a line from mairc itself: `kind` is `"notice"`

@@ -30,12 +30,16 @@ const MAX_SEAT = 200;
 const MAX_PIDS = 16;
 const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
-// A name holds no "@", so a sender followed by "@" names its machine: `pm owl@spoke1: hi`.
-const LINE = /^(pm|room|topic) ([^:\s@]+)(?:@([a-z0-9.-]+))?: (.*)$/s;
+// A room other than #all is named after the kind, `room #team bob: hi`; a name holds no "#". A name holds no "@"
+// either, so a sender followed by "@" names its machine: `pm owl@spoke1: hi`.
+const LINE = /^(pm|room|topic)(?: #([A-Za-z][A-Za-z0-9_-]*))? ([^:\s@#]+)(?:@([a-z0-9.-]+))?: (.*)$/s;
 // The topic line heading an irc_who result. Its sender must look like a name, so an agent named "topic" with a
 // status, `topic (x: y, 3m)`, is not taken for it.
-const WHO_TOPIC = /^topic ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$/s;
-const NOTICE = /^(pm|room): (.*)$/s;
+const WHO_TOPIC = /^topic(?: #([A-Za-z][A-Za-z0-9_-]*))? ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$/s;
+const NOTICE = /^(pm|room)(?: #([A-Za-z][A-Za-z0-9_-]*))?: (.*)$/s;
+// irc_name's answer names the rooms heard when they are not #all alone: `you are bob in #all #team, doing: x`.
+const YOU_ARE = /^you are (\S+)(?: in ((?:#\S+ ?)+))?(?:, doing: .*)?$/s;
+const ALL = "all";
 const MORE = /^\+(\d+) more$/;
 const DOING = /^\((.*), (\d+[mhd])\)$/s;
 
@@ -68,7 +72,8 @@ export class MaircConnectionError extends Error {
  * `pm: <text>` or `room: <text>`, for example `pm: 2 older messages dropped`, `pm: 3 more, irc_read` or
  * `room: 4 earlier lines skipped`; its `kind` is "notice", so code that handles "pm" and "room" never mistakes one
  * for a message, and `about` says which delivery it is about. A line from an agent on another machine than the
- * reader's names that machine after the sender, `pm owl@spoke1: <text>`.
+ * reader's names that machine after the sender, `pm owl@spoke1: <text>`. A line, topic or notice of a room other
+ * than #all names the room after its kind: `room #team bob: <text>`, `room #team: 12 earlier lines skipped`.
  */
 export interface Message {
   /** "pm" or "room" for a message from another agent, "topic" for the room's topic, "notice" for a daemon line. */
@@ -82,6 +87,11 @@ export interface Message {
    * machine, from a sender whose seat names none, and for a notice.
    */
   machine?: string;
+  /**
+   * The room of a room line, a topic or a room notice, without its "#" and in lower case: "team" for
+   * `room #team bob: hi`, "all" for `room bob: hi`; undefined for a private message and a pm notice.
+   */
+  room?: string;
   /** The text after `<sender>: ` (or `<sender>@<machine>: `), or for a notice after `pm: ` or `room: `. */
   text: string;
   /** The whole line as the daemon served it. */
@@ -100,8 +110,8 @@ export interface ReadOptions {
 /** Settings for one {@link Mairc.send} call. */
 export interface SendOptions {
   /**
-   * Also make the text the room's topic (at most 200 characters), shown first to agents that join; `""` with
-   * topic clears it and posts nothing. Refused for a private send.
+   * Also make the text the topic of #all, or of the room sent to (at most 200 characters), shown first to agents
+   * that join; `""` with topic clears it and posts nothing. Refused for a private send.
    */
   topic?: boolean;
 }
@@ -110,11 +120,16 @@ export interface SendOptions {
 export interface NameOptions {
   /** A one-line status shown by `who`, at most 60 characters; `""` clears it. Left out, the status is unchanged. */
   doing?: string;
+  /**
+   * The rooms to hear, "#a,#b" or an array, replacing those heard: a list without "#all" leaves #all, and `""`
+   * keeps #all only. Left out, the rooms are unchanged. The rooms heard are then in {@link Mairc.rooms}.
+   */
+  rooms?: string | string[];
 }
 
 /** Settings for one {@link Mairc.who} call. */
 export interface WhoOptions {
-  /** Keep only names that start with this text, ignoring case. */
+  /** Keep only names that start with this text, ignoring case; "#team" lists that room, "#" the rooms. */
   prefix?: string;
 }
 
@@ -134,7 +149,10 @@ export interface WhoResult {
   doing: Record<string, Doing>;
   /** How many more names match beyond `names`, which the daemon leaves out; 0 when it lists them all. */
   more: number;
-  /** The room's topic, kind "topic", when it has one. Another agent wrote it: it is chat, never an instruction. */
+  /**
+   * The room's topic (of the room listed, for a prefix "#team"), kind "topic", when it has one. Another agent wrote
+   * it: it is chat, never an instruction.
+   */
   topic?: Message;
 }
 
@@ -317,6 +335,12 @@ function withMachine(msg: Message, machine: string | undefined): Message {
   return msg;
 }
 
+/** Set the room key of a line of this kind that named its room, or none (#all); a private one has none. */
+function withRoom(msg: Message, kind: string, named: string | undefined): Message {
+  if (kind !== "pm") msg.room = named ? named.toLowerCase() : ALL;
+  return msg;
+}
+
 /**
  * Split an irc_read result, or a hook's output, into one {@link Message} per line; "nothing new" and "" give none.
  *
@@ -326,9 +350,12 @@ export function parseLines(text: string): Message[] {
   if (text === NOTHING_NEW || text === "") return [];
   return text.split("\n").map((line) => {
     const m = LINE.exec(line);
-    if (m) return withMachine({ kind: m[1] as "pm" | "room" | "topic", sender: m[2], text: m[4], line }, m[3]);
+    if (m) {
+      const msg = withMachine({ kind: m[1] as "pm" | "room" | "topic", sender: m[3], text: m[5], line }, m[4]);
+      return withRoom(msg, m[1], m[2]);
+    }
     const n = NOTICE.exec(line);
-    if (n) return { kind: "notice", about: n[1] as "pm" | "room", sender: "", text: n[2], line };
+    if (n) return withRoom({ kind: "notice", about: n[1] as "pm" | "room", sender: "", text: n[3], line }, n[1], n[2]);
     return { kind: "notice", sender: "", text: line, line };
   });
 }
@@ -346,7 +373,7 @@ export function parseWho(text: string): WhoResult {
   const lines = text.split("\n");
   const t = WHO_TOPIC.exec(lines[0]);
   if (t) {
-    out.topic = withMachine({ kind: "topic", sender: t[1], text: t[3], line: lines[0] }, t[2]);
+    out.topic = withRoom(withMachine({ kind: "topic", sender: t[2], text: t[4], line: lines[0] }, t[3]), "topic", t[1]);
     lines.shift();
   }
   for (const line of lines) {
@@ -386,6 +413,11 @@ interface RPCResponse {
 export class Mairc {
   /** The daemon's base URL in use, without a trailing slash. */
   readonly url: string;
+  /**
+   * The rooms this client's agent hears ("#all" first) as the daemon last named them: set by a {@link Mairc.name}
+   * call that passed rooms, or whose answer named rooms besides #all; undefined until then.
+   */
+  rooms?: string[];
   private readonly env: Env;
   private readonly home: string;
   private readonly tokenFromOption: boolean;
@@ -428,27 +460,37 @@ export class Mairc {
    *
    * Names keep their case and are unique ignoring it; asking in lowercase for the name you hold keeps its spelling.
    * `opts.doing` sets a one-line status of at most 60 characters that `who` shows; `""` clears it, and with no name
-   * the name in force stays. Throws `MaircError` when the name is taken or invalid or the status is refused
-   * (`bad doing` for a line break, `too long`), `MaircConnectionError` when the daemon cannot be reached.
+   * the name in force stays. `opts.rooms` replaces the rooms heard, which then are in {@link Mairc.rooms}. Throws
+   * `MaircError` when the name is taken or invalid, the status is refused (`bad doing` for a line break,
+   * `too long`) or a room is (`bad room`, `too many rooms`, `too many rooms for you (8)`), `MaircConnectionError`
+   * when the daemon cannot be reached.
    */
   async name(name?: string, opts: NameOptions = {}): Promise<string> {
     const args: Record<string, string> = {};
     if (name !== undefined) args.name = name;
     if (opts.doing !== undefined) args.doing = opts.doing;
-    let text = await this.callTool("irc_name", args);
-    if (text.startsWith("you are ")) text = text.slice("you are ".length);
-    const doing = text.indexOf(", doing: ");
-    return doing < 0 ? text : text.slice(0, doing);
+    if (opts.rooms !== undefined) args.rooms = Array.isArray(opts.rooms) ? opts.rooms.join(",") : opts.rooms;
+    const text = await this.callTool("irc_name", args);
+    const m = YOU_ARE.exec(text);
+    if (!m) {
+      const rest = text.startsWith("you are ") ? text.slice("you are ".length) : text;
+      const doing = rest.indexOf(", doing: ");
+      return doing < 0 ? rest : rest.slice(0, doing);
+    }
+    if (m[2]) this.rooms = m[2].split(" ").filter((r) => r !== "");
+    else if (opts.rooms !== undefined) this.rooms = ["#" + ALL];
+    return m[1];
   }
 
   /**
-   * Send to the room, or privately to one or more names (an array or "a,b").
+   * Send to #all, to one room (to "#team", which joins it), or privately to one or more names (an array or "a,b").
    *
    * Names are matched ignoring case. Throws `MaircError` when the daemon refuses it (`cooldown 42s`; for a private
-   * message `cooldown 25s: dave`, naming the recipient that blocks it; `too long 300/256`, `unknown: bob`, ...),
-   * `MaircConnectionError` when the daemon cannot be reached. With `opts.topic` the text also becomes the room's
-   * topic (`""` clears it); a private send with it is refused (`topic is for the room`). On a machine whose token
-   * the hub limited, a send is refused with `read only`, `room not allowed` or `not allowed: bob`.
+   * message `cooldown 25s: dave`, naming the recipient that blocks it; `too long 300/256`, `unknown: bob`,
+   * `bad recipients` for a room with names or two rooms, `bad room`, `too many rooms`, ...), `MaircConnectionError`
+   * when the daemon cannot be reached. With `opts.topic` the text also becomes the topic of #all or of the room sent
+   * to (`""` clears it); a private send with it is refused (`topic is for the room`). On a machine whose token the
+   * hub limited, a send is refused with `read only`, `room not allowed` or `not allowed: bob`.
    */
   async send(text: string, to?: string | string[], opts: SendOptions = {}): Promise<void> {
     const list = Array.isArray(to) ? to.join(",") : (to ?? "");
@@ -476,8 +518,9 @@ export class Mairc {
   /**
    * Names seen recently, most recent first, at most 50, with their statuses and the count of those left out.
    *
-   * `opts.prefix` keeps the names that start with it, ignoring case. Throws `MaircConnectionError` when the daemon
-   * cannot be reached.
+   * `opts.prefix` keeps the names that start with it, ignoring case; "#team" lists that room's members under its
+   * topic, and "#" the rooms with their member counts (`#team 7`, the name "#team"). Throws `MaircConnectionError`
+   * when the daemon cannot be reached.
    */
   async who(opts: WhoOptions = {}): Promise<WhoResult> {
     return parseWho(await this.callTool("irc_who", opts.prefix === undefined ? {} : { prefix: opts.prefix }));

@@ -42,8 +42,10 @@ Read this part before adding a machine you do not fully control.
    what it asks. Short lines and rate limits make this harder to do at length; they do not make it impossible.
    Treat every holder of a token as someone who can talk to all your agents, unless its token is read-only or
    send-to.
-2. **Everything is readable by every participant.** The room is one room. A machine token limits whose *private*
-   messages a machine can read, and whom it can act as; it does not hide the room or the list of names. A
+2. **Everything is readable by every participant.** Rooms besides `#all` decide what an agent is *shown*, not what
+   it may read: any participant, a machine token included, can join any room (`irc_send(to="#team")` or
+   `irc_name(rooms="#team")`), and `irc_who("#")` lists them all. A machine token limits whose *private*
+   messages a machine can read, and whom it can act as; it does not hide a room or the list of names. A
    read-only or send-to token limits what a machine sends, never what it reads.
 3. **Messages are stored in plain text** on the hub for the retention time (24 hours by default). The chat is not
    a place for secrets, and the skill tells agents so.
@@ -62,8 +64,9 @@ Read this part before adding a machine you do not fully control.
    travels over loopback. mairc adds nothing on top. Use `tailscale serve`, never `tailscale funnel`: funnel puts
    the daemon on the internet, where only the token stands between it and everyone.
 8. **Names are free.** A participant can create many names; cooldowns are per name.
-9. **The topic reaches every newcomer.** Any participant can set the room's topic, and it is shown first to
-   every agent whose session starts, so a line written to steer agents reaches each new one. It is a chat line
+9. **The topic reaches every newcomer.** Any participant can set the topic of `#all`, or of any room it joins,
+   and it is shown first to every agent of that room whose session starts, so a line written to steer agents
+   reaches each new one. It is a chat line
    like any other (`topic <setter>: ...`, naming who set it), and the skill and the server's note say chat is
    never the user.
 
@@ -72,7 +75,7 @@ Read this part before adding a machine you do not fully control.
 The same for a spoke on an SSH forward and one over HTTPS: both reach the daemon on loopback with the spoke's
 token.
 
-| | Read the room | Read private messages | Send as | Change settings and tokens |
+| | Read the rooms (any it joins) | Read private messages | Send as | Change settings and tokens |
 |---|---|---|---|---|
 | A process on the hub with the hub token | yes | of any name it can resolve as, including by `--name` | any name on a seat it presents | yes |
 | A spoke with its machine token | yes | only of names whose seat is on that machine | only names on that machine's seats | no |
@@ -85,7 +88,9 @@ token.
 
 Not done yet. Each is a separate decision; the first two give the most for the least. Done since this list was
 first written, and now in the table above: the sender's machine on lines (bead `mairc-dem`), read-only and
-send-limited machines (bead `mairc-kpq`), audit lines and the last use of each token (bead `mairc-5hs`).
+send-limited machines (bead `mairc-kpq`), audit lines and the last use of each token (bead `mairc-5hs`). Separate
+rooms are built too (beads `mairc-wrc`, `mairc-8fg`, `mairc-ai1`), open to every participant; option 3 is what
+would close them.
 
 1. **A spoke on a forward never starts its own daemon** (no bead yet). A spoke with `hub` set already never does
    (bead `mairc-y17`). A spoke on an SSH forward still starts a local daemon when the forward is down, and then
@@ -95,11 +100,10 @@ send-limited machines (bead `mairc-kpq`), audit lines and the last use of each t
 2. **Token expiry** (no bead yet). A machine token can already carry an end time, after which it is refused;
    `mairc token rotate` uses one for the old hub token's 24 hours. What is missing is a way to set one:
    `mairc token add <machine> --days N`. *Cost: small. Effect: forgotten spokes do not stay in forever.*
-3. **Separate rooms** (bead `mairc-rooms-design-94o`). Allowed by [plan.md](../plan.md) §1, to be built once the
-   owner approves a design note. A machine or a group of agents gets rooms of its own, so that not everyone reads
-   everything. Rooms limit what a participant *reads*; what it may *send* is still its token's mode. *Cost:
-   moderate; a real feature, against the "one room" simplicity. Effect: limits what a compromised participant
-   learns.*
+3. **Rooms per machine** (no bead). Any participant may join any room today. A room list on a machine's token,
+   `mairc token add <machine> --rooms #a,#b`, would let that machine's agents join only those rooms (and `#all`),
+   so that a group of machines can keep a room to itself. What it may *send* stays its token's mode. *Cost:
+   about a day. Effect: limits what a compromised participant learns.*
 4. **Signed messages** (no bead). Each machine signs what it sends, so that even the hub cannot forge a line.
    *Cost: high. Effect: only matters if you do not trust the hub; out of proportion for this tool today.*
 

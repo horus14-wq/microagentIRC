@@ -35,28 +35,35 @@ type fakeChat struct {
 	sendSeen  bool
 	demoted   bool // what Send reports
 	topic     core.Topic
-	topicSeen bool // SetTopic was called
+	topicSeen bool     // SetTopic was called
+	gotRoom   string   // the room SetTopic or Topic was given
+	gotRooms  []string // the rooms SetName was given
+	setName   bool     // SetName was called
+	heard     []string // the rooms SetName reports; nil means #all only
 }
 
-func (f *fakeChat) SetTopic(_ context.Context, from, _, text string) (string, error) {
-	f.topicSeen, f.gotFrom, f.gotText = true, from, text
+func (f *fakeChat) SetTopic(_ context.Context, from, room, text string) (string, error) {
+	f.topicSeen, f.gotFrom, f.gotRoom, f.gotText = true, from, room, text
 	if f.err != nil {
 		return "", f.err
 	}
 	return strings.TrimSpace(text), nil
 }
 
-func (f *fakeChat) Topic(_ context.Context, name, _ string) (core.Topic, error) {
-	f.gotFrom = name
+func (f *fakeChat) Topic(_ context.Context, name, room string) (core.Topic, error) {
+	f.gotFrom, f.gotRoom = name, room
 	return f.topic, nil
 }
 
-func (f *fakeChat) SetName(_ context.Context, want, seat string, _ []string) (string, []string, error) {
-	f.gotWant, f.gotSeat = want, seat
+func (f *fakeChat) SetName(_ context.Context, want, seat string, rooms []string) (string, []string, error) {
+	f.setName, f.gotWant, f.gotSeat, f.gotRooms = true, want, seat, rooms
 	if f.err != nil {
 		return "", nil, f.err
 	}
-	return f.name, []string{"#all"}, nil
+	if f.heard == nil {
+		return f.name, []string{"#all"}, nil
+	}
+	return f.name, f.heard, nil
 }
 
 func (f *fakeChat) NameForSeat(context.Context, string) (string, error) { return f.name, nil }
@@ -112,10 +119,10 @@ func tool(t *testing.T, chat core.Chat, name string) core.Tool {
 
 func TestToolsVerbatimAndOrdered(t *testing.T) {
 	want := []struct{ name, desc, schema string }{
-		{"irc_name", "Set your chat name, or omit name to get one; doing: your one-line status.", `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}`},
-		{"irc_send", `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"},"topic":{"type":"boolean"}},"required":["text"]}`},
+		{"irc_name", `Set your chat name, or omit name to get one; doing: your one-line status; rooms: "#a,#b" you hear.`, `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"},"rooms":{"type":"string"}}}`},
+		{"irc_send", `Send to the room, to="#team" (joins it), or privately: to="a,b"; topic:true also sets the room topic.`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"},"topic":{"type":"boolean"}},"required":["text"]}`},
 		{"irc_read", "Unread private messages and the last n room lines, ending skip lines before the newest.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
-		{"irc_who", "Names seen recently, one per line, with status; prefix filters.", `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
+		{"irc_who", `Names seen recently, one per line, with status; prefix filters; "#team" lists a room, "#" the rooms.`, `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
 	}
 	got := All(&fakeChat{})
 	if len(got) != len(want) {
@@ -135,7 +142,8 @@ func TestToolsVerbatimAndOrdered(t *testing.T) {
 func chatErrors() []error {
 	return []error{
 		core.ErrNoName, core.ErrEmpty, core.ErrPMOff, core.ErrRoomOff, core.ErrTooManyRecipients,
-		core.ErrNameInvalid, core.ErrNameTaken,
+		core.ErrNameInvalid, core.ErrNameTaken, core.ErrBadRecipients, core.ErrBadRoom, core.ErrTooManyRooms,
+		fmt.Errorf("%w for you (8)", core.ErrTooManyRooms),
 		fmt.Errorf("%w", errors.New("cooldown 42s")), errors.New("too long 300/256"), errors.New("unknown: bob,carol"),
 	}
 }
@@ -260,6 +268,58 @@ func TestIrcNameActing(t *testing.T) {
 		if res.Text != c.text || res.IsError != c.isError || s.Name != "fox" || f.gotSeat != "" {
 			t.Errorf("args %q: %+v, session %+v, store asked for seat %q", c.args, res, s, f.gotSeat)
 		}
+	}
+}
+
+// mairc-ai1: irc_name's rooms replace the rooms the agent hears; the result names them unless it hears #all only.
+// Without rooms the rooms stay (nil reaches the chat layer); "" means #all only (an empty list).
+func TestIrcNameRooms(t *testing.T) {
+	team := []string{"#all", "#team"}
+	cases := []struct {
+		name    string
+		sess    core.Session
+		args    string
+		heard   []string
+		text    string
+		isError bool
+		err     error
+		asked   bool     // SetName was called
+		want    string   // the name SetName was asked for
+		rooms   []string // the rooms SetName was given
+	}{
+		{"no rooms, #all only", core.Session{Seat: "s"}, `{}`, nil, "you are greenfox1", false, nil, true, "", nil},
+		{"no rooms, in #team", core.Session{Seat: "s"}, `{}`, team, "you are greenfox1 in #all #team", false, nil, true, "", nil},
+		{"rooms given", core.Session{Seat: "s"}, `{"rooms":"#all,#team"}`, team, "you are greenfox1 in #all #team", false, nil, true, "", team},
+		{"rooms split on spaces", core.Session{Seat: "s"}, `{"rooms":" #team  #infra "}`, []string{"#all", "#infra", "#team"}, "you are greenfox1 in #all #infra #team", false, nil, true, "", []string{"#team", "#infra"}},
+		{"empty rooms: #all only", core.Session{Seat: "s"}, `{"rooms":" , "}`, nil, "you are greenfox1", false, nil, true, "", []string{}},
+		{"with doing", core.Session{Seat: "s"}, `{"rooms":"#team","doing":"parser bead"}`, team, "you are greenfox1 in #all #team, doing: parser bead", false, nil, true, "", []string{"#team"}},
+		{"only doing keeps the name and asks nothing", core.Session{Name: "fox", Seat: "s"}, `{"doing":"x"}`, team, "you are fox, doing: x", false, nil, false, "", nil},
+		{"doing and rooms keep the name", core.Session{Name: "fox", Seat: "s"}, `{"doing":"x","rooms":"#team"}`, team, "you are greenfox1 in #all #team, doing: x", false, nil, true, "fox", []string{"#team"}},
+		{"bad room", core.Session{Seat: "s"}, `{"rooms":"team"}`, nil, "bad room", true, core.ErrBadRoom, true, "", []string{"team"}},
+		{"too many", core.Session{Seat: "s"}, `{"rooms":"#a"}`, nil, "too many rooms for you (8)", true, fmt.Errorf("%w for you (8)", core.ErrTooManyRooms), true, "", []string{"#a"}},
+		{"rooms not a string", core.Session{Seat: "s"}, `{"rooms":["#a"]}`, nil, "bad arguments", true, nil, false, "", nil},
+		{"acting changes its rooms, not its seat", core.Session{Name: "fox", Seat: "s", Acting: true}, `{"rooms":"#team"}`, team, "you are fox in #all #team", false, nil, true, "fox", []string{"#team"}},
+		{"acting without rooms asks nothing", core.Session{Name: "fox", Seat: "s", Acting: true}, `{}`, team, "you are fox", false, nil, false, "", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeChat{name: "greenfox1", heard: c.heard, err: c.err}
+			s := c.sess
+			res := tool(t, f, "irc_name").Call(t.Context(), &s, []byte(c.args))
+			if res.Text != c.text || res.IsError != c.isError {
+				t.Fatalf("%+v", res)
+			}
+			if f.setName != c.asked || f.gotWant != c.want || (f.gotRooms == nil) != (c.rooms == nil) ||
+				!slices.Equal(f.gotRooms, c.rooms) {
+				t.Fatalf("SetName called %v with want %q rooms %#v", f.setName, f.gotWant, f.gotRooms)
+			}
+			if c.sess.Acting && f.gotSeat != "" {
+				t.Fatalf("acting asked for seat %q", f.gotSeat)
+			}
+			if c.isError && f.gotDoing != nil {
+				t.Fatalf("a refused name set the status %q", *f.gotDoing)
+			}
+		})
 	}
 }
 
@@ -412,6 +472,19 @@ func TestIrcWho(t *testing.T) {
 	if res.IsError || res.Text != "topic bob: goal: ship rc5\nnobody yet" {
 		t.Fatalf("topic, nobody: %+v", res)
 	}
+	// mairc-ai1: a room's prefix lists its members under that room's topic; other prefixes ask for #all's.
+	for _, c := range []struct{ prefix, room, want string }{
+		{"#Team", "#Team", "topic #team bob: goal: ship rc5\nreddog7"},
+		{"#all", "#all", "topic bob: goal: ship rc5\nreddog7"},
+		{"#", "#", "topic bob: goal: ship rc5\nreddog7"},
+		{"red", "", "topic bob: goal: ship rc5\nreddog7"},
+	} {
+		f := &fakeChat{who: []core.Seen{{Name: "reddog7"}}, topic: core.Topic{Text: "goal: ship rc5", Setter: "bob"}}
+		res := tool(t, f, "irc_who").Call(t.Context(), &core.Session{Name: "fox"}, []byte(`{"prefix":"`+c.prefix+`"}`))
+		if res.IsError || res.Text != c.want || f.gotPrefix != c.prefix || f.gotRoom != c.room || f.gotFrom != "fox" {
+			t.Errorf("prefix %q: %+v, Who %q, Topic %q for %q", c.prefix, res, f.gotPrefix, f.gotRoom, f.gotFrom)
+		}
+	}
 }
 
 // mairc-oq2: irc_send with topic sets or clears the room's topic through chat.SetTopic, never through Send, and
@@ -422,19 +495,24 @@ func TestIrcSendTopic(t *testing.T) {
 		isErr      bool
 		err        error
 		setTopic   bool
+		room       string // the room SetTopic was given
 	}{
-		{`{"text":"goal: ship rc5","topic":true}`, "topic set", false, nil, true},
-		{`{"text":"  ","topic":true}`, "topic cleared", false, nil, true},
-		{`{"text":"x","to":"bob","topic":true}`, "topic is for the room", true, nil, false},
-		{`{"text":"x","to":" , ","topic":true}`, "topic set", false, nil, true},
-		{`{"text":"x","topic":true}`, "cooldown 42s", true, errors.New("cooldown 42s"), true},
-		{`{"text":"x","topic":false}`, "sent", false, nil, false},
-		{`{"text":"x","topic":"yes"}`, "bad arguments", true, nil, false},
+		{`{"text":"goal: ship rc5","topic":true}`, "topic set", false, nil, true, ""},
+		{`{"text":"  ","topic":true}`, "topic cleared", false, nil, true, ""},
+		{`{"text":"x","to":"bob","topic":true}`, "topic is for the room", true, nil, false, ""},
+		{`{"text":"x","to":" , ","topic":true}`, "topic set", false, nil, true, ""},
+		{`{"text":"x","topic":true}`, "cooldown 42s", true, errors.New("cooldown 42s"), true, ""},
+		{`{"text":"x","topic":false}`, "sent", false, nil, false, ""},
+		{`{"text":"x","topic":"yes"}`, "bad arguments", true, nil, false, ""},
+		// mairc-ai1: to one room sets that room's topic; a room with names is the chat layer's to refuse.
+		{`{"text":"x","to":" #team ","topic":true}`, "topic set", false, nil, true, "#team"},
+		{`{"text":"x","to":"#bad!","topic":true}`, "bad room", true, core.ErrBadRoom, true, "#bad!"},
+		{`{"text":"x","to":"#team,bob","topic":true}`, "topic is for the room", true, nil, false, ""},
 	} {
 		f := &fakeChat{err: c.err}
 		res := tool(t, f, "irc_send").Call(t.Context(), &core.Session{Name: "alice"}, []byte(c.args))
-		if res.Text != c.want || res.IsError != c.isErr || f.topicSeen != c.setTopic {
-			t.Errorf("%s: %+v, SetTopic called %v", c.args, res, f.topicSeen)
+		if res.Text != c.want || res.IsError != c.isErr || f.topicSeen != c.setTopic || f.gotRoom != c.room {
+			t.Errorf("%s: %+v, SetTopic called %v for room %q", c.args, res, f.topicSeen, f.gotRoom)
 			continue
 		}
 		if c.setTopic && (f.sendSeen || f.gotFrom != "alice") {

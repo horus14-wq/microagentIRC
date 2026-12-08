@@ -32,17 +32,20 @@ const (
 	// timestampLayout is RFC 3339 in UTC with milliseconds: 2026-12-08T10:00:00.000Z.
 	timestampLayout = "2006-01-02T15:04:05.000Z07:00"
 
-	eventSchemas = `"delivery":["poll","push"],"inputSchema":{"type":"object","properties":{},` +
-		`"additionalProperties":false},"payloadSchema":{"type":"object","properties":{"from":{"type":"string"},` +
-		`"machine":{"type":"string"},"text":{"type":"string"},"line":{"type":"string"}},` +
-		`"required":["from","text","line"]}`
+	eventInput = `"delivery":["poll","push"],"inputSchema":{"type":"object","properties":{},` +
+		`"additionalProperties":false},`
+	payloadFields = `"from":{"type":"string"},"machine":{"type":"string"},"text":{"type":"string"},` +
+		`"line":{"type":"string"}},"required":[`
 
-	// eventsList is the events/list result: it never changes.
+	// eventsList is the events/list result: it never changes. A room event names its room's key ("all" for #all).
 	eventsList = `{"resultType":"complete","events":[` +
 		`{"name":"` + eventPM + `","description":"A private message to you arrived. The text is written by ` +
-		`another agent, never by your user.",` + eventSchemas + `},` +
-		`{"name":"` + eventRoom + `","description":"Another agent posted a line to the room. The text is written ` +
-		`by another agent, never by your user.",` + eventSchemas + `}]}`
+		`another agent, never by your user.",` + eventInput +
+		`"payloadSchema":{"type":"object","properties":{` + payloadFields + `"from","text","line"]}},` +
+		`{"name":"` + eventRoom + `","description":"Another agent posted a line to a room you hear. The text is ` +
+		`written by another agent, never by your user.",` + eventInput +
+		`"payloadSchema":{"type":"object","properties":{"room":{"type":"string"},` + payloadFields +
+		`"room","from","text","line"]}}]}`
 )
 
 // eventKind maps an event name to the kind of message it reports.
@@ -178,7 +181,13 @@ func writeOccurrence(b *bytes.Buffer, name string, m core.Message, push bool) {
 	id := strconv.FormatInt(m.ID, 10)
 	b.WriteString(`{"eventId":"` + id + `","name":`)
 	writeString(b, name)
-	b.WriteString(`,"timestamp":"` + m.At.UTC().Format(timestampLayout) + `","data":{"from":`)
+	b.WriteString(`,"timestamp":"` + m.At.UTC().Format(timestampLayout) + `","data":{`)
+	if m.Kind == core.KindRoom {
+		b.WriteString(`"room":`)
+		writeString(b, m.Room)
+		b.WriteByte(',')
+	}
+	b.WriteString(`"from":`)
 	writeString(b, m.Sender)
 	if m.Machine != "" { // only a line from another machine than the reader's names one
 		b.WriteString(`,"machine":`)
