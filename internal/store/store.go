@@ -104,12 +104,14 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("compare names without case: %w", err)
 	}
-	for _, c := range [][2]string{
-		{"pm_dropped", "INTEGER NOT NULL DEFAULT 0"},
-		{"doing", "TEXT NOT NULL DEFAULT ''"},
-		{"doing_ms", "INTEGER NOT NULL DEFAULT 0"},
+	for _, c := range [][3]string{
+		{"agent", "pm_dropped", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent", "doing", "TEXT NOT NULL DEFAULT ''"},
+		{"agent", "doing_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"message", "machine", "TEXT NOT NULL DEFAULT ''"},
+		{"topic", "machine", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		if err := addColumn(ctx, db, "agent", c[0], c[1]); err != nil {
+		if err := addColumn(ctx, db, c[0], c[1], c[2]); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("apply schema: %w", err)
 		}
@@ -391,6 +393,7 @@ func scanAgent(row scanner) (core.Agent, error) {
 	}
 	a.DoingAt = at(doingAt)
 	a.Seat = seat.String
+	a.Machine = identity.HostOf(a.Seat)
 	a.LastSeen = at(seen)
 	a.LastPublicAt = at(public)
 	a.LastPrivateAt = at(private)
@@ -473,7 +476,7 @@ func (s *Store) SetDoing(ctx context.Context, name, doing string, now time.Time)
 func (s *Store) Topic(ctx context.Context) (core.Topic, error) {
 	var t core.Topic
 	var when int64
-	err := s.stmts["Topic"].QueryRowContext(ctx).Scan(&t.Text, &t.Setter, &when)
+	err := s.stmts["Topic"].QueryRowContext(ctx).Scan(&t.Text, &t.Setter, &when, &t.Machine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return core.Topic{}, nil
 	}
@@ -490,7 +493,7 @@ func (s *Store) SetTopic(ctx context.Context, t core.Topic) error {
 	if t.Text == "" {
 		_, err = s.stmts["ClearTopic"].ExecContext(ctx)
 	} else {
-		_, err = s.stmts["SetTopic"].ExecContext(ctx, t.Text, t.Setter, ms(t.At))
+		_, err = s.stmts["SetTopic"].ExecContext(ctx, t.Text, t.Setter, ms(t.At), t.Machine)
 	}
 	return err
 }
@@ -512,7 +515,16 @@ func (s *Store) insert(
 ) (core.Message, error) {
 	m := core.Message{At: now, Sender: sender, Kind: kind, Body: body}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := s.exec(ctx, tx, "InsertMessage", ms(now), sender, string(kind), body)
+		// The machine is the one the sender's seat names now: a name's seat can move later, the line stays put.
+		var seat sql.NullString
+		seatOf := tx.StmtContext(ctx, s.stmts["AgentSeat"])
+		defer func() { _ = seatOf.Close() }()
+		err := seatOf.QueryRowContext(ctx, sender).Scan(&seat)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		m.Machine = identity.HostOf(seat.String)
+		res, err := s.exec(ctx, tx, "InsertMessage", ms(now), sender, string(kind), body, m.Machine)
 		if err != nil {
 			return err
 		}
@@ -547,7 +559,7 @@ func scanMessages(rows *sql.Rows) ([]core.Message, error) {
 			sentAt int64
 			kind   string
 		)
-		if err := rows.Scan(&m.ID, &sentAt, &m.Sender, &kind, &m.Body); err != nil {
+		if err := rows.Scan(&m.ID, &sentAt, &m.Sender, &kind, &m.Body, &m.Machine); err != nil {
 			return nil, err
 		}
 		m.At = at(sentAt)

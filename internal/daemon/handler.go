@@ -615,12 +615,15 @@ const (
 	tailMaxSince = 366 * 24 * time.Hour
 )
 
-// tailLine is one room line as GET /v1/tail sends it: a JSON object on a line of its own.
+// tailLine is one room line as GET /v1/tail sends it: a JSON object on a line of its own. Machine is the sender's
+// machine as its seat named it when it sent the line, absent when the seat named none; the reader compares it
+// with its own.
 type tailLine struct {
-	ID     int64  `json:"id"`
-	AtMS   int64  `json:"at_ms"`
-	Sender string `json:"sender"`
-	Body   string `json:"body"`
+	ID      int64  `json:"id"`
+	AtMS    int64  `json:"at_ms"`
+	Sender  string `json:"sender"`
+	Machine string `json:"machine,omitempty"`
+	Body    string `json:"body"`
 }
 
 // serveTail serves GET /v1/tail for `mairc tail`: room lines as they are sent, one JSON object per line, until the
@@ -679,7 +682,9 @@ func (s *server) serveTail(w http.ResponseWriter, r *http.Request) {
 		if len(msgs) > 0 {
 			var buf []byte
 			for _, m := range msgs {
-				line, err := json.Marshal(tailLine{ID: m.ID, AtMS: m.At.UnixMilli(), Sender: m.Sender, Body: m.Body})
+				line, err := json.Marshal(tailLine{
+					ID: m.ID, AtMS: m.At.UnixMilli(), Sender: m.Sender, Machine: m.Machine, Body: m.Body,
+				})
 				if err != nil {
 					s.logf("error: tail: %v", err)
 					return
@@ -1183,7 +1188,11 @@ func (s *server) serveHook(w http.ResponseWriter, r *http.Request, machine strin
 		}
 		// A newcomer sees the room's topic before it is told how to join.
 		out := joinLine
-		if t, err := s.chat.Topic(r.Context()); err == nil && t.Text != "" {
+		if t, err := s.chat.Topic(r.Context(), ""); err == nil && t.Text != "" {
+			// A newcomer without a name has its seat's machine; with none, it is told none.
+			if host := identity.HostOf(req.Seat); host == "" || t.Machine == host {
+				t.Machine = ""
+			}
 			out = t.Message().Line() + "\n" + joinLine
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

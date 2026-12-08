@@ -310,6 +310,15 @@ describe("parseLines", () => {
         { kind: "room", sender: "ann", text: "goal: ship rc5", line: "room ann: goal: ship rc5" },
       ],
     ],
+    // A line from another machine names it after the sender (mairc-dem).
+    [
+      "pm owl@spoke1: hi\ntopic ann@hub-2.lan: goal: x\nroom bob: y",
+      [
+        { kind: "pm", sender: "owl", machine: "spoke1", text: "hi", line: "pm owl@spoke1: hi" },
+        { kind: "topic", sender: "ann", machine: "hub-2.lan", text: "goal: x", line: "topic ann@hub-2.lan: goal: x" },
+        { kind: "room", sender: "bob", text: "y", line: "room bob: y" },
+      ],
+    ],
   ];
   for (const [input, want] of cases) {
     it(JSON.stringify(input), () => assert.deepEqual(parseLines(input), want));
@@ -344,6 +353,15 @@ describe("parseWho", () => {
     [
       "topic ann: goal\nnobody yet",
       { names: [], doing: {}, more: 0, topic: { kind: "topic", sender: "ann", text: "goal", line: "topic ann: goal" } },
+    ],
+    [
+      "topic ann@spoke1: goal\nann",
+      {
+        names: ["ann"],
+        doing: {},
+        more: 0,
+        topic: { kind: "topic", sender: "ann", machine: "spoke1", text: "goal", line: "topic ann@spoke1: goal" },
+      },
     ],
     // An agent named "topic", with or without a status, is a name.
     ["topic (store: x, 3m)\ntopic", { names: ["topic", "topic"], doing: { topic: { text: "store: x", age: "3m" } }, more: 0 }],

@@ -145,11 +145,11 @@ func TestAMachineTokensHookReadsOnlyItsOwnAgents(t *testing.T) {
 			t.Errorf("%s: %d %q, want %d and nothing of fox's", tc.name, code, body, tc.want)
 		}
 	}
-	// fox's message is still there for fox, and owl's hook gets owl's.
-	if rec := as(f.srv, testToken, http.MethodPost, "/v1/hook", nil, `{"session":"cli-fox"}`); rec.Body.String() != "pm owl: for fox" {
+	// fox's message is still there for fox, and owl's hook gets owl's, each naming the other's machine (mairc-dem).
+	if rec := as(f.srv, testToken, http.MethodPost, "/v1/hook", nil, `{"session":"cli-fox"}`); rec.Body.String() != "pm owl@pc2: for fox" {
 		t.Errorf("fox's hook: %d %q", rec.Code, rec.Body.String())
 	}
-	if code, body := hook(`{"seat":"@pc2/tmux:%1","session":"cli-owl"}`); code != http.StatusOK || body != "pm fox: for owl" {
+	if code, body := hook(`{"seat":"@pc2/tmux:%1","session":"cli-owl"}`); code != http.StatusOK || body != "pm fox@pc1: for owl" {
 		t.Errorf("owl's hook: %d %q", code, body)
 	}
 }

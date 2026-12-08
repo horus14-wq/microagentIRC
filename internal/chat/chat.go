@@ -48,6 +48,23 @@ type agentState struct {
 	topicAt       time.Time // the At of the topic a hook last showed it; zero when none was
 }
 
+// local clears the sender's machine on lines from the reader's own machine, so that only a line from another
+// machine says where it came from. A reader whose seat names no machine cannot tell, and sees none.
+func local(msgs []core.Message, machine string) []core.Message {
+	for i := range msgs {
+		if machine == "" || msgs[i].Machine == machine {
+			msgs[i].Machine = ""
+		}
+	}
+	return msgs
+}
+
+// machineOf returns the machine of name's seat, "" when it has none or is unknown.
+func (s *Service) machineOf(ctx context.Context, name string) (string, error) {
+	a, _, err := s.store.Agent(ctx, name)
+	return a.Machine, err
+}
+
 // Service implements core.Chat.
 type Service struct {
 	store core.Store
@@ -375,6 +392,10 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 		n = set.MaxRoomLines
 	}
 	now := s.clock.Now()
+	machine, err := s.machineOf(ctx, name) // before any message is marked read
+	if err != nil {
+		return nil, err
+	}
 	// Clear the unread flag BEFORE taking the messages: a private message sent while the read runs sets it again, so
 	// the next hook delivers it. Clearing it afterwards would lose that message for the hook (a spurious true only
 	// costs one empty UnreadPMs).
@@ -392,7 +413,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 		return nil, err
 	}
 	if skip > 0 {
-		return append(pms, tail...), nil // paging back through history leaves the room cursor where it is
+		return local(append(pms, tail...), machine), nil // paging back through history leaves the room cursor alone
 	}
 	s.mu.Lock()
 	cursor := s.maxRoomID
@@ -407,7 +428,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 	if err := s.store.SetRoomCursor(ctx, name, cursor); err != nil {
 		return nil, err
 	}
-	return append(pms, tail...), nil
+	return local(append(pms, tail...), machine), nil
 }
 
 // unreadPMs takes the agent's oldest limit unread private messages from the store (all when limit <= 0), after the
@@ -563,6 +584,13 @@ func (s *Service) After(ctx context.Context, name string, kind core.Kind, after 
 	if exhausted && newest > cursor {
 		cursor = newest
 	}
+	if name != "" { // `mairc tail` (no name) gets every machine and compares with its own
+		machine, err := s.machineOf(ctx, name)
+		if err != nil {
+			return nil, false, "", err
+		}
+		local(out, machine)
+	}
 	return out, truncated, strconv.FormatInt(cursor, 10), nil
 }
 
@@ -612,7 +640,11 @@ func (s *Service) SetTopic(ctx context.Context, from, text string) (string, erro
 	}
 	t := core.Topic{}
 	if body != "" {
-		t = core.Topic{Text: body, Setter: from, At: now}
+		machine, err := s.machineOf(ctx, from)
+		if err != nil {
+			return "", err
+		}
+		t = core.Topic{Text: body, Setter: from, Machine: machine, At: now}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -633,11 +665,21 @@ func (s *Service) SetTopic(ctx context.Context, from, text string) (string, erro
 	return body, nil
 }
 
-// Topic returns the room's topic; a zero Topic when it has none.
-func (s *Service) Topic(context.Context) (core.Topic, error) {
+// Topic returns the room's topic as name sees it, without the setter's machine when that is name's own (with it,
+// as stored, for no name); a zero Topic when it has none.
+func (s *Service) Topic(ctx context.Context, name string) (core.Topic, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.topic, nil
+	t := s.topic
+	s.mu.Unlock()
+	if t.Machine == "" || name == "" { // no name: `mairc tail` and a newcomer compare with their own machine
+		return t, nil
+	}
+	machine, err := s.machineOf(ctx, name)
+	if err != nil {
+		return core.Topic{}, err
+	}
+	t.Machine = local([]core.Message{t.Message()}, machine)[0].Machine
+	return t, nil
 }
 
 // Who lists agents seen within the retention window, most recent first, at most 50, each with its status and the
@@ -733,6 +775,11 @@ func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]cor
 	}
 	if len(out) == 0 {
 		return nil, nil
+	}
+	// Asked now, not cached: a seat can move (MoveSeat) behind the chat layer. A failed lookup must not lose what
+	// was just taken as delivered: those lines keep every machine, more said rather than less.
+	if machine, err := s.machineOf(ctx, name); err == nil {
+		local(out, machine)
 	}
 	return out, nil
 }

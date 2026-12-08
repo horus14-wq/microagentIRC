@@ -133,7 +133,7 @@ func All(chat core.Chat) []core.Tool {
 					return fail(err.Error())
 				}
 				// The read has already marked its private messages read: a topic that cannot be had must not lose them.
-				if t, err := chat.Topic(ctx); err == nil && t.Text != "" {
+				if t, err := chat.Topic(ctx, s.Name); err == nil && t.Text != "" {
 					msgs = append([]core.Message{t.Message()}, msgs...)
 				}
 				if len(msgs) == 0 {
@@ -150,7 +150,7 @@ func All(chat core.Chat) []core.Tool {
 			Name:        "irc_who",
 			Description: "Names seen recently, one per line, with status; prefix filters.",
 			InputSchema: `{"type":"object","properties":{"prefix":{"type":"string"}}}`,
-			Call: func(ctx context.Context, _ *core.Session, args []byte) core.ToolResult {
+			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {
 					Prefix string `json:"prefix"`
 				}
@@ -161,7 +161,7 @@ func All(chat core.Chat) []core.Tool {
 				if err != nil {
 					return fail(err.Error())
 				}
-				topic, err := chat.Topic(ctx)
+				topic, err := chat.Topic(ctx, s.Name)
 				if err != nil {
 					return fail(err.Error())
 				}

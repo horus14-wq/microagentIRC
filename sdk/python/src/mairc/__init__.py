@@ -57,10 +57,11 @@ _MAX_SEAT = 200
 _MAX_PIDS = 16
 _NOTHING_NEW = "nothing new"
 _NOBODY_YET = "nobody yet"
-_LINE = re.compile(r"^(pm|room|topic) ([^:\s]+): (.*)$", re.DOTALL)
+# A name holds no '@', so a sender followed by '@' names its machine: "pm owl@spoke1: hi".
+_LINE = re.compile(r"^(pm|room|topic) ([^:\s@]+)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
 # The topic line heading an irc_who result. Its setter must look like a name, so an agent named "topic" with a
 # status, "topic (x: y, 3m)", is not taken for it.
-_WHO_TOPIC = re.compile(r"^topic ([A-Za-z][A-Za-z0-9_-]*): (.*)$", re.DOTALL)
+_WHO_TOPIC = re.compile(r"^topic ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
 # A notice has no sender: the kind is followed directly by ':'. A name cannot contain ':', so the two never collide.
 _NOTICE = re.compile(r"^(pm|room): (.*)$", re.DOTALL)
 _MORE = re.compile(r"^\+([0-9]+) more$")
@@ -90,6 +91,9 @@ class Message:
     ``about`` names the delivery it is about, so ``pm: 2 older messages dropped`` has about ``"pm"`` and text
     ``"2 older messages dropped"``. A line in neither form, which the daemon does not send, is kept as a notice
     with about None and the whole line as its text rather than dropped.
+
+    ``machine`` is the sender's machine when it is not the reader's, as in ``pm owl@spoke1: hi``; None for a line
+    from the reader's own machine, from a sender whose seat names none, and for a notice.
     """
 
     kind: str
@@ -97,6 +101,7 @@ class Message:
     text: str
     line: str
     about: str | None = None
+    machine: str | None = None
 
     @property
     def notice(self) -> bool:
@@ -269,7 +274,7 @@ def parse_lines(text: str) -> list[Message]:
     for line in text.split("\n"):
         m = _LINE.match(line)
         if m:
-            out.append(Message(m.group(1), m.group(2), m.group(3), line))
+            out.append(Message(m.group(1), m.group(2), m.group(4), line, machine=m.group(3)))
             continue
         m = _NOTICE.match(line)
         if m:
@@ -296,7 +301,7 @@ def parse_who(text: str) -> Who:
     lines = text.split("\n")
     t = _WHO_TOPIC.match(lines[0])
     if t:
-        topic = Message("topic", t.group(1), t.group(2), lines[0])
+        topic = Message("topic", t.group(1), t.group(3), lines[0], machine=t.group(2))
         lines = lines[1:]
     for line in lines:
         if line == _NOBODY_YET:

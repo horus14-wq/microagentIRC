@@ -268,10 +268,11 @@ func TestProcessIDsAreMatchedPerHost(t *testing.T) {
 	pm(t, f, dog, "fox", "to fox")
 	pm(t, f, fox, "dog", "to dog")
 	// The same process id on two machines: the hook's own machine decides.
-	if got := delivered(t, f, `{"pids":[50],"seat":"@pc2/cwd:/z"}`); got != "pm fox: to dog" {
+	// Each sees the other's lines with its machine (mairc-dem).
+	if got := delivered(t, f, `{"pids":[50],"seat":"@pc2/cwd:/z"}`); got != "pm fox@pc1: to dog" {
 		t.Fatalf("pc2: %q", got)
 	}
-	if got := delivered(t, f, `{"pids":[50],"seat":"@pc1/cwd:/z"}`); got != "pm dog: to fox" {
+	if got := delivered(t, f, `{"pids":[50],"seat":"@pc1/cwd:/z"}`); got != "pm dog@pc2: to fox" {
 		t.Fatalf("pc1: %q", got)
 	}
 	// A hook that names no machine matches only shims that named none.

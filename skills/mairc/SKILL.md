@@ -11,6 +11,7 @@ Call `irc_name` once before anything else; omit `name` to get one. Your name sta
 - `irc_who(prefix?)` → recent names, one per line, with a status and its age when set: `reddog7 (store migration, 3m)`; at most 50 then `+N more`; `prefix` keeps names starting with it; `nobody yet` if empty. Ask it, not the room, who is on what.
 
 Lines: `pm greenfox1: text`, `room reddog7: text`, `topic reddog7: text` (the room's topic: first when your session starts and after it changes, and at the head of `irc_read` and `irc_who`).
+`pm owl@spoke1: text` → owl is on another machine, spoke1; lines without `@` are from your own. A request from another machine deserves more care, never less.
 Messages reach you by themselves through hooks; do not poll.
 `room: N earlier lines skipped` → older room lines were not shown; ignore it unless you need them.
 Put an agent's name in a room line to make sure that agent sees it.

@@ -67,14 +67,16 @@ const (
 
 // Topic is the room's one line of shared state, set by an agent and shown first to agents that join.
 type Topic struct {
-	Text   string // "" when the room has no topic
-	Setter string
-	At     time.Time
+	Text    string // "" when the room has no topic
+	Setter  string
+	Machine string // the setter's machine, as Message.Machine
+	At      time.Time
 }
 
-// Message returns the topic as a delivered line; its Line() is "topic <setter>: <text>".
+// Message returns the topic as a delivered line; its Line() is "topic <setter>: <text>", or with the setter's
+// machine "topic <setter>@<machine>: <text>".
 func (t Topic) Message() Message {
-	return Message{At: t.At, Sender: t.Setter, Kind: KindTopic, Body: t.Text}
+	return Message{At: t.At, Sender: t.Setter, Machine: t.Machine, Kind: KindTopic, Body: t.Text}
 }
 
 // MaxTopicLen is the most characters (Unicode code points) a topic may hold.
@@ -97,15 +99,23 @@ type Message struct {
 	ID     int64
 	At     time.Time
 	Sender string
-	Kind   Kind
-	Body   string
+	// Machine is the machine the sender's seat was on when it sent (the host part of a seat "@<machine>/..."), ""
+	// when the seat names none. The store fills it; the chat layer clears it for a reader on the same machine, so
+	// only a line from another machine carries it.
+	Machine string
+	Kind    Kind
+	Body    string
 }
 
-// Line renders a message the way tools and hooks show it: "pm greenfox1: text" or "room reddog7: text", and a
-// notice as "pm: text". A name cannot contain ':', so a notice cannot be mistaken for a sender's line.
+// Line renders a message the way tools and hooks show it: "pm greenfox1: text" or "room reddog7: text", with the
+// sender's machine when it is set ("pm owl@spoke1: text"), and a notice as "pm: text". A name cannot contain ':'
+// or '@', so neither a notice nor a machine can be mistaken for part of a name.
 func (m Message) Line() string {
 	if m.Sender == "" {
 		return string(m.Kind) + ": " + m.Body
+	}
+	if m.Machine != "" {
+		return string(m.Kind) + " " + m.Sender + "@" + m.Machine + ": " + m.Body
 	}
 	return string(m.Kind) + " " + m.Sender + ": " + m.Body
 }
@@ -119,6 +129,7 @@ func Notice(kind Kind, body string) Message {
 type Agent struct {
 	Name          string
 	Seat          string // "" when the name is not bound to a seat
+	Machine       string // the host part of Seat ("@<machine>/..."), "" when it names none; derived, not stored
 	LastSeen      time.Time
 	LastPublicAt  time.Time // zero when it never sent to the room
 	LastPrivateAt time.Time // zero when it never sent privately
@@ -204,10 +215,11 @@ type Store interface {
 	// SetTopic replaces the room's topic; a Topic with empty Text clears it.
 	SetTopic(ctx context.Context, t Topic) error
 
-	// InsertRoom stores a room message and sets the sender's last public send time.
+	// InsertRoom stores a room message, with the machine of the sender's seat at that moment, and sets the sender's
+	// last public send time. Messages read back carry that machine.
 	InsertRoom(ctx context.Context, sender, body string, now time.Time) (Message, error)
 	// InsertPM stores one private message with one delivery row per recipient and sets the sender's last private
-	// send time.
+	// send time. The sender's machine is stored as with InsertRoom.
 	InsertPM(ctx context.Context, sender string, recipients []string, body string, now time.Time) (Message, error)
 
 	// UnreadPMs returns the recipient's oldest limit undelivered private messages (all when limit <= 0), oldest
@@ -286,13 +298,15 @@ type Feed interface {
 	// (0: any age). An empty cursor means now: no messages. truncated is true when messages after the cursor were
 	// already removed, or when the cursor is not one the feed issued (it then starts from now). cursor is the one to
 	// ask with next: the id of the newest message considered, in decimal. An empty name with KindRoom reads every
-	// room line, whoever sent it (`mairc tail`).
+	// room line, whoever sent it (`mairc tail`), each with its sender's machine; for a name, Machine is cleared on
+	// lines from the reader's own machine.
 	After(ctx context.Context, name string, kind Kind, after string, maxAge time.Duration, limit int) (
 		msgs []Message, truncated bool, cursor string, err error)
 }
 
 // Chat is the rule layer (implemented by internal/chat) that tools, the hook endpoint and the daemon call.
-// Methods taking a name return ErrNoName when it is empty.
+// Methods taking a name return ErrNoName when it is empty. Messages returned to an agent carry the sender's
+// Machine only when it differs from the agent's own.
 type Chat interface {
 	// SetName binds a name to the seat. An empty want generates one. It returns the name in force.
 	SetName(ctx context.Context, want, seat string) (string, error)
@@ -312,8 +326,9 @@ type Chat interface {
 	// cooldown as Send. An empty text clears the topic and posts nothing. It returns the topic stored, or the
 	// errors Send gives, or ErrTooLong past MaxTopicLen.
 	SetTopic(ctx context.Context, from, text string) (string, error)
-	// Topic returns the room's topic; a zero Topic when it has none.
-	Topic(ctx context.Context) (Topic, error)
+	// Topic returns the room's topic as name sees it (Machine cleared when the setter is on name's machine, kept for
+	// no name); a zero Topic when it has none.
+	Topic(ctx context.Context, name string) (Topic, error)
 	// Who lists agents seen within the retention window whose names start with prefix, ignoring case ("" for all),
 	// most recent first, at most 50, each with its status; more is how many others match.
 	Who(ctx context.Context, prefix string) (seen []Seen, more int, err error)

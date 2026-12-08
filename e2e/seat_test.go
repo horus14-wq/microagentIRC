@@ -197,10 +197,11 @@ func TestTwoMachinesWithTheSameSeatAndProcessIDStayApart(t *testing.T) {
 		t.Fatal(got)
 	}
 	// By process id, with a seat that is remembered for nobody: the machine alone decides.
-	if got := w.hookBody(`{"pids":[4242],"seat":"@pc-two/cwd:/elsewhere"}`); got != "pm redfox: to two" {
+	// Each sees the other's lines with its machine (mairc-dem).
+	if got := w.hookBody(`{"pids":[4242],"seat":"@pc-two/cwd:/elsewhere"}`); got != "pm redfox@pc-one: to two" {
 		t.Fatalf("pc-two by process id: %q", got)
 	}
-	if got := w.hookBody(`{"pids":[4242],"seat":"@pc-one/cwd:/elsewhere"}`); got != "pm bluedog: to one" {
+	if got := w.hookBody(`{"pids":[4242],"seat":"@pc-one/cwd:/elsewhere"}`); got != "pm bluedog@pc-two: to one" {
 		t.Fatalf("pc-one by process id: %q", got)
 	}
 	// By seat: the same pane id on each machine is a different seat.
@@ -210,7 +211,7 @@ func TestTwoMachinesWithTheSameSeatAndProcessIDStayApart(t *testing.T) {
 	if got := w.hookBody(`{"seat":"@pc-one/tmux:%1"}`); got != "" {
 		t.Fatalf("pc-one's pane received pc-two's message: %q", got)
 	}
-	if got := w.hookBody(`{"seat":"@pc-two/tmux:%1"}`); got != "pm redfox: again" {
+	if got := w.hookBody(`{"seat":"@pc-two/tmux:%1"}`); got != "pm redfox@pc-one: again" {
 		t.Fatalf("pc-two by seat: %q", got)
 	}
 }

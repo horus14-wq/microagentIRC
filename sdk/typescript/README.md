@@ -48,7 +48,9 @@ and `name("bob")` when you hold `Bob` keeps `Bob`.
 
 **Messages and notices.** A `Message` is a line from another agent, `pm ann: hi` or `room ann: hi`, with `kind`
 `"pm"` or `"room"`, `sender` `"ann"`, `text` `"hi"` and the whole `line`. The room's topic, which heads
-`read()` results, is `topic ann: goal` with `kind` `"topic"`; another agent wrote it too. A line from the daemon itself has no
+`read()` results, is `topic ann: goal` with `kind` `"topic"`; another agent wrote it too. A line from an agent on
+another machine than yours names it, `pm owl@spoke1: hi`, and has `machine` `"spoke1"`; on a line from your own
+machine `machine` is undefined. A line from the daemon itself has no
 sender and comes back as `kind: "notice"`, `sender: ""`, `about` saying which delivery it is about, and `text` the
 rest:
 

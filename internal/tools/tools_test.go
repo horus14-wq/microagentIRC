@@ -46,7 +46,10 @@ func (f *fakeChat) SetTopic(_ context.Context, from, text string) (string, error
 	return strings.TrimSpace(text), nil
 }
 
-func (f *fakeChat) Topic(context.Context) (core.Topic, error) { return f.topic, nil }
+func (f *fakeChat) Topic(_ context.Context, name string) (core.Topic, error) {
+	f.gotFrom = name
+	return f.topic, nil
+}
 
 func (f *fakeChat) SetName(_ context.Context, want, seat string) (string, error) {
 	f.gotWant, f.gotSeat = want, seat

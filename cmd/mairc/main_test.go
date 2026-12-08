@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/horus14-wq/microagentIRC/internal/identity"
 )
 
 const testToken = "test-token-0123"
@@ -331,8 +333,13 @@ func TestTail(t *testing.T) {
 	hhmm := time.UnixMilli(at).Format("15:04")
 	body := `{"id":7,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"bob","body":"yes, moved"}` + "\n" +
 		`not json` + "\n" +
-		`{"id":8,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"greenfox1","body":"thanks"}` + "\n"
-	printed := hhmm + " bob: yes, moved\n" + hhmm + " greenfox1: thanks\n"
+		`{"id":8,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"greenfox1","body":"thanks"}` + "\n" +
+		// mairc-dem: a line from another machine names it; one from this machine does not.
+		`{"id":9,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"owl","machine":"spoke1x","body":"far"}` + "\n" +
+		`{"id":10,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"hen","machine":"` +
+		identity.HostName(os.Hostname) + `","body":"near"}` + "\n"
+	printed := hhmm + " bob: yes, moved\n" + hhmm + " greenfox1: thanks\n" + hhmm + " owl@spoke1x: far\n" +
+		hhmm + " hen: near\n"
 	cases := []struct {
 		name           string
 		args           []string

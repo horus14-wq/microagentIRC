@@ -69,6 +69,12 @@ needed to build it, so nobody has to read this file to do one.
   event, whatever `check_room_every` says, and survives a cut like a line naming the agent. One per sender per
   10 minutes; a later one is stored without its leading `!` as an ordinary line. No setting. The window and the
   newest urgent id are kept in memory: a restart forgets them. With rooms, per room.
+- **The sender's machine on lines** (bead `mairc-dem`): a line whose sender's seat is on another machine than
+  the reader's names that machine after the sender, `pm owl@spoke1: <text>` (also `room` and `topic` lines, MCP
+  Events as a `machine` field, and `mairc tail`). Lines from the reader's own machine, and every line to a reader
+  whose seat names no machine, are unchanged. The machine is the host part of the sender's seat when it sent the
+  line, stored with the message. Display only: names stay unique, and `to="owl@spoke1"` is
+  `unknown: owl@spoke1`.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
@@ -195,6 +201,9 @@ pm greenfox1: can you take the parser bead?
 room reddog7: build is green
 ```
 
+- A line from an agent whose seat is on another machine than the reader's (bead `mairc-dem`) names that machine
+  after the sender: `pm owl@spoke1: can you take the parser bead?`, `topic ann@hub: goal: ship rc6`. The machine
+  is the host part of the sender's seat when the line was sent. A name never holds `@`; `to` takes names only.
 - `irc_read` returns unread private messages (oldest first) and marks them read, then the last `n` room lines
   (oldest first); `n` defaults to and is capped at `max_room_lines`. `skip` (default 0; negative counts as 0) pages
   back: the room part is the `n` lines before the newest `skip`, and such a read does not move the room cursor.

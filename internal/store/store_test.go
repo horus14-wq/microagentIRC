@@ -998,6 +998,75 @@ INSERT INTO agent (name, last_seen_ms) VALUES ('fox', 1);`)
 	}
 }
 
+// mairc-dem: a message keeps the machine its sender's seat named when it was sent, read back by every query that
+// returns messages; an agent reports its seat's machine; a topic keeps the machine it was given; an old database
+// gets the columns, its rows with no machine.
+func TestMessageMachine(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	must(t, err)
+	_, err = old.ExecContext(ctx, `CREATE TABLE message (id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL,
+  sender TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL CHECK (kind IN ('room', 'pm')), body TEXT NOT NULL);
+CREATE TABLE topic (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, setter TEXT NOT NULL,
+  at_ms INTEGER NOT NULL);
+INSERT INTO message (at_ms, sender, kind, body) VALUES (1, 'gone', 'room', 'before');`)
+	must(t, err)
+	must(t, old.Close())
+	s, err := Open(ctx, path)
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	now := start()
+	must(t, s.UpsertAgent(ctx, "owl", "@spoke1/tmux:%1", now))
+	must(t, s.UpsertAgent(ctx, "bob", "@hub/tmux:%1", now))
+	must(t, s.UpsertAgent(ctx, "old", "tmux:%2", now))
+	if a, _, err := s.Agent(ctx, "owl"); err != nil || a.Machine != "spoke1" {
+		t.Fatalf("Agent(owl) = %+v %v", a, err)
+	}
+	m, err := s.InsertRoom(ctx, "owl", "from the spoke", now)
+	if err != nil || m.Machine != "spoke1" {
+		t.Fatalf("InsertRoom = %+v %v", m, err)
+	}
+	_, err = s.InsertRoom(ctx, "old", "no host", now)
+	must(t, err)
+	_, err = s.InsertPM(ctx, "owl", []string{"bob"}, "psst", now)
+	must(t, err)
+	_, err = s.db.ExecContext(ctx, "UPDATE agent SET seat = '@elsewhere/x' WHERE name = 'owl'")
+	must(t, err) // a later move of the name leaves its lines alone
+	lines := func(ms []core.Message) string {
+		var b strings.Builder
+		for _, m := range ms {
+			b.WriteString(m.Line() + "|")
+		}
+		return b.String()
+	}
+	tail, err := s.RoomTail(ctx, 10, 0)
+	if err != nil || lines(tail) != "room gone: before|room owl@spoke1: from the spoke|room old: no host|" {
+		t.Fatalf("RoomTail = %q %v", lines(tail), err)
+	}
+	since, err := s.RoomSince(ctx, 0, "bob", 10)
+	if err != nil || lines(since) != lines(tail) {
+		t.Fatalf("RoomSince = %q %v", lines(since), err)
+	}
+	between, err := s.RoomBetween(ctx, 0, 3, "bob", 10)
+	if err != nil || lines(between) != "room owl@spoke1: from the spoke|room gone: before|" {
+		t.Fatalf("RoomBetween = %q %v", lines(between), err)
+	}
+	after, err := s.MessagesAfter(ctx, core.KindPM, "bob", 0, 10)
+	if err != nil || lines(after) != "pm owl@spoke1: psst|" {
+		t.Fatalf("MessagesAfter = %q %v", lines(after), err)
+	}
+	pms, _, _, err := s.UnreadPMs(ctx, "bob", now, 0)
+	if err != nil || lines(pms) != "pm owl@spoke1: psst|" {
+		t.Fatalf("UnreadPMs = %q %v", lines(pms), err)
+	}
+	want := core.Topic{Text: "goal", Setter: "owl", Machine: "spoke1", At: now}
+	must(t, s.SetTopic(ctx, want))
+	if got, err := s.Topic(ctx); err != nil || got != want {
+		t.Fatalf("Topic = %+v %v", got, err)
+	}
+}
+
 // mairc-84r: an agent's status is stored with its time, read back by Agent, AgentBySeat and Agents, cleared by "",
 // kept across a reopen and forgotten with the agent.
 func TestSetDoing(t *testing.T) {

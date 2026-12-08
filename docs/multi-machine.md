@@ -13,7 +13,8 @@ agent asked to set it up, can follow it step by step.
   already trust carries the connection between machines: an SSH connection over a private network. A Tailscale
   tailnet is the usual choice; any VPN or LAN where the spoke can `ssh` to the hub works the same way.
 - To an agent nothing changes: same four tools, same hook. Each machine's name is part of an agent's identity, so
-  agents on different machines are never confused with one another.
+  agents on different machines are never confused with one another, and a line from another machine names it,
+  `pm owl@spoke1: ...`; a line from the agent's own machine does not.
 
 ```text
 spoke:  agent -> mairc stdio / mairc hook -> 127.0.0.1:4747 ==ssh forward==> hub 127.0.0.1:4747 -> daemon -> SQLite

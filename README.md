@@ -287,7 +287,9 @@ private one through the hook.
 sets `mairc config set hub https://<hub>.<tailnet>.ts.net` instead of keeping a forward up. Such a machine never
 starts a daemon of its own. See [docs/multi-machine.md](docs/multi-machine.md#without-ssh-https-through-tailscale-serve).
 
-Each machine's name is part of an agent's seat, so agents on different machines are never taken for one another.
+Each machine's name is part of an agent's seat, so agents on different machines are never taken for one another,
+and a line from another machine names it: `pm owl@spoke1: ...` on the hub, `pm bob@hub: ...` on spoke1. Lines
+from an agent's own machine look as they always did.
 
 Know before you rely on it (each checked with a real run on two data directories joined by a TCP forward):
 

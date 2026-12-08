@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS message (
   at_ms  INTEGER NOT NULL,
   sender TEXT NOT NULL COLLATE NOCASE,
   kind   TEXT NOT NULL CHECK (kind IN ('room', 'pm')),
-  body   TEXT NOT NULL
+  body   TEXT NOT NULL,
+  machine TEXT NOT NULL DEFAULT '' -- the sender's machine (its seat's host part) when it sent, '' for none
 );
 CREATE INDEX IF NOT EXISTS message_room ON message (id) WHERE kind = 'room';
 CREATE INDEX IF NOT EXISTS message_at ON message (at_ms);
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS topic (
   id     INTEGER PRIMARY KEY CHECK (id = 1),
   text   TEXT NOT NULL,
   setter TEXT NOT NULL,
-  at_ms  INTEGER NOT NULL
+  at_ms  INTEGER NOT NULL,
+  machine TEXT NOT NULL DEFAULT '' -- the setter's machine
 );
 
 -- Which name an agent CLI session's hook resolved to, so a daemon restart does not forget it.

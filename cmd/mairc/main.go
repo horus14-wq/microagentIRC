@@ -621,7 +621,8 @@ func fetchStatus(getenv func(string) string) (daemonStatus, bool) {
 const tailUsage = "usage: mairc tail [--since <duration>]"
 
 // runTail prints the room as it happens until ctx ends (Ctrl+C, exit 0): GET /v1/tail with the token, one line
-// per room message, "15:04 bob: text" in local time. --since first prints the kept lines of that long ago. It
+// per room message, "15:04 bob: text" in local time, "15:04 owl@spoke1: text" for a line from another machine than
+// this one. --since first prints the kept lines of that long ago. It
 // prints "mairc daemon unavailable" when the daemon cannot be asked, "hub only" for a machine token, and "mairc
 // daemon stopped" when the daemon ends the stream; each exits 1.
 func runTail(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -650,15 +651,20 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 		_, _ = fmt.Fprintf(stderr, "daemon answered %d\n", resp.StatusCode)
 		return 1
 	}
+	here := identity.HostName(os.Hostname)
 	lines := bufio.NewScanner(resp.Body)
 	for lines.Scan() {
 		var m struct {
-			AtMS   int64  `json:"at_ms"`
-			Sender string `json:"sender"`
-			Body   string `json:"body"`
+			AtMS    int64  `json:"at_ms"`
+			Sender  string `json:"sender"`
+			Machine string `json:"machine"`
+			Body    string `json:"body"`
 		}
 		if json.Unmarshal(lines.Bytes(), &m) != nil {
 			continue
+		}
+		if m.Machine != "" && m.Machine != here {
+			m.Sender += "@" + m.Machine
 		}
 		// The daemon stores only cleaned text (no control characters), so a line cannot drive the terminal.
 		_, _ = fmt.Fprintf(stdout, "%s %s: %s\n", time.UnixMilli(m.AtMS).Format("15:04"), m.Sender, m.Body)

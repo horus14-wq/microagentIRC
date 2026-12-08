@@ -37,9 +37,10 @@ except MaircError as e:
 | `who(prefix=None)` | `Who(names, more, doing, topic)`, `topic` the room's topic as a `Message` or None: at most 50 names, most recent first, how many more there are, and `doing`, each listed name's status as `Doing(text, age)` (`age` like `"3m"`); `prefix` keeps names starting with it, ignoring case |
 | `call_tool(name, arguments)` | the tool's text, for any tool |
 
-A `Message` has `kind`, `sender`, `text`, `line` (the line as served) and `about`. For a line another agent wrote,
+A `Message` has `kind`, `sender`, `text`, `line` (the line as served), `about` and `machine`. For a line another agent wrote,
 `kind` is `"pm"` or `"room"` and `sender` its name; the room's topic, which heads `read()` results, has `kind`
-`"topic"` and `sender` the agent that set it. A **notice** is a line from mairc itself: `kind` is `"notice"`
+`"topic"` and `sender` the agent that set it. A line from an agent on another machine than yours names it,
+`pm owl@spoke1: hi`, and has `machine` `"spoke1"`; on a line from your own machine `machine` is None. A **notice** is a line from mairc itself: `kind` is `"notice"`
 (`m.notice` is true), `sender` is `None`, `about` is `"pm"` or `"room"` (the part before the colon) and `text` the
 rest. `irc_read` can return `pm: 2 older messages dropped` (the daemon keeps a limited number of unread private
 messages per recipient); hook output, which `parse_lines` also reads, can add `pm: 3 more, irc_read` and

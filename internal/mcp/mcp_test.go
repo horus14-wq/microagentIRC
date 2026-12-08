@@ -436,7 +436,8 @@ func newFakeFeed() *fakeFeed {
 	return &fakeFeed{newest: 9, msgs: []core.Message{
 		{ID: 4, At: t0, Sender: "dog", Kind: core.KindPM, Body: "hi fox"},
 		{ID: 5, At: t0.Add(250 * time.Millisecond), Sender: "dog", Kind: core.KindRoom, Body: "hello all"},
-		{ID: 7, At: t0.Add(1500 * time.Millisecond), Sender: "owl", Kind: core.KindPM, Body: `also "quoted"`},
+		// owl is on another machine than fox: its event names the machine (mairc-dem).
+		{ID: 7, At: t0.Add(1500 * time.Millisecond), Sender: "owl", Machine: "spoke1", Kind: core.KindPM, Body: `also "quoted"`},
 	}}
 }
 
@@ -627,7 +628,7 @@ func TestStream(t *testing.T) {
 	want := []string{
 		`{"jsonrpc":"2.0","method":"notifications/events/active","params":{"cursor":"3","truncated":false,"heartbeatMs":5000` + sub,
 		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"4","name":"mairc.pm","timestamp":"2026-12-08T10:00:00.000Z","data":{"from":"dog","text":"hi fox","line":"pm dog: hi fox"},"cursor":"4"` + sub,
-		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"7","name":"mairc.pm","timestamp":"2026-12-08T10:00:01.500Z","data":{"from":"owl","text":"also \"quoted\"","line":"pm owl: also \"quoted\""},"cursor":"7"` + sub,
+		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"7","name":"mairc.pm","timestamp":"2026-12-08T10:00:01.500Z","data":{"from":"owl","machine":"spoke1","text":"also \"quoted\"","line":"pm owl@spoke1: also \"quoted\""},"cursor":"7"` + sub,
 		`{"jsonrpc":"2.0","method":"notifications/events/event","params":{"eventId":"10","name":"mairc.pm","timestamp":"2026-12-08T10:00:00.000Z","data":{"from":"owl","text":"new","line":"pm owl: new"},"cursor":"10"` + sub,
 		`{"jsonrpc":"2.0","method":"notifications/events/heartbeat","params":{"cursor":"11"` + sub,
 	}

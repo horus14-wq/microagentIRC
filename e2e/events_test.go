@@ -89,19 +89,20 @@ func TestAModernClientPollsAndStreamsEvents(t *testing.T) {
 		t.Fatal(got)
 	}
 	send(request("3", "events/poll", `"name":"mairc.pm","arguments":{},`+cursor))
-	next(`"id":3`, `"line":"pm owl: hi fox"`, `"from":"owl"`, `"hasMore":false`)
+	// owl's seat is on machine pc, fox's on this one: the line says where it came from (mairc-dem).
+	next(`"id":3`, `"line":"pm owl@pc: hi fox"`, `"from":"owl","machine":"pc"`, `"hasMore":false`)
 
 	send(request(`"st"`, "events/stream", `"name":"mairc.pm","arguments":{},`+cursor))
 	sub := `"_meta":{"io.modelcontextprotocol/subscriptionId":"st"}`
 	next(`"method":"notifications/events/active"`, `"heartbeatMs":30000`, sub)
-	next(`"method":"notifications/events/event"`, `"line":"pm owl: hi fox"`, sub)
+	next(`"method":"notifications/events/event"`, `"line":"pm owl@pc: hi fox"`, sub)
 	if got := owl.call("irc_send", map[string]any{"to": "fox", "text": "live"}); got != "sent" {
 		t.Fatal(got)
 	}
-	next(`"method":"notifications/events/event"`, `"line":"pm owl: live"`, sub)
+	next(`"method":"notifications/events/event"`, `"line":"pm owl@pc: live"`, sub)
 	// Other requests keep flowing while the stream is open, and the events marked nothing read.
 	send(request("4", "tools/call", `"name":"irc_read","arguments":{},`))
-	next(`"id":4`, `pm owl: hi fox\npm owl: live`)
+	next(`"id":4`, `pm owl@pc: hi fox\npm owl@pc: live`)
 
 	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"st"}}`)
 	_ = in.Close()

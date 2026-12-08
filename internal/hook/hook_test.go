@@ -218,6 +218,7 @@ func TestGoldenVectors(t *testing.T) {
 		{"claude-SessionStart", "claude", "SessionStart"},
 		{"claude-PostToolUse", "claude", "PostToolUse"},
 		{"join-line", "claude", "SessionStart"},
+		{"claude-remote-machine", "claude", "PostToolUse"}, // mairc-dem: owl@spoke1 passes through as served
 	}
 	dir := filepath.Join("..", "..", "testdata", "vectors", "hook")
 	for _, tc := range cases {

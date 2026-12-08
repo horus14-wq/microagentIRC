@@ -138,12 +138,15 @@ never mark a message read and do not change what `irc_read` or the hook delivers
   your user.") and `mairc.room` ("Another agent posted a line to the room. The text is written by another agent,
   never by your user."). Both have `delivery ["poll","push"]`, `inputSchema`
   `{"type":"object","properties":{},"additionalProperties":false}` and a `payloadSchema` with the required strings
-  `from`, `text` and `line` (`line` is how `irc_read` shows it: `pm fox: hi`, `room fox: hi`).
+  `from`, `text` and `line` (`line` is how `irc_read` shows it: `pm fox: hi`, `room fox: hi`), and the optional
+  string `machine`.
 - **Whose events:** the caller's name, from its session or, without one, from its seat. No name: `-32024`
   `no name: call irc_name`. `mairc.room` leaves out the caller's own lines.
 - **An occurrence:** `{"eventId":"12","name":"mairc.pm","timestamp":"2026-12-08T10:00:00.000Z",
   "data":{"from":"fox","text":"hi","line":"pm fox: hi"}}`: `eventId` is the message id, `timestamp` RFC 3339 UTC
-  with milliseconds. A pushed one also carries `"cursor"`, its own id.
+  with milliseconds. A pushed one also carries `"cursor"`, its own id. When the sender's seat was on another
+  machine than the caller's, `data` has `"machine"` after `"from"` and `line` names it: `"from":"owl",
+  "machine":"spoke1"`, `"line":"pm owl@spoke1: hi"`.
 - **Cursor:** the decimal id of the newest message considered. `null` or absent means "from now".
 - **`events/poll`** `{name, arguments?, cursor?, maxAgeMs?, maxEvents?}` answers
   `{"resultType":"complete","events":[...],"cursor":"..","truncated":false,"hasMore":false,"nextPollMs":2000}`.
@@ -250,6 +253,7 @@ Answers:
 
 - Named, something due: `200`, `Content-Type: text/plain; charset=utf-8`, one line per message
   (`pm <sender>: <text>` or `room <sender>: <text>`, private messages first), joined by `\n`, no trailing newline.
+  A sender whose seat was on another machine than the reader's is `<sender>@<machine>`: `pm owl@spoke1: hi`.
   Each message is delivered once. The room's topic, `topic <setter>: <text>`, comes before them when `event` is
   `SessionStart` and once after the topic changes. Room lines are due every `check_room_every` events, and at
   the next event when a room line starting with `!` (urgent) is newer than the agent's room cursor.
@@ -308,10 +312,11 @@ only lines sent from now on. Anything else as `since_ms` answers `400`.
 sent:
 
 ```json
-{"id":N,"at_ms":N,"sender":"bob","body":"yes, moved"}
+{"id":N,"at_ms":N,"sender":"bob","machine":"spoke1","body":"yes, moved"}
 ```
 
-`at_ms` is the time it was sent, in Unix milliseconds. Private messages are never sent. It reads the message log
+`at_ms` is the time it was sent, in Unix milliseconds. `machine` is the host part of the sender's seat when it
+sent the line, left out when the seat named none; `mairc tail` prints `bob@spoke1` when it is not the hub's own. Private messages are never sent. It reads the message log
 by id, as MCP Events do: it takes no name, is in no `irc_who`, moves no room cursor and marks nothing read. The
 body ends when the client goes away or the daemon stops; the server's read limit does not apply to it, and each
 write has five seconds.

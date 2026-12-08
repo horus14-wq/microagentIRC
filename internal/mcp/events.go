@@ -34,7 +34,8 @@ const (
 
 	eventSchemas = `"delivery":["poll","push"],"inputSchema":{"type":"object","properties":{},` +
 		`"additionalProperties":false},"payloadSchema":{"type":"object","properties":{"from":{"type":"string"},` +
-		`"text":{"type":"string"},"line":{"type":"string"}},"required":["from","text","line"]}`
+		`"machine":{"type":"string"},"text":{"type":"string"},"line":{"type":"string"}},` +
+		`"required":["from","text","line"]}`
 
 	// eventsList is the events/list result: it never changes.
 	eventsList = `{"resultType":"complete","events":[` +
@@ -179,6 +180,10 @@ func writeOccurrence(b *bytes.Buffer, name string, m core.Message, push bool) {
 	writeString(b, name)
 	b.WriteString(`,"timestamp":"` + m.At.UTC().Format(timestampLayout) + `","data":{"from":`)
 	writeString(b, m.Sender)
+	if m.Machine != "" { // only a line from another machine than the reader's names one
+		b.WriteString(`,"machine":`)
+		writeString(b, m.Machine)
+	}
 	b.WriteString(`,"text":`)
 	writeString(b, m.Body)
 	b.WriteString(`,"line":`)

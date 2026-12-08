@@ -87,11 +87,32 @@ func (f *fakeStore) UpsertAgent(_ context.Context, name, seat string, now time.T
 		if a.Seat != "" && seat != "" && a.Seat != seat {
 			return core.ErrNameTaken
 		}
-		a.Name, a.Seat, a.LastSeen = name, seat, now
+		a.Name, a.Seat, a.Machine, a.LastSeen = name, seat, seatMachine(seat), now
 		return nil
 	}
-	f.agents[names.Key(name)] = &core.Agent{Name: name, Seat: seat, LastSeen: now}
+	f.agents[names.Key(name)] = &core.Agent{Name: name, Seat: seat, Machine: seatMachine(seat), LastSeen: now}
 	return nil
+}
+
+// seatMachine is the host part of a seat "@<machine>/...", as the real store derives Agent.Machine.
+func seatMachine(seat string) string {
+	rest, ok := strings.CutPrefix(seat, "@")
+	if !ok {
+		return ""
+	}
+	host, _, ok := strings.Cut(rest, "/")
+	if !ok {
+		return ""
+	}
+	return host
+}
+
+// machineOf is the machine stored with a message from sender: its seat's, when it sends.
+func (f *fakeStore) machineOf(sender string) string {
+	if a, ok := f.agents[names.Key(sender)]; ok {
+		return a.Machine
+	}
+	return ""
 }
 
 func (f *fakeStore) Agent(_ context.Context, name string) (core.Agent, bool, error) {
@@ -183,7 +204,7 @@ func (f *fakeStore) InsertRoom(_ context.Context, sender, body string, now time.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
-	m := core.Message{ID: f.nextID, At: now, Sender: sender, Kind: core.KindRoom, Body: body}
+	m := core.Message{ID: f.nextID, At: now, Sender: sender, Machine: f.machineOf(sender), Kind: core.KindRoom, Body: body}
 	f.room = append(f.room, m)
 	if a, ok := f.agents[names.Key(sender)]; ok {
 		a.LastPublicAt = now
@@ -196,7 +217,7 @@ func (f *fakeStore) InsertPM(_ context.Context, sender string, to []string, body
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
-	m := core.Message{ID: f.nextID, At: now, Sender: sender, Kind: core.KindPM, Body: body}
+	m := core.Message{ID: f.nextID, At: now, Sender: sender, Machine: f.machineOf(sender), Kind: core.KindPM, Body: body}
 	f.pms = append(f.pms, m)
 	if f.lastPM == nil {
 		f.lastPM = map[[2]string]time.Time{}
@@ -1071,6 +1092,108 @@ func TestUrgentLines(t *testing.T) {
 		"room carol: two", "room carol: three")
 }
 
+// mairc-dem: a line from another machine than the reader's names the sender's machine, in hook output, irc_read,
+// events and the topic; lines from the reader's own machine, and every line to a reader whose seat names no machine,
+// are as before.
+func TestMachineOnLines(t *testing.T) {
+	ctx := t.Context()
+	st := newFakeStore()
+	clk := &fakeClock{now: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)}
+	for name, seat := range map[string]string{
+		"bob": "@hub/tmux:%1", "ann": "@hub/tmux:%2", "owl": "@spoke1/tmux:%1", "old": "tmux:%9",
+	} {
+		if err := st.UpsertAgent(ctx, name, seat, clk.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := noCooldown()
+	set.CheckRoomEvery = 1
+	s := New(ctx, st, clk, set, seqRand())
+	for _, name := range []string{"bob", "owl", "old"} {
+		if _, err := s.HookEvent(ctx, name, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, feedCursor, err := s.After(ctx, "bob", core.KindRoom, "", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct{ from, to, text string }{
+		{"owl", "bob", "from the spoke"},
+		{"ann", "bob", "from the hub"},
+		{"bob", "owl", "to the spoke"},
+		{"owl", "old", "to an old client"},
+	} {
+		if _, err := s.Send(ctx, m.from, []string{m.to}, m.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Send(ctx, "owl", nil, "room from the spoke"); err != nil {
+		t.Fatal(err)
+	}
+	// The machine is for showing only: a name addressed with it is no name.
+	if _, err := s.Send(ctx, "bob", []string{"owl@spoke1"}, "x"); err == nil || err.Error() != "unknown: owl@spoke1" {
+		t.Fatalf("to owl@spoke1: %v", err)
+	}
+	if _, err := s.SetTopic(ctx, "ann", "goal: two machines"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		want []string
+	}{
+		{"bob", []string{
+			"topic ann: goal: two machines", "pm owl@spoke1: from the spoke", "pm ann: from the hub",
+			"room owl@spoke1: room from the spoke", "room ann: goal: two machines",
+		}},
+		{"owl", []string{
+			"topic ann@hub: goal: two machines", "pm bob@hub: to the spoke",
+			"room ann@hub: goal: two machines",
+		}},
+		{"old", []string{
+			"topic ann: goal: two machines", "pm owl: to an old client",
+			"room owl: room from the spoke", "room ann: goal: two machines",
+		}},
+	} {
+		got, err := s.HookEvent(ctx, c.name, false)
+		if err != nil || !slices.Equal(bodies(got), c.want) {
+			t.Errorf("HookEvent(%s) = %q %v, want %q", c.name, bodies(got), err, c.want)
+		}
+	}
+	if got, err := s.Read(ctx, "owl", 2, 0); err != nil || !slices.Equal(bodies(got),
+		[]string{"room owl: room from the spoke", "room ann@hub: goal: two machines"}) {
+		t.Errorf("Read(owl) = %q %v", bodies(got), err)
+	}
+	if got, _, _, err := s.After(ctx, "bob", core.KindRoom, feedCursor, 0, 10); err != nil || !slices.Equal(bodies(got),
+		[]string{"room owl@spoke1: room from the spoke", "room ann: goal: two machines"}) {
+		t.Errorf("After(bob) = %q %v", bodies(got), err)
+	}
+	if got, _, _, err := s.After(ctx, "", core.KindRoom, feedCursor, 0, 10); err != nil || !slices.Equal(bodies(got),
+		[]string{"room owl@spoke1: room from the spoke", "room ann@hub: goal: two machines"}) {
+		t.Errorf("After(tail) = %q %v", bodies(got), err)
+	}
+	for name, want := range map[string]string{"owl": "hub", "bob": "", "old": "", "": "hub"} {
+		if tp, err := s.Topic(ctx, name); err != nil || tp.Machine != want {
+			t.Errorf("Topic(%q) = %+v %v, want machine %q", name, tp, err, want)
+		}
+	}
+	// A seat moved behind the chat layer (the daemon's MoveSeat) counts at the next delivery.
+	st.mu.Lock()
+	st.agents[names.Key("old")].Seat, st.agents[names.Key("old")].Machine = "@spoke1/tmux:%9", "spoke1"
+	st.mu.Unlock()
+	for _, m := range []struct{ from, text, want string }{
+		{"owl", "same machine now", "pm owl: same machine now"},
+		{"bob", "from the hub", "pm bob@hub: from the hub"},
+	} {
+		if _, err := s.Send(ctx, m.from, []string{"old"}, m.text); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.HookEvent(ctx, "old", false); err != nil || len(got) == 0 || got[0].Line() != m.want {
+			t.Errorf("after the move: %q %v, want %q first", bodies(got), err, m.want)
+		}
+	}
+}
+
 func topicLines(ms []core.Message) []string {
 	var out []string
 	for _, m := range ms {
@@ -1145,7 +1268,7 @@ func TestSetTopic(t *testing.T) {
 		}
 	}
 	s.Reload(noCooldown())
-	if tp, err := s.Topic(ctx); err != nil || tp.Text != "goal: ship rc6" || tp.Setter != "alice" || !tp.At.Equal(clk.Now()) {
+	if tp, err := s.Topic(ctx, "bob"); err != nil || tp.Text != "goal: ship rc6" || tp.Setter != "alice" || !tp.At.Equal(clk.Now()) {
 		t.Fatalf("Topic = %+v %v", tp, err)
 	}
 
@@ -1153,7 +1276,7 @@ func TestSetTopic(t *testing.T) {
 	if got, err := s.SetTopic(ctx, "bob", "  "); err != nil || got != "" {
 		t.Fatalf("clear = %q %v", got, err)
 	}
-	if tp, _ := s.Topic(ctx); tp != (core.Topic{}) || st.topic != (core.Topic{}) || len(st.room) != lines {
+	if tp, _ := s.Topic(ctx, "bob"); tp != (core.Topic{}) || st.topic != (core.Topic{}) || len(st.room) != lines {
 		t.Fatalf("cleared: %+v, stored %+v, %d room lines, want %d", tp, st.topic, len(st.room), lines)
 	}
 	if got, err := s.HookEvent(ctx, "bob", true); err != nil || topicLines(got) != nil {
@@ -1164,7 +1287,7 @@ func TestSetTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := New(ctx, st, clk, noCooldown(), seqRand())
-	if tp, err := restarted.Topic(ctx); err != nil || tp.Text != "goal: ship rc7" || tp.Setter != "bob" {
+	if tp, err := restarted.Topic(ctx, "bob"); err != nil || tp.Text != "goal: ship rc7" || tp.Setter != "bob" {
 		t.Fatalf("after a restart = %+v %v", tp, err)
 	}
 }

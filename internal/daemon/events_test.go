@@ -208,10 +208,11 @@ func TestEventsStreamOverHTTP(t *testing.T) {
 
 // tailRecord is one line of GET /v1/tail.
 type tailRecord struct {
-	ID     int64  `json:"id"`
-	AtMS   int64  `json:"at_ms"`
-	Sender string `json:"sender"`
-	Body   string `json:"body"`
+	ID      int64  `json:"id"`
+	AtMS    int64  `json:"at_ms"`
+	Sender  string `json:"sender"`
+	Machine string `json:"machine"`
+	Body    string `json:"body"`
 }
 
 // GET /v1/tail (mairc-un9): with since_ms the kept room lines of that long ago, then each room line as it is sent;
@@ -272,7 +273,8 @@ func TestTailOverHTTP(t *testing.T) {
 		}
 	}
 	r := bufio.NewReader(resp.Body)
-	if got := next(r); got.Sender != "owl" || got.Body != "before" || got.AtMS != f.clock.Now().UnixMilli() {
+	// Each line names its sender's machine, for the reader to compare with its own (mairc-dem).
+	if got := next(r); got.Sender != "owl" || got.Machine != "pc" || got.Body != "before" || got.AtMS != f.clock.Now().UnixMilli() {
 		t.Fatalf("backlog: %+v", got)
 	}
 	send("fox", `{"text":"live"}`)

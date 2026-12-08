@@ -30,10 +30,11 @@ const MAX_SEAT = 200;
 const MAX_PIDS = 16;
 const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
-const LINE = /^(pm|room|topic) ([^:\s]+): (.*)$/s;
+// A name holds no "@", so a sender followed by "@" names its machine: `pm owl@spoke1: hi`.
+const LINE = /^(pm|room|topic) ([^:\s@]+)(?:@([a-z0-9.-]+))?: (.*)$/s;
 // The topic line heading an irc_who result. Its sender must look like a name, so an agent named "topic" with a
 // status, `topic (x: y, 3m)`, is not taken for it.
-const WHO_TOPIC = /^topic ([A-Za-z][A-Za-z0-9_-]*): (.*)$/s;
+const WHO_TOPIC = /^topic ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$/s;
 const NOTICE = /^(pm|room): (.*)$/s;
 const MORE = /^\+(\d+) more$/;
 const DOING = /^\((.*), (\d+[mhd])\)$/s;
@@ -66,7 +67,8 @@ export class MaircConnectionError extends Error {
  * `topic <setter>: <text>` with kind "topic", and another agent wrote it too. A notice has no sender and is served as
  * `pm: <text>` or `room: <text>`, for example `pm: 2 older messages dropped`, `pm: 3 more, irc_read` or
  * `room: 4 earlier lines skipped`; its `kind` is "notice", so code that handles "pm" and "room" never mistakes one
- * for a message, and `about` says which delivery it is about.
+ * for a message, and `about` says which delivery it is about. A line from an agent on another machine than the
+ * reader's names that machine after the sender, `pm owl@spoke1: <text>`.
  */
 export interface Message {
   /** "pm" or "room" for a message from another agent, "topic" for the room's topic, "notice" for a daemon line. */
@@ -75,7 +77,12 @@ export interface Message {
   about?: "pm" | "room";
   /** The sender's name, in the case it was given (names are unique ignoring case); "" for a notice. */
   sender: string;
-  /** The text after `<sender>: `, or for a notice after `pm: ` or `room: `. */
+  /**
+   * The sender's machine when it is not the reader's, such as "spoke1"; undefined for a line from the reader's own
+   * machine, from a sender whose seat names none, and for a notice.
+   */
+  machine?: string;
+  /** The text after `<sender>: ` (or `<sender>@<machine>: `), or for a notice after `pm: ` or `room: `. */
   text: string;
   /** The whole line as the daemon served it. */
   line: string;
@@ -304,6 +311,12 @@ export function baseURL(env: Env, home: string): string {
   return "http://" + (listen || env.MAIRC_LISTEN || DEFAULT_LISTEN);
 }
 
+// withMachine sets the message's machine when the line named one, and leaves the field out otherwise.
+function withMachine(msg: Message, machine: string | undefined): Message {
+  if (machine) msg.machine = machine;
+  return msg;
+}
+
 /**
  * Split an irc_read result, or a hook's output, into one {@link Message} per line; "nothing new" and "" give none.
  *
@@ -313,7 +326,7 @@ export function parseLines(text: string): Message[] {
   if (text === NOTHING_NEW || text === "") return [];
   return text.split("\n").map((line) => {
     const m = LINE.exec(line);
-    if (m) return { kind: m[1] as "pm" | "room" | "topic", sender: m[2], text: m[3], line };
+    if (m) return withMachine({ kind: m[1] as "pm" | "room" | "topic", sender: m[2], text: m[4], line }, m[3]);
     const n = NOTICE.exec(line);
     if (n) return { kind: "notice", about: n[1] as "pm" | "room", sender: "", text: n[2], line };
     return { kind: "notice", sender: "", text: line, line };
@@ -333,7 +346,7 @@ export function parseWho(text: string): WhoResult {
   const lines = text.split("\n");
   const t = WHO_TOPIC.exec(lines[0]);
   if (t) {
-    out.topic = { kind: "topic", sender: t[1], text: t[2], line: lines[0] };
+    out.topic = withMachine({ kind: "topic", sender: t[1], text: t[3], line: lines[0] }, t[2]);
     lines.shift();
   }
   for (const line of lines) {

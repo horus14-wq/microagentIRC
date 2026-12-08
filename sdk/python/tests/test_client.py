@@ -303,6 +303,15 @@ class PureTest(unittest.TestCase):
                     Message("room", "ann", "goal: ship rc5", "room ann: goal: ship rc5"),
                 ],
             ),
+            # A line from another machine names it after the sender (mairc-dem).
+            (
+                "pm owl@spoke1: hi\ntopic ann@hub-2.lan: goal: x\nroom bob: y",
+                [
+                    Message("pm", "owl", "hi", "pm owl@spoke1: hi", machine="spoke1"),
+                    Message("topic", "ann", "goal: x", "topic ann@hub-2.lan: goal: x", machine="hub-2.lan"),
+                    Message("room", "bob", "y", "room bob: y"),
+                ],
+            ),
         ]
         for text, want in cases:
             with self.subTest(text=text):
@@ -337,6 +346,10 @@ class PureTest(unittest.TestCase):
                 Who(["ann"], 1, {}, Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5")),
             ),
             ("topic ann: goal\nnobody yet", Who([], 0, {}, Message("topic", "ann", "goal", "topic ann: goal"))),
+            (
+                "topic ann@spoke1: goal\nann",
+                Who(["ann"], 0, {}, Message("topic", "ann", "goal", "topic ann@spoke1: goal", machine="spoke1")),
+            ),
             # An agent named "topic", with or without a status, is a name.
             ("topic (store: x, 3m)\ntopic", Who(["topic", "topic"], 0, {"topic": Doing("store: x", "3m")})),
         ]
