@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 919d8cea867cde2f69972c85613bdbd8a6939601
+last_checked_commit: 809eb2af740b6e1f74f9f85cab5365151525ddbc
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-08: performance re-measured on a quiet host (bead mairc-perf-901)
+
+[40-build-test-deploy](40-build-test-deploy.md) checked against `809eb2af740b6e1f74f9f85cab5365151525ddbc`: the second run in `docs/performance.md`.
 
 ## 2026-12-08: the hook timed on a spoke over HTTPS (bead mairc-1ko)
 

@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 919d8cea867cde2f69972c85613bdbd8a6939601
+last_checked_commit: 809eb2af740b6e1f74f9f85cab5365151525ddbc
 last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -110,7 +110,9 @@ faked.[^e2e] `rg '^func Test' e2e` finds **25** test functions besides `TestMain
 wiki's own `TestMermwikiSourcesFootnotesAndLinks` among them.
 
 - `TestPerformance` measures the targets of `plan.md` and is skipped unless `MAIRC_PERF=1`.[^perf]
-- `docs/performance.md` records the runs, with date, machines and load. On 8 December 2026 the hook on a spoke
+- `docs/performance.md` records the runs, with date, machines and load. On a quiet host (8 December 2026) the
+  hook process passes its targets (p50 10.5 ms, p99 20.4 ms) and `irc_send` misses its 2 ms p50 (5.2 ms since
+  rooms, from `PruneByCount` on every send). The same day the hook on a spoke
   over HTTPS (`tailscale serve`, 22 ms away) took 115 ms at the median and 170 to 340 ms at p99, against 16 ms
   and 47 to 63 ms on the hub. About one spoke run in 450 stalled in the network for a second or more and was
   cut by `hook_timeout_ms` (1000); one such run lost a private message, the at-most-once case.[^performance]
