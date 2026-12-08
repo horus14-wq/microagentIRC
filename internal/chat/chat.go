@@ -17,7 +17,7 @@ import (
 	"github.com/horus14-wq/microagentIRC/internal/names"
 )
 
-// whoLimit is the most names Who returns.
+// whoLimit is the most names Who returns; the rest are counted.
 const whoLimit = 50
 
 // hookPMLimit is the most private messages one hook delivery injects; the rest wait for the next one or irc_read.
@@ -508,18 +508,29 @@ func (s *Service) After(ctx context.Context, name string, kind core.Kind, after 
 }
 
 // Who lists names seen within the retention window, most recent first, at most 50.
-func (s *Service) Who(ctx context.Context) ([]string, error) {
+func (s *Service) Who(ctx context.Context, prefix string) ([]string, int, error) {
 	set := s.current()
 	since := s.clock.Now().Add(-time.Duration(set.KeepHours) * time.Hour)
-	agents, err := s.store.Agents(ctx, since, whoLimit)
+	prefix = strings.TrimSpace(prefix)
+	// One more than the page: the count query runs only when there is something past it.
+	agents, err := s.store.Agents(ctx, since, prefix, whoLimit+1)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	more := 0
+	if len(agents) > whoLimit {
+		agents = agents[:whoLimit]
+		total, err := s.store.AgentCount(ctx, since, prefix)
+		if err != nil {
+			return nil, 0, err
+		}
+		more = max(total-whoLimit, 0)
 	}
 	names := make([]string, 0, len(agents))
 	for _, a := range agents {
 		names = append(names, a.Name)
 	}
-	return names, nil
+	return names, more, nil
 }
 
 // HookEvent counts one hook event for the agent and returns what is due now, already marked delivered. When nothing

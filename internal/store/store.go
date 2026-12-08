@@ -411,8 +411,8 @@ func (s *Store) AgentBySeat(ctx context.Context, seat string) (core.Agent, bool,
 }
 
 // Agents lists agents seen at or after since, most recently seen first (core.Store).
-func (s *Store) Agents(ctx context.Context, since time.Time, limit int) ([]core.Agent, error) {
-	rows, err := s.stmts["Agents"].QueryContext(ctx, ms(since), limit)
+func (s *Store) Agents(ctx context.Context, since time.Time, prefix string, limit int) ([]core.Agent, error) {
+	rows, err := s.stmts["Agents"].QueryContext(ctx, ms(since), startsWith(prefix), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -426,6 +426,19 @@ func (s *Store) Agents(ctx context.Context, since time.Time, limit int) ([]core.
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// AgentCount counts the agents seen at or after since whose names start with prefix, ignoring case (core.Store).
+func (s *Store) AgentCount(ctx context.Context, since time.Time, prefix string) (int, error) {
+	var n int
+	err := s.stmts["AgentCount"].QueryRowContext(ctx, ms(since), startsWith(prefix)).Scan(&n)
+	return n, err
+}
+
+// startsWith is the LIKE pattern for names that start with prefix, with LIKE's own characters escaped. LIKE ignores
+// ASCII case, as names are compared.
+func startsWith(prefix string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
 }
 
 // Touch sets the agent's last-seen time (core.Store).

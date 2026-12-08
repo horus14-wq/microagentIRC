@@ -128,8 +128,11 @@ type Store interface {
 	Agent(ctx context.Context, name string) (a Agent, ok bool, err error)
 	// AgentBySeat returns the agent bound to the seat, or ok=false.
 	AgentBySeat(ctx context.Context, seat string) (a Agent, ok bool, err error)
-	// Agents lists agents seen at or after since, most recently seen first, at most limit.
-	Agents(ctx context.Context, since time.Time, limit int) ([]Agent, error)
+	// Agents lists agents seen at or after since whose names start with prefix, ignoring case ("" for all), most
+	// recently seen first, at most limit.
+	Agents(ctx context.Context, since time.Time, prefix string, limit int) ([]Agent, error)
+	// AgentCount counts the agents Agents would list without a limit.
+	AgentCount(ctx context.Context, since time.Time, prefix string) (int, error)
 	// Touch sets the agent's last-seen time.
 	Touch(ctx context.Context, name string, now time.Time) error
 
@@ -224,8 +227,9 @@ type Chat interface {
 	// n <= 0 means the configured maximum, skip <= 0 the newest lines. Only a read with skip <= 0 moves the room
 	// cursor.
 	Read(ctx context.Context, name string, n, skip int) ([]Message, error)
-	// Who lists names seen within the retention window, most recent first.
-	Who(ctx context.Context) ([]string, error)
+	// Who lists names seen within the retention window that start with prefix, ignoring case ("" for all), most
+	// recent first, at most 50; more is how many others match.
+	Who(ctx context.Context, prefix string) (names []string, more int, err error)
 	// HookEvent counts one hook event for the agent and returns what is due for delivery now, already marked
 	// delivered. It returns nil when nothing is due; that path must not touch the database.
 	HookEvent(ctx context.Context, name string) ([]Message, error)

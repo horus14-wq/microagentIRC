@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
@@ -112,21 +113,27 @@ func All(chat core.Chat) []core.Tool {
 		},
 		{
 			Name:        "irc_who",
-			Description: "Names seen recently.",
-			InputSchema: `{"type":"object"}`,
+			Description: "Names seen recently; prefix filters.",
+			InputSchema: `{"type":"object","properties":{"prefix":{"type":"string"}}}`,
 			Call: func(ctx context.Context, _ *core.Session, args []byte) core.ToolResult {
-				var in struct{}
+				var in struct {
+					Prefix string `json:"prefix"`
+				}
 				if !parse(args, &in) {
 					return fail(badArguments)
 				}
-				names, err := chat.Who(ctx)
+				names, more, err := chat.Who(ctx, in.Prefix)
 				if err != nil {
 					return fail(err.Error())
 				}
 				if len(names) == 0 {
 					return ok(nobodyYet)
 				}
-				return ok(strings.Join(names, " "))
+				line := strings.Join(names, " ")
+				if more > 0 {
+					line += " +" + strconv.Itoa(more) + " more"
+				}
+				return ok(line)
 			},
 		},
 	}

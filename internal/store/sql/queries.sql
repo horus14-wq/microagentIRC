@@ -21,7 +21,10 @@ SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor FR
 
 -- name: Agents
 SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, room_cursor FROM agent
-WHERE last_seen_ms >= ? ORDER BY last_seen_ms DESC, name LIMIT ?;
+WHERE last_seen_ms >= ? AND name LIKE ? ESCAPE '\' ORDER BY last_seen_ms DESC, name LIMIT ?;
+
+-- name: AgentCount
+SELECT COUNT(*) FROM agent WHERE last_seen_ms >= ? AND name LIKE ? ESCAPE '\';
 
 -- name: Touch
 UPDATE agent SET last_seen_ms = ? WHERE name = ?;

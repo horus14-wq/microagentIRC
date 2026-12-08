@@ -17,18 +17,20 @@ import (
 
 // fakeChat records the calls it receives and answers what the test sets.
 type fakeChat struct {
-	err      error
-	name     string
-	msgs     []core.Message
-	who      []string
-	gotWant  string
-	gotSeat  string
-	gotFrom  string
-	gotTo    []string
-	gotText  string
-	gotN     int
-	gotSkip  int
-	sendSeen bool
+	err       error
+	name      string
+	msgs      []core.Message
+	who       []string
+	whoMore   int
+	gotPrefix string
+	gotWant   string
+	gotSeat   string
+	gotFrom   string
+	gotTo     []string
+	gotText   string
+	gotN      int
+	gotSkip   int
+	sendSeen  bool
 }
 
 func (f *fakeChat) SetName(_ context.Context, want, seat string) (string, error) {
@@ -54,11 +56,12 @@ func (f *fakeChat) Read(_ context.Context, name string, n, skip int) ([]core.Mes
 	return f.msgs, nil
 }
 
-func (f *fakeChat) Who(context.Context) ([]string, error) {
+func (f *fakeChat) Who(_ context.Context, prefix string) ([]string, int, error) {
+	f.gotPrefix = prefix
 	if f.err != nil {
-		return nil, f.err
+		return nil, 0, f.err
 	}
-	return f.who, nil
+	return f.who, f.whoMore, nil
 }
 
 func (f *fakeChat) HookEvent(context.Context, string) ([]core.Message, error) { return nil, nil }
@@ -80,7 +83,7 @@ func TestToolsVerbatimAndOrdered(t *testing.T) {
 		{"irc_name", "Set your chat name, or omit name to get one.", `{"type":"object","properties":{"name":{"type":"string"}}}`},
 		{"irc_send", `Send to the room, or privately: to="a,b".`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}`},
 		{"irc_read", "Unread private messages and the last n room lines; skip pages back.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
-		{"irc_who", "Names seen recently.", `{"type":"object"}`},
+		{"irc_who", "Names seen recently; prefix filters.", `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
 	}
 	got := All(&fakeChat{})
 	if len(got) != len(want) {
@@ -132,6 +135,7 @@ func TestBadArguments(t *testing.T) {
 		{"irc_read", `{"skip":"2"}`},
 		{"irc_read", `{"skip":0.5}`},
 		{"irc_who", `[1]`},
+		{"irc_who", `{"prefix":3}`},
 	}
 	for _, c := range cases {
 		f := &fakeChat{}
@@ -276,6 +280,11 @@ func TestIrcWho(t *testing.T) {
 	res = tool(t, &fakeChat{}, "irc_who").Call(t.Context(), &core.Session{}, nil)
 	if res.IsError || res.Text != "nobody yet" {
 		t.Fatalf("empty: %+v", res)
+	}
+	f := &fakeChat{who: []string{"reddog7", "redfox2"}, whoMore: 10}
+	res = tool(t, f, "irc_who").Call(t.Context(), &core.Session{}, []byte(`{"prefix":"red"}`))
+	if res.IsError || res.Text != "reddog7 redfox2 +10 more" || f.gotPrefix != "red" {
+		t.Fatalf("prefix and more: %+v, prefix %q", res, f.gotPrefix)
 	}
 }
 

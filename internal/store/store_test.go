@@ -277,15 +277,44 @@ func TestAgentLookupsAndTimes(t *testing.T) {
 	}
 
 	must(t, s.Touch(ctx, "fox", t0.Add(time.Minute)))
-	listed, err := s.Agents(ctx, t0.Add(-time.Hour), 10)
+	listed, err := s.Agents(ctx, t0.Add(-time.Hour), "", 10)
 	must(t, err)
 	if len(listed) != 2 || listed[0].Name != "fox" || listed[1].Name != "dog" {
 		t.Fatalf("agents since an hour ago, most recent first: %+v", listed)
 	}
-	limited, err := s.Agents(ctx, time.Time{}, 1)
+	limited, err := s.Agents(ctx, time.Time{}, "", 1)
 	must(t, err)
 	if len(limited) != 1 || limited[0].Name != "fox" {
 		t.Fatalf("limit 1: %+v", limited)
+	}
+	// A prefix matches the start of a name, ignoring case; LIKE's own characters in it match only themselves.
+	must(t, s.UpsertAgent(ctx, "Fo_x9", "", t0))
+	must(t, s.UpsertAgent(ctx, "foax", "", t0))
+	for _, c := range []struct {
+		prefix string
+		want   []string
+	}{
+		{"FO", []string{"fox", "Fo_x9", "foax"}},
+		{"fo_", []string{"Fo_x9"}},
+		{"fo%", nil},
+		{"d", []string{"dog"}},
+		{"z", nil},
+	} {
+		got, err := s.Agents(ctx, time.Time{}, c.prefix, 10)
+		must(t, err)
+		gotNames := make([]string, 0, len(got))
+		for _, a := range got {
+			gotNames = append(gotNames, a.Name)
+		}
+		slices.Sort(gotNames)
+		want := slices.Clone(c.want)
+		slices.Sort(want)
+		if !slices.Equal(gotNames, want) {
+			t.Fatalf("Agents(prefix %q) = %v, want %v", c.prefix, gotNames, want)
+		}
+		if n, err := s.AgentCount(ctx, time.Time{}, c.prefix); err != nil || n != len(c.want) {
+			t.Fatalf("AgentCount(prefix %q) = %d %v, want %d", c.prefix, n, err, len(c.want))
+		}
 	}
 
 	if _, err := s.InsertRoom(ctx, "fox", "hello", t0.Add(2*time.Minute)); err != nil {
@@ -982,7 +1011,7 @@ func TestParseQueries(t *testing.T) {
 	for _, name := range []string{
 		"AgentSeat", "ReleaseSeat", "InsertAgent", "UpdateAgent", "AgentByName", "AgentBySeat", "Agents", "Touch",
 		"InsertMessage", "SetLastPublic", "SetLastPrivate", "InsertDelivery", "UnreadPMs", "MarkDeliveredUpTo", "UnreadCount", "RoomCountSince",
-		"RoomBetween",
+		"RoomBetween", "AgentCount",
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
@@ -992,8 +1021,8 @@ func TestParseQueries(t *testing.T) {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 38 {
-		t.Errorf("queries.sql has %d statements, the code uses 38", len(embedded))
+	if len(embedded) != 39 {
+		t.Errorf("queries.sql has %d statements, the code uses 39", len(embedded))
 	}
 }
 

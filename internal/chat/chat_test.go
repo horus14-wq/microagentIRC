@@ -104,21 +104,38 @@ func (f *fakeStore) AgentBySeat(_ context.Context, seat string) (core.Agent, boo
 	return *best, true, nil
 }
 
-func (f *fakeStore) Agents(_ context.Context, since time.Time, limit int) ([]core.Agent, error) {
+func (f *fakeStore) Agents(_ context.Context, since time.Time, prefix string, limit int) ([]core.Agent, error) {
 	f.hit()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []core.Agent
-	for _, a := range f.agents {
-		if !a.LastSeen.Before(since) {
-			out = append(out, *a)
-		}
-	}
-	slices.SortFunc(out, func(a, b core.Agent) int { return b.LastSeen.Compare(a.LastSeen) })
+	out := f.agentsSeen(since, prefix)
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (f *fakeStore) AgentCount(_ context.Context, since time.Time, prefix string) (int, error) {
+	f.hit()
+	f.counts.Add(1)
+	return len(f.agentsSeen(since, prefix)), nil
+}
+
+// agentsSeen is every agent seen at or after since whose name starts with prefix, ignoring case, newest first.
+func (f *fakeStore) agentsSeen(since time.Time, prefix string) []core.Agent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []core.Agent
+	for _, a := range f.agents {
+		if !a.LastSeen.Before(since) && strings.HasPrefix(names.Key(a.Name), names.Key(prefix)) {
+			out = append(out, *a)
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Agent) int {
+		if c := b.LastSeen.Compare(a.LastSeen); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }
 
 func (f *fakeStore) Touch(_ context.Context, name string, now time.Time) error {
@@ -864,9 +881,57 @@ func TestWhoRecentFirst(t *testing.T) {
 	s, st, clk := setup(t, noCooldown(), "alice", "bob")
 	clk.add(time.Minute)
 	_ = st.Touch(ctx, "bob", clk.Now())
-	got, err := s.Who(ctx)
-	if err != nil || !slices.Equal(got, []string{"bob", "alice"}) {
-		t.Fatalf("who %v %v", got, err)
+	got, more, err := s.Who(ctx, "")
+	if err != nil || more != 0 || !slices.Equal(got, []string{"bob", "alice"}) {
+		t.Fatalf("who %v %d %v", got, more, err)
+	}
+}
+
+// mairc-irc-who-more-7go: past 50 names Who counts the rest; a prefix filters, ignoring case. The count query runs
+// only when more than 50 match.
+func TestWhoMoreAndPrefix(t *testing.T) {
+	cases := []struct {
+		name     string
+		agents   int // agents named redN for the first half and blueN for the rest, N from 1
+		prefix   string
+		names    int
+		more     int
+		counted  bool
+		firstHas string // a prefix every listed name has
+	}{
+		{"60 seen", 60, "", 50, 10, true, ""},
+		{"exactly 50", 50, "", 50, 0, false, ""},
+		{"fewer", 7, "", 7, 0, false, ""},
+		{"prefix", 60, "red", 30, 0, false, "red"},
+		{"prefix ignores case", 120, " RED ", 50, 10, true, "red"},
+		{"no match", 60, "green", 0, 0, false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, st, _ := setup(t, noCooldown())
+			for i := range tc.agents {
+				colour := "red"
+				if i >= tc.agents/2 {
+					colour = "blue"
+				}
+				if _, err := s.SetName(ctx, fmt.Sprintf("%s%d", colour, i+1), fmt.Sprintf("seat%d", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, more, err := s.Who(ctx, tc.prefix)
+			if err != nil || len(got) != tc.names || more != tc.more {
+				t.Fatalf("Who(%q) = %d names, %d more, %v; want %d, %d", tc.prefix, len(got), more, err, tc.names, tc.more)
+			}
+			for _, name := range got {
+				if !strings.HasPrefix(name, tc.firstHas) {
+					t.Fatalf("Who(%q) listed %s", tc.prefix, name)
+				}
+			}
+			if counted := st.counts.Load() > 0; counted != tc.counted {
+				t.Fatalf("count query ran: %v, want %v", counted, tc.counted)
+			}
+		})
 	}
 }
 

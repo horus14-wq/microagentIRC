@@ -1241,7 +1241,7 @@ type status struct {
 }
 
 func (s *server) serveStatus(w http.ResponseWriter, r *http.Request) {
-	names, err := s.chat.Who(r.Context())
+	names, _, err := s.chat.Who(r.Context(), "")
 	if err != nil {
 		s.logf("error: status: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
