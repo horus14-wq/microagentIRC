@@ -71,7 +71,7 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	case "config":
 		return runConfig(args[1:], getenv, stdout, stderr)
 	case "install":
-		return runInstall(args[1:], stdin, stdout, stderr)
+		return runInstall(args[1:], getenv, stdin, stdout, stderr)
 	case "status":
 		if !noArgs("status", args[1:], stderr) {
 			return 2
@@ -326,7 +326,7 @@ const installUsage = "usage: mairc install [--only cli,...] [--user|--project] [
 
 // runInstall sets mairc up for every supported coding CLI found on this machine (or those --only names), after one
 // yes/no question unless --yes or --dry-run.
-func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runInstall(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	scope := fs.String("scope", "user", "")
@@ -403,6 +403,10 @@ func runInstall(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	})
 	if code == 0 && *uninstall && !*dryRun && !*printOnly && len(onlyList) == 0 {
 		binaryStays(stableBinaryPath(home), stdout)
+	}
+	if code == 0 && !*uninstall && !*dryRun && !*printOnly {
+		// What was just written is checked as `mairc doctor` checks it; the install's own result is the exit code.
+		_ = checkSetup(getenv, stdin, stdout, stderr, setupCheck{scope: *scope, only: onlyList, afterInstall: true})
 	}
 	return code
 }
@@ -573,6 +577,21 @@ func runDoctor(args []string, getenv func(string) string, stdin io.Reader, stdou
 		_, _ = fmt.Fprintln(stderr, msg)
 		return 2
 	}
+	return checkSetup(getenv, stdin, stdout, stderr, setupCheck{scope: *scope, only: onlyList, live: *live, yes: *assumeYes})
+}
+
+// setupCheck is what one doctor check covers: the install scope, the CLIs (all when only is empty), whether to run
+// each CLI live (asking first unless yes), and whether it follows an install that just wrote the entries.
+type setupCheck struct {
+	scope        string
+	only         []string
+	live, yes    bool
+	afterInstall bool
+}
+
+// checkSetup runs the doctor's checks and prints one line each; it returns the doctor's exit code. After an install
+// on a machine that runs its own daemon (not a hub's spoke), a daemon that is not running yet is not a problem.
+func checkSetup(getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, c setupCheck) int {
 	p, err := config.ResolvePaths(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -589,9 +608,9 @@ func runDoctor(args []string, getenv func(string) string, stdin io.Reader, stdou
 	cwd, _ := os.Getwd()
 	self, _ := os.Executable()
 	statuses := install.Statuses(install.Options{
-		Binary: self, Scope: *scope, Home: home, Project: cwd, GOOS: runtime.GOOS, LookPath: exec.LookPath,
+		Binary: self, Scope: c.scope, Home: home, Project: cwd, GOOS: runtime.GOOS, LookPath: exec.LookPath,
 		Exec: probeExec,
-		Only: onlyList,
+		Only: c.only,
 	})
 	base := config.BaseURL(settings)
 	probes := doctor.Probes{
@@ -600,11 +619,14 @@ func runDoctor(args []string, getenv func(string) string, stdin io.Reader, stdou
 		Hook:   runHookCommand,
 	}
 	var confirm func(string) bool
-	if *live {
+	if c.live {
 		probes.Live = func(cli string) (bool, error) { return liveRun(base, token, cli) }
-		confirm = askSpend(stdin, stdout, *assumeYes)
+		confirm = askSpend(stdin, stdout, c.yes)
 	}
-	return doctor.Run(doctor.Options{Out: stdout, Daemon: base, CLIs: statuses, Probes: probes, Live: *live, Spend: confirm})
+	return doctor.Run(doctor.Options{
+		Out: stdout, Daemon: base, CLIs: statuses, Probes: probes, Live: c.live, Spend: confirm,
+		AfterInstall: c.afterInstall && settings.Hub == "",
+	})
 }
 
 // shimSession is the agent CLI session the shim reports: the one the CLI put in the environment, else, under Prime

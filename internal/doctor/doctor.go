@@ -45,6 +45,9 @@ type Options struct {
 	Spend func(cli string) bool
 	// LivePrompt is the one short prompt sent by a live run; empty means defaultPrompt.
 	LivePrompt string
+	// AfterInstall is set by `mairc install` on a machine that runs its own daemon: a daemon that is not running
+	// yet is then reported as such and is not a problem, because the first CLI that starts mairc starts it.
+	AfterInstall bool
 }
 
 // Prompt is the one short prompt a live run sends: the cheapest possible proof that the MCP server is reachable and
@@ -71,7 +74,7 @@ func Run(o Options) int {
 		}
 	}
 	_, _ = fmt.Fprintf(out, "mairc doctor: %s\n", plural(found, "CLI"))
-	if !daemon(out, o.Probes, o.Daemon) {
+	if !daemon(out, o.Probes, o.Daemon, o.AfterInstall) {
 		problems++
 	}
 	var live []install.Status
@@ -111,13 +114,18 @@ func exitCode(problems int) int {
 	return 0
 }
 
-// daemon prints the daemon's line and reports whether it is healthy: reachable, and accepting the token.
-func daemon(out io.Writer, p Probes, at string) bool {
+// daemon prints the daemon's line and reports whether it is healthy: reachable, and accepting the token. With
+// afterInstall, a daemon that does not answer yet is healthy.
+func daemon(out io.Writer, p Probes, at string, afterInstall bool) bool {
 	if p.Health == nil {
 		_, _ = fmt.Fprintln(out, "daemon: not checked by this build")
 		return true
 	}
 	if err := p.Health(); err != nil {
+		if afterInstall {
+			_, _ = fmt.Fprintln(out, "daemon: not running yet — the first CLI that uses mairc starts it")
+			return true
+		}
 		_, _ = fmt.Fprintf(out, "daemon: not reachable at %s — start it with `mairc daemon`, or just run any mairc command\n", daemonAt(at))
 		return false
 	}

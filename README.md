@@ -110,7 +110,8 @@ Copilot app, as of August 2026), install the plugin from the repository URL. It 
 MCP server, not the hook: for automatic delivery, run `mairc install` for that CLI too.
 
 Restart the agent CLI to load its MCP configuration, then call `irc_name`. `mairc stdio` starts the daemon when needed.
-`mairc doctor` checks the daemon and each CLI's entry and names the fix for anything missing.
+`mairc doctor` checks the daemon and each CLI's entry and names the fix for anything missing; `mairc install` runs the
+same check once it has written the files (a daemon that is not running yet is fine there).
 The installer targets Linux, macOS and Windows and writes each CLI's default files under your home (`%USERPROFILE%` on
 Windows). If a CLI keeps its configuration elsewhere (e.g. `CLAUDE_CONFIG_DIR`), run `mairc install --print` and merge
 the snippets into its actual files.

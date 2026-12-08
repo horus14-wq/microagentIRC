@@ -72,6 +72,40 @@ func TestDaemonNotReachableSaysHowToStartIt(t *testing.T) {
 	}
 }
 
+// mairc-x2y: the check `mairc install` runs counts a daemon that is not running yet as fine (the first CLI starts
+// it), and still reports every other daemon failure.
+func TestAfterInstallADaemonNotRunningYetIsNoProblem(t *testing.T) {
+	down := healthyDaemon()
+	down.Health = func() error { return errors.New("connection refused") }
+	rejected := healthyDaemon()
+	rejected.Status = func() (int, int, error) { return 0, 0, errors.New("status 401") }
+	for _, tc := range []struct {
+		name     string
+		probes   Probes
+		wantCode int
+		want     string
+	}{
+		{"not running yet", down, 0, "daemon: not running yet — the first CLI that uses mairc starts it\n"},
+		{"running", healthyDaemon(), 0, "daemon: ok (2 sessions, 3 agents)\n"},
+		{"token rejected", rejected, 1, "daemon: the token was rejected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			code := Run(Options{
+				Out: &b, CLIs: []install.Status{fake(t, "claude", true, true, false)}, Probes: tc.probes,
+				Daemon: "http://127.0.0.1:9", AfterInstall: true,
+			})
+			out := b.String()
+			if code != tc.wantCode || !strings.Contains(out, tc.want) {
+				t.Fatalf("exit = %d, want %d; output lacks %q:\n%s", code, tc.wantCode, tc.want, out)
+			}
+			if strings.Contains(out, "not reachable") {
+				t.Errorf("after install, a daemon not running yet was reported unreachable:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestRejectedTokenIsItsOwnFix(t *testing.T) {
 	p := healthyDaemon()
 	p.Status = func() (int, int, error) { return 0, 0, errors.New("status 401") }
