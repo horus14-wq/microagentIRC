@@ -31,6 +31,8 @@ Work items: beads in `.beads/` (prefix `mairc`). **Each bead is self-contained: 
    design journals or rule tables. Cite a bead id or `plan.md §n` only while it still points at what the comment
    says; `TODO` only as `TODO(mairc-xxx):` naming an open bead. Plain English; never name other private projects.
    Checked by golangci-lint (revive `exported`, `package-comments`) and ruff (`D1`); TypeScript is checked by hand.
+8. **The wiki.** A bead that changes the subject of a page in `docs/mermwiki/` updates that page and its
+   `last_checked_commit` (`TestMermwikiSourcesFootnotesAndLinks` checks its sources, footnotes and links).
 
 ## Toolchain
 

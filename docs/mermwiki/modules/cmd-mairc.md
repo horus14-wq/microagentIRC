@@ -1,0 +1,108 @@
+---
+type: Module
+title: cmd/mairc
+description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, doctor, token, release and version.
+tags: [cli, main, entry-point]
+status: draft
+last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_scope: cmd/mairc/*.go
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
+sources:
+  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
+  - { id: token, resource: ../../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
+  - { id: unix, resource: ../../../cmd/mairc/platform_unix.go, title: "cmd/mairc/platform_unix.go" }
+  - { id: windows, resource: ../../../cmd/mairc/platform_windows.go, title: "cmd/mairc/platform_windows.go" }
+  - { id: main-test, resource: ../../../cmd/mairc/main_test.go, title: "cmd/mairc/main_test.go" }
+  - { id: windows-test, resource: ../../../cmd/mairc/platform_windows_test.go, title: "cmd/mairc/platform_windows_test.go" }
+---
+
+# cmd/mairc
+
+## Responsibility
+
+`cmd/mairc` is the `mairc` binary. It only parses the command line and calls the packages. Beyond flags, the
+environment, signals and starting the daemon in the background, it adds no logic of its own.[^main]
+
+`version` defaults to `0.1.0` and can be overridden with `-ldflags "-X main.version=..."`.[^main] This is the
+binary's version, separate from the SDKs' `0.2.0`.
+
+## Subcommands
+
+`run(args, getenv, stdin, stdout, stderr)` dispatches and returns the exit code. With no subcommand, or an unknown
+one, it prints `usage: mairc daemon|stdio|hook|config|install|status|doctor|token|release|version` and exits
+2.[^main] `hook` is matched first, because it runs after every tool call of every agent.[^main]
+
+| Command | Calls | Notes |
+|---|---|---|
+| `mairc hook [--client claude\|plain\|agy] [--event E] [--name N] [--session S]` | `hook.Run` | Silent on every problem and always exits 0. Seat from `identity.HostSeat(identity.Seat(...))`, up to 8 ancestor pids, name from `--name` or `MAIRC_NAME`, session from `--session` or the environment. A terminal on stdin is not read. |
+| `mairc daemon` | `daemon.Run` | Stops on SIGINT, and SIGTERM on unix. Prints a fatal error to stderr and exits 1. |
+| `mairc stdio` | `shim.Run` | Starts the daemon if the token is missing and waits up to 3 s for the token file. On a spoke (`hub` set) it never starts a daemon. |
+| `mairc config [get K \| set K V]` | `config.Run` | Reload goes to `POST /v1/reload` with a 1 s limit. |
+| `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | `install.Run`, then a doctor check | May copy the binary to a stable path first. |
+| `mairc status` | `GET /v1/status` | Prints `running %s, %d agents, %d sessions, up %s` or `not running` (exit 1). |
+| `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | `install.Statuses`, `doctor.Run` | `--live` asks before spending tokens. |
+| `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | `config` token functions, then a reload | In `token.go`. |
+| `mairc release <name>` | `POST /v1/release` | Prints `released <name>`, `unknown: <name>`, `name in use`, `hub only` or `mairc daemon unavailable`. |
+| `mairc version` | none | Prints the version. |
+
+[^main][^token]
+
+## Key functions
+
+- `runHook` is the hot path. It resolves paths, reads `config.json` and the token, computes the seat and the
+  ancestor pids, and calls `hook.Run`. A bad flag also exits 0 with no output.[^main]
+- `runStdio` and `startDaemon`:[^main][^unix][^windows]
+  - `startDaemon` re-runs this binary as `daemon`, detached in its own session.
+  - The daemon's stdin is the null device, and its stdout and stderr append to `daemon.log`.
+  - It does not wait. A second daemon started at the same time finds the address held and exits 0.
+  - `detach` and `startDetached` are per platform. On Windows, the test `TestDetachRequestsJobBreakaway` covers
+    the job breakaway.[^windows-test]
+- `shimSession` reports the agent CLI's session id from the environment. Under Prime Agent it falls back to
+  `identity.PrimeAgentSession`.[^main]
+- `runInstall`:[^main][^unix][^windows]
+  - If the binary sits in a temporary or Downloads directory, it offers to copy it to `stableBinaryPath`. That
+    is `~/.local/bin/mairc` on unix and `~/bin/mairc.exe` on Windows.
+  - After a successful install it runs the same check as `mairc doctor`.
+- `checkSetup` wires [doctor](doctor.md) to real probes: `/healthz`, `/v1/status`, running the installed hook
+  command, and live CLI runs with a 3-minute limit (`doctorTimeout`).[^main]
+- `runToken`:[^token]
+  - `rotate` writes a new hub token. Unless `--now` is given, the old one keeps working for this machine's own
+    agents for 24 h (`previousTokenGrace`).
+  - `add` prints a machine token once.
+  - Every change is put in force by asking the daemon to reload.
+
+```mermaid
+flowchart LR
+  M["mairc args"] --> R{"run: first word"}
+  R --> H["hook: hook.Run"]
+  R --> D["daemon: daemon.Run"]
+  R --> S["stdio: shim.Run"]
+  R --> C["config: config.Run"]
+  R --> I["install: install.Run"]
+  R --> O["doctor: doctor.Run"]
+  R --> T["token: runToken"]
+  R --> X["status and release: HTTP to daemon"]
+  S -.->|"no token yet"| SD["startDaemon: mairc daemon, detached"]
+```
+
+## Who calls it, what it calls
+
+- Imports: [config](config.md), [daemon](daemon.md), [doctor](doctor.md), [hook](hook.md),
+  [identity](identity-and-names.md), [install](install.md) and [shim](shim.md).[^main]
+- Callers: the agent CLIs run `mairc stdio` as their MCP server and `mairc hook` as their hook. People run the
+  rest. The [e2e](e2e.md) tests build and run the binary.
+- See [install and first run](../flows/install-and-first-run.md).
+
+## Tests
+
+There are 19 test functions (`grep -c '^func Test'`): 18 in `main_test.go` and 1 in the Windows-only
+`platform_windows_test.go`.[^main-test][^windows-test]
+`TestBuildLinksOnlyAllowedModules` builds with `CGO_ENABLED=0` and fails if the binary links any module other
+than this one and `modernc.org/sqlite`'s closure.[^main-test]
+
+[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
+[^token]: [cmd/mairc/token.go](../../../cmd/mairc/token.go)
+[^unix]: [cmd/mairc/platform_unix.go](../../../cmd/mairc/platform_unix.go)
+[^windows]: [cmd/mairc/platform_windows.go](../../../cmd/mairc/platform_windows.go)
+[^main-test]: [cmd/mairc/main_test.go](../../../cmd/mairc/main_test.go)
+[^windows-test]: [cmd/mairc/platform_windows_test.go](../../../cmd/mairc/platform_windows_test.go)

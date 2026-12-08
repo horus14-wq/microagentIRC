@@ -1,0 +1,68 @@
+---
+type: Log
+title: Wiki log
+description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
+tags: [log, wiki]
+status: draft
+last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_scope: docs/mermwiki/**/*.md
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
+sources:
+  - { id: test, resource: ../../e2e/mermwiki_test.go, title: "e2e/mermwiki_test.go" }
+  - { id: agents, resource: ../../AGENTS.md, title: "AGENTS.md" }
+  - { id: beads, resource: ../../.beads/issues.jsonl, title: ".beads/issues.jsonl" }
+---
+
+# Wiki log
+
+Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
+done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-08: first version (bead mairc-mermwiki-dhs)
+
+**Checked against** `6ef3839228f6623fa683e03f17d517a8d93e9060`, the head of `main` when writing began. The wiki
+itself, `e2e/mermwiki_test.go`, a line in the README, rule 8 in AGENTS.md and one sentence in `docs/protocol.md`
+(`/v1/release` answers `503` without a database) landed in the next commit.
+
+**Written** by Claude Code (claude-opus-5-5): the index and this log by the lead, and four sections by four
+writers in parallel, each given the same page format and told to write from the code and to say **unclear** rather
+than guess: the overview set (map, overview, C4 context and containers, glossary, build-test-deploy), the reference
+pages (database, boundaries), the 16 module pages and the 9 flow pages. 35 pages in all.
+
+**Counts recomputed** from the repository, not estimated: packages and the import graph from `go list`; queries
+(42), tables (4) and indexes (3) by `grep -c` over `internal/store/sql`; tools (4), HTTP routes (7), CLI commands
+(10) and supported CLIs (8) from the code; tests per package with `grep -c '^func Test'`.
+
+**Checks run**
+
+- `TestMermwikiSourcesFootnotesAndLinks`: every page's sources exist, every footnote names a source of its page,
+  every relative link resolves.[^test] Passes.
+- Mermaid: every block of every page rendered with Mermaid 11 (`@mermaid-js/mermaid-cli` 11.17.1, mermaid
+  11.17.2), outside the repository. All render; none drew an error picture. The repository does not run this
+  check: it needs Node and a browser.
+- By the writers: footnote definitions match their references; each index row matches its page's description.
+
+**Left unclear**
+
+- How the SDKs are published: no workflow or script in the repository does it
+  ([build, test and deploy](40-build-test-deploy.md)).
+- What a running script's session does after its agent renames itself
+  ([code mode](flows/code-mode-acting.md)).
+- Devin's `config.json` location on Windows; the code says it was not checked on a Windows machine
+  ([install](modules/install.md)).
+
+**Found while writing**, filed as beads:[^beads]
+
+- `mairc-jgp`: release builds never set `main.version`, so a tagged binary reports `0.1.0`.
+- `mairc-3tn`: `TestStartsDaemonWhenDown` in `internal/shim` sleeps 150 ms.
+
+**Not done**
+
+- No page is `stable`: none has been read line by line against the code by a second reader.
+- The pages were not re-checked against the commit that added them; the code did not change in it.
+- Claims are not checked by any test, only sources, footnotes and links. `last_checked_commit` says how old a
+  page's claims are.
+
+[^test]: [e2e/mermwiki_test.go](../../e2e/mermwiki_test.go)
+[^agents]: [AGENTS.md](../../AGENTS.md)
+[^beads]: [.beads/issues.jsonl](../../.beads/issues.jsonl)

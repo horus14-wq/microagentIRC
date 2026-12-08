@@ -1,0 +1,116 @@
+---
+type: Module
+title: internal/config
+description: Where mairc keeps its files, the settings file with its ranges, the mairc config command, and the hub and machine tokens behind mairc token.
+tags: [config, settings, paths, tokens]
+status: draft
+last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
+sources:
+  - { id: config, resource: ../../../internal/config/config.go, title: "internal/config/config.go" }
+  - { id: osdata, resource: ../../../internal/config/osdata.go, title: "internal/config/osdata.go" }
+  - { id: tokens, resource: ../../../internal/config/tokens.go, title: "internal/config/tokens.go" }
+  - { id: config-test, resource: ../../../internal/config/config_test.go, title: "internal/config/config_test.go" }
+  - { id: tokens-test, resource: ../../../internal/config/tokens_test.go, title: "internal/config/tokens_test.go" }
+  - { id: default-json, resource: ../../../testdata/vectors/config.default.json, title: "testdata/vectors/config.default.json" }
+  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
+  - { id: token-cmd, resource: ../../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
+---
+
+# internal/config
+
+## Responsibility
+
+`internal/config` covers three things:[^config][^osdata][^tokens]
+
+- where mairc keeps its files;
+- the `config.json` settings, with their validation and the `mairc config` command;
+- the token files: the hub token and the `machines.json` list of other machines' token hashes.
+
+## Paths
+
+`Paths` has `Home`, `Config`, `DB`, `Token`, `Log` and `PID`. The files are `config.json`, `mairc.db`, `token`,
+`daemon.log` and `daemon.pid`.[^config]
+
+`ResolvePaths(getenv)` uses `$MAIRC_HOME` when set. Otherwise it uses the per-OS data directory:[^osdata]
+
+| OS | Directory |
+|---|---|
+| darwin | `~/Library/Application Support/mairc` |
+| windows | `%LOCALAPPDATA%\mairc` |
+| others | `$XDG_DATA_HOME/mairc`, else `~/.local/share/mairc` |
+
+With no usable home it fails with texts such as `no home: set MAIRC_HOME, XDG_DATA_HOME or HOME`.[^osdata]
+`EnsureHome` creates the directory with mode 0700.[^config]
+
+## Settings
+
+- `Load(path)`:[^config]
+  - a missing file gives `core.DefaultSettings()`;
+  - an unknown key fails with `unknown setting: X`;
+  - the result is checked with `Validate`.
+- `Save(path, s)` writes atomically: a temporary file, fsync, then rename, with mode 0600.[^config]
+- `Get`, `Set` and `Keys` back `mairc config`. `Keys` follows the order of the settings table. `Set` accepts
+  `true`/`on`/`1` and `false`/`off`/`0` for booleans.[^config]
+- `BaseURL(s)` is where clients find the daemon: the hub when one is set, else `http://<listen>`.[^config]
+- `ReadToken(path)` reads the token file.[^config]
+
+Ranges enforced by `Set` and `Validate`:[^config]
+
+| Key | Range |
+|---|---|
+| `max_private_len`, `max_public_len` | 1 to 999 |
+| `max_room_lines` | 1 to 100 |
+| `private_cooldown_s`, `public_cooldown_s` | 0 to 86400 |
+| `keep_messages` | 1 to 1000000 |
+| `keep_hours` | 1 to 8760 |
+| `check_private_every`, `check_room_every` | 1 to 1000 |
+| `hook_timeout_ms` | 50 to 5000 |
+| `listen` | loopback only (`127.0.0.1`, `::1`, `localhost`), port 1 to 65535. Else `listen: must be a loopback host:port`. |
+| `hub` | empty, or `https://host[:port]` with nothing after it. Else `hub: must be https://host[:port] or empty`. |
+
+A value out of range fails with `<key>: must be between N and M`.[^config]
+
+## The mairc config command
+
+`Run(args, p, out, errOut, reload)` implements `mairc config`, `mairc config get <key>` and
+`mairc config set <key> <value>`.[^config]
+
+- Exit codes are 0, 1 and 2. The usage line is `usage: mairc config [get <key> | set <key> <value>]`.
+- After a save it asks the running daemon to reload. If the reload fails it prints
+  `saved; daemon not reloaded: <err>` and still exits 0.
+- [cmd/mairc](cmd-mairc.md) supplies the reload function, which POSTs to `/v1/reload`.[^main]
+
+## Tokens
+
+`tokens.go` keeps the tokens of machines that join a hub. A machine token exists only on the machine it was
+made for. The hub keeps only its SHA-256, in `machines.json` beside the token file.[^tokens]
+
+- `Machine{SHA256, Created, Until}`, with `Live(now)`.
+- `NewToken()` makes 32 random bytes as 64 hex characters. `HashToken` hashes one.
+- `WriteToken` writes `<path>.new`, then renames it, with mode 0600.
+- `ValidMachine`, `LoadMachines`, `SaveMachines` (sorted), `AddMachine` and `RevokeMachine` manage the file.
+  `AddMachine` refuses a machine that already has one: `machine X already has a token: revoke it first`.
+- `KeepPrevious` lets a rotated hub token keep working for this machine's own agents until a given time.
+  [cmd/mairc](cmd-mairc.md) uses 24 h.[^token-cmd]
+
+## Who calls it, what it calls
+
+- Imports: [core](core.md).[^config]
+- Importers: [cmd/mairc](cmd-mairc.md) and [daemon](daemon.md).[^main]
+
+## Tests
+
+There are 19 test functions (`grep -c '^func Test'`): 16 in `config_test.go` and 3 in
+`tokens_test.go`.[^config-test][^tokens-test] `config_test.go` checks the default settings against
+`testdata/vectors/config.default.json`.[^default-json]
+
+[^config]: [internal/config/config.go](../../../internal/config/config.go)
+[^osdata]: [internal/config/osdata.go](../../../internal/config/osdata.go)
+[^tokens]: [internal/config/tokens.go](../../../internal/config/tokens.go)
+[^config-test]: [internal/config/config_test.go](../../../internal/config/config_test.go)
+[^tokens-test]: [internal/config/tokens_test.go](../../../internal/config/tokens_test.go)
+[^default-json]: [testdata/vectors/config.default.json](../../../testdata/vectors/config.default.json)
+[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
+[^token-cmd]: [cmd/mairc/token.go](../../../cmd/mairc/token.go)

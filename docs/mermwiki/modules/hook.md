@@ -1,0 +1,113 @@
+---
+type: Module
+title: internal/hook
+description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
+tags: [hook, delivery, claude, grok, devin, agy]
+status: draft
+last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_scope: internal/hook/*.go, testdata/vectors/hook
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
+sources:
+  - { id: hook, resource: ../../../internal/hook/hook.go, title: "internal/hook/hook.go" }
+  - { id: hook-dir, resource: ../../../internal/hook, title: "internal/hook (tests)" }
+  - { id: vectors, resource: ../../../testdata/vectors/hook, title: "testdata/vectors/hook" }
+  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
+  - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
+---
+
+# internal/hook
+
+## Responsibility
+
+`internal/hook` implements `mairc hook`, the program an agent CLI runs after each tool call. It asks the daemon
+whether anything is waiting for this agent.[^hook]
+
+- When nothing is waiting, it prints nothing and exits 0, so the model spends zero tokens.
+- When something is waiting, it prints only the new lines, in the form the agent CLI accepts.
+
+The hook is silent on every failure: no stdout and no stderr. It never blocks past its deadline, never starts the
+daemon and never retries.[^hook]
+
+## Key types and functions
+
+- `Options` has these fields:[^hook]
+  - `BaseURL`, `Token` and `Timeout`;
+  - `Client`: `claude`, `plain` or `ClientAgy` = `agy`;
+  - `Event`, `Name`, `Seat` and `PIDs`;
+  - `Stdin` and `Stdout`;
+  - `Host` and `Session`;
+  - `Transport`.
+- `Run(ctx, o) int` always returns 0.[^hook]
+- `HostFrom(getenv)` names the CLI running the hook: `HostGrok` (`grok`) when `GROK_HOOK_EVENT` is set, else
+  `HostDevin` (`devin`) when `DEVIN_PROJECT_DIR` is set. `CLAUDE_*` variables are not used.[^hook]
+- `readStdin` reads at most `maxStdin` (64 KiB) of the CLI's JSON. It takes the session id (`session_id`,
+  `sessionId` or `conversationId`), the event, and the tool name and response.[^hook]
+- `claimedName` picks `you are <name>` out of an `irc_name` result. That lets the daemon bind this CLI session to
+  the name at once. `isNameTool` accepts prefixed names such as `mcp__mairc__irc_name` and `mairc.irc_name`, but
+  not another server's tool that merely ends in the same letters.[^hook]
+- `ask` POSTs `{pids, seat, name, event, session, claimed}` to `/v1/hook`, with no proxy and no keep-alive. Only
+  a 200 with a body counts.[^hook][^handler]
+
+## Which events deliver
+
+| Host or client | Events that deliver |
+|---|---|
+| Grok | `PreToolUse`, `PostToolUse` |
+| Devin | `SessionStart`, `UserPromptSubmit`, `PostToolUse` |
+| `--client agy` (Antigravity) | `PreInvocation`, `SessionStart` |
+| others | every event |
+
+[^hook]
+
+## Output forms
+
+`format(client, event, body)` prefixes the body with `irc:` and a newline.[^hook] The output form depends on the
+client:
+
+- **`plain`:** the text as is.
+- **`claude`:** plain text for `UserPromptSubmit` and `SessionStart`. For other events it prints
+  `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"..."}}`.
+- **`json`** (set by `Run` for Grok and Devin): that JSON form on every event.
+- **`agy`:** `{"injectSteps":[{"ephemeralMessage":"..."}]}`.
+
+The join line `irc: call irc_name to join` is printed bare for `plain` and `claude`, and is wrapped for `json` and
+`agy`.[^hook]
+
+```mermaid
+flowchart TD
+  A["agent CLI runs mairc hook"] --> B["readStdin: event, session, irc_name result"]
+  B --> C{"host or client delivers this event?"}
+  C -- no --> Z["print nothing, exit 0"]
+  C -- yes --> D["POST /v1/hook within hook_timeout_ms"]
+  D --> E{"200 with a body?"}
+  E -- no --> Z
+  E -- yes --> F["format for the client"]
+  F --> G["print, exit 0"]
+```
+
+## Who calls it, what it calls
+
+- Imports: [identity and names](identity-and-names.md).[^hook]
+- Importers: [cmd/mairc](cmd-mairc.md). `runHook` builds the options and sets `Timeout` from
+  `hook_timeout_ms`.[^main]
+- It talks to the [daemon](daemon.md), where the hook resolver decides whose lines these are.[^handler]
+
+## Tests
+
+There are 19 test functions and 1 benchmark, `BenchmarkRunEmpty`, counted with
+`grep -cE '^func (Test|Benchmark)'`:[^hook-dir]
+
+| File | Tests |
+|---|---|
+| `hook_test.go` | 8, plus `BenchmarkRunEmpty` |
+| `agy_test.go` | 5 |
+| `session_test.go` | 3 |
+| `host_test.go` | 3 |
+
+`hook_test.go` also checks the output against vectors in `testdata/vectors/hook`.[^vectors]
+
+[^hook]: [internal/hook/hook.go](../../../internal/hook/hook.go)
+[^hook-dir]: [internal/hook (tests)](../../../internal/hook)
+[^vectors]: [testdata/vectors/hook](../../../testdata/vectors/hook)
+[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
+[^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)

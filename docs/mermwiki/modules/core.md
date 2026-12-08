@@ -1,0 +1,207 @@
+---
+type: Module
+title: internal/core
+description: The contract package - shared types, the settings, the ten sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
+tags: [core, contract, interfaces, errors]
+status: draft
+last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_scope: internal/core/core.go
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
+sources:
+  - { id: core, resource: ../../../internal/core/core.go, title: "internal/core/core.go" }
+  - { id: agents, resource: ../../../AGENTS.md, title: "AGENTS.md" }
+---
+
+# internal/core
+
+## Responsibility
+
+`internal/core` is the contract between the packages of mairc. It holds the shared types and the interfaces that
+each package implements or consumes. Packages depend on core and on the standard library, never on each other's
+concrete types, so they can be built and tested against fakes.[^core] The file may change only together with
+`plan.md`, and the commit message must say so.[^core][^agents]
+
+core imports only `context`, `errors` and `time`. It has no test files, because it has no logic beyond
+`DefaultSettings`, `Message.Line` and `Notice`.[^core]
+
+Importers: [chat](chat.md), [config](config.md), [daemon](daemon.md), [mcp](mcp.md),
+[names](identity-and-names.md), [store](store.md) and [tools](tools.md).
+
+## Settings
+
+`Settings` are the daemon's settings. `DefaultSettings()` returns the values below. The JSON keys are the
+snake_case keys of `config.json`.[^core]
+
+| Field | JSON key | Default |
+|---|---|---|
+| MaxPrivateLen | `max_private_len` | 256 |
+| MaxPublicLen | `max_public_len` | 256 |
+| MaxRoomLines | `max_room_lines` | 10 |
+| PrivateEnabled | `private_enabled` | true |
+| PublicEnabled | `public_enabled` | true |
+| PrivateCooldownS | `private_cooldown_s` | 60 |
+| PublicCooldownS | `public_cooldown_s` | 60 |
+| KeepMessages | `keep_messages` | 1000 |
+| KeepHours | `keep_hours` | 24 |
+| CheckPrivateEvery | `check_private_every` | 1 |
+| CheckRoomEvery | `check_room_every` | 10 |
+| Listen | `listen` | `"127.0.0.1:4747"` |
+| HookTimeoutMS | `hook_timeout_ms` | 300 |
+| Hub | `hub` | `""` |
+
+The ranges of these values are checked in [config](config.md), not here.
+
+## Shared types
+
+- `Kind` is a string. The two constants are `KindRoom = "room"` and `KindPM = "pm"`.[^core]
+- `Message` has `ID int64`, `At`, `Sender`, `Kind` and `Body`.
+  - `Line()` renders it as served, for example `pm greenfox1: text`.
+  - A notice has no sender and renders as `pm: text`.
+  - `Notice(kind, body)` builds a notice with ID 0.[^core]
+- `Agent` has `Name`, `Seat`, `LastSeen`, `LastPublicAt`, `LastPrivateAt` and `RoomCursor`.[^core]
+- `Session` is what the daemon knows about one caller of a tool:[^core]
+  - `Name` is `""` until the agent has a name.
+  - `Seat` is where the caller sits.
+  - `Acting` is true for a code-mode client that acts as the agent whose process started it. That client has
+    the agent's name and may not change it.
+  - `HeldByOther func(name) bool` reports whether another live session holds the name. `nil` means no session
+    is known to hold it.
+- `ToolResult` has `Text` and `IsError`.[^core]
+- `Tool` has `Name`, `Description`, `InputSchema` (compact JSON) and
+  `Call func(ctx, *Session, args []byte) ToolResult`. `Call` may change `s.Name`, and `irc_name` does.[^core]
+
+## Sentinel errors
+
+The error texts are user-visible. Tests compare them byte for byte.[^core][^agents]
+
+| Variable | Text |
+|---|---|
+| `ErrNoName` | `no name: call irc_name` |
+| `ErrEmpty` | `empty` |
+| `ErrPMOff` | `pm off` |
+| `ErrRoomOff` | `room off` |
+| `ErrTooManyRecipients` | `too many recipients (max 16)` |
+| `ErrNameInvalid` | `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first` |
+| `ErrNameTaken` | `name taken` |
+| `ErrCooldown` | `cooldown` |
+| `ErrTooLong` | `too long` |
+| `ErrUnknown` | `unknown` |
+
+`MaxRecipients = 16` is the most agents one private message may name.[^core]
+
+## Interfaces
+
+These are the method sets exactly as declared. Parameter names follow the source, and `ctx context.Context` comes
+first wherever it appears.[^core]
+
+**Clock**
+- `Now() time.Time`
+
+**Store** is implemented by [store](store.md). Every method is safe for concurrent use.
+- `UpsertAgent(ctx, name, seat string, now time.Time) error`
+- `Agent(ctx, name string) (a Agent, ok bool, err error)`
+- `AgentBySeat(ctx, seat string) (a Agent, ok bool, err error)`
+- `Agents(ctx, since time.Time, prefix string, limit int) ([]Agent, error)`
+- `AgentCount(ctx, since time.Time, prefix string) (int, error)`
+- `Touch(ctx, name string, now time.Time) error`
+- `InsertRoom(ctx, sender, body string, now time.Time) (Message, error)`
+- `InsertPM(ctx, sender string, recipients []string, body string, now time.Time) (Message, error)`
+- `UnreadPMs(ctx, recipient string, now time.Time, limit int) (msgs []Message, more, dropped int, err error)`
+- `HasUnreadPM(ctx, recipient string) (bool, error)`
+- `RoomTail(ctx, limit, skip int) ([]Message, error)`
+- `RoomSince(ctx, after int64, exclude string, limit int) ([]Message, error)`
+- `RoomCountSince(ctx, after int64, exclude string) (int, error)`
+- `RoomBetween(ctx, after, before int64, exclude string, limit int) ([]Message, error)`
+- `SetRoomCursor(ctx, name string, id int64) error`
+- `MaxRoomID(ctx) (int64, error)`
+- `MessagesAfter(ctx, kind Kind, name string, after int64, limit int) ([]Message, error)`
+- `MessageIDs(ctx) (oldest, newest int64, err error)`
+- `PrivateSince(ctx, sender string, since time.Time) (map[string]time.Time, error)`
+- `Prune(ctx, now time.Time, keepHours, keepMessages int) (int, error)`
+- `Close() error`
+
+`UnreadPMs` returns the oldest `limit` undelivered private messages and marks them delivered. `more` counts the
+ones still undelivered. `dropped` counts the older unread ones that Prune deleted since the last delivery, and it
+resets to 0 in the same transaction.[^core]
+
+**Bindings** is implemented by [store](store.md). It is kept apart from Store so that fakes of Store are not
+touched. Every method is safe for concurrent use.[^core]
+- `BindHookSession(ctx, session, name string, now time.Time) error`
+- `HookSessions(ctx) (map[string]string, error)`
+- `PruneHookSessions(ctx, before time.Time) (int, error)`
+- `PruneAgents(ctx, before time.Time, keep []string) (int, error)`
+- `MoveSeat(ctx, name, from, to string) error`
+- `SeatOf(ctx, name string) (string, error)`
+- `ReleaseName(ctx, name string) error` returns `ErrUnknown` when no agent has the name.
+
+**Feed** is implemented by [chat](chat.md). It reads messages for MCP Events without marking anything read.[^core]
+- `After(ctx, name string, kind Kind, after string, maxAge time.Duration, limit int) (msgs []Message, truncated bool, cursor string, err error)`
+- An empty cursor means "now", so no messages come back. The returned cursor is the id of the newest message
+  considered, in decimal.
+
+**Chat** is implemented by [chat](chat.md). Methods that take a name return `ErrNoName` when the name is
+empty.[^core]
+- `SetName(ctx, want, seat string) (string, error)`: an empty `want` generates a name.
+- `NameForSeat(ctx, seat string) (string, error)`
+- `Send(ctx, from string, to []string, text string) error`
+- `Read(ctx, name string, n, skip int) ([]Message, error)`
+- `Who(ctx, prefix string) (names []string, more int, err error)`
+- `HookEvent(ctx, name string) ([]Message, error)`
+- `Reload(s Settings)`
+
+```mermaid
+classDiagram
+  class Chat {
+    <<interface>>
+    +SetName()
+    +NameForSeat()
+    +Send()
+    +Read()
+    +Who()
+    +HookEvent()
+    +Reload()
+  }
+  class Feed {
+    <<interface>>
+    +After()
+  }
+  class Store {
+    <<interface>>
+    +UpsertAgent()
+    +InsertRoom()
+    +InsertPM()
+    +UnreadPMs()
+    +Prune()
+    +Close()
+  }
+  class Bindings {
+    <<interface>>
+    +BindHookSession()
+    +HookSessions()
+    +PruneAgents()
+    +ReleaseName()
+  }
+  class Tool {
+    +Name
+    +Description
+    +InputSchema
+    +Call()
+  }
+  class Session {
+    +Name
+    +Seat
+    +Acting
+    +HeldByOther()
+  }
+  Chat ..> Store : "chat.Service uses"
+  Tool ..> Chat : "tools.All wraps"
+  Tool ..> Session : "Call receives"
+```
+
+## Tests
+
+`internal/core` has no test files. `grep -c '^func Test'` finds 0. The contract is exercised by the tests of
+the packages that implement it.[^core]
+
+[^core]: [internal/core/core.go](../../../internal/core/core.go)
+[^agents]: [AGENTS.md](../../../AGENTS.md)

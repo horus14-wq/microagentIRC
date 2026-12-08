@@ -271,7 +271,8 @@ Frees a name for an agent that moved to another place, so that the next `irc_nam
 `403`. A body without a name answers `400`; a name no agent has, `404`; a name a session known to be live holds,
 `409`. Otherwise the name is unbound from its seat, its hook-session bindings are dropped, sessions not known to
 be live that have it lose it, and the answer is `204`. The agent's unread private messages, room cursor and send
-times stay with the name, for whoever takes it next.
+times stay with the name, for whoever takes it next. A daemon with no database behind it (only in tests) answers
+`503`.
 
 ### `GET /v1/status`
 
