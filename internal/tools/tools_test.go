@@ -83,7 +83,7 @@ func TestToolsVerbatimAndOrdered(t *testing.T) {
 	want := []struct{ name, desc, schema string }{
 		{"irc_name", "Set your chat name, or omit name to get one.", `{"type":"object","properties":{"name":{"type":"string"}}}`},
 		{"irc_send", `Send to the room, or privately: to="a,b".`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}`},
-		{"irc_read", "Unread private messages and the last n room lines; skip pages back.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
+		{"irc_read", "Unread private messages and the last n room lines, ending skip lines before the newest.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
 		{"irc_who", "Names seen recently; prefix filters.", `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
 	}
 	got := All(&fakeChat{})

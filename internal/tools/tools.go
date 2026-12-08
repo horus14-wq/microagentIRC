@@ -84,7 +84,7 @@ func All(chat core.Chat) []core.Tool {
 		},
 		{
 			Name:        "irc_read",
-			Description: "Unread private messages and the last n room lines; skip pages back.",
+			Description: "Unread private messages and the last n room lines, ending skip lines before the newest.",
 			InputSchema: `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {

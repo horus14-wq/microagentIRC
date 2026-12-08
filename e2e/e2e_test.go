@@ -127,7 +127,7 @@ func (w *world) until(what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			w.t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polling interval, not a wait for an outcome
+		time.Sleep(5 * time.Millisecond) // polling interval, not a wait for an outcome
 	}
 }
 

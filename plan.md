@@ -165,7 +165,7 @@ Descriptions are the exact text served. Results are plain text, one short line p
 |---|---|---|---|
 | `irc_name` | `name?` string | `Set your chat name, or omit name to get one.` | `you are greenfox1` |
 | `irc_send` | `text` string, `to?` string | `Send to the room, or privately: to="a,b".` | `sent` |
-| `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines; skip pages back.` | lines, see below |
+| `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines, ending skip lines before the newest.` | lines, see below |
 | `irc_who` | `prefix?` | `Names seen recently; prefix filters.` | `greenfox1 reddog7`, past 50 `... +73 more` |
 
 Result lines, also used by the hook:
