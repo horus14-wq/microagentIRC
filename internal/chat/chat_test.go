@@ -51,6 +51,7 @@ type fakeStore struct {
 	pruneLog int
 	pruneErr error
 	dropped  map[string]int // recipient -> unread private messages the ceiling dropped, not yet told
+	counts   atomic.Int64   // RoomCountSince calls
 	// afterUnread runs once, after UnreadPMs has taken its messages and before it returns (a send racing a read).
 	afterUnread func()
 }
@@ -224,7 +225,7 @@ func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, li
 	defer f.mu.Unlock()
 	var out []core.Message
 	for _, m := range f.room {
-		if m.ID > after && m.Sender != exclude {
+		if m.ID > after && m.ID >= f.gone && m.Sender != exclude {
 			out = append(out, m)
 		}
 	}
@@ -232,6 +233,20 @@ func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, li
 		out = out[len(out)-limit:]
 	}
 	return out, nil
+}
+
+func (f *fakeStore) RoomCountSince(_ context.Context, after int64, exclude string) (int, error) {
+	f.hit()
+	f.counts.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, m := range f.room {
+		if m.ID > after && m.ID >= f.gone && m.Sender != exclude {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (f *fakeStore) SetRoomCursor(_ context.Context, name string, id int64) error {
@@ -684,6 +699,60 @@ func TestHookDefaultsPrivateNextEventRoomEveryTenth(t *testing.T) {
 		if got, _ := s.HookEvent(ctx, "alice"); got != nil {
 			t.Fatalf("redelivered at %d: %v", i, bodies(got))
 		}
+	}
+}
+
+// A room delivery cut by max_room_lines starts with "room: N earlier lines skipped"; one that was not cut runs no
+// count query. Own lines and lines retention removed are not counted.
+func TestHookRoomSkippedNotice(t *testing.T) {
+	cases := []struct {
+		name   string
+		others int // room lines from bob after alice's cursor
+		own    int // room lines from alice herself, sent first
+		pruned int // of bob's lines, the oldest this many are removed by retention before the hook
+		want   []string
+		count  bool // whether the count query runs
+	}{
+		{"cut", 7, 0, 0, []string{"room: 4 earlier lines skipped", "room bob: r5", "room bob: r6", "room bob: r7"}, true},
+		{"exactly the limit", 3, 0, 0, []string{"room bob: r1", "room bob: r2", "room bob: r3"}, false},
+		{"under the limit", 2, 0, 0, []string{"room bob: r1", "room bob: r2"}, false},
+		{"own lines not counted", 4, 5, 0, []string{"room: 1 earlier line skipped", "room bob: r2", "room bob: r3", "room bob: r4"}, true},
+		{"pruned lines not counted", 7, 0, 2, []string{"room: 2 earlier lines skipped", "room bob: r5", "room bob: r6", "room bob: r7"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			set := noCooldown()
+			set.CheckRoomEvery, set.MaxRoomLines = 1, 3
+			s, st, _ := setup(t, set, "alice", "bob")
+			for i := range tc.own {
+				if err := s.Send(ctx, "alice", nil, fmt.Sprintf("a%d", i+1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var ids []int64
+			for i := range tc.others {
+				if err := s.Send(ctx, "bob", nil, fmt.Sprintf("r%d", i+1)); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, st.nextID)
+			}
+			if tc.pruned > 0 {
+				st.mu.Lock()
+				st.gone = ids[tc.pruned]
+				st.mu.Unlock()
+			}
+			got, err := s.HookEvent(ctx, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(bodies(got), tc.want) {
+				t.Fatalf("got %q, want %q", bodies(got), tc.want)
+			}
+			if ran := st.counts.Load() > 0; ran != tc.count {
+				t.Fatalf("count query ran: %v, want %v", ran, tc.count)
+			}
+		})
 	}
 }
 

@@ -150,6 +150,8 @@ type Store interface {
 	// RoomSince returns the newest limit room messages with id > after that were not sent by exclude, oldest
 	// first.
 	RoomSince(ctx context.Context, after int64, exclude string, limit int) ([]Message, error)
+	// RoomCountSince counts the stored room messages with id > after that were not sent by exclude.
+	RoomCountSince(ctx context.Context, after int64, exclude string) (int, error)
 	// SetRoomCursor records the newest room message id delivered to the agent by a hook.
 	SetRoomCursor(ctx context.Context, name string, id int64) error
 	// MaxRoomID returns the id of the newest room message, or 0.

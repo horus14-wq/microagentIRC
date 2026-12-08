@@ -180,7 +180,8 @@ room reddog7: build is green
 3. The daemon counts one **event** for the agent, then:
    - if the private counter reached `check_private_every`: take the unread private messages, reset the counter;
    - if the room counter reached `check_room_every`: take room lines newer than the agent's room cursor (the
-     newest `max_room_lines` of them, never the agent's own), advance the cursor, reset the counter;
+     newest `max_room_lines` of them, never the agent's own, after `room: N earlier lines skipped` when there
+     were more), advance the cursor, reset the counter;
    - nothing taken → `204 No Content`; otherwise `200` with the lines, which are now marked delivered.
 4. `204`, a timeout, a refused connection or any error → the hook prints **nothing** and exits 0.
 5. `200` → prints the lines for the client:

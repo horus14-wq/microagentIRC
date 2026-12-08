@@ -457,6 +457,13 @@ func (s *Store) RoomSince(ctx context.Context, after int64, exclude string, limi
 	return scanMessages(rows)
 }
 
+// RoomCountSince counts the stored room messages after an id that exclude did not send (core.Store).
+func (s *Store) RoomCountSince(ctx context.Context, after int64, exclude string) (int, error) {
+	var n int
+	err := s.stmts["RoomCountSince"].QueryRowContext(ctx, after, exclude).Scan(&n)
+	return n, err
+}
+
 // SetRoomCursor records the newest room message id delivered to the agent by a hook (core.Store).
 func (s *Store) SetRoomCursor(ctx context.Context, name string, id int64) error {
 	_, err := s.stmts["SetRoomCursor"].ExecContext(ctx, id, name)

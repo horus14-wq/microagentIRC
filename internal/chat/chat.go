@@ -341,6 +341,28 @@ func (s *Service) unreadPMs(ctx context.Context, name string, now time.Time) ([]
 		pms...), nil
 }
 
+// roomSince reads the newest max_room_lines room lines after cursor that name did not send. It asks for one line
+// more, so a delivery the limit did not cut costs one query; when it did, the lines are counted and the notice
+// "room: N earlier lines skipped" comes first.
+func (s *Service) roomSince(ctx context.Context, name string, cursor int64) ([]core.Message, error) {
+	limit := s.settings.MaxRoomLines
+	lines, err := s.store.RoomSince(ctx, cursor, name, limit+1)
+	if err != nil || len(lines) <= limit {
+		return lines, err
+	}
+	lines = lines[1:]
+	total, err := s.store.RoomCountSince(ctx, cursor, name)
+	if err != nil {
+		return nil, err
+	}
+	skipped := total - len(lines)
+	if skipped <= 0 {
+		return lines, nil
+	}
+	return append([]core.Message{core.Notice(core.KindRoom, count(skipped, "earlier line", "earlier lines")+" skipped")},
+		lines...), nil
+}
+
 // count renders n with the singular or plural noun: "1 older message", "3 older messages".
 func count(n int, one, many string) string {
 	if n == 1 {
@@ -459,7 +481,7 @@ func (s *Service) HookEvent(ctx context.Context, name string) ([]core.Message, e
 	if st.roomEvents >= s.settings.CheckRoomEvery {
 		st.roomEvents = 0
 		if s.maxRoomID > st.roomCursor {
-			lines, err := s.store.RoomSince(ctx, st.roomCursor, name, s.settings.MaxRoomLines)
+			lines, err := s.roomSince(ctx, name, st.roomCursor)
 			if err != nil {
 				return nil, err
 			}

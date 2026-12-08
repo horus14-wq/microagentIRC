@@ -412,6 +412,22 @@ func TestRoomReads(t *testing.T) {
 	if len(none) != 0 {
 		t.Fatalf("nothing is newer than the newest: %v", bodies(none))
 	}
+
+	// RoomCountSince counts what RoomSince would return without a limit: not the reader's own, not pruned.
+	for _, c := range []struct {
+		exclude string
+		want    int
+	}{{"dog", 2}, {"fox", 3}} {
+		if n, err := s.RoomCountSince(ctx, ids[0], c.exclude); err != nil || n != c.want {
+			t.Fatalf("RoomCountSince(line 0, not %s) = %d, want %d (err %v)", c.exclude, n, c.want, err)
+		}
+	}
+	if _, err := s.Prune(ctx, t0.Add(time.Hour+2500*time.Millisecond), 1, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RoomCountSince(ctx, ids[0], "dog"); err != nil || n != 1 {
+		t.Fatalf("after pruning lines 0-2, RoomCountSince = %d, want 1 (err %v)", n, err)
+	}
 }
 
 // MessagesAfter reads by id for MCP Events: private messages to the reader, room lines not its own, oldest first,
@@ -825,8 +841,8 @@ func TestParseQueries(t *testing.T) {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 35 {
-		t.Errorf("queries.sql has %d statements, the code uses 35", len(embedded))
+	if len(embedded) != 36 {
+		t.Errorf("queries.sql has %d statements, the code uses 36", len(embedded))
 	}
 }
 

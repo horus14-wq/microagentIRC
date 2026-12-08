@@ -59,6 +59,9 @@ SELECT id, at_ms, sender, kind, body FROM (
   WHERE kind = 'room' AND id > ? AND sender <> ? ORDER BY id DESC LIMIT ?
 ) ORDER BY id;
 
+-- name: RoomCountSince
+SELECT COUNT(*) FROM message WHERE kind = 'room' AND id > ? AND sender <> ?;
+
 -- name: SetRoomCursor
 UPDATE agent SET room_cursor = ? WHERE name = ?;
 
