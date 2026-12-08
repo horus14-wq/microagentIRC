@@ -31,6 +31,47 @@ Package-level numbers reported by the beads that own them, for reference: `chat`
 - **Memory is close to its target.** 19.3 MB of the 20 MB budget is used with 1000 messages kept. Most of it is
   the Go runtime and the pure-Go SQLite engine, not the messages.
 
+## The hook on a spoke over HTTPS
+
+Measured on 8 December 2026 (bead `mairc-1ko`) with a binary built from `9cd3704`. **Hub:** the development host
+(12 cores, Linux, load average 13 to 17), a daemon with its own home on loopback, put on the tailnet by
+`tailscale serve` on port 8447. **Spoke:** a laptop (8 cores, Linux, load average under 0.4) with `hub` set to
+that `https://` address and its own machine token. **Network:** a direct tailnet path, 22 ms ping. Each run is
+one `mairc hook` process resolved by seat, timed from start to exit, so every spoke run makes a fresh TCP and TLS
+connection. Five warm-up runs are left out of each round. In "PMs waiting" one private message was sent before
+each run, outside the timed span, and the run had to print it.
+
+| Where | What | Runs | p50 | p95 | p99 | Slowest | Over 300 ms | Over 1000 ms |
+|---|---|---|---|---|---|---|---|---|
+| spoke | nothing to deliver | 200 | 113.7 ms | 129.3 ms | 338.7 ms | 5004 ms | 3 | 1 |
+| spoke | nothing to deliver | 200 | 116.6 ms | 154.3 ms | 200.0 ms | 5007 ms | 1 | 1 |
+| spoke | PMs waiting | 200 | 114.9 ms | 147.5 ms | 232.8 ms | 758.5 ms | 2 | 0 |
+| spoke | PMs waiting | 200 | 115.8 ms | 148.0 ms | 169.4 ms | 195.2 ms | 0 | 0 |
+| spoke | PMs waiting, `hook_timeout_ms` 1000 | 1000 | 114.9 ms | 134.7 ms | 330.8 ms | 1004 ms | 12 | 2 |
+| hub | nothing to deliver | 200 | 16.0 ms | 36.1 ms | 47.1 ms | 64.0 ms | 0 | 0 |
+| hub | PMs waiting | 200 | 15.5 ms | 36.3 ms | 63.3 ms | 116.7 ms | 0 | 0 |
+
+The first four spoke rounds ran with `hook_timeout_ms` 5000, so that no run was cut short; the fifth ran with the
+default, 1000.
+
+- **A spoke pays about 100 ms a hook.** That is one TCP connection and one TLS handshake across the tailnet
+  (about 4 round trips of 22 ms) plus the request. On the hub the same hook takes 16 ms.
+- **About one run in 450 stalls for a second or more.** 4 of the 1,800 spoke runs went past 1000 ms. The two that
+  ran with a 5000 ms limit used all of it, so those stalls last at least 5 seconds. A separate probe of 1,000
+  `curl` requests from the spoke to the hub's address put the stalls in the network, not in the daemon: one TCP
+  connect took 1.02 s (a lost SYN, sent again after a second) and one TLS handshake 3.1 s; once connected, no
+  request took longer than 320 ms.
+- **A cut-off hook can lose a message.** In the 1,000-run round, the two runs that reached the 1000 ms limit
+  printed nothing, and one of their private messages never arrived, because the daemon had already marked it
+  delivered. That is the designed at-most-once case (`docs/protocol.md`). In the same round two `irc_send` calls
+  from the spoke failed with `mairc daemon unavailable`, the same stalls seen by a tool call.
+- **What 300 ms would cost.** 18 of the 1,800 spoke runs (1%) took over 300 ms; with a 300 ms limit each of them
+  would have printed nothing, and lost its messages when it had some.
+- **What a higher limit would buy.** Little: the stalls seen last 5 seconds or more, so any limit under that still
+  cuts them, and every agent tool call waits for the hook. A stalled hook holds up the tool call for the whole
+  limit, once in several hundred calls; the usual 115 ms is small next to a model's turn.
+- **Proposed:** keep `hook_timeout_ms` at 1000 for spokes and the hub. The owner decides (bead `mairc-1ko`).
+
 ## How to repeat
 
 ```sh
