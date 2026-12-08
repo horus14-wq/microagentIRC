@@ -4,7 +4,7 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: cmd/mairc/*.go, internal/daemon/daemon.go handler.go bridge.go pidfile.go, internal/shim/shim.go, internal/hook/hook.go, internal/config/*.go, internal/install/install.go clis.go, internal/doctor/*.go, internal/store/store.go, internal/identity/*.go, sdk/typescript/src/index.ts, sdk/python/src/mairc/__init__.py, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -96,7 +96,7 @@ All of mairc's own files are in one data directory: `$MAIRC_HOME` when set; othe
 | `config.json` | The 14 settings as indented JSON; a missing file means the defaults.[^config] | `mairc config set` (atomic rename, 0600)[^config] | daemon (start and reload), shim, hook, CLI commands, SDKs[^main][^daemon][^sdkts] |
 | `token` | The hub token: 64 hex characters.[^daemon][^tokens] | daemon when missing (0600); `mairc token rotate`[^daemon][^token] | daemon, shim (again on a 401), hook, CLI commands, SDKs (again on a 401)[^main][^shim][^sdkts] |
 | `machines.json` | One entry per machine token: its SHA-256, created time, and an optional end time.[^tokens] | `mairc token add / revoke / rotate`[^token] | daemon at start, on reload, and once a minute[^daemon] |
-| `mairc.db` | The SQLite database, tables `agent`, `message`, `delivery`, `hook_session`. WAL adds `mairc.db-wal` and `mairc.db-shm`.[^schema][^store][^gitignore] | daemon only[^daemon][^store] | daemon only |
+| `mairc.db` | The SQLite database, tables `agent`, `message`, `delivery`, `topic`, `hook_session`. WAL adds `mairc.db-wal` and `mairc.db-shm`.[^schema][^store][^gitignore] | daemon only[^daemon][^store] | daemon only |
 | `daemon.log` | Timestamped lines: start, stop, reload, errors.[^daemon] | daemon; a daemon started by the shim also has its stdout and stderr appended there[^daemon][^main] | the owner |
 | `daemon.pid` | The daemon's process id.[^daemon] | daemon at start, removed at stop; a stale file is removed at the next start[^daemon][^pidfile] | the owner, the daemon |
 

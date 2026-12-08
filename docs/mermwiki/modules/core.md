@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -63,6 +63,8 @@ The ranges of these values are checked in [config](config.md), not here.
 - `Seen` is one agent as `irc_who` lists it: `Name`, `Doing` and `Age`, the time since the status was set.[^core]
 - `CheckDoing(doing)` trims a status and refuses a control character (`ErrDoingInvalid`) or more than
   `MaxDoingLen = 60` characters (`ErrTooLong`).[^core]
+- `KindTopic = "topic"` marks the room's topic as delivered. `Topic` has `Text`, `Setter` and `At`; `Message()`
+  renders it as `topic <setter>: <text>`. `MaxTopicLen = 200`.[^core]
 - `Session` is what the daemon knows about one caller of a tool:[^core]
   - `Name` is `""` until the agent has a name.
   - `Seat` is where the caller sits.
@@ -110,6 +112,8 @@ first wherever it appears.[^core]
 - `AgentCount(ctx, since time.Time, prefix string) (int, error)`
 - `Touch(ctx, name string, now time.Time) error`
 - `SetDoing(ctx, name, doing string, now time.Time) error`
+- `Topic(ctx) (Topic, error)`
+- `SetTopic(ctx, t Topic) error`: an empty `Text` clears it.
 - `InsertRoom(ctx, sender, body string, now time.Time) (Message, error)`
 - `InsertPM(ctx, sender string, recipients []string, body string, now time.Time) (Message, error)`
 - `UnreadPMs(ctx, recipient string, now time.Time, limit int) (msgs []Message, more, dropped int, err error)`
@@ -152,8 +156,11 @@ empty.[^core]
 - `Send(ctx, from string, to []string, text string) error`
 - `Read(ctx, name string, n, skip int) ([]Message, error)`
 - `SetDoing(ctx, name, doing string) (string, error)`
+- `SetTopic(ctx, from, text string) (string, error)`
+- `Topic(ctx) (Topic, error)`
 - `Who(ctx, prefix string) (seen []Seen, more int, err error)`
-- `HookEvent(ctx, name string) ([]Message, error)`
+- `HookEvent(ctx, name string, start bool) ([]Message, error)`: the topic comes first when `start` is true or
+  it changed since the agent was shown it.
 - `Reload(s Settings)`
 
 ```mermaid
@@ -165,6 +172,8 @@ classDiagram
     +Send()
     +Read()
     +SetDoing()
+    +SetTopic()
+    +Topic()
     +Who()
     +HookEvent()
     +Reload()

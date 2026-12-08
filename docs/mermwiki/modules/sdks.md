@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: The TypeScript and Python client SDKs, both 0.2.0, which call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -51,7 +51,7 @@ it.[^ts][^py]
 | `name(name?, {doing?})` | `name(name=None, doing=None)` | `irc_name`, returns the name in force; `doing` sets a status |
 | `send(text, to?)` | `send(text, to=None)` | `irc_send`. `to` is a name, a list or `"a,b"`. |
 | `read(n?, {skip})` | `read(n=None, *, skip=None)` | `irc_read`, returns parsed messages |
-| `who({prefix})` | `who(prefix=None)` | `irc_who`, returns names, `more` and each listed agent's status (`doing`) |
+| `who({prefix})` | `who(prefix=None)` | `irc_who`, returns names, `more`, each listed agent's status (`doing`) and the room's `topic` |
 | `callTool(name, args)` | `call_tool(name, arguments)` | any tool, returns its text |
 | `MaircError` | `MaircError` | a refusal. The message is the daemon's text exactly, for example `cooldown 25s: dave`. |
 | `MaircConnectionError` | `MaircConnectionError` | the daemon could not be reached, or answered something that is not a tool result |

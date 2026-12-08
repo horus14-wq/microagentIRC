@@ -4,7 +4,7 @@ title: internal/store
 description: The SQLite implementation of core.Store and core.Bindings - one connection, 4 tables, 42 named queries, pruning with a per-recipient unread ceiling of 500.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -58,6 +58,7 @@ There are 4 tables and 3 indexes.[^schema]
 | `agent` | `name` (NOCASE, primary key), `seat` (UNIQUE), `last_seen_ms`, `last_public_ms`, `last_private_ms`, `room_cursor`, `pm_dropped`, `doing` (the status, `''` for none) and `doing_ms`. It is `WITHOUT ROWID`. |
 | `message` | `id` (AUTOINCREMENT), `at_ms`, `sender` (NOCASE), `kind` (CHECK room or pm), `body` |
 | `delivery` | `message_id` (foreign key, ON DELETE CASCADE), `recipient` (NOCASE), `delivered_ms` (NULL means unread). Primary key is (`message_id`, `recipient`). |
+| `topic` | `id` (primary key, always 1), `text`, `setter`, `at_ms`: the room's topic, one row while it has one. Pruning leaves it. |
 | `hook_session` | `session` (primary key), `name`, `last_used_ms` |
 
 The indexes are `message_room` (partial), `message_at` and `delivery_unread` (partial).[^schema]
@@ -70,7 +71,7 @@ The indexes are `message_room` (partial), `message_at` and `delivery_unread` (pa
   Touch.
 - **Sending:** InsertMessage, SetLastPublic, SetLastPrivate, InsertDelivery.
 - **Private delivery:** UnreadPMs, MarkDeliveredUpTo, UnreadCount, HasUnreadPM.
-- **Room:** RoomTail, RoomSince, RoomCountSince, RoomBetween, SetRoomCursor, MaxRoomID.
+- **Room:** RoomTail, RoomSince, RoomCountSince, RoomBetween, SetRoomCursor, MaxRoomID, Topic, SetTopic.
 - **Retention:** PruneByAge, PruneByCount, UnreadOverflow, DropOldestUnread, AddPMDropped, PMDropped,
   ClearPMDropped, PruneOrphanPMs.
 - **Bindings:** BindHookSession, HookSessions, PruneHookSessions, PruneAgents, DropNameBindings, ReleaseName,
@@ -122,9 +123,9 @@ Other details:
 
 ## Tests
 
-There are 22 test functions and 2 benchmarks, counted with `grep -cE '^func (Test|Benchmark)'`:[^store-test][^private-test]
+There are 24 test functions and 2 benchmarks, counted with `grep -cE '^func (Test|Benchmark)'`:[^store-test][^private-test]
 
-- `store_test.go` has 21 tests plus `BenchmarkInsertRoom` and `BenchmarkHasUnreadPM`.
+- `store_test.go` has 23 tests plus `BenchmarkInsertRoom` and `BenchmarkHasUnreadPM`.
 - `private_unix_test.go` has 1 test, built only on unix, that checks the 0600 file modes.
 
 Tests use a temporary database or `OpenMemory`.[^store-test]

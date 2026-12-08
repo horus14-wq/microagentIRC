@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -27,7 +27,7 @@ result text here is served verbatim, so they are kept as short as possible.[^too
 | Name | Description | Input schema |
 |---|---|---|
 | `irc_name` | `Set your chat name, or omit name to get one; doing: your one-line status.` | `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}` |
-| `irc_send` | `Send to the room, or privately: to="a,b".` | `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}` |
+| `irc_send` | `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.` | `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"},"topic":{"type":"boolean"}},"required":["text"]}` |
 | `irc_read` | `Unread private messages and the last n room lines, ending skip lines before the newest.` | `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}` |
 | `irc_who` | `Names seen recently, one per line, with status; prefix filters.` | `{"type":"object","properties":{"prefix":{"type":"string"}}}` |
 
@@ -43,6 +43,8 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   - A name another live session holds (`Session.HeldByOther`) fails with `name taken`.
   - Otherwise it calls `chat.SetName` with the session's seat and sets `s.Name`.
 - **irc_send** answers `sent`. `to` is split on commas and whitespace, and an empty `to` means the room.[^tools]
+- **irc_send** with `topic: true` calls `chat.SetTopic` instead of `Send` and answers `topic set`, or
+  `topic cleared` for an empty text; with recipients it answers `topic is for the room`.[^tools]
 - **irc_read** answers the lines joined with newlines, or `nothing new`. A negative `skip` counts as 0.[^tools]
 - **irc_who** answers one agent per line, `bob` or `bob (store migration, 3m)` with its status and age (minutes
   under an hour, hours under two days, else days), then a line `+N more` when more were seen, or `nobody yet`.[^tools]
@@ -70,7 +72,7 @@ flowchart LR
 
 ## Tests
 
-`tools_test.go` has 13 test functions (`grep -c '^func Test'`).[^tools-test] 
+`tools_test.go` has 15 test functions (`grep -c '^func Test'`).[^tools-test] 
 `TestToolsListSizeAndGolden` holds the tools list to a 1200-byte budget. It compares the list byte for byte with
 `testdata/vectors/tools/tools-list.json`. `MAIRC_UPDATE_GOLDEN=1` rewrites that file.[^tools-test][^tools-list]
 

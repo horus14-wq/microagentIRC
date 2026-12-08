@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -76,6 +76,12 @@ erDiagram
         TEXT recipient PK "COLLATE NOCASE"
         INTEGER delivered_ms "NULL until delivered"
     }
+    topic {
+        INTEGER id PK "always 1"
+        TEXT text
+        TEXT setter
+        INTEGER at_ms
+    }
     hook_session {
         TEXT session PK
         TEXT name
@@ -94,6 +100,7 @@ erDiagram
 | `agent` | a name, with its seat, last-seen and last-send times, room cursor and count of dropped unread private messages | `name` (NOCASE); `seat` is `UNIQUE` |
 | `message` | one room line or one private message, single-line text | `id` (`AUTOINCREMENT`, never reused) |
 | `delivery` | one recipient of one private message; `delivered_ms` is NULL while unread | (`message_id`, `recipient`) |
+| `topic` | the room's topic, one row while it has one; retention never prunes it | `id`, always 1 |
 | `hook_session` | which name an agent CLI session's hook resolved to, so a daemon restart keeps it | `session` |
 
 Sources: the schema file.[^schema] A room message has no `delivery` row; each agent's `room_cursor` marks how far
@@ -175,6 +182,9 @@ Each insert runs in one transaction.[^store][^queries][^chat]
 | `RoomBetween` | skipped lines between two ids, scanned for mentions | `RoomBetween` (hook) |
 | `SetRoomCursor` | the newest room id delivered to an agent | `SetRoomCursor` |
 | `MaxRoomID` | the newest room id, or 0 | `MaxRoomID` (chat start) |
+| `Topic` | the room's topic | `Topic` (chat start) |
+| `SetTopic` | sets the topic, replacing it | `SetTopic` (`irc_send topic`) |
+| `ClearTopic` | deletes the topic | `SetTopic` with empty text |
 
 Sources.[^queries][^store][^chat]
 

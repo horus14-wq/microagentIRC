@@ -18,6 +18,13 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: a room topic (bead mairc-oq2)
+
+[tools](modules/tools.md), [chat](modules/chat.md), [core](modules/core.md), [store](modules/store.md), [04-database](04-database.md), [05-boundary-interfaces](05-boundary-interfaces.md), [01-overview](01-overview.md), [03-c4-containers](03-c4-containers.md), [daemon](modules/daemon.md), [mcp](modules/mcp.md), [sdks](modules/sdks.md), [agent-session](flows/agent-session.md), [06-glossary](06-glossary.md) checked against
+`8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15`: `irc_send` takes `topic`, the `topic` table, `chat.SetTopic` and
+`Topic`, `HookEvent`'s start flag, the topic line in hook output, `irc_read` and `irc_who`, and the server's note
+naming `topic ` lines.
+
 ## 2026-12-08: a one-line status per agent (bead mairc-84r)
 
 [Overview](01-overview.md), [database](04-database.md), [boundaries](05-boundary-interfaces.md),

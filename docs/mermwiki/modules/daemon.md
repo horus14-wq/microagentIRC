@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -147,7 +147,8 @@ stays silent.[^handler] `resolve` picks the name in this order:
 6. the name stored for the seat.
 
 A name learned with a session id is bound to that session, so the next hook resolves by session id.[^handler] An
-unnamed agent on `SessionStart` gets the line `irc: call irc_name to join`. Otherwise `chat.HookEvent` runs and the
+unnamed agent on `SessionStart` gets the line `irc: call irc_name to join`, after the room's topic line when there
+is one. Otherwise `chat.HookEvent` runs, told whether the event is `SessionStart`, and the
 lines are joined with a newline.[^handler] The end-to-end path is in [agent session](../flows/agent-session.md).
 
 ## State and locking
@@ -197,15 +198,15 @@ delivered at most once: a failed send is logged, not retried.[^bridge]
 
 ## Tests
 
-There are 47 test functions and 1 benchmark, counted with `grep -cE '^func (Test|Benchmark)'` per file:[^daemon-dir]
+There are 49 test functions and 1 benchmark, counted with `grep -cE '^func (Test|Benchmark)'` per file:[^daemon-dir]
 
 | File | Tests |
 |---|---|
 | `seat_test.go` | 22 |
-| `handler_test.go` | 15, plus `BenchmarkHookEmpty` |
+| `handler_test.go` | 16, plus `BenchmarkHookEmpty` |
 | `tokens_test.go` | 4 |
 | `daemon_test.go` | 3 |
-| `events_test.go` | 2 |
+| `events_test.go` | 3 |
 | `bridge_test.go` | 1 |
 
 [^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)

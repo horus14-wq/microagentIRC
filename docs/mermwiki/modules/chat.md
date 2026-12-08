@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -31,7 +31,8 @@ from here.
   - under one mutex `mu`: the settings in force, a map of `agentState` keyed by `names.Key`, and `maxRoomID`.
 - `agentState` is the hot path's memory for one agent: `privateEvents`, `roomEvents`, `hasUnreadPM`,
   `roomCursor` and `lastTouch`.[^chat]
-- `New(ctx, store, clock, settings, rnd)` builds the service and loads `MaxRoomID` from the store.[^chat]
+- `New(ctx, store, clock, settings, rnd)` builds the service and loads `MaxRoomID` and the room's topic from the
+  store.[^chat]
 - `Reload(settings)` replaces the settings in force. Counters keep their values.[^chat]
 - `detailError` is an error whose text is served verbatim while `errors.Is` still matches its sentinel. It
   produces texts such as `too long N/limit`, `unknown: a,b` and `cooldown 25s: dave`.[^chat]
@@ -78,7 +79,12 @@ from here.
   the name, its status and the time since the status was set. The rest are counted in `more`.[^chat]
 - **SetDoing(name, doing).** Checks the status with `core.CheckDoing` and stores it with the time now; `""`
   clears it.[^chat]
-- **HookEvent(name).** See the next section.
+- **SetTopic(from, text).** Cleans the text to one line; past 200 characters it is `too long N/200`. A text is
+  sent to the room through `Send`, so the room's switch and cooldown apply, then stored as the topic. An empty
+  text clears the topic after the same switch and cooldown checks and posts nothing. The setter is marked as
+  having seen it.[^chat]
+- **Topic().** The room's topic, from memory: the service is the database's only writer.[^chat]
+- **HookEvent(name, start).** See the next section.
 - **After (Feed).** Reads the message log by id for MCP Events and marks nothing read.[^chat]
   - An empty cursor returns no messages and a cursor at "now".
   - A cursor the feed did not issue returns `truncated` and starts from now.
@@ -107,7 +113,10 @@ flowchart TD
   B -- yes --> Z["return nothing"]
   B -- no --> C["lock mu, load agentState if absent"]
   C --> D["privateEvents++ and roomEvents++"]
-  D --> E{"privateEvents reached CheckPrivateEvery?"}
+  D --> T{"a topic, and start or not shown it yet?"}
+  T -- yes --> U["topic line first, remember its time"]
+  T -- no --> E
+  U --> E{"privateEvents reached CheckPrivateEvery?"}
   E -- yes --> F{"hasUnreadPM?"}
   F -- yes --> G["unreadPMs, at most 20, marks delivered"]
   E -- no --> H
@@ -133,7 +142,7 @@ flowchart TD
 
 ## Tests
 
-`chat_test.go` has 32 test functions and 1 benchmark, `BenchmarkHookEventEmpty`, counted with
+`chat_test.go` has 34 test functions and 1 benchmark, `BenchmarkHookEventEmpty`, counted with
 `grep -cE '^func (Test|Benchmark)'`. They run against the in-file fakes `fakeStore` and `fakeClock`, not the
 real store, so the package depends only on the core contract.[^chat-test]
 

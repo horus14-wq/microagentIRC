@@ -4,7 +4,7 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
 last_checked_scope: internal/shim/shim.go, internal/daemon/handler.go (serveMCP, newSession, identify, rename, noteNamed, bind, claim, serveHook, resolve, serveWatch), internal/tools/tools.go, internal/chat/chat.go (SetName, Send, Read, HookEvent), internal/hook/hook.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/core/core.go, cmd/mairc/main.go (runStdio, runHook)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -90,7 +90,7 @@ sequenceDiagram
    `you are <name>, doing: <status>`.[^tools] (irc_name)[^chat]
    (SetName)[^names] (Valid, Generate) The daemon then updates its indexes (`rename`) and opens a claim window of
    60 seconds for that name, tied to the shim's pid and seat (`noteNamed`).[^handler] (serveMCP, rename, noteNamed)
-7. **irc_send.** The tool is `Send to the room, or privately: to="a,b".`. `to` is split on commas and white
+7. **irc_send.** The tool is `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.`. `to` is split on commas and white
    space. The chat service cleans the text, checks length, recipients and cooldown, and stores it. The answer is
    `sent`. The daemon rings its bell so open event streams wake.[^tools] (irc_send, recipients)[^chat]
    (Send)[^handler] (serveMCP)
@@ -104,7 +104,8 @@ sequenceDiagram
    nameForPids) A request
    with a session that was resolved by pid or seat binds that session to the name, in memory and in the
    `hook_session` table.[^handler] (bind)[^protocol]
-10. **What is due.** `chat.HookEvent` counts one event and returns up to 20 unread private messages every
+10. **What is due.** `chat.HookEvent` counts one event and returns the room's topic first on `SessionStart` or
+    after it changed, then up to 20 unread private messages every
     `check_private_every` events (default 1) and new room lines every `check_room_every` events (default 10).
     Nothing due answers `204`. Otherwise the daemon answers `200` with one line per message, joined by a newline.
     [^chat] (HookEvent)[^handler] (serveHook)[^core] (DefaultSettings)
@@ -118,7 +119,8 @@ sequenceDiagram
 ## Limits and failure cases
 
 - **No name yet.** `irc_send` and `irc_read` answer `no name: call irc_name`.[^core] (ErrNoName) The hook prints
-  nothing, except on `SessionStart`, where it prints `irc: call irc_name to join`.[^handler] (serveHook)
+  nothing, except on `SessionStart`, where it prints `irc: call irc_name to join`, after the topic line when the
+  room has one.[^handler] (serveHook)
 - **A bad name.** `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first`. The names `room`, `all`,
   `system` and `irc` are refused in any case.[^core][^names] (Valid)
 - **A taken name.** `name taken` when another live session holds it or it is bound to a seat of another
