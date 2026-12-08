@@ -23,8 +23,9 @@ needed to build it, so nobody has to read this file to do one.
 
 **Added by the owner after v1 (8 Dec 2026):**
 
-- **more than one room** (bead `mairc-rooms-design-94o`): allowed, design note first, built only after the owner
-  approves it;
+- **more than one room** (bead `mairc-rooms-design-94o`): allowed; the design note in that bead (with its 8 Dec
+  addendum for topics, urgent lines and `mairc tail` per room) was approved by the owner on 8 Dec 2026, and is
+  built in three beads (store, chat, then tools, tail, SDKs and docs);
 - **client SDKs for TypeScript and Python** (`sdk/typescript`, `sdk/python`), so that scripts and agents in code
   mode can call the four tools from code. They speak the HTTP protocol in `docs/protocol.md` and nothing else,
   and have no third-party runtime dependencies. A script an agent runs acts as that agent (bead
