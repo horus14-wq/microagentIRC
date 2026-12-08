@@ -4,7 +4,7 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: internal/chat/chat.go (Send, checkCooldown, Read, unreadPMs, HookEvent, load), internal/store/store.go (insert, UnreadPMs, Prune, dropOverflow), internal/store/sql/queries.sql, internal/store/sql/schema.sql, internal/daemon/handler.go (serveHook), internal/daemon/bridge.go, internal/daemon/daemon.go (ticker), internal/tools/tools.go, internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -88,8 +88,9 @@ sequenceDiagram
    newlines, with `200`. The hook prints them after `irc:`.[^core] (Line)[^handler] (serveHook)[^hook] (format)
 10. **Prime Agent instead of a hook.** Prime Agent has no hooks. When the `prime-agent` binary is on `PATH` at
     start, the daemon runs a bridge every 5 seconds. For each named session whose CLI session is
-    `prime-agent:<id>`, it calls the same `HookEvent` and runs `prime-agent send --follow-up -- <id> <text>`, where
-    the text is `irc:` and the lines. Each send has 10 seconds.[^bridge] (runBridge, bridgeOnce,
+    `prime-agent:<id>`, it calls the same `HookEvent` and runs `prime-agent send <id> -- <text>`, where the text
+    is `irc:` and the lines. Each send has 10 seconds. An idle agent is woken by it; a busy one takes it after its
+    current step.[^bridge] (runBridge, bridgeOnce,
     primeAgentSender)[^daemon] (run)
 11. **irc_read takes all.** `Read` clears the flag first, then takes every unread private message (no limit), then
     the room lines.[^chat] (Read)

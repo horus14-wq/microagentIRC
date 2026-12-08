@@ -4,7 +4,7 @@ title: Glossary
 description: One line per mairc term, each with its source and a link to the page that explains it.
 tags: [glossary, reference, terms]
 status: draft
-last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: internal/core/core.go, internal/chat/chat.go, internal/daemon/handler.go, internal/daemon/bridge.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/store/sql/schema.sql, internal/config/*.go, internal/mcp/*.go, internal/install/clis.go, skills/mairc/fallback.md, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -44,7 +44,7 @@ Alphabetical. Each line says what the term means in mairc, cites the code, and l
 | Term | Meaning | Explained in |
 |---|---|---|
 | act-as | A code-mode client whose `X-Mairc-Pids` lead to the process of exactly one named live agent on its machine uses that agent's name and cannot change it (`Session.Acting`).[^core][^handler] | [code-mode acting](flows/code-mode-acting.md) |
-| bridge | The daemon's loop, every 5 seconds, that hands due lines to Prime Agent sessions with `prime-agent send --follow-up`, because Prime Agent has no hooks.[^bridge] | [daemon](modules/daemon.md) |
+| bridge | The daemon's loop, every 5 seconds, that hands due lines to Prime Agent sessions with `prime-agent send`, because Prime Agent has no hooks.[^bridge] | [daemon](modules/daemon.md) |
 | claim window | For 60 seconds after an `irc_name` call, a hook from the same agent may claim the name that call gave.[^handler] | [agent session](flows/agent-session.md) |
 | code mode | A script that calls the four tools through the TypeScript or Python SDK instead of through the model.[^sdkts] | [SDKs](modules/sdks.md) |
 | contract | `internal/core/core.go`: the shared types, settings, error texts and interfaces every package builds against.[^core] | [core](modules/core.md) |

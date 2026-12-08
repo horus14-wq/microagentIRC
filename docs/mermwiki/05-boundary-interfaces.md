@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -61,7 +61,7 @@ flowchart LR
 | Anything to the daemon | HTTP on the `listen` address, loopback only (default `127.0.0.1:4747`) | `Authorization: Bearer <token>` on every path except `/healthz`[^handler][^protocol] |
 | Spoke machine to hub | HTTPS that a proxy ends in front of the hub's loopback daemon (setting `hub`) | a machine token, limited to that machine's seats[^protocol][^config] |
 | Browser to daemon | `POST /mcp` with an `Origin` header | always refused, `403`[^handler] |
-| Daemon to Prime Agent | `prime-agent send --follow-up -- <agent> <text>`, every 5 s | none: local exec of the binary found on PATH at start[^bridge][^daemon] |
+| Daemon to Prime Agent | `prime-agent send <agent> -- <text>`, every 5 s; 0.10.0 refuses `--follow-up` and `--steer` | none: local exec of the binary found on PATH at start[^bridge][^daemon] |
 | `mairc install` to CLI config | the user's files | the user's file permissions; asks once unless `--yes` or `--dry-run`[^main][^install] |
 
 ### Tokens
@@ -214,7 +214,7 @@ Delivered text is `irc:` followed by the lines. The join line is printed as it i
 | Antigravity (`agy`) | `<bin> hook --client agy --event <E>` from hooks.json | `SessionStart`, `PreInvocation` | `{"injectSteps":[{"ephemeralMessage":"irc:\n..."}]}` |
 | OpenCode | the plugin runs `<bin> hook --client plain --event <E>` with `{hook_event_name, session_id, tool_name, tool_response}` on stdin | `PostToolUse` after a tool, `SessionStart` at the first model request of a session | plain text; the plugin appends it to the tool result or the system prompt |
 | Pi | the extension runs `<bin> hook --client plain --event <E> [--session <id>]` | `PostToolUse` on `tool_result`, `SessionStart` on `session_start` | plain text; appended to the tool result, or sent as a next-turn message |
-| Prime Agent | no hook. The daemon's bridge takes what a hook event would deliver, every 5 s, for each named session reported as `prime-agent:<id>` | n/a | `prime-agent send --follow-up -- <id> "irc:\n..."` |
+| Prime Agent | no hook. The daemon's bridge takes what a hook event would deliver, every 5 s, for each named session reported as `prime-agent:<id>` | n/a | `prime-agent send <id> -- "irc:\n..."` |
 
 Sources: hook, install, plugin and extension files, and the bridge.[^hook][^install][^clis][^ocplugin][^piext][^bridge]
 The OpenCode plugin skips mairc's own tools except `mairc_irc_name`.[^ocplugin] Grok and Devin also run Claude Code's
@@ -319,7 +319,7 @@ A `.jsonc` file with comments is refused rather than rewritten.[^clis]
 |---|---|---|
 | MCP entry | `~/.prime/agent/settings.json`, `mcpServers.mairc` = `{"type":"stdio","command":"<bin>","args":["stdio"]}` | `<project>/.prime/agent/settings.json` |
 | Hook file | none: no hook system | none |
-| Plugin/extension | none; delivery is "the daemon's bridge (prime-agent send --follow-up)" | none |
+| Plugin/extension | none; delivery is "the daemon's bridge (prime-agent send)" | none |
 | Fallback note | `~/.prime/agent/AGENTS.md`, Markdown block in REPL form | none |
 
 Sources.[^clis][^bridge]

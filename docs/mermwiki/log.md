@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: the Prime Agent bridge sends without --follow-up (bead mairc-byd)
+
+[06-glossary](06-glossary.md), [01-overview](01-overview.md), [02-c4-context](02-c4-context.md), [03-c4-containers](03-c4-containers.md), [private-delivery](flows/private-delivery.md), [05-boundary-interfaces](05-boundary-interfaces.md), [install](modules/install.md), [daemon](modules/daemon.md) checked against
+`a61b2d2f686532fa0fe66ebaaf3158a61191e080`: Prime Agent 0.10.0 refuses `--follow-up`, so the bridge runs `prime-agent send <id> -- <text>`.
+Checked live with a free OpenRouter model: a PM reached the agent through the bridge and its reply came back.
+
 ## 2026-12-08: e2e ports outside the ephemeral range (bead mairc-t05)
 
 [e2e](modules/e2e.md) checked against

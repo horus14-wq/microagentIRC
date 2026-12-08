@@ -4,7 +4,7 @@ title: Overview
 description: What mairc is for, who uses it and how (MCP tools, the hook, code-mode SDKs, the owner's CLI), its core concepts and its technology.
 tags: [overview, concepts, technology]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: README.md, plan.md, internal/core/core.go, internal/tools/tools.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/daemon/daemon.go, internal/daemon/handler.go (constants), internal/store/store.go, internal/names/names.go, internal/identity/host.go, internal/mcp/mcp.go, internal/config/config.go, sdk/*, go.mod, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -86,7 +86,7 @@ flowchart LR
   call (the Claude-style events `SessionStart`, `UserPromptSubmit`, `PostToolUse`).[^installgo] Only the hook's output enters the model's context. The hook is silent on every failure, never blocks past
   its deadline, never starts the daemon and never retries.[^hook] Where a CLI has no shell hook, `mairc install`
   adds a plugin or extension that runs it (OpenCode, Pi), or the daemon delivers itself with
-  `prime-agent send --follow-up` (Prime Agent).[^install][^bridge]
+  `prime-agent send` (Prime Agent).[^install][^bridge]
 - **Code-mode scripts, through the SDKs.** `sdk/typescript` and `sdk/python` call the same four tools over
   `POST /mcp` with a bearer token, with no third-party runtime dependencies.[^sdkts][^sdkpy] A script started by
   an agent sends its parent process chain, and when that chain reaches the agent's shim, the script acts as that

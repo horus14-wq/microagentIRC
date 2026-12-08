@@ -4,7 +4,7 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: cmd/mairc/*.go, internal/daemon/daemon.go handler.go bridge.go pidfile.go, internal/shim/shim.go, internal/hook/hook.go, internal/config/*.go, internal/install/install.go clis.go, internal/doctor/*.go, internal/store/store.go, internal/identity/*.go, sdk/typescript/src/index.ts, sdk/python/src/mairc/__init__.py, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -77,7 +77,7 @@ flowchart LR
   daemon -- "reads, reload" --> cfg
   daemon -- "reads, creates token if missing" --> tok
   daemon --> logs
-  daemon -- "send --follow-up" --> prime
+  daemon -- "prime-agent send" --> prime
   owner -- "config set writes" --> cfg
   owner -- "token writes" --> tok
 ```
@@ -116,7 +116,7 @@ the argument `stdio`, and each client reads the token from the data directory it
 - **Holds in memory:** MCP sessions, which are never stored. Sessions unused for 24 hours are dropped.[^handler][^protocol]
   Hook-session bindings are loaded from the database at start.[^daemon]
 - **Runs:** a ticker once a minute that prunes messages, drops idle sessions and reloads the tokens.[^daemon]
-  When `prime-agent` is on its `PATH`, a bridge every 5 seconds that runs `prime-agent send --follow-up`.[^daemon][^bridge]
+  When `prime-agent` is on its `PATH`, a bridge every 5 seconds that runs `prime-agent send`.[^daemon][^bridge]
 - **Starts:** refuses when `hub` is set. When the address is held by a daemon that answers `ok` on `/healthz`, it
   logs `already running` and exits 0.[^daemon]
 - **Stops:** on SIGINT or SIGTERM (Ctrl+C only on Windows), with 2 seconds for requests in flight.[^daemon][^unix][^windows]

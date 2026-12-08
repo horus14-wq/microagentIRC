@@ -4,7 +4,7 @@ title: internal/install
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: internal/install/*.go, internal/install/*.js, internal/install/testdata, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -77,7 +77,7 @@ its configuration directories exists under home.[^clis]
 | `grok` | `~/.grok/config.toml` block | `~/.grok/hooks/mairc.json`, plus a trust notice | none |
 | `devin` | `~/.config/devin/mcp_config.json` | `hooks` key of `config.json` there (project: `.devin/hooks.v1.json`) | none |
 | `opencode` | `mcp.servers.mairc` in `opencode.json` or `opencode.jsonc`, `{type local, command [bin, stdio]}` | plugin `plugins/mairc.js` | `~/.config/opencode/AGENTS.md` |
-| `prime-agent` | `~/.prime/agent/settings.json` `{type stdio}` | the daemon's bridge (`prime-agent send --follow-up`) | `~/.prime/agent/AGENTS.md` |
+| `prime-agent` | `~/.prime/agent/settings.json` `{type stdio}` | the daemon's bridge (`prime-agent send`) | `~/.prime/agent/AGENTS.md` |
 | `agy` | `~/.gemini/config/mcp_config.json`, user scope only | named hook `mairc` in `~/.gemini/config/hooks.json` on `SessionStart` and `PreInvocation` | none |
 | `pi` | `~/.pi/agent/mcp.json` (project: `.pi/mcp.json`) | extension `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/AGENTS.md` |
 

@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: c3c3cfbbcf9b146b5f3163942ea142425e6e27aa
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/config/config.go, internal/hook/hook.go, internal/doctor/live.go, plugin.json, mcp.json, docs/multi-machine.md, docs/security.md, docs/protocol.md, .github/workflows/release.yml
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -53,7 +53,7 @@ C4Context
   Rel(spokes, mairc, "SSH port forward with a machine token")
   Rel(spokes, proxy, "HTTPS with a machine token")
   Rel(proxy, mairc, "Plain HTTP on loopback")
-  Rel(mairc, prime, "prime-agent send --follow-up")
+  Rel(mairc, prime, "prime-agent send")
   Rel(owner, releases, "Downloads the binary")
 ```
 
@@ -75,7 +75,7 @@ C4Context
 | Claude Code, Codex, Grok, Devin | A command hook that runs `mairc hook` (Codex runs it only once the user approves it).[^clis][^install] Grok and Devin read hook output in their own ways, which the hook detects from the environment.[^hook] |
 | Antigravity (`agy`) | A named hook in its `hooks.json` on `SessionStart` and `PreInvocation`, with `--client agy`.[^install][^hook] |
 | OpenCode, Pi | No shell hooks: an installed plugin (OpenCode) or extension (Pi) runs `mairc hook`.[^clis] |
-| Prime Agent | No hooks at all: when `prime-agent` is on the daemon's `PATH`, the daemon hands each named Prime Agent agent its new lines every 5 seconds with `prime-agent send --follow-up`.[^daemon][^bridge] |
+| Prime Agent | No hooks at all: when `prime-agent` is on the daemon's `PATH`, the daemon hands each named Prime Agent agent its new lines every 5 seconds with `prime-agent send`, which wakes an idle agent and reaches a busy one after its current step.[^daemon][^bridge] |
 | Any other MCP client | Registers the command `mairc stdio`, or speaks HTTP to `/mcp` with the token, and runs `mairc hook --client plain` or `mairc hook --name <name>`.[^main][^protocol] |
 
 The repository is also an Agent Plugins 1.0 plugin: `plugin.json` and `mcp.json` register `mairc stdio` as an

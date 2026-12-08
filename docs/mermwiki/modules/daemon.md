@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
+last_checked_commit: a61b2d2f686532fa0fe66ebaaf3158a61191e080
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -197,7 +197,7 @@ The `server` struct's comments state its locking rules:[^handler]
 
 Prime Agent has no hooks. Every `bridgeEvery` (5 s), `bridgeOnce` finds the live sessions whose hook session
 starts with `prime-agent:`.[^bridge] For each, it runs one counted `HookEvent`. If lines are due, it sends them
-with `prime-agent send --follow-up -- <id> "irc:\n<lines>"`, within `bridgeSendLimit` (10 s). Lines are
+with `prime-agent send <id> -- "irc:\n<lines>"` (`primeAgentArgs`), within `bridgeSendLimit` (10 s). Lines are
 delivered at most once: a failed send is logged, not retried.[^bridge]
 
 ## Who calls it, what it calls
