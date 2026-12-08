@@ -381,10 +381,13 @@ func scanMessages(rows *sql.Rows) ([]core.Message, error) {
 }
 
 // unread reads the recipient's undelivered private messages inside the transaction.
-func (s *Store) unread(ctx context.Context, tx *sql.Tx, recipient string) ([]core.Message, error) {
+func (s *Store) unread(ctx context.Context, tx *sql.Tx, recipient string, limit int) ([]core.Message, error) {
+	if limit <= 0 {
+		limit = -1 // SQLite: no limit
+	}
 	stmt := tx.StmtContext(ctx, s.stmts["UnreadPMs"])
 	defer func() { _ = stmt.Close() }()
-	rows, err := stmt.QueryContext(ctx, recipient)
+	rows, err := stmt.QueryContext(ctx, recipient, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -392,24 +395,23 @@ func (s *Store) unread(ctx context.Context, tx *sql.Tx, recipient string) ([]cor
 	return scanMessages(rows)
 }
 
-// UnreadPMs returns the recipient's undelivered private messages, oldest first, and how many older ones Prune
-// dropped since the last delivery. It marks the messages delivered and clears the dropped count in one transaction,
-// so two readers never both get a message (core.Store).
-func (s *Store) UnreadPMs(ctx context.Context, recipient string, now time.Time) ([]core.Message, int, error) {
-	var (
-		out     []core.Message
-		dropped int
-	)
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+// UnreadPMs returns the recipient's oldest limit undelivered private messages (all when limit <= 0), oldest first,
+// how many stay undelivered after them, and how many older ones Prune dropped since the last delivery. It marks
+// the returned messages delivered and clears the dropped count in one transaction, so two readers never both get
+// a message (core.Store).
+func (s *Store) UnreadPMs(ctx context.Context, recipient string, now time.Time, limit int) (
+	msgs []core.Message, more, dropped int, err error,
+) {
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		count := tx.StmtContext(ctx, s.stmts["PMDropped"])
 		defer func() { _ = count.Close() }()
 		if err := count.QueryRowContext(ctx, recipient).Scan(&dropped); err != nil {
 			return err
 		}
-		var err error
 		// The rows are read and closed inside unread, before the update: the one connection cannot run a
 		// statement while rows are open.
-		if out, err = s.unread(ctx, tx, recipient); err != nil {
+		var err error
+		if msgs, err = s.unread(ctx, tx, recipient, limit); err != nil {
 			return err
 		}
 		if dropped > 0 {
@@ -417,16 +419,23 @@ func (s *Store) UnreadPMs(ctx context.Context, recipient string, now time.Time) 
 				return err
 			}
 		}
-		if len(out) == 0 {
+		if len(msgs) == 0 {
 			return nil
 		}
-		_, err = s.exec(ctx, tx, "MarkDelivered", ms(now), recipient)
-		return err
+		if _, err := s.exec(ctx, tx, "MarkDeliveredUpTo", ms(now), recipient, msgs[len(msgs)-1].ID); err != nil {
+			return err
+		}
+		if limit <= 0 || len(msgs) < limit {
+			return nil
+		}
+		rest := tx.StmtContext(ctx, s.stmts["UnreadCount"])
+		defer func() { _ = rest.Close() }()
+		return rest.QueryRowContext(ctx, recipient).Scan(&more)
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	return out, dropped, nil
+	return msgs, more, dropped, nil
 }
 
 // HasUnreadPM reports whether the recipient has an undelivered private message (core.Store).

@@ -13,6 +13,7 @@ Call `irc_name` once before anything else; omit `name` to get one. Your name per
 Lines: `pm greenfox1: text`, `room reddog7: text`.
 Messages reach you by themselves through hooks; do not poll.
 `room: N earlier lines skipped` → older room lines were not shown; ignore it unless you need them.
+`pm: N more, irc_read` → call irc_read when you are ready for the rest.
 Defaults: 256 characters, one line; one room message per 60 s; one PM per 60 s to each recipient.
 
 Errors → action:

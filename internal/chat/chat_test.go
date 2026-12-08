@@ -181,27 +181,42 @@ func (f *fakeStore) PrivateSince(_ context.Context, sender string, since time.Ti
 	return out, nil
 }
 
-func (f *fakeStore) UnreadPMs(_ context.Context, recipient string, _ time.Time) ([]core.Message, int, error) {
+func (f *fakeStore) UnreadPMs(_ context.Context, recipient string, _ time.Time, limit int) (
+	[]core.Message, int, int, error,
+) {
 	f.hit()
 	f.mu.Lock()
 	dropped := f.dropped[recipient]
 	delete(f.dropped, recipient)
+	ids := f.unread[recipient]
+	if limit > 0 && len(ids) > limit {
+		ids = ids[:limit]
+	}
 	var out []core.Message
-	for _, id := range f.unread[recipient] {
+	for _, id := range ids {
 		for _, m := range f.pms {
 			if m.ID == id {
 				out = append(out, m)
 			}
 		}
 	}
-	delete(f.unread, recipient)
+	rest := slices.Clone(f.unread[recipient][len(ids):])
+	if len(rest) == 0 {
+		delete(f.unread, recipient)
+	} else {
+		f.unread[recipient] = rest
+	}
+	more := 0
+	if limit > 0 && len(ids) == limit {
+		more = len(rest)
+	}
 	hook := f.afterUnread
 	f.afterUnread = nil
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
-	return out, dropped, nil
+	return out, more, dropped, nil
 }
 
 func (f *fakeStore) HasUnreadPM(_ context.Context, recipient string) (bool, error) {
@@ -571,6 +586,91 @@ func TestReadPrivateFirstThenRoomAndMovesCursor(t *testing.T) {
 
 // When the store's ceiling dropped unread private messages, the next delivery, by hook or by read, starts with the
 // exact notice, singular or plural, and the one after that does not repeat it.
+// A hook delivers at most hookPMLimit private messages, oldest first, and ends them with "pm: N more, irc_read";
+// the next private check delivers the next ones. irc_read still returns every unread one.
+func TestHookPMCap(t *testing.T) {
+	pmLines := func(from, to int) []string {
+		var out []string
+		for i := from; i <= to; i++ {
+			out = append(out, fmt.Sprintf("pm bob: m%d", i))
+		}
+		return out
+	}
+	cases := []struct {
+		name    string
+		unread  int
+		between int  // messages sent after the first delivery
+		read    bool // the second delivery is irc_read, not a hook
+		dropped int
+		first   []string
+		second  []string
+	}{
+		{
+			"25 unread", 25, 0, false, 0,
+			append(pmLines(1, 20), "pm: 5 more, irc_read"), pmLines(21, 25),
+		},
+		{"exactly 20", 20, 0, false, 0, pmLines(1, 20), nil},
+		{"21: singular", 21, 0, false, 0, append(pmLines(1, 20), "pm: 1 more, irc_read"), pmLines(21, 21)},
+		{
+			"irc_read takes the rest", 25, 0, true, 0,
+			append(pmLines(1, 20), "pm: 5 more, irc_read"), pmLines(21, 25),
+		},
+		{
+			"one arriving between, in id order", 45, 1, false, 0,
+			append(pmLines(1, 20), "pm: 25 more, irc_read"), append(pmLines(21, 40), "pm: 6 more, irc_read"),
+		},
+		{
+			"dropped first, more last", 22, 0, false, 3,
+			append(append([]string{"pm: 3 older messages dropped"}, pmLines(1, 20)...), "pm: 2 more, irc_read"),
+			pmLines(21, 22),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			set := noCooldown()
+			set.CheckPrivateEvery = 1
+			s, st, _ := setup(t, set, "alice", "bob")
+			send := func(from, to int) {
+				for i := from; i <= to; i++ {
+					if err := s.Send(ctx, "bob", []string{"alice"}, fmt.Sprintf("m%d", i)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			send(1, tc.unread)
+			st.mu.Lock()
+			st.dropped["alice"] = tc.dropped
+			st.mu.Unlock()
+			got, err := s.HookEvent(ctx, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(bodies(got), tc.first) {
+				t.Fatalf("first delivery %q, want %q", bodies(got), tc.first)
+			}
+			send(tc.unread+1, tc.unread+tc.between)
+			if tc.read {
+				got, err = s.Read(ctx, "alice", 1)
+			} else {
+				got, err = s.HookEvent(ctx, "alice")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pms []string
+			for _, line := range bodies(got) {
+				if strings.HasPrefix(line, "pm") {
+					pms = append(pms, line)
+				}
+			}
+			if !slices.Equal(pms, tc.second) {
+				t.Fatalf("second delivery %q, want %q", pms, tc.second)
+			}
+		})
+	}
+}
+
 func TestDroppedNoticeComesFirst(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

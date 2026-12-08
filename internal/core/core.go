@@ -139,10 +139,12 @@ type Store interface {
 	// send time.
 	InsertPM(ctx context.Context, sender string, recipients []string, body string, now time.Time) (Message, error)
 
-	// UnreadPMs returns the recipient's undelivered private messages, oldest first, and marks them delivered. dropped
-	// is how many older unread ones Prune deleted since the last delivery (the per-recipient ceiling); it goes back
-	// to 0 in the same transaction.
-	UnreadPMs(ctx context.Context, recipient string, now time.Time) (msgs []Message, dropped int, err error)
+	// UnreadPMs returns the recipient's oldest limit undelivered private messages (all when limit <= 0), oldest
+	// first, and marks those delivered. more is how many stay undelivered after them (0 when fewer than limit were
+	// returned). dropped is how many older unread ones Prune deleted since the last delivery (the per-recipient
+	// ceiling); it goes back to 0 in the same transaction.
+	UnreadPMs(ctx context.Context, recipient string, now time.Time, limit int) (
+		msgs []Message, more, dropped int, err error)
 	// HasUnreadPM reports whether the recipient has an undelivered private message.
 	HasUnreadPM(ctx context.Context, recipient string) (bool, error)
 	// RoomTail returns the newest limit room messages, oldest first.

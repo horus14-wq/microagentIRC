@@ -178,7 +178,8 @@ room reddog7: build is green
    ignored). `--event` overrides it.
 2. Sends `POST /v1/hook` with `{pids, seat, name?, event}` and the token. Waits at most `hook_timeout_ms`.
 3. The daemon counts one **event** for the agent, then:
-   - if the private counter reached `check_private_every`: take the unread private messages, reset the counter;
+   - if the private counter reached `check_private_every`: take the unread private messages, at most 20, oldest
+     first, then `pm: N more, irc_read` when more are waiting; reset the counter;
    - if the room counter reached `check_room_every`: take room lines newer than the agent's room cursor (the
      newest `max_room_lines` of them, never the agent's own, after `room: N earlier lines skipped` when there
      were more), advance the cursor, reset the counter;

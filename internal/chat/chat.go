@@ -19,6 +19,9 @@ import (
 // whoLimit is the most names Who returns.
 const whoLimit = 50
 
+// hookPMLimit is the most private messages one hook delivery injects; the rest wait for the next one or irc_read.
+const hookPMLimit = 20
+
 // touchEvery is how often a hook event may record an agent as seen.
 const touchEvery = time.Minute
 
@@ -306,7 +309,7 @@ func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message,
 		st.hasUnreadPM = false
 	}
 	s.mu.Unlock()
-	pms, err := s.unreadPMs(ctx, name, now)
+	pms, _, err := s.unreadPMs(ctx, name, now, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -330,15 +333,22 @@ func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message,
 	return append(pms, tail...), nil
 }
 
-// unreadPMs takes the agent's unread private messages from the store, after the notice
-// "pm: N older messages dropped" when the store's per-recipient ceiling dropped some since the last delivery.
-func (s *Service) unreadPMs(ctx context.Context, name string, now time.Time) ([]core.Message, error) {
-	pms, dropped, err := s.store.UnreadPMs(ctx, name, now)
-	if err != nil || dropped == 0 {
-		return pms, err
+// unreadPMs takes the agent's oldest limit unread private messages from the store (all when limit <= 0), after the
+// notice "pm: N older messages dropped" when the store's per-recipient ceiling dropped some since the last delivery,
+// and before "pm: N more, irc_read" when the limit left some unread. more says whether some were left.
+func (s *Service) unreadPMs(ctx context.Context, name string, now time.Time, limit int) ([]core.Message, bool, error) {
+	pms, more, dropped, err := s.store.UnreadPMs(ctx, name, now, limit)
+	if err != nil {
+		return nil, false, err
 	}
-	return append([]core.Message{core.Notice(core.KindPM, count(dropped, "older message", "older messages")+" dropped")},
-		pms...), nil
+	if dropped > 0 {
+		notice := core.Notice(core.KindPM, count(dropped, "older message", "older messages")+" dropped")
+		pms = append([]core.Message{notice}, pms...)
+	}
+	if more > 0 {
+		pms = append(pms, core.Notice(core.KindPM, strconv.Itoa(more)+" more, irc_read"))
+	}
+	return pms, more > 0, nil
 }
 
 // roomSince reads the newest max_room_lines room lines after cursor that name did not send. It asks for one line
@@ -470,11 +480,11 @@ func (s *Service) HookEvent(ctx context.Context, name string) ([]core.Message, e
 	if st.privateEvents >= s.settings.CheckPrivateEvery {
 		st.privateEvents = 0
 		if st.hasUnreadPM {
-			pms, err := s.unreadPMs(ctx, name, now)
+			pms, more, err := s.unreadPMs(ctx, name, now, hookPMLimit)
 			if err != nil {
 				return nil, err
 			}
-			st.hasUnreadPM = false
+			st.hasUnreadPM = more
 			out = append(out, pms...)
 		}
 	}

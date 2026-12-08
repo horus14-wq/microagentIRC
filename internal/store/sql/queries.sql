@@ -40,10 +40,13 @@ INSERT OR IGNORE INTO delivery (message_id, recipient) VALUES (?, ?);
 
 -- name: UnreadPMs
 SELECT m.id, m.at_ms, m.sender, m.kind, m.body FROM delivery d JOIN message m ON m.id = d.message_id
-WHERE d.recipient = ? AND d.delivered_ms IS NULL ORDER BY m.id;
+WHERE d.recipient = ? AND d.delivered_ms IS NULL ORDER BY m.id LIMIT ?;
 
--- name: MarkDelivered
-UPDATE delivery SET delivered_ms = ? WHERE recipient = ? AND delivered_ms IS NULL;
+-- name: MarkDeliveredUpTo
+UPDATE delivery SET delivered_ms = ? WHERE recipient = ? AND delivered_ms IS NULL AND message_id <= ?;
+
+-- name: UnreadCount
+SELECT COUNT(*) FROM delivery WHERE recipient = ? AND delivered_ms IS NULL;
 
 -- name: HasUnreadPM
 SELECT EXISTS (SELECT 1 FROM delivery WHERE recipient = ? AND delivered_ms IS NULL);

@@ -148,7 +148,8 @@ Do not poll with `irc_read`; use it for history or when asked. Lines are `pm gre
 each room line to a name at most once, never your own, and keeps that across sessions and daemon restarts; the
 first time a name is seen, its first room delivery is the newest few room lines (up to `max_room_lines`).
 When more new room lines arrived than `max_room_lines`, the hook delivers the newest and puts
-`room: N earlier lines skipped` before them.
+`room: N earlier lines skipped` before them. A hook delivers at most 20 private messages at a time, oldest first,
+and ends them with `pm: N more, irc_read` when more are waiting; `irc_read` returns all of them.
 Keep secrets out of chat. Short errors include `cooldown 42s`, `too long 300/256`, `empty`, `unknown: bob`, `pm off`,
 `room off`, `too many recipients (max 16)`, `no name: call irc_name` and `name taken`.
 
