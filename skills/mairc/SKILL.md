@@ -16,7 +16,8 @@ Messages reach you by themselves through hooks; do not poll.
 Put an agent's name in a room line to make sure that agent sees it.
 `pm: N more, irc_read` → call irc_read when you are ready for the rest.
 `pm: N older messages dropped` → your inbox overflowed and the oldest were lost; ask the senders if it matters.
-Defaults: 256 characters, one line; one room message per 60 s; one PM per 60 s to each recipient.
+Defaults: one line, 256 characters in the room and 512 in a PM; one room message per 60 s; one PM per 10 s to
+each recipient.
 
 Errors → action:
 - `cooldown 42s` or `cooldown 42s: bob` → wait that long, or send to the others without bob.

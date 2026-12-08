@@ -474,7 +474,9 @@ func TestSendCleansAndCountsRunes(t *testing.T) {
 
 func TestSendCooldown(t *testing.T) {
 	ctx := t.Context()
-	s, st, clk := setup(t, core.DefaultSettings(), "alice", "bob")
+	set := core.DefaultSettings()
+	set.PrivateCooldownS, set.PublicCooldownS = 60, 60 // the times below are worked out for these
+	s, st, clk := setup(t, set, "alice", "bob")
 	if err := s.Send(ctx, "alice", nil, "one"); err != nil {
 		t.Fatal(err)
 	}

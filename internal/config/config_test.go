@@ -29,19 +29,19 @@ func table() []struct {
 		def     string
 		boolean bool
 	}{
-		{"max_private_len", 1, 999, "256", false},
+		{"max_private_len", 1, 999, "512", false},
 		{"max_public_len", 1, 999, "256", false},
 		{"max_room_lines", 1, 100, "10", false},
 		{"private_enabled", 0, 0, "true", true},
 		{"public_enabled", 0, 0, "true", true},
-		{"private_cooldown_s", 0, 86400, "60", false},
+		{"private_cooldown_s", 0, 86400, "10", false},
 		{"public_cooldown_s", 0, 86400, "60", false},
 		{"keep_messages", 1, 1000000, "1000", false},
 		{"keep_hours", 1, 8760, "24", false},
 		{"check_private_every", 1, 1000, "1", false},
 		{"check_room_every", 1, 1000, "10", false},
 		{"listen", 0, 0, "127.0.0.1:4747", false},
-		{"hook_timeout_ms", 50, 5000, "300", false},
+		{"hook_timeout_ms", 50, 5000, "1000", false},
 		{"hub", 0, 0, "", false},
 	}
 }
@@ -212,7 +212,7 @@ func TestGetEveryKey(t *testing.T) {
 	s.PrivateEnabled = false
 	s.Listen = "localhost:9"
 	want := map[string]string{
-		"max_private_len": "256", "max_room_lines": "7", "private_enabled": "false",
+		"max_private_len": "512", "max_room_lines": "7", "private_enabled": "false",
 		"public_enabled": "true", "listen": "localhost:9",
 	}
 	for key, v := range want {
@@ -247,7 +247,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.KeepHours != 48 || s.PrivateEnabled || s.MaxPrivateLen != 256 {
+	if s.KeepHours != 48 || s.PrivateEnabled || s.MaxPrivateLen != 512 {
 		t.Fatalf("partial load = %+v", s)
 	}
 

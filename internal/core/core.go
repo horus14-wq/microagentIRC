@@ -34,19 +34,19 @@ type Settings struct {
 // DefaultSettings returns the defaults of plan.md §4.
 func DefaultSettings() Settings {
 	return Settings{
-		MaxPrivateLen:     256,
+		MaxPrivateLen:     512,
 		MaxPublicLen:      256,
 		MaxRoomLines:      10,
 		PrivateEnabled:    true,
 		PublicEnabled:     true,
-		PrivateCooldownS:  60,
+		PrivateCooldownS:  10,
 		PublicCooldownS:   60,
 		KeepMessages:      1000,
 		KeepHours:         24,
 		CheckPrivateEvery: 1,
 		CheckRoomEvery:    10,
 		Listen:            "127.0.0.1:4747",
-		HookTimeoutMS:     300,
+		HookTimeoutMS:     1000,
 	}
 }
 

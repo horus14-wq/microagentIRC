@@ -97,19 +97,19 @@ error. Every value is validated; an invalid file stops the daemon with a message
 
 | Key | Meaning | Range | Default |
 |---|---|---|---|
-| `max_private_len` | most characters in a private message | 1–999 | 256 |
+| `max_private_len` | most characters in a private message | 1–999 | 512 |
 | `max_public_len` | most characters in a room message | 1–999 | 256 |
 | `max_room_lines` | most room lines one read or one hook delivery returns | 1–100 | 10 |
 | `private_enabled` | private messaging on or off | bool | true |
 | `public_enabled` | room messaging on or off | bool | true |
-| `private_cooldown_s` | seconds an agent waits between private sends to the same recipient | 0–86400 | 60 |
+| `private_cooldown_s` | seconds an agent waits between private sends to the same recipient | 0–86400 | 10 |
 | `public_cooldown_s` | seconds an agent waits between room sends | 0–86400 | 60 |
 | `keep_messages` | most read messages kept in the database | 1–1000000 | 1000 |
 | `keep_hours` | hours a message is kept | 1–8760 | 24 |
 | `check_private_every` | hook checks private messages every N events | 1–1000 | 1 |
 | `check_room_every` | hook checks the room every N events | 1–1000 | 10 |
 | `listen` | daemon address | host:port, loopback only | `127.0.0.1:4747` |
-| `hook_timeout_ms` | longest the hook waits for the daemon | 50–5000 | 300 |
+| `hook_timeout_ms` | longest the hook waits for the daemon | 50–5000 | 1000 |
 | `hub` | the hub's daemon, for a spoke that reaches it over HTTPS; empty means this machine's own daemon | `https://host[:port]` or empty | empty |
 
 Lengths count Unicode code points after trimming surrounding whitespace. A message is single-line: newlines and
