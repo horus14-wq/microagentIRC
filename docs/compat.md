@@ -500,6 +500,7 @@ Tags: [DOC] = official doc, [BIN] = installed binary or live sandbox run, [UNV] 
   - Empty stdout plus exit 0 is silent. The Stop hook printed nothing and the run finished normally. [BIN]
 - Stop with `{"decision":"block","reason":"…"}` makes the agent continue with the reason [DOC]. This can wake an idle turn end, but it loops if overused.
 - PostCompaction: the docs list no `additionalContext` support for it [DOC]. Whether output is injected there is [UNV].
+- Windows: a handler has no `args` field and the command runs through Git Bash, so a bare exec-form path loses its backslashes (GitHub issue #3). mairc writes the double-quoted shell form `"C:\...\mairc.exe" hook --client claude` for every CLI on Windows, Claude Code included.
 
 ### (c) Seat identification inside a hook
 - Stable id: the `session_id` field in the stdin JSON. It is a word slug, not a UUID, and stays the same for all events of the session. `prompt_id` changes on every turn. [DOC][BIN]

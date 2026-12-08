@@ -61,10 +61,11 @@ const hookTimeoutSeconds = "5"
 // hookHandler is one fresh copy of mairc's hook handler.
 func hookHandler(binary string) *node {
 	if windowsBinary(binary) {
-		// Exec form bypasses cmd, PowerShell and Git Bash tokenization (checked 17 Nov 2026):
-		// https://code.claude.com/docs/en/hooks#exec-form-and-shell-form
-		return object("type", str("command"), "command", str(binary),
-			"args", array(str("hook"), str("--client"), str("claude")), "timeout", num(hookTimeoutSeconds))
+		// The double-quoted shell form, for every CLI: Devin CLI has no "args" field and runs the command through
+		// Git Bash, which ate the backslashes of a bare exec-form path (GitHub issue #3). This form works under Git
+		// Bash and cmd.exe, and Claude Code accepts it.
+		return object("type", str("command"), "command", str(`"`+binary+`" hook --client claude`),
+			"timeout", num(hookTimeoutSeconds))
 	}
 	return object("type", str("command"), "command", str(hookCommand(binary)), "timeout", num(hookTimeoutSeconds))
 }
@@ -674,11 +675,20 @@ func maircBinary(binary string) bool {
 	return base == "mairc" || strings.EqualFold(base, "mairc.exe")
 }
 
-// isOurHook reports whether a hook handler runs `<any path>/mairc hook`.
+// isOurHook reports whether a hook handler runs `<any path>/mairc hook`: in exec form (command plus args), the
+// single-quoted Unix shell form, the double-quoted Windows shell form, or a bare path.
 func isOurHook(h *node) bool {
 	command, ok := h.get("command").stringValue()
 	if !ok {
 		return false
+	}
+	if rest, found := strings.CutPrefix(command, `"`); found && h.get("args") == nil {
+		end := strings.IndexByte(rest, '"')
+		if end < 0 {
+			return false
+		}
+		after := rest[end+1:]
+		return maircBinary(rest[:end]) && (after == " hook" || strings.HasPrefix(after, " hook "))
 	}
 	if args := h.get("args"); args != nil {
 		if args.kind != arrayNode || len(args.items) == 0 {
