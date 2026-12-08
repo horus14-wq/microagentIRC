@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: e2e ports outside the ephemeral range (bead mairc-t05)
+
+[e2e](modules/e2e.md) checked against
+`3e9e336ea356c8bd32b821f720858fbf5b204da2`: a world's port comes from 20000-31999, and `startDaemon` checks that the daemon behind
+`/healthz` accepts the world's token.
+
 ## 2026-12-08: security.md brought up to date (bead mairc-03f)
 
 [02-c4-context](02-c4-context.md) checked against

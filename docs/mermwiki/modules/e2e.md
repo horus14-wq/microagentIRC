@@ -4,7 +4,7 @@ title: e2e
 description: End-to-end tests that build the real mairc binary and run a daemon, stdio shims as agents and hook runs, with nothing faked; plus an opt-in performance run and an opt-in smoke test of each installed CLI.
 tags: [e2e, tests, smoke, performance]
 status: draft
-last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
+last_checked_commit: 3e9e336ea356c8bd32b821f720858fbf5b204da2
 last_checked_scope: e2e/*_test.go, scripts/smoke-cli.sh
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -34,6 +34,10 @@ polling with a deadline.[^e2e]
   it adds `.exe`.[^e2e]
 - `world` is one installation: a home directory, a port and usually a running daemon.[^e2e]
   - `newWorld(t, settings)` writes `config.json`, with cooldowns off unless set, and starts `mairc daemon`.
+  - `quietPort` picks the port at random in 20000-31999, below every common ephemeral range. No other test's
+    port-0 listener can then take it while the daemon is stopped for a restart.
+  - `startDaemon` waits for `/healthz`, then requires `/v1/status` to accept the world's token: any mairc daemon
+    answers `/healthz`, only the world's own accepts its token.
   - `world.env` keeps the test's own terminal, tmux pane and agent CLI session id out of the agents' seats.
 - The wait limit is `wait = 10 * time.Second`.[^e2e]
 - `askToStop` stops the daemon cleanly: SIGTERM on unix. On Windows it sends a `CTRL_BREAK_EVENT` to the daemon's own
