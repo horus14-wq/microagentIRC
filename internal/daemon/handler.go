@@ -109,10 +109,11 @@ type server struct {
 	// do everything, and the SHA-256 of each machine token, which may act only for seats on its machine. With no hub
 	// token every protected request is refused.
 	authMu   sync.RWMutex
-	hub      []byte            // the hub token
-	machines map[string]string // SHA-256 (hex) of a machine token -> the machine's name
+	hub      []byte                    // the hub token
+	machines map[string]string         // SHA-256 (hex) of a machine token -> the machine's name
+	limits   map[string]core.SendLimit // a machine's name -> what its agents may send; not listed: anything
 	// loadTokens re-reads the tokens from disk for POST /v1/reload; nil keeps the ones given at start.
-	loadTokens func() (hub string, machines map[string]string, err error)
+	loadTokens func() (tokens, error)
 	version    string
 	reload     func() error
 	clock      core.Clock
@@ -304,15 +305,22 @@ func (s *server) authorize(header string) (machine string, ok bool) {
 	return name, known
 }
 
-// setTokens replaces every token the daemon accepts. Sessions opened with a machine token that is no longer listed
-// are dropped, so a revoked machine is out at once.
-func (s *server) setTokens(hub string, machines map[string]string) {
-	valid := make(map[string]bool, len(machines))
-	for _, name := range machines {
+// tokens is what the daemon accepts, as the token files say.
+type tokens struct {
+	hub      string
+	machines map[string]string         // SHA-256 (hex) of a machine token -> the machine's name
+	limits   map[string]core.SendLimit // a machine's name -> what its agents may send; not listed: anything
+}
+
+// setTokens replaces every token the daemon accepts, and the machines' modes, which count from the next request.
+// Sessions opened with a machine token that is no longer listed are dropped, so a revoked machine is out at once.
+func (s *server) setTokens(t tokens) {
+	valid := make(map[string]bool, len(t.machines))
+	for _, name := range t.machines {
 		valid[name] = true
 	}
 	s.authMu.Lock()
-	s.hub, s.machines = []byte(hub), machines
+	s.hub, s.machines, s.limits = []byte(t.hub), t.machines, t.limits
 	s.authMu.Unlock()
 	s.mu.Lock()
 	for id, sess := range s.sessions {
@@ -322,6 +330,16 @@ func (s *server) setTokens(hub string, machines map[string]string) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+// limitOf returns what the agents of a machine token may send now; the hub token ("") is never limited.
+func (s *server) limitOf(machine string) core.SendLimit {
+	if machine == "" {
+		return core.SendLimit{}
+	}
+	s.authMu.RLock()
+	defer s.authMu.RUnlock()
+	return s.limits[machine]
 }
 
 // nameOnMachine reports whether the name is bound to a seat on the machine. The answer is remembered, so that a
@@ -458,6 +476,8 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	// Taken on every request rather than kept with the session, so that `mairc token mode` counts at once.
+	sess.Limit = s.limitOf(machine)
 	if req.Modern && req.Method == "events/stream" {
 		reply, streamed := s.stream(w, r, &sess, body)
 		if !streamed {
@@ -1380,13 +1400,13 @@ func (s *server) serveReload(w http.ResponseWriter) {
 	// The tokens too: `mairc token rotate|add|revoke` change the files and ask for this reload, so the change is
 	// in force at once and nothing has to restart. Unreadable token files keep the tokens in force.
 	if s.loadTokens != nil {
-		hub, machines, err := s.loadTokens()
+		t, err := s.loadTokens()
 		if err != nil {
 			s.logf("reload failed: tokens: %v", err)
 			refuse(err)
 			return
 		}
-		s.setTokens(hub, machines)
+		s.setTokens(t)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -9,7 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
+
+	"github.com/horus14-wq/microagentIRC/internal/core"
+	"github.com/horus14-wq/microagentIRC/internal/names"
 )
 
 // Tokens. The daemon accepts two kinds of bearer token:
@@ -34,6 +38,55 @@ type Machine struct {
 	// Until, when set, is when the token stops working by itself (RFC 3339, UTC). It is set on the entry that keeps
 	// a rotated hub token alive for the hub's own agents for a while (KeepPrevious).
 	Until string `json:"until,omitempty"`
+	// Mode is what the machine's agents may send: "" (everything), ModeRead or ModePM followed by names.
+	Mode string `json:"mode,omitempty"`
+}
+
+// The modes of a machine token (`mairc token mode`). Reading is never restricted.
+const (
+	// ModeFull lets the machine's agents send everything; it is stored as no mode at all.
+	ModeFull = "full"
+	// ModeRead refuses every send from the machine's agents.
+	ModeRead = "read"
+	// ModePM, followed by comma-separated names, lets the machine's agents send private messages to those names
+	// only.
+	ModePM = "pm:"
+)
+
+// errMode is the error for a mode that is none of the three.
+var errMode = errors.New("mode: full, read or send-to <names>")
+
+// ParseMode returns the limit a mode puts on sending, and the mode in the form it is stored in ("" for full).
+// It fails with "mode: full, read or send-to <names>" for an unknown mode, and with "bad name: ..." for a
+// recipient that cannot be a name.
+func ParseMode(mode string) (stored string, limit core.SendLimit, err error) {
+	switch mode {
+	case "", ModeFull:
+		return "", core.SendLimit{}, nil
+	case ModeRead:
+		return ModeRead, core.SendLimit{ReadOnly: true}, nil
+	}
+	list, found := strings.CutPrefix(mode, ModePM)
+	if !found {
+		return "", core.SendLimit{}, errMode
+	}
+	to := strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' })
+	if len(to) == 0 {
+		return "", core.SendLimit{}, errMode
+	}
+	for _, name := range to {
+		if !names.Valid(name) {
+			return "", core.SendLimit{}, errors.New(core.ErrNameInvalid.Error() + ": " + name)
+		}
+	}
+	return ModePM + strings.Join(to, ","), core.SendLimit{To: to}, nil
+}
+
+// Limit returns what the machine's agents may send. A mode that does not parse (machines.json edited by hand) is
+// an error, so that the daemon refuses to take it rather than guess.
+func (m Machine) Limit() (core.SendLimit, error) {
+	_, limit, err := ParseMode(m.Mode)
+	return limit, err
 }
 
 // Live reports whether the token is still good at now: one without an end always is.
@@ -147,10 +200,15 @@ func SaveMachines(path string, machines map[string]Machine) error {
 	return writePrivate(path, ordered)
 }
 
-// AddMachine makes a token for a machine, records its hash and returns the token. The token is not stored.
-func AddMachine(path, name string, now time.Time) (string, error) {
+// AddMachine makes a token for a machine with a mode (see ParseMode), records its hash and returns the token. The
+// token is not stored.
+func AddMachine(path, name, mode string, now time.Time) (string, error) {
 	if !ValidMachine(name) {
 		return "", errors.New("machine: the machine's host name in lower case (letters, digits, . and -)")
+	}
+	stored, _, err := ParseMode(mode)
+	if err != nil {
+		return "", err
 	}
 	machines, err := LoadMachines(path)
 	if err != nil {
@@ -163,8 +221,28 @@ func AddMachine(path, name string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	machines[name] = Machine{SHA256: HashToken(token), Created: now.UTC().Format(time.RFC3339)}
+	machines[name] = Machine{SHA256: HashToken(token), Created: now.UTC().Format(time.RFC3339), Mode: stored}
 	return token, SaveMachines(path, machines)
+}
+
+// SetMode changes what a machine's agents may send (see ParseMode); the token stays. It reports whether the machine
+// has a token.
+func SetMode(path, name, mode string) (bool, error) {
+	stored, _, err := ParseMode(mode)
+	if err != nil {
+		return false, err
+	}
+	machines, err := LoadMachines(path)
+	if err != nil {
+		return false, err
+	}
+	m, exists := machines[name]
+	if !exists {
+		return false, nil
+	}
+	m.Mode = stored
+	machines[name] = m
+	return true, SaveMachines(path, machines)
 }
 
 // RevokeMachine removes a machine's token. It reports whether there was one.

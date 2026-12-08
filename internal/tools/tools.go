@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,10 @@ const (
 	topicSet     = "topic set"
 	topicCleared = "topic cleared"
 	topicForRoom = "topic is for the room"
+	// What a machine token's mode refuses (core.SendLimit).
+	readOnly       = "read only"
+	roomNotAllowed = "room not allowed"
+	notAllowed     = "not allowed: "
 )
 
 // All returns the four tools, in this order: irc_name, irc_send, irc_read, irc_who.
@@ -85,6 +90,9 @@ func All(chat core.Chat) []core.Tool {
 				var to []string
 				if in.To != nil {
 					to = recipients(*in.To)
+				}
+				if refused := limited(s.Limit, to, in.Topic); refused != "" {
+					return fail(refused)
 				}
 				if in.Topic {
 					if len(to) > 0 {
@@ -255,6 +263,29 @@ func recipients(to string) []string {
 		return nil
 	}
 	return parts
+}
+
+// limited returns why a send to these recipients (none: the room) is refused under the session's limit, or "".
+// It is checked before anything else about the send, so a refused send stores nothing.
+func limited(limit core.SendLimit, to []string, topic bool) string {
+	switch {
+	case limit.ReadOnly:
+		return readOnly
+	case len(limit.To) == 0:
+		return ""
+	case topic || len(to) == 0:
+		return roomNotAllowed
+	}
+	var refused []string
+	for _, name := range to {
+		if !slices.ContainsFunc(limit.To, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
+			refused = append(refused, name)
+		}
+	}
+	if len(refused) > 0 {
+		return notAllowed + strings.Join(refused, ",")
+	}
+	return ""
 }
 
 func ok(text string) core.ToolResult { return core.ToolResult{Text: text} }

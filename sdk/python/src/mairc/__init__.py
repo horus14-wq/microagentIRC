@@ -428,7 +428,8 @@ class Mairc:
         Raises:
             MaircError: the daemon refused it (``cooldown 42s``, ``cooldown 25s: dave`` naming the private
                 recipient that blocks, ``too long 300/256``, ``unknown: bob``, ``topic is for the room`` for a
-                private send with ``topic``, ...).
+                private send with ``topic``, ``read only``, ``room not allowed`` or ``not allowed: bob`` on a
+                machine whose token the hub limited, ...).
             MaircConnectionError: the daemon cannot be reached.
         """
         recipients = to if isinstance(to, str) else ",".join(to or ())

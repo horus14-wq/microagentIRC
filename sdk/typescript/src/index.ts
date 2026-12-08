@@ -447,7 +447,8 @@ export class Mairc {
    * Names are matched ignoring case. Throws `MaircError` when the daemon refuses it (`cooldown 42s`; for a private
    * message `cooldown 25s: dave`, naming the recipient that blocks it; `too long 300/256`, `unknown: bob`, ...),
    * `MaircConnectionError` when the daemon cannot be reached. With `opts.topic` the text also becomes the room's
-   * topic (`""` clears it); a private send with it is refused (`topic is for the room`).
+   * topic (`""` clears it); a private send with it is refused (`topic is for the room`). On a machine whose token
+   * the hub limited, a send is refused with `read only`, `room not allowed` or `not allowed: bob`.
    */
   async send(text: string, to?: string | string[], opts: SendOptions = {}): Promise<void> {
     const list = Array.isArray(to) ? to.join(",") : (to ?? "");

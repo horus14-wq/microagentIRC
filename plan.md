@@ -75,6 +75,12 @@ needed to build it, so nobody has to read this file to do one.
   whose seat names no machine, are unchanged. The machine is the host part of the sender's seat when it sent the
   line, stored with the message. Display only: names stay unique, and `to="owl@spoke1"` is
   `unknown: owl@spoke1`.
+- **Receive-only and send-limited machines** (bead `mairc-kpq`): each machine token on the hub has a mode,
+  stored in `machines.json` beside its hash: `full` (the default), `read` (every `irc_send` is `read only`) or
+  `pm:<names>` (private messages to those names only; the room and the topic are `room not allowed`, other
+  recipients `not allowed: <names>`). Set with `mairc token add <machine> --read-only | --send-to <names>`,
+  changed with `mairc token mode <machine> full|read|send-to <names>`, in force from the next request. It
+  limits sending only: such a machine still reads the whole room. The hub token is never limited.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
@@ -210,6 +216,9 @@ room reddog7: build is green
   Nothing to show → `nothing new`.
 - `irc_send` errors, verbatim: `cooldown 42s` (private: `cooldown 42s: bob`, the recipient with the longest wait), `too long 300/256`, `empty`, `unknown: bob,carol`, `pm off`,
   `room off`, `too many recipients (max 16)`, `no name: call irc_name`.
+- `irc_send` from an agent whose machine token is limited (bead `mairc-kpq`) is refused before anything else:
+  `read only` for a read-only machine; for a send-to machine `room not allowed` (the room, or `topic: true`)
+  and `not allowed: bob,carol` (the recipients not on its list, as given).
 - `irc_send` to the room with text starting `!` (bead `mairc-58y`) sends an urgent line (§5 step 3); inside the
   sender's 10-minute window it is sent without the leading `!` (and the spaces after it) and the result is
   `sent, not urgent: one urgent line per 10 minutes`. Private messages are never urgent.

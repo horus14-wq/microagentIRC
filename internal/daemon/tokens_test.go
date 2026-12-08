@@ -5,10 +5,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/config"
+	"github.com/horus14-wq/microagentIRC/internal/core"
 )
 
 // as sends one request with the given bearer token.
@@ -25,7 +30,7 @@ func machineFixture(t *testing.T) (f *fixture, machineToken string) {
 	t.Helper()
 	f = boundFixture(t)
 	machineToken = strings.Repeat("ab", 32)
-	f.srv.setTokens(testToken, map[string]string{config.HashToken(machineToken): "pc2"})
+	f.srv.setTokens(tokens{hub: testToken, machines: map[string]string{config.HashToken(machineToken): "pc2"}})
 	return f, machineToken
 }
 
@@ -163,7 +168,7 @@ func TestTokensAreReloadedAndARevokedMachineIsOut(t *testing.T) {
 
 	hubToken, machines := testToken, map[string]string{config.HashToken(pc2): "pc2"}
 	var loadErr error
-	f.srv.loadTokens = func() (string, map[string]string, error) { return hubToken, machines, loadErr }
+	f.srv.loadTokens = func() (tokens, error) { return tokens{hub: hubToken, machines: machines}, loadErr }
 
 	// Revoke pc2: after the reload its token is unknown and its session does not exist, the hub's is untouched.
 	machines = map[string]string{}
@@ -199,6 +204,126 @@ func TestTokensAreReloadedAndARevokedMachineIsOut(t *testing.T) {
 	}
 	if rec := as(f.srv, hubToken, http.MethodGet, "/v1/status", nil, ""); rec.Code != http.StatusOK {
 		t.Errorf("after a failed reload the token in force: %d", rec.Code)
+	}
+}
+
+// mairc-kpq: a machine token's mode limits what its agents send, and only that: a read-only machine is refused
+// every send and stores nothing but still reads; a send-to machine reaches the listed names only; the hub's own
+// agents are not limited; a changed mode counts from the next request, in the same session, after a reload.
+func TestAMachineTokensModeLimitsItsSends(t *testing.T) {
+	f, pc2 := machineFixture(t)
+	machines := map[string]string{config.HashToken(pc2): "pc2"}
+	limits := map[string]core.SendLimit{"pc2": {ReadOnly: true}}
+	f.srv.loadTokens = func() (tokens, error) { return tokens{hub: testToken, machines: machines, limits: limits}, nil }
+	reload := func() {
+		t.Helper()
+		if rec := as(f.srv, testToken, http.MethodPost, "/v1/reload", nil, ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("reload: %d %q", rec.Code, rec.Body.String())
+		}
+	}
+	reload()
+	_, spoke := attachAs(f, pc2, "@pc2/tmux:%1")
+	_, hub := attachAs(f, testToken, "@pc1/tmux:%1")
+	_, other := attachAs(f, testToken, "@pc1/tmux:%2")
+	callAs(f, pc2, spoke, "irc_name", `{"name":"owl"}`)
+	callAs(f, testToken, hub, "irc_name", `{"name":"fox"}`)
+	callAs(f, testToken, other, "irc_name", `{"name":"bee"}`)
+	if _, text := callAs(f, testToken, hub, "irc_send", `{"text":"main is broken"}`); text != "sent" {
+		t.Fatalf("the hub's agent: %q", text)
+	}
+	room := func() int {
+		t.Helper()
+		lines, err := f.store.RoomTail(t.Context(), 100, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(lines)
+	}
+
+	for _, tc := range []struct{ name, args, want string }{
+		{"read: the room", `{"text":"hi"}`, "read only"},
+		{"read: private", `{"text":"hi","to":"fox"}`, "read only"},
+		{"read: the topic", `{"text":"hi","topic":true}`, "read only"},
+	} {
+		if _, text := callAs(f, pc2, spoke, "irc_send", tc.args); text != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, text, tc.want)
+		}
+	}
+	if n := room(); n != 1 {
+		t.Errorf("a read-only machine's sends stored room lines: %d, want 1", n)
+	}
+	if _, text := callAs(f, testToken, hub, "irc_read", `{}`); strings.Contains(text, "owl") {
+		t.Errorf("a read-only machine's private message reached fox: %q", text)
+	}
+	if _, text := callAs(f, pc2, spoke, "irc_read", `{}`); !strings.Contains(text, "main is broken") {
+		t.Errorf("a read-only machine does not read the room: %q", text)
+	}
+	if _, text := callAs(f, pc2, spoke, "irc_who", `{}`); !strings.Contains(text, "fox") {
+		t.Errorf("a read-only machine's irc_who: %q", text)
+	}
+
+	limits = map[string]core.SendLimit{"pc2": {To: []string{"fox"}}}
+	reload()
+	for _, tc := range []struct{ name, args, want string }{
+		{"send-to: the room", `{"text":"hi"}`, "room not allowed"},
+		{"send-to: the topic", `{"text":"hi","topic":true}`, "room not allowed"},
+		{"send-to: others", `{"text":"hi","to":"bee,fox,cat"}`, "not allowed: bee,cat"},
+		{"send-to: a listed name, any case", `{"text":"hi","to":"FOX"}`, "sent"},
+	} {
+		if _, text := callAs(f, pc2, spoke, "irc_send", tc.args); text != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, text, tc.want)
+		}
+	}
+	if _, text := callAs(f, testToken, other, "irc_read", `{}`); strings.Contains(text, "owl") {
+		t.Errorf("bee got a message from a machine that may not send to it: %q", text)
+	}
+	if _, text := callAs(f, testToken, hub, "irc_send", `{"text":"for owl","to":"owl"}`); text != "sent" {
+		t.Errorf("the hub's agent to a limited machine's agent: %q", text)
+	}
+
+	limits = map[string]core.SendLimit{}
+	reload()
+	if _, text := callAs(f, pc2, spoke, "irc_send", `{"text":"back"}`); text != "sent" {
+		t.Errorf("after the mode went back to full: %q", text)
+	}
+	if n := room(); n != 2 {
+		t.Errorf("room lines: %d, want 2", n)
+	}
+}
+
+// loadTokens reads each machine's mode from machines.json, and refuses one it cannot read rather than drop the
+// limit.
+func TestLoadTokensReadsModes(t *testing.T) {
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "token")
+	if err := config.WriteToken(tokenPath, testToken); err != nil {
+		t.Fatal(err)
+	}
+	machinesPath := config.MachinesPath(tokenPath)
+	write := func(json string) {
+		t.Helper()
+		if err := os.WriteFile(machinesPath, []byte(json), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hash := func(s string) string { return config.HashToken(strings.Repeat(s, 32)) }
+	write(`{"pc2":{"sha256":"` + hash("ab") + `","created":"x","mode":"read"},` +
+		`"pc3":{"sha256":"` + hash("cd") + `","created":"x","mode":"pm:fox,bee"},` +
+		`"pc4":{"sha256":"` + hash("ef") + `","created":"x"}}`)
+	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	got, err := loadTokens(tokenPath, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.machines) != 3 || !got.limits["pc2"].ReadOnly || !slices.Equal(got.limits["pc3"].To, []string{"fox", "bee"}) {
+		t.Errorf("loaded %+v", got)
+	}
+	if _, limited := got.limits["pc4"]; limited {
+		t.Errorf("a machine without a mode is limited: %+v", got.limits["pc4"])
+	}
+	write(`{"pc2":{"sha256":"` + hash("ab") + `","created":"x","mode":"everything"}}`)
+	if _, err := loadTokens(tokenPath, now); err == nil || !strings.Contains(err.Error(), "machine pc2: mode: ") {
+		t.Errorf("a mode it cannot read: %v", err)
 	}
 }
 

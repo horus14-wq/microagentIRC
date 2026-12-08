@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/config"
@@ -13,7 +14,8 @@ import (
 )
 
 // subcommandUsage is the usage line of `mairc token`.
-const subcommandUsage = "usage: mairc token rotate [--now] | add <machine> | list | revoke <machine>"
+const subcommandUsage = "usage: mairc token rotate [--now] | add <machine> [--read-only | --send-to <names>] | " +
+	"mode <machine> full|read|send-to <names> | list | revoke <machine>"
 
 // previousTokenGrace is how long a rotated hub token keeps working for the hub's own agents.
 const previousTokenGrace = 24 * time.Hour
@@ -21,8 +23,10 @@ const previousTokenGrace = 24 * time.Hour
 // runToken implements `mairc token`: the hub's own token and the tokens of the other machines that join it.
 //
 //	rotate            replace the hub token; the running daemon and the agents on this machine pick it up at once
-//	add <machine>     make a token for one other machine and print it once (the hub keeps only its hash)
-//	list              the machines that have a token, and since when
+//	add <machine>     make a token for one other machine and print it once (the hub keeps only its hash);
+//	                  --read-only: its agents may not send; --send-to a,b: only private messages to a and b
+//	mode <machine>    change what that machine's agents may send: full, read or send-to <names>
+//	list              the machines that have a token, since when, and their mode
 //	revoke <machine>  that machine's token stops working at once
 //
 // Every change is put in force by asking the running daemon to reload; with no daemon running it takes effect when
@@ -76,16 +80,40 @@ func runToken(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 		_, _ = fmt.Fprintln(stdout, "other machines that hold a copy of the old hub token must be given their own: mairc token add <machine>")
 		return applied(p, old, stdout, stderr)
-	case len(args) == 2 && args[0] == "add":
+	case len(args) >= 2 && len(args) <= 4 && args[0] == "add":
+		mode, known := addMode(args[2:])
+		if !known {
+			break
+		}
 		if err := config.EnsureHome(p); err != nil {
 			return fail(err)
 		}
-		token, err := config.AddMachine(machines, args[1], time.Now())
+		token, err := config.AddMachine(machines, args[1], mode, time.Now())
 		if err != nil {
 			return fail(err)
 		}
 		_, _ = fmt.Fprintf(stdout, "token for machine %s (shown once; the hub keeps only its hash):\n%s\n", args[1], token)
 		_, _ = fmt.Fprintf(stdout, "put it in the file `token` in mairc's data directory on %s; it works only for agents on that machine\n", args[1])
+		if mode != "" {
+			_, _ = fmt.Fprintf(stdout, "mode: %s\n", modeText(mode))
+		}
+		return applied(p, "", stdout, stderr)
+	case (len(args) == 3 || len(args) == 4 && args[2] == "send-to") && args[0] == "mode":
+		mode := args[2]
+		if len(args) == 4 {
+			mode = config.ModePM + args[3]
+		} else if mode == "send-to" {
+			break
+		}
+		had, err := config.SetMode(machines, args[1], mode)
+		if err != nil {
+			return fail(err)
+		}
+		if !had {
+			return fail(errors.New("no token for machine " + args[1]))
+		}
+		stored, _, _ := config.ParseMode(mode) // SetMode has parsed it
+		_, _ = fmt.Fprintf(stdout, "machine %s, mode: %s\n", args[1], modeText(stored))
 		return applied(p, "", stdout, stderr)
 	case len(args) == 1 && args[0] == "list":
 		listed, err := config.LoadMachines(machines)
@@ -106,7 +134,7 @@ func runToken(args []string, getenv func(string) string, stdout, stderr io.Write
 				_, _ = fmt.Fprintf(stdout, "%s  since %s  (the previous hub token, until %s)\n", name, listed[name].Created, until)
 				continue
 			}
-			_, _ = fmt.Fprintf(stdout, "%s  since %s\n", name, listed[name].Created)
+			_, _ = fmt.Fprintf(stdout, "%s  since %s  mode: %s\n", name, listed[name].Created, modeText(listed[name].Mode))
 		}
 		return 0
 	case len(args) == 2 && args[0] == "revoke":
@@ -122,6 +150,31 @@ func runToken(args []string, getenv func(string) string, stdout, stderr io.Write
 	}
 	_, _ = fmt.Fprintln(stderr, subcommandUsage)
 	return 2
+}
+
+// addMode turns the flags after `mairc token add <machine>` into a mode as config.ParseMode reads it. known is
+// false for anything but nothing, --read-only or --send-to <names>.
+func addMode(flags []string) (mode string, known bool) {
+	switch {
+	case len(flags) == 0:
+		return "", true
+	case len(flags) == 1 && flags[0] == "--read-only":
+		return config.ModeRead, true
+	case len(flags) == 2 && flags[0] == "--send-to":
+		return config.ModePM + flags[1], true
+	}
+	return "", false
+}
+
+// modeText shows a stored mode as `mairc token mode` takes it: full, read or send-to <names>.
+func modeText(stored string) string {
+	if names, found := strings.CutPrefix(stored, config.ModePM); found {
+		return "send-to " + names
+	}
+	if stored == "" {
+		return config.ModeFull
+	}
+	return stored
 }
 
 // applied asks the running daemon to read the tokens again and says whether the change is in force. present is the

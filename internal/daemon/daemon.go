@@ -130,14 +130,14 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 	reload := reloader(o.Paths.Config, service, cur, logf)
 	srv := newServer(service, mcp.New(serverName, o.Version, tools.All(service)).WithEvents(service), token, o.Version, reload,
 		o.Clock, logf)
-	// The machine tokens beside the hub token, now and on every reload (`mairc token rotate|add|revoke`).
-	srv.loadTokens = func() (string, map[string]string, error) { return loadTokens(o.Paths.Token, o.Clock.Now()) }
-	hub, machines, err := srv.loadTokens()
+	// The machine tokens beside the hub token, now and on every reload (`mairc token rotate|add|mode|revoke`).
+	srv.loadTokens = func() (tokens, error) { return loadTokens(o.Paths.Token, o.Clock.Now()) }
+	loaded, err := srv.loadTokens()
 	if err != nil {
 		_ = ln.Close()
 		return err
 	}
-	srv.setTokens(hub, machines)
+	srv.setTokens(loaded)
 	// Which name each agent CLI session's hook runs for survives a restart: it is in the same database.
 	if err := srv.useBindings(ctx, st); err != nil {
 		_ = ln.Close()
@@ -178,8 +178,8 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 			}
 			srv.dropIdle(ctx, now)
 			// Tokens with an end stop working within a minute of it, with no reload asked for.
-			if hub, machines, err := srv.loadTokens(); err == nil {
-				srv.setTokens(hub, machines)
+			if t, err := srv.loadTokens(); err == nil {
+				srv.setTokens(t)
 			}
 		case err := <-served:
 			return err
@@ -236,27 +236,38 @@ func (c *current) set(s core.Settings) {
 
 // ensureToken creates the token file, 32 random bytes as 64 hex characters, mode 0600, when it is missing. As
 // with config.json, 0600 is the Unix guarantee; on Windows the file is private because the data directory is per-user.
-// loadTokens reads what the daemon accepts: the hub token, and for each machine token its SHA-256 and the machine
-// it belongs to.
-func loadTokens(tokenPath string, now time.Time) (hub string, machines map[string]string, err error) {
-	if hub, err = config.ReadToken(tokenPath); err != nil {
-		return "", nil, err
+// loadTokens reads what the daemon accepts: the hub token, and for each machine token its SHA-256, the machine it
+// belongs to and what that machine may send. A mode it cannot read is an error, so a hand-edited machines.json
+// never loosens a limit by accident.
+func loadTokens(tokenPath string, now time.Time) (tokens, error) {
+	hub, err := config.ReadToken(tokenPath)
+	if err != nil {
+		return tokens{}, err
 	}
 	if hub == "" {
-		return "", nil, errors.New(tokenPath + " is empty")
+		return tokens{}, errors.New(tokenPath + " is empty")
 	}
-	listed, err := config.LoadMachines(config.MachinesPath(tokenPath))
+	path := config.MachinesPath(tokenPath)
+	listed, err := config.LoadMachines(path)
 	if err != nil {
-		return "", nil, err
+		return tokens{}, err
 	}
-	machines = make(map[string]string, len(listed))
+	t := tokens{hub: hub, machines: make(map[string]string, len(listed)), limits: map[string]core.SendLimit{}}
 	for name, m := range listed {
 		// A token with an end (a rotated hub token kept for a while) is dropped once the end has passed.
-		if config.ValidMachine(name) && len(m.SHA256) == 64 && m.Live(now) {
-			machines[m.SHA256] = name
+		if !config.ValidMachine(name) || len(m.SHA256) != 64 || !m.Live(now) {
+			continue
+		}
+		limit, err := m.Limit()
+		if err != nil {
+			return tokens{}, errors.New(path + ": machine " + name + ": " + err.Error())
+		}
+		t.machines[m.SHA256] = name
+		if limit.ReadOnly || len(limit.To) > 0 {
+			t.limits[name] = limit
 		}
 	}
-	return hub, machines, nil
+	return t, nil
 }
 
 func ensureToken(path string) error {

@@ -36,13 +36,19 @@ func (w *world) hookJSON(seat, stdin string) string {
 // cannot produce: another machine's name, or an older client's request.
 func (w *world) post(path string, headers map[string]string, body string) (status int, header http.Header, text string) {
 	w.t.Helper()
+	return w.postAs(w.token(), path, headers, body)
+}
+
+// postAs is post with another bearer token, such as a machine token.
+func (w *world) postAs(token, path string, headers map[string]string, body string) (status int, header http.Header, text string) {
+	w.t.Helper()
 	ctx, cancel := context.WithTimeout(w.t.Context(), wait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.base+path, strings.NewReader(body))
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+w.token())
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	for key, value := range headers {
 		req.Header.Set(key, value)
@@ -59,28 +65,45 @@ func (w *world) post(path string, headers map[string]string, body string) (statu
 	return resp.StatusCode, resp.Header, string(raw)
 }
 
-// remote is an agent whose shim headers the test writes itself.
+// remote is an agent whose shim headers the test writes itself. token is the bearer token it uses: the hub's
+// when "".
 type remote struct {
-	w  *world
-	id string
+	w     *world
+	id    string
+	token string
 }
 
 func (w *world) remoteAgent(seat string, pid int, name string) *remote {
+	w.t.Helper()
+	return w.remoteAgentAs("", seat, pid, name)
+}
+
+// remoteAgentAs is remoteAgent with another bearer token, such as a machine token ("" for the hub's).
+func (w *world) remoteAgentAs(token, seat string, pid int, name string) *remote {
 	w.t.Helper()
 	headers := map[string]string{"X-Mairc-Pid": strconv.Itoa(pid)}
 	if seat != "" {
 		headers["X-Mairc-Seat"] = seat
 	}
-	status, header, _ := w.post("/mcp", headers,
+	r := &remote{w: w, token: token}
+	status, header, _ := w.postAs(r.bearer(), "/mcp", headers,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
 	if status != http.StatusOK {
 		w.t.Fatalf("initialize: %d", status)
 	}
-	r := &remote{w: w, id: header.Get("Mcp-Session-Id")}
+	r.id = header.Get("Mcp-Session-Id")
 	if got := r.call("irc_name", map[string]any{"name": name}); got != "you are "+name {
 		w.t.Fatalf("irc_name: %q", got)
 	}
 	return r
+}
+
+// bearer is the token the agent presents: its own, or the hub's as the token file says now.
+func (r *remote) bearer() string {
+	if r.token != "" {
+		return r.token
+	}
+	return r.w.token()
 }
 
 func (r *remote) call(tool string, args map[string]any) string {
@@ -92,7 +115,7 @@ func (r *remote) call(tool string, args map[string]any) string {
 	if err != nil {
 		r.w.t.Fatal(err)
 	}
-	status, _, text := r.w.post("/mcp", map[string]string{"Mcp-Session-Id": r.id}, string(body))
+	status, _, text := r.w.postAs(r.bearer(), "/mcp", map[string]string{"Mcp-Session-Id": r.id}, string(body))
 	var resp struct {
 		Result struct {
 			Content []struct {
@@ -451,6 +474,50 @@ func (w *world) requestAs(token, path string, headers map[string]string, body st
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode
+}
+
+// mairc-kpq: a spoke added read-only hears the fleet but cannot send; `mairc token mode` changes that on the running
+// daemon, without a restart and without the spoke's agent starting again.
+func TestAReadOnlyMachineHearsButCannotSend(t *testing.T) {
+	w := newWorld(t, nil)
+	hubAgent := w.newAgent("seat-hub")
+	hub := hubAgent.join()
+
+	out, code := w.mairc("token", "add", "spoke1", "--read-only")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) < 4 || len(lines[1]) != 64 || lines[3] != "mode: read" {
+		t.Fatalf("token add --read-only = %d:\n%s", code, out)
+	}
+	if list, _ := w.mairc("token", "list"); !strings.Contains(list, "spoke1  since ") || !strings.Contains(list, "  mode: read") {
+		t.Fatalf("token list:\n%s", list)
+	}
+	owl := w.remoteAgentAs(lines[1], "@spoke1/tmux:%1", 4242, "owl")
+	hubAgent.ok("irc_send", map[string]any{"text": "stop, main is broken"})
+	if got := owl.call("irc_send", map[string]any{"text": "all fine, carry on"}); got != "read only" {
+		t.Fatalf("a read-only machine's send: %q", got)
+	}
+	if got := owl.call("irc_read", map[string]any{}); !strings.Contains(got, "stop, main is broken") || strings.Contains(got, "carry on") {
+		t.Fatalf("a read-only machine's read: %q", got)
+	}
+
+	if out, code := w.mairc("token", "mode", "spoke1", "send-to", hub); code != 0 || !strings.Contains(out, "in force") {
+		t.Fatalf("token mode send-to = %d:\n%s", code, out)
+	}
+	if got := owl.call("irc_send", map[string]any{"text": "hi all"}); got != "room not allowed" {
+		t.Fatalf("a send-to machine's room line: %q", got)
+	}
+	if got := owl.call("irc_send", map[string]any{"text": "fixed on my side", "to": hub}); got != "sent" {
+		t.Fatalf("a send-to machine to a listed name: %q", got)
+	}
+	if got := hubAgent.ok("irc_read", map[string]any{}); !strings.Contains(got, "fixed on my side") {
+		t.Fatalf("the hub's agent did not get it: %q", got)
+	}
+	if out, code := w.mairc("token", "mode", "spoke1", "full"); code != 0 || !strings.Contains(out, "in force") {
+		t.Fatalf("token mode full = %d:\n%s", code, out)
+	}
+	if got := owl.call("irc_send", map[string]any{"text": "back to normal"}); got != "sent" {
+		t.Fatalf("after mode full: %q", got)
+	}
 }
 
 // A machine gets a token of its own: it works for that machine's seats only, and revoking it puts the machine out

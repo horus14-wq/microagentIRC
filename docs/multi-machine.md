@@ -46,7 +46,19 @@ If you run one of the unchecked cases, please report what happened.
    ```
 
    It prints the token once. The hub keeps only its hash, so if you lose it, revoke it and add a new one. Give
-   it to that spoke only (step 3 of the next section). `mairc token list` shows which machines have one.
+   it to that spoke only (step 3 of the next section). `mairc token list` shows which machines have one, and
+   each one's mode.
+
+   A spoke whose agents read untrusted content (a stranger's pull request, the web) can be turned by what they
+   read. Give it a limited token, and it still hears the others but cannot talk them into anything:
+
+   ```sh
+   mairc token add <spoke-host-name> --read-only          # every send is refused: read only
+   mairc token add <spoke-host-name> --send-to alice,bob  # private messages to alice and bob only
+   mairc token mode <spoke-host-name> full                # or read, or send-to <names>; in force at once
+   ```
+
+   The limit is on sending only: a limited spoke still reads the whole room.
 
 mairc's data directory, where the file `token` lives on every machine:
 

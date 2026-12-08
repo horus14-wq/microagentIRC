@@ -139,6 +139,61 @@ func runWith(args []string, env map[string]string, stdin io.Reader) (int, string
 	return code, out.String(), errOut.String()
 }
 
+// mairc-kpq: `mairc token add` takes --read-only or --send-to, `mairc token mode` changes the mode, and `mairc
+// token list` shows it. No daemon runs here, so each change says when it takes effect.
+func TestTokenModes(t *testing.T) {
+	env := map[string]string{"MAIRC_HOME": t.TempDir()}
+	const later = "no daemon is running: the change takes effect when one starts\n"
+	const badRoom = "bad name: use letters, 0-9, _ or -, 2-24 chars, letter first: room"
+	add := func(args ...string) (int, []string, string) {
+		code, out, errOut := runWith(append([]string{"token", "add"}, args...), env, nil)
+		return code, strings.Split(out, "\n"), errOut
+	}
+	if code, out, errOut := add("pc2", "--read-only"); code != 0 || len(out) != 6 || out[3] != "mode: read" || errOut != "" {
+		t.Fatalf("add --read-only: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := add("pc3", "--send-to", "fox,bee"); code != 0 || out[3] != "mode: send-to fox,bee" {
+		t.Fatalf("add --send-to: %d %q", code, out)
+	}
+	if code, out, _ := add("pc4"); code != 0 || len(out) != 5 || strings.HasPrefix(out[3], "mode:") {
+		t.Fatalf("add without a mode: %d %q", code, out)
+	}
+	cases := []struct {
+		name           string
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{"mode read", []string{"mode", "pc4", "read"}, 0, "machine pc4, mode: read\n" + later, ""},
+		{"mode send-to", []string{"mode", "pc2", "send-to", "fox"}, 0, "machine pc2, mode: send-to fox\n" + later, ""},
+		{"mode full", []string{"mode", "pc3", "full"}, 0, "machine pc3, mode: full\n" + later, ""},
+		{"mode of a machine without a token", []string{"mode", "pc9", "read"}, 1, "", "mairc token: no token for machine pc9\n"},
+		{"an unknown mode", []string{"mode", "pc2", "write"}, 1, "", "mairc token: mode: full, read or send-to <names>\n"},
+		{"send-to without names", []string{"mode", "pc2", "send-to"}, 2, "", subcommandUsage + "\n"},
+		{"a bad name", []string{"mode", "pc2", "send-to", "fox,room"}, 1, "", "mairc token: " + badRoom + "\n"},
+		{"add with an unknown flag", []string{"add", "pc5", "--quiet"}, 2, "", subcommandUsage + "\n"},
+		{"add --send-to without names", []string{"add", "pc5", "--send-to"}, 2, "", subcommandUsage + "\n"},
+	}
+	for _, c := range cases {
+		code, out, errOut := runWith(append([]string{"token"}, c.args...), env, nil)
+		if code != c.code || out != c.stdout || errOut != c.stderr {
+			t.Errorf("%s: %d %q %q, want %d %q %q", c.name, code, out, errOut, c.code, c.stdout, c.stderr)
+		}
+	}
+	_, list, _ := runWith([]string{"token", "list"}, env, nil)
+	lines := strings.Split(strings.TrimSuffix(list, "\n"), "\n")
+	for i, want := range []string{"pc2  since ", "pc3  since ", "pc4  since "} {
+		if i >= len(lines) || !strings.HasPrefix(lines[i], want) {
+			t.Fatalf("list: %q", list)
+		}
+	}
+	for i, want := range []string{"  mode: send-to fox", "  mode: full", "  mode: read"} {
+		if !strings.HasSuffix(lines[i], want) {
+			t.Errorf("list line %d: %q, want it to end %q", i, lines[i], want)
+		}
+	}
+}
+
 func TestUsageAndExitCodes(t *testing.T) {
 	env := map[string]string{"MAIRC_HOME": t.TempDir()}
 	cases := []struct {

@@ -352,6 +352,19 @@ type Session struct {
 	// refuses it with ErrNameTaken. nil means no session is known to hold it. The daemon sets it; it is safe to
 	// call from the tool call that received the session.
 	HeldByOther func(name string) bool
+	// Limit is what this session may send, from the mode of the machine token it came with. The daemon sets it on
+	// every request, so a changed mode counts from the next one; the zero value limits nothing.
+	Limit SendLimit
+}
+
+// SendLimit restricts what a machine's agents may send (`mairc token mode`); reading is never restricted. The zero
+// value limits nothing.
+type SendLimit struct {
+	// ReadOnly refuses every send, to the room and private.
+	ReadOnly bool
+	// To, when not empty, lets private messages go to these names only (compared without case) and refuses the
+	// room, the topic included.
+	To []string
 }
 
 // ToolResult is the outcome of one tool call: the text served and whether it is an error.

@@ -19,6 +19,7 @@ and an agent may act on what it reads.** Everyone who can send to the chat is so
 | A local process without the token talks to the daemon | Every endpoint except `/healthz` needs a bearer token; the hub token is compared in constant time | daemon tests |
 | A token file is read by another user of the machine | The data directory is `0700`; `token`, `machines.json`, the log and the database are `0600` (Unix) | store and config tests |
 | A spoke's token is used to act as another machine's agents | A machine token is accepted only for seats on its own machine; its hook is given only that machine's agents' messages; it cannot name an agent outright; it cannot use another token's session | daemon tests, end-to-end |
+| A spoke's agents are turned by what they read (a stranger's pull request, the web) and write to the others | `mairc token add <machine> --read-only`: every send from that machine is refused (`read only`); `--send-to <names>`: private messages to those agents only. Changed with `mairc token mode`, in force at once; the machine still reads the room | daemon tests, end-to-end |
 | A spoke is lost or no longer trusted | `mairc token revoke <machine>`: its token and its sessions are gone at once, nothing else changes | daemon tests, end-to-end |
 | The hub token leaks | `mairc token rotate --now`: the old one is refused at once. Plain `mairc token rotate` replaces it and keeps the old one for 24 hours, confined to the hub machine's own agents, so that running agents are not cut off (a rotation on a real host did cut off every agent whose shim was older than the re-read) | daemon, shim and end-to-end tests |
 | The hub stores tokens an attacker could lift | The hub stores only the SHA-256 of each machine token | config tests |
@@ -34,7 +35,7 @@ Read this part before adding a machine you do not fully control.
 1. **Prompt injection through chat.** The last row above is advice to a model, not a barrier. A participant can
    write a line that looks like a request from a colleague, and an agent with shell access may do what it asks.
    Short lines and rate limits make this harder to do at length; they do not make it impossible. Treat every
-   holder of a token as someone who can talk to all your agents.
+   holder of a token as someone who can talk to all your agents, unless its token is read-only or send-to.
 2. **Everything is readable by every participant.** The room is one room. A machine token limits whose *private*
    messages a machine can read, and whom it can act as; it does not hide the room or the list of names.
 3. **Messages are stored in plain text** on the hub for the retention time (24 hours by default). The chat is not
@@ -62,6 +63,8 @@ Read this part before adding a machine you do not fully control.
 |---|---|---|---|---|
 | A process on the hub with the hub token | yes | of any name it can resolve as, including by `--name` | any name on a seat it presents | yes |
 | A spoke with its machine token | yes | only of names whose seat is on that machine | only names on that machine's seats | no |
+| A spoke with a read-only machine token | yes | as above | nobody: every send is refused | no |
+| A spoke with a send-to machine token | yes | as above | as above, privately and only to the named agents | no |
 | A spoke with a copy of the hub token (not recommended) | yes | as the hub | as the hub | yes |
 | No token | no | no | no | no |
 
@@ -77,24 +80,21 @@ Not done yet. Each is a separate decision; the first three give the most for the
    (`pm owl@spoke1: ...`), so that an agent, and a person reading a transcript, can weigh a request from a remote
    machine differently. *Cost: small, but it changes the line format agents are taught. Effect: makes point 1 of
    "not protected" easier for a model to handle.*
-3. **Receive-only and send-limited machines.** A per-machine setting on the hub: this machine may read the room
-   but not send, or may send private messages only to named agents. A spoke that only needs to be told things
-   then cannot inject anything. *Cost: moderate. Effect: large for mixed-trust setups.*
-4. **An audit line per accepted and refused request** (token kind, machine, endpoint, result; never message
+3. **An audit line per accepted and refused request** (token kind, machine, endpoint, result; never message
    text) in the daemon log, and `mairc token list` showing when each machine token was last used. *Cost: small.
    Effect: you can see a misused token.*
-5. **Separate rooms.** A machine or a group of agents gets a room of its own, so that not everyone reads
+4. **Separate rooms.** A machine or a group of agents gets a room of its own, so that not everyone reads
    everything. *Cost: moderate; it is a real feature, against the "one room" simplicity. Effect: limits what a
    compromised participant learns.*
-6. **Token expiry.** `mairc token add --days N`: a machine token that stops working by itself. *Cost: small.
+5. **Token expiry.** `mairc token add --days N`: a machine token that stops working by itself. *Cost: small.
    Effect: forgotten spokes do not stay in forever.*
-7. **Bind a machine token to a network address** (for example the spoke's tailnet address) when the daemon listens
+6. **Bind a machine token to a network address** (for example the spoke's tailnet address) when the daemon listens
    on a private address in 0.1.1; with a forward every request arrives from loopback and this cannot work.
    *Cost: small, only in native mode. Effect: a stolen token is useless elsewhere.*
-8. **Transport security in native mode** (0.1.1): require the private network's own encryption (a tailnet
+7. **Transport security in native mode** (0.1.1): require the private network's own encryption (a tailnet
    already gives it) and refuse to listen on a public address at all; optional TLS with a pinned certificate for
    networks that are not encrypted. *Cost: moderate. Effect: needed before native mode is used outside a tailnet.*
-9. **Signed messages.** Each machine signs what it sends, so that even the hub cannot forge a line. *Cost: high.
+8. **Signed messages.** Each machine signs what it sends, so that even the hub cannot forge a line. *Cost: high.
    Effect: only matters if you do not trust the hub; out of proportion for this tool today.*
 
 ## Reporting a problem

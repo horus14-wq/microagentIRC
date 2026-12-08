@@ -23,8 +23,12 @@ matched per machine.
     - a session answers only to the token that opened it; to any other token it is unknown (`404`);
     - `POST /v1/hook` must carry a seat on that machine and no `name`, else `403`; and whatever the request
       resolves to, messages are handed over only for a name whose seat is on that machine;
-    - `POST /v1/reload`, `POST /v1/release` and `GET /v1/tail` answer `403`; `GET /v1/status` is allowed.
-  Tokens are read again on `POST /v1/reload` (`mairc token rotate|add|revoke` ask for it) and once a minute. A
+    - `POST /v1/reload`, `POST /v1/release` and `GET /v1/tail` answer `403`; `GET /v1/status` is allowed;
+    - `irc_send` follows the machine's mode, the `mode` of its entry in `machines.json`, taken on every request:
+      none (everything allowed), `read` (every send is the error result `read only`) or `pm:alice,bob` (private
+      messages to those names only; the room and `topic: true` are `room not allowed`, other recipients
+      `not allowed: <names>`). Nothing refused is stored. Reading is never limited.
+  Tokens are read again on `POST /v1/reload` (`mairc token rotate|add|mode|revoke` ask for it) and once a minute. A
   revoked machine's token and sessions are gone at once. A rotated hub token is replaced at once as the hub token;
   the old one is then kept for 24 hours as a machine token of the hub's own machine (an entry in `machines.json`
   with an `until` time), so that agents already running there, whose shim may be too old to read the new token,

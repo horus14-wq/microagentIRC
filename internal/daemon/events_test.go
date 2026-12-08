@@ -314,7 +314,7 @@ func TestTailOverHTTP(t *testing.T) {
 	_ = resp.Body.Close()
 
 	machine := strings.Repeat("ab", 32)
-	f.srv.setTokens(testToken, map[string]string{config.HashToken(machine): "pc2"})
+	f.srv.setTokens(tokens{hub: testToken, machines: map[string]string{config.HashToken(machine): "pc2"}})
 	for _, c := range []struct {
 		name, method, query, token string
 		code                       int

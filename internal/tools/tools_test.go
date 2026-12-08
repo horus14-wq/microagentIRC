@@ -287,6 +287,39 @@ func TestIrcSendRecipients(t *testing.T) {
 	}
 }
 
+// mairc-kpq: a session's send limit refuses with its exact text before the chat is asked, so nothing is stored.
+func TestIrcSendLimit(t *testing.T) {
+	read := core.SendLimit{ReadOnly: true}
+	pm := core.SendLimit{To: []string{"fox", "Bee"}}
+	cases := []struct {
+		name  string
+		limit core.SendLimit
+		args  string
+		want  string
+		fails bool
+	}{
+		{"none: the room", core.SendLimit{}, `{"text":"hi"}`, "sent", false},
+		{"read: the room", read, `{"text":"hi"}`, "read only", true},
+		{"read: private", read, `{"text":"hi","to":"fox"}`, "read only", true},
+		{"read: the topic", read, `{"text":"hi","topic":true}`, "read only", true},
+		{"pm: the room", pm, `{"text":"hi"}`, "room not allowed", true},
+		{"pm: an empty to is the room", pm, `{"text":"hi","to":" , "}`, "room not allowed", true},
+		{"pm: the topic", pm, `{"text":"hi","topic":true}`, "room not allowed", true},
+		{"pm: others", pm, `{"text":"hi","to":"owl,fox,cat"}`, "not allowed: owl,cat", true},
+		{"pm: listed, any case", pm, `{"text":"hi","to":"FOX,bee"}`, "sent", false},
+	}
+	for _, c := range cases {
+		f := &fakeChat{}
+		res := tool(t, f, "irc_send").Call(t.Context(), &core.Session{Name: "alice", Limit: c.limit}, []byte(c.args))
+		if res.Text != c.want || res.IsError != c.fails {
+			t.Errorf("%s: %+v, want %q", c.name, res, c.want)
+		}
+		if c.fails && (f.sendSeen || f.topicSeen) {
+			t.Errorf("%s: refused, yet the chat was asked", c.name)
+		}
+	}
+}
+
 // TestIdleReadReplyIsTwoTokens pins the idle irc_read reply that CLIs without a hook pay for on every read
 // (mairc-hd5). "nothing new" measured 2 tokens in o200k_base and cl100k_base (docs/compat.md, "Idle read reply");
 // the standard library has no tokenizer, so the test pins the exact text and a byte and word bound around it.
