@@ -75,13 +75,12 @@ leave the real login stale. Run 8 Dec 2026 on this host [BIN live]:
 | Codex | 0.174.0 | hook | pass | 21 |
 | Devin | 3000.16.16 | hook | pass | 31 |
 | OpenCode | 2.3.0 | hook (plugin) | pass | 16 |
-| Prime Agent | 0.10.0 | bridge | not run: the provider refused the request (OpenRouter 402, out of credits) | 1 |
+| Prime Agent | 0.10.0 | bridge | pass, rerun by hand with the smoke's prompt and `--provider openrouter --model nvidia/nemotron-3.5-super-vl:free`; the user's default model is refused (OpenRouter 402, out of credits) | 9 |
 | Antigravity (`agy`) | 1.5.25 | hook | not run: its settings name a model it no longer offers ("Gemini 3.8 Flash (High)"), also with `--model`; no headless command recorded | — |
 | Pi (Rust port) | 0.8.0 | hook (extension) | skipped: no headless command recorded, and no provider logged in | — |
 | Grok | 1.0.106 | — | skipped: mairc is not installed for it here | — |
 
-The three that did not run failed before mairc was reached; they need the account fixed, not mairc
-(mairc-qz6).
+Antigravity and Pi failed before mairc was reached; they need the account fixed, not mairc (mairc-qz6).
 
 ## What this means for mairc
 
