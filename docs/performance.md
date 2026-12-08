@@ -31,6 +31,36 @@ Package-level numbers reported by the beads that own them, for reference: `chat`
 - **Memory is close to its target.** 19.3 MB of the 20 MB budget is used with 1000 messages kept. Most of it is
   the Go runtime and the pure-Go SQLite engine, not the messages.
 
+## Second run, on a quiet host
+
+Measured on 8 December 2026 (bead `mairc-perf-901`) at commit `4cdc3e5` (`v0.1.0-rc5`), on the same host
+(12 cores, Linux), **load average 1.97 when it started** (2.6 a minute later, the test's own load). Commands as in
+"How to repeat"; `hey` ran against a daemon of its own on `127.0.0.1:47391` with one agent named `perf`.
+
+| What | Target | Measured | Result |
+|---|---|---|---|
+| `mairc hook`, nothing to deliver, whole process | p50 ≤ 15 ms, p99 ≤ 50 ms | p50 10.5 ms, p99 20.4 ms (500 runs) | pass |
+| daemon `/v1/hook`, nothing to deliver, handler time (`plan.md` §11: ≤ 100 µs) | p99 ≤ 2 ms over HTTP (this file's proxy) | handler 13.0 to 14.5 µs a request through `ServeHTTP` (`BenchmarkHookEmpty`); over loopback HTTP with `hey`, 20,000 of 20,000 answered `204`: p50 0.5 ms, p99 2.7 ms with 1 client; p50 0.6 to 0.7 ms, p99 3.4 to 5.8 ms with 8 | handler: pass; HTTP p99: **miss** |
+| `tools/list` result | ≤ 1200 bytes | 990 bytes | pass |
+| `irc_send` to the room, HTTP round trip, cooldown 0 | p50 ≤ 2 ms | p50 5.2 ms, p99 13.6 ms (2000 sends, one session) | **miss** |
+| daemon resident memory after 2000 sends (1000 kept) and 60 s idle | ≤ 20 MB | 18,048 kB; in two later runs at load 2.3 to 2.6, 20,264 and 20,552 kB | pass once, **miss** twice, by under 3% |
+| binary | one static file | 12,443,808 bytes, `statically linked` (`file`) | pass |
+
+- **The hook passes.** With the host quiet, the whole `mairc hook` process takes 10.5 ms at the median and 20 ms at
+  p99: the first run's misses were the load. Nothing in the hook needs trimming.
+- **The daemon's hook handler is fast; the HTTP p99 is the machine.** The handler takes 13 to 15 µs, under the
+  100 µs `plan.md` asks for; `chat` `BenchmarkHookEventEmpty` is 340 ns with 1 allocation. The p99 of 2.7 ms with one
+  client is the loopback round trip and the scheduler, with `hey` on the same host.
+- **`irc_send` is slower since rooms, and the cause is measured.** The same test at `b1cd104` (just before rooms)
+  gave p50 2.0 and 2.1 ms in two runs; at this commit 5.9 and 5.5 ms, run back to back with them (load 2.2 to 3.7). Each send stores the line,
+  then prunes. A store benchmark with 1000 kept lines (one insert plus `Prune`, as `chat.Send` does) takes
+  0.73 to 0.81 ms before rooms and 4.2 to 4.4 ms now; the insert alone is 0.15 ms in both. Of the statements in
+  `Prune`, `PruneByCount` takes 5.8 to 6.2 ms on its own: since rooms it numbers every kept line with
+  `ROW_NUMBER() OVER (PARTITION BY room)` on every send, where it used to read one row by offset. A fix is
+  proposed in the bead, not made.
+- **Memory sits at the limit.** Before rooms the same test gave 19,344 and 20,020 kB after the idle minute; now
+  18,048 to 20,552 kB. The run-to-run spread (2.5 MB) is larger than any difference rooms made.
+
 ## The hook on a spoke over HTTPS
 
 Measured on 8 December 2026 (bead `mairc-1ko`) with a binary built from `9cd3704`. **Hub:** the development host
