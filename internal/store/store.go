@@ -730,25 +730,10 @@ func (s *Store) PruneAgents(ctx context.Context, before time.Time, keep []string
 	}
 	var gone []string
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		stmt := tx.StmtContext(ctx, s.stmts["PruneAgents"])
-		defer func() { _ = stmt.Close() }()
-		rows, err := stmt.QueryContext(ctx, ms(before), string(list))
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			gone = append(gone, name)
-		}
-		// Closed before the next statement: the one connection cannot run a statement while rows are open.
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
+		// Read and closed inside deleteStale, before the deletes: the one connection cannot run a statement while
+		// rows are open.
+		var err error
+		if gone, err = s.deleteStale(ctx, tx, before, string(list)); err != nil {
 			return err
 		}
 		for _, name := range gone {
@@ -762,6 +747,26 @@ func (s *Store) PruneAgents(ctx context.Context, before time.Time, keep []string
 		return 0, err
 	}
 	return len(gone), nil
+}
+
+// deleteStale runs PruneAgents inside the transaction with keep as a JSON array and returns the deleted names.
+func (s *Store) deleteStale(ctx context.Context, tx *sql.Tx, before time.Time, keep string) ([]string, error) {
+	stmt := tx.StmtContext(ctx, s.stmts["PruneAgents"])
+	defer func() { _ = stmt.Close() }()
+	rows, err := stmt.QueryContext(ctx, ms(before), keep)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var gone []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		gone = append(gone, name)
+	}
+	return gone, rows.Err()
 }
 
 // BindHookSession records that the hook session belongs to the name (core.Bindings).
