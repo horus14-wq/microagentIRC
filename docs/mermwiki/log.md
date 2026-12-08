@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: an audit trail of tokens (bead mairc-5hs)
+
+[daemon](modules/daemon.md), [config](modules/config.md), [cmd-mairc](modules/cmd-mairc.md), [05-boundary-interfaces](05-boundary-interfaces.md) checked against
+`05192211a911cf9d06da57415e34b56dfd640a78`: refused requests are logged as `audit refused ...` (at most 60 an hour), machine tokens' use is summed
+hourly, and `mairc token list` shows each machine token's last use from `machines-used.json`.
+
 ## 2026-12-08: receive-only and send-limited machines (bead mairc-kpq)
 
 [core](modules/core.md), [tools](modules/tools.md), [config](modules/config.md), [daemon](modules/daemon.md), [cmd-mairc](modules/cmd-mairc.md), [05-boundary-interfaces](05-boundary-interfaces.md), [06-glossary](06-glossary.md), [e2e](modules/e2e.md) checked against

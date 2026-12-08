@@ -4,7 +4,7 @@ title: internal/config
 description: Where mairc keeps its files, the settings file with its ranges, the mairc config command, and the hub and machine tokens behind mairc token.
 tags: [config, settings, paths, tokens]
 status: draft
-last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
+last_checked_commit: 05192211a911cf9d06da57415e34b56dfd640a78
 last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -26,7 +26,8 @@ sources:
 
 - where mairc keeps its files;
 - the `config.json` settings, with their validation and the `mairc config` command;
-- the token files: the hub token and the `machines.json` list of other machines' token hashes.
+- the token files: the hub token, the `machines.json` list of other machines' token hashes, and
+  `machines-used.json`, when the daemon last saw each.
 
 ## Paths
 
@@ -103,6 +104,9 @@ made for. The hub keeps only its SHA-256, in `machines.json` beside the token fi
   `RevokeMachine` manage the file.
   `AddMachine` refuses a machine that already has one: `machine X already has a token: revoke it first`.
 - `KeepPrevious` lets a rotated hub token keep working for this machine's own agents until a given time.
+- `UsedPath`, `LoadUsed` and `SaveUsed` keep each machine token's last use, `Use{SHA256, At}` by machine, in
+  `machines-used.json`. Only the daemon writes it, so it never races the CLI's writes to `machines.json`; a
+  missing file means no use yet.[^tokens]
   [cmd/mairc](cmd-mairc.md) uses 24 h.[^token-cmd]
 
 ## Who calls it, what it calls

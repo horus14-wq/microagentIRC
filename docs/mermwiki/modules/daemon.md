@@ -4,12 +4,13 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
+last_checked_commit: 05192211a911cf9d06da57415e34b56dfd640a78
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
   - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
+  - { id: audit, resource: ../../../internal/daemon/audit.go, title: "internal/daemon/audit.go" }
   - { id: bridge, resource: ../../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
   - { id: pidfile, resource: ../../../internal/daemon/pidfile.go, title: "internal/daemon/pidfile.go" }
   - { id: addr, resource: ../../../internal/daemon/addr.go, title: "internal/daemon/addr.go" }
@@ -118,6 +119,13 @@ Headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Ma
   stay.[^handler][^daemon]
 - Tokens are re-read on `/v1/reload` and every minute, so an expired machine token stops working within a
   minute.[^daemon]
+- `audit.go` audits the tokens. `unauthorized` (401) and `forbid` (403) answer and log
+  `audit refused <endpoint> <status> token=<none|unknown|hub|machine:<name>>`, the endpoint being one of the
+  daemon's paths or `other`; past 60 an hour they only count. `noteUse` counts each machine token's requests,
+  and `flushAudit`, on the minute ticker once the hour is up and when the daemon stops, logs
+  `audit used machine:<name> <n> requests` per machine and the refusals not logged one by one. `noteUse` also
+  records the token's last use in `machines-used.json` at most once an hour (`recordUse` loads it at
+  start).[^audit][^daemon]
 - See the [hub over HTTPS flow](../flows/hub-over-https.md).
 
 ## MCP sessions and identity
@@ -215,6 +223,7 @@ There are 49 test functions and 1 benchmark, counted with `grep -cE '^func (Test
 
 [^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)
 [^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
+[^audit]: [internal/daemon/audit.go](../../../internal/daemon/audit.go)
 [^bridge]: [internal/daemon/bridge.go](../../../internal/daemon/bridge.go)
 [^pidfile]: [internal/daemon/pidfile.go](../../../internal/daemon/pidfile.go)
 [^addr]: [internal/daemon/addr.go](../../../internal/daemon/addr.go)
