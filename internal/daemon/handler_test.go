@@ -591,6 +591,7 @@ func TestProtocolDoc(t *testing.T) {
 		"### `POST /mcp`",
 		"### `POST /v1/hook`",
 		"### `POST /v1/reload`",
+		"### `POST /v1/release`", // mairc-c49
 		"### `GET /v1/status`",
 		"### `GET /v1/watch`", // added by bead mairc-648
 	}

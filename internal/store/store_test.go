@@ -289,6 +289,42 @@ func TestUpsertAgent(t *testing.T) {
 
 // mairc-agent-prune-ah5: PruneAgents forgets agents seen before the cutoff, unless one has an unread private
 // message or its name is kept (compared without case); a forgotten agent's bindings go with it.
+// ReleaseName unbinds the seat and the hook sessions of a name (any case) and keeps the agent and its unread mail.
+func TestReleaseName(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	s := memory(ctx, t)
+	must(t, s.UpsertAgent(ctx, "bob", "@pc/cwd:/old", t0))
+	must(t, s.UpsertAgent(ctx, "owl", "@pc/cwd:/owl", t0))
+	if _, err := s.InsertPM(ctx, "owl", []string{"bob"}, "unread", t0); err != nil {
+		t.Fatal(err)
+	}
+	must(t, s.BindHookSession(ctx, "sess-bob", "bob", t0))
+	must(t, s.BindHookSession(ctx, "sess-owl", "owl", t0))
+
+	if err := s.ReleaseName(ctx, "nobody"); !errors.Is(err, core.ErrUnknown) {
+		t.Fatalf("unknown name: %v", err)
+	}
+	must(t, s.ReleaseName(ctx, "BOB"))
+	a, ok, err := s.Agent(ctx, "bob")
+	must(t, err)
+	if !ok || a.Seat != "" {
+		t.Fatalf("bob after release: %+v, ok %v", a, ok)
+	}
+	sessions, err := s.HookSessions(ctx)
+	must(t, err)
+	if len(sessions) != 1 || sessions["sess-owl"] != "owl" {
+		t.Fatalf("hook sessions after release: %v", sessions)
+	}
+	// Another place takes the name and finds the mail.
+	must(t, s.UpsertAgent(ctx, "bob", "@pc/cwd:/new", t0))
+	unread, err := s.HasUnreadPM(ctx, "bob")
+	must(t, err)
+	if !unread {
+		t.Fatal("the unread message did not survive the release")
+	}
+}
+
 func TestPruneAgents(t *testing.T) {
 	ctx := context.Background()
 	t0 := start()
@@ -1087,14 +1123,14 @@ func TestParseQueries(t *testing.T) {
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
-		"PruneOrphanPMs",
+		"PruneOrphanPMs", "ReleaseName",
 	} {
 		if embedded[name] == "" {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 41 {
-		t.Errorf("queries.sql has %d statements, the code uses 41", len(embedded))
+	if len(embedded) != 42 {
+		t.Errorf("queries.sql has %d statements, the code uses 42", len(embedded))
 	}
 }
 

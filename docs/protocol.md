@@ -64,7 +64,8 @@ Sessions live in daemon memory only:
   `GROK_SESSION_ID`, the first that is valid) also sends it as `X-Mairc-Session`. When the session has a name, that
   CLI session is bound to it (see "Who the hook runs for"), but only while it is bound to no name: a CLI started
   from inside another CLI inherits the outer one's variable and must not take over its hook.
-- A session that names itself with `irc_name` keeps the name for later calls. A name belongs to a place:
+- A session that names itself with `irc_name` keeps the name for later calls. A name belongs to a place (an agent
+  that really moved frees it with `mairc release`, below):
   `irc_name` answers `name taken` when the name is bound to a seat of another place (another machine, or another
   seat once the `#` part a seat of its own carries is left off), or when another session known to be live has it.
   A seat of the same place takes the name over, so an agent that restarts with a different seat of its own gets
@@ -262,6 +263,15 @@ Re-reads and validates `$MAIRC_HOME/config.json` and puts it in force. `204` on 
 `max_public_len: must be between 1 and 999`); the settings in force stay. A changed `listen` takes effect at the
 next start. It also reads the hub token and `machines.json` again; if they cannot be read it answers `400` and
 the tokens in force stay.
+
+### `POST /v1/release`
+
+Frees a name for an agent that moved to another place, so that the next `irc_name` of it from any place takes it
+(`mairc release <name>`). Body `{"name":"<name>"}`, compared without case. Hub token only: a machine token answers
+`403`. A body without a name answers `400`; a name no agent has, `404`; a name a session known to be live holds,
+`409`. Otherwise the name is unbound from its seat, its hook-session bindings are dropped, sessions not known to
+be live that have it lose it, and the answer is `204`. The agent's unread private messages, room cursor and send
+times stay with the name, for whoever takes it next.
 
 ### `GET /v1/status`
 

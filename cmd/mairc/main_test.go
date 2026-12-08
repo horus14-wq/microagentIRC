@@ -58,6 +58,7 @@ type fakeDaemon struct {
 	calls   []string
 	auth    []string
 	reload  int    // status for /v1/reload
+	release int    // status for /v1/release
 	status  string // body for /v1/status
 	hook    string // body for /v1/hook (200), or "" for 204
 	mcpBody string // body for /mcp (200)
@@ -74,6 +75,8 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	case "/v1/reload":
 		w.WriteHeader(f.reload)
+	case "/v1/release":
+		w.WriteHeader(f.release)
 	case "/v1/status":
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, f.status)
@@ -266,6 +269,41 @@ func TestConfigSetReportsADaemonThatIsDown(t *testing.T) {
 	code, _, errOut := runWith([]string{"config", "set", "hook_timeout_ms", "400"}, env, nil)
 	if code != 0 || errOut != "saved; daemon not reloaded: daemon not running\n" {
 		t.Fatalf("config set = %d, stderr %q", code, errOut)
+	}
+}
+
+// mairc-c49: each answer of POST /v1/release has its line and exit code.
+func TestRelease(t *testing.T) {
+	cases := []struct {
+		name           string
+		args           []string
+		status         int // 0: no daemon
+		code           int
+		stdout, stderr string
+	}{
+		{"released", []string{"release", "bob"}, http.StatusNoContent, 0, "released bob\n", ""},
+		{"unknown", []string{"release", "bob"}, http.StatusNotFound, 1, "", "unknown: bob\n"},
+		{"live holder", []string{"release", "bob"}, http.StatusConflict, 1, "", "name in use\n"},
+		{"machine token", []string{"release", "bob"}, http.StatusForbidden, 1, "", "hub only\n"},
+		{"no daemon", []string{"release", "bob"}, 0, 1, "", "mairc daemon unavailable\n"},
+		{"no name", []string{"release"}, http.StatusNoContent, 2, "", "usage: mairc release <name>\n"},
+		{"two names", []string{"release", "a", "b"}, http.StatusNoContent, 2, "", "usage: mairc release <name>\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeDaemon{release: c.status}
+			addr := refused(t)
+			if c.status != 0 {
+				addr = startFake(t, f)
+			}
+			code, out, errOut := runWith(c.args, map[string]string{"MAIRC_HOME": home(t, addr, true)}, nil)
+			if code != c.code || out != c.stdout || errOut != c.stderr {
+				t.Fatalf("= %d, stdout %q, stderr %q", code, out, errOut)
+			}
+			if c.code != 2 && c.status != 0 && !f.seen("POST /v1/release") {
+				t.Fatalf("calls %v", f.calls)
+			}
+		})
 	}
 }
 

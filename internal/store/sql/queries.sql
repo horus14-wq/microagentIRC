@@ -130,6 +130,9 @@ RETURNING name;
 -- name: DropNameBindings
 DELETE FROM hook_session WHERE name = ? COLLATE NOCASE;
 
+-- name: ReleaseName
+UPDATE agent SET seat = NULL WHERE name = ?;
+
 -- name: MoveSeat
 UPDATE agent SET seat = ? WHERE name = ? AND seat = ?;
 

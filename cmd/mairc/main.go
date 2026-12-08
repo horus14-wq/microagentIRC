@@ -33,7 +33,7 @@ import (
 // version is the release; overridable with -ldflags "-X main.version=...".
 var version = "0.1.0"
 
-const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|doctor|token|version"
+const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|doctor|token|release|version"
 
 // controlTimeout bounds `mairc status` and the reload `mairc config set` asks for.
 const controlTimeout = time.Second
@@ -81,6 +81,8 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		return runDoctor(args[1:], getenv, stdin, stdout, stderr)
 	case "token":
 		return runToken(args[1:], getenv, stdout, stderr)
+	case "release":
+		return runRelease(args[1:], getenv, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintln(stderr, usageLine)
 		return 2
@@ -319,6 +321,68 @@ func reloadWith(p config.Paths, token string) error {
 
 func controlClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+}
+
+// runRelease frees a name for an agent that moved, so the next irc_name of it from any place takes it: POST
+// /v1/release with the token, 1 s. Only the hub's token may; a name a running agent holds is refused.
+func runRelease(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-") {
+		_, _ = fmt.Fprintln(stderr, "usage: mairc release <name>")
+		return 2
+	}
+	name := strings.TrimSpace(args[0])
+	code, err := postRelease(getenv, name)
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintln(stderr, "mairc daemon unavailable")
+	case code == http.StatusNoContent:
+		_, _ = fmt.Fprintln(stdout, "released", name)
+		return 0
+	case code == http.StatusNotFound:
+		_, _ = fmt.Fprintln(stderr, "unknown:", name)
+	case code == http.StatusConflict:
+		_, _ = fmt.Fprintln(stderr, "name in use")
+	case code == http.StatusForbidden:
+		_, _ = fmt.Fprintln(stderr, "hub only")
+	default:
+		_, _ = fmt.Fprintf(stderr, "daemon answered %d\n", code)
+	}
+	return 1
+}
+
+// postRelease sends POST /v1/release and returns the status; err is non-nil when the daemon could not be asked.
+func postRelease(getenv func(string) string, name string) (int, error) {
+	p, err := config.ResolvePaths(getenv)
+	if err != nil {
+		return 0, err
+	}
+	settings, err := config.Load(p.Config)
+	if err != nil {
+		return 0, err
+	}
+	token, err := config.ReadToken(p.Token)
+	if err != nil {
+		return 0, err
+	}
+	body, err := json.Marshal(map[string]string{"name": name})
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.BaseURL(settings)+"/v1/release",
+		bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := controlClient().Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
 }
 
 // installUsage is `mairc install`'s usage line.

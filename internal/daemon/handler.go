@@ -251,6 +251,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if method(w, r, http.MethodPost) {
 			s.serveReload(w)
 		}
+	case "/v1/release":
+		if machine != "" {
+			w.WriteHeader(http.StatusForbidden) // names are the hub's to free
+			return
+		}
+		if method(w, r, http.MethodPost) {
+			s.serveRelease(w, r)
+		}
 	case "/v1/status":
 		if method(w, r, http.MethodGet) {
 			s.serveStatus(w, r)
@@ -849,9 +857,14 @@ func (s *server) rename(ctx context.Context, id, name string) {
 // heldByOther reports whether a session other than id that is known to be live (core.Session.HeldByOther) has the
 // name. A code-mode client acting for an agent does not hold its name: its agent does.
 func (s *server) heldByOther(id, name string) bool {
-	now := s.clock.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.heldLocked(id, name)
+}
+
+// heldLocked reports whether a live session other than id has the name. Callers hold mu.
+func (s *server) heldLocked(id, name string) bool {
+	now := s.clock.Now()
 	for other, sess := range s.sessions {
 		if other != id && !sess.Acting && sess.live(now) && names.Key(sess.Name) == names.Key(name) {
 			return true
@@ -1248,6 +1261,68 @@ func (s *server) serveReload(w http.ResponseWriter) {
 		}
 		s.setTokens(hub, machines)
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// serveRelease frees a name for an agent that moved (`mairc release`): 204 when freed, 404 for a name no agent
+// has, 409 while a live session holds it, 400 for a body without a name.
+func (s *server) serveRelease(w http.ResponseWriter, r *http.Request) {
+	body, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || strings.TrimSpace(req.Name) == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	// attach keeps a new session from taking the name between the check and the release.
+	s.attach.Lock()
+	defer s.attach.Unlock()
+	s.mu.Lock()
+	bindings := s.bindings
+	held := s.heldLocked("", name)
+	s.mu.Unlock()
+	switch {
+	case held:
+		w.WriteHeader(http.StatusConflict)
+		return
+	case bindings == nil:
+		w.WriteHeader(http.StatusServiceUnavailable) // nothing durable to release
+		return
+	}
+	if err := bindings.ReleaseName(r.Context(), name); errors.Is(err, core.ErrUnknown) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	} else if err != nil {
+		s.logf("error: release: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	key := names.Key(name)
+	s.mu.Lock()
+	for _, sess := range s.sessions {
+		// A session not known to be live (gone, or a client that never watches) loses the name; calling
+		// irc_name again takes it back if it is still free.
+		if !sess.Acting && names.Key(sess.Name) == key {
+			s.index(sess, -1)
+			sess.Name = ""
+			s.index(sess, 1)
+		}
+	}
+	for hookSession, b := range s.bound {
+		if names.Key(b.name) == key {
+			delete(s.bound, hookSession)
+		}
+	}
+	delete(s.named, key)
+	delete(s.nameHost, key)
+	delete(s.reach, key)
+	s.mu.Unlock()
+	s.logf("released %s", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

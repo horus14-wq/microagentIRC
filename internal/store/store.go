@@ -877,6 +877,25 @@ func (s *Store) PrivateSince(ctx context.Context, sender string, since time.Time
 	return out, rows.Err()
 }
 
+// ReleaseName unbinds the name from its seat and drops its hook-session bindings, so any place can take it next
+// (core.Bindings). The agent row stays, with its unread messages and cursors. It fails with core.ErrUnknown when no
+// agent has the name.
+func (s *Store) ReleaseName(ctx context.Context, name string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := s.exec(ctx, tx, "ReleaseName", name)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return core.ErrUnknown
+		}
+		_, err = s.exec(ctx, tx, "DropNameBindings", name)
+		return err
+	})
+}
+
 // SeatOf returns the seat the name is bound to, or "" (core.Bindings).
 func (s *Store) SeatOf(ctx context.Context, name string) (string, error) {
 	a, ok, err := s.Agent(ctx, name)

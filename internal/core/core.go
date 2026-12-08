@@ -206,6 +206,10 @@ type Bindings interface {
 	// SeatOf returns the seat the name is bound to, or "" when the name is unknown or has no seat. The daemon uses
 	// it to check that a hook asking with a machine's token is asking for a name on that machine.
 	SeatOf(ctx context.Context, name string) (string, error)
+	// ReleaseName unbinds the name (compared without case) from its seat and drops its hook-session bindings, so
+	// the next irc_name from any place takes it (`mairc release`). The agent's unread messages and cursors stay
+	// with the name. ErrUnknown: no agent has the name.
+	ReleaseName(ctx context.Context, name string) error
 }
 
 // Feed reads an agent's messages by id for MCP Events, without marking anything read: what irc_read and the hook

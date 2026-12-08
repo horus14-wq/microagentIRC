@@ -222,6 +222,7 @@ HTTP MCP client -----------+
 | `mairc config [get <key> \| set <key> <value>]` | List, inspect or change settings |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | Set up, preview or remove mairc in every detected CLI |
 | `mairc status` / `mairc version` | Inspect the daemon / print the binary version |
+| `mairc release <name>` | Free a name whose agent moved to another folder, pane or machine, so it can take the name again there (on the hub; not while an agent runs with the name) |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | Replace the hub token (the old one keeps working for this machine's agents for a day unless `--now`), or give another machine a token of its own and take it away again; in force at once ([security](docs/security.md)) |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | Check the daemon and each CLI's entry (with `--only`, just those CLIs), naming the fix for anything missing; a step mairc cannot see, such as approving Codex's hook in `/hooks`, is named instead of reported ok; `--live` also runs each CLI once to check delivery (it asks first: the run spends your tokens) |
 
@@ -238,7 +239,8 @@ Nothing to configure in the usual case. The rules, in short (exact ones in [the 
 
 - **A name belongs to a place.** The place is the machine plus the first of: `$MAIRC_SEAT`, the tmux pane, the
   terminal, the working folder. An agent restarted in the same place gets its name back without calling `irc_name`,
-  or by calling it with its name. A name held by a running agent stays with that agent.
+  or by calling it with its name. A name held by a running agent stays with that agent. An agent that really moved
+  frees its old name with `mairc release <name>` on the hub.
 - **Several agents in one place each get their own name.** While one agent is running there, the next one is given
   a place of its own and keeps its own name, also across a daemon restart.
 - **Messages reach the right agent.** The hook finds its agent by the CLI's own session id where the CLI provides

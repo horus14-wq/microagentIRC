@@ -851,3 +851,62 @@ func TestParsePids(t *testing.T) {
 		}
 	}
 }
+
+// mairc-c49: POST /v1/release frees a name for an agent that moved. Only the hub may, only while no live session
+// holds it, and the agent's unread messages go to whoever takes the name next.
+func TestReleaseFreesANameForAnAgentThatMoved(t *testing.T) {
+	f, machineToken := machineFixture(t)
+	release := func(token, name string) int {
+		return do(f.srv, http.MethodPost, "/v1/release", map[string]string{"Authorization": "Bearer " + token},
+			`{"name":"`+name+`"}`).Code
+	}
+	bob, _ := attach(t, f, "@pc/cwd:/old", 1)
+	if got := call(t, f.srv, bob, "irc_name", `{"name":"bob"}`); got != "you are bob" {
+		t.Fatal(got)
+	}
+	stop := watching(t, f, bob)
+	sender := join(t, f, "owl", "@pc/tmux:%9", 0, "")
+	pm(t, f, sender, "bob", "kept for you")
+
+	cases := []struct {
+		name, token string
+		want        int
+	}{
+		{"bob", testToken, http.StatusConflict},     // live holder
+		{"bob", machineToken, http.StatusForbidden}, // a machine token
+		{"carol", testToken, http.StatusNotFound},   // nobody has it
+	}
+	for _, c := range cases {
+		if got := release(c.token, c.name); got != c.want {
+			t.Errorf("release %s: %d, want %d", c.name, got, c.want)
+		}
+	}
+	if got := do(f.srv, http.MethodPost, "/v1/release", nil, `{}`).Code; got != http.StatusBadRequest {
+		t.Errorf("no name: %d", got)
+	}
+
+	stop()
+	f.clock.add(time.Minute)
+	moved, _ := attach(t, f, "@pc/cwd:/new", 2)
+	if got := call(t, f.srv, moved, "irc_name", `{"name":"bob"}`); got != "name taken" {
+		t.Fatalf("before the release another place took the name: %q", got)
+	}
+	if got := release(testToken, "BOB"); got != http.StatusNoContent {
+		t.Fatalf("release: %d", got)
+	}
+	if got := call(t, f.srv, moved, "irc_name", `{"name":"bob"}`); got != "you are bob" {
+		t.Fatalf("after the release: %q", got)
+	}
+	if got := call(t, f.srv, moved, "irc_read", `{}`); !strings.Contains(got, "pm owl: kept for you") {
+		t.Errorf("the unread message did not carry over: %q", got)
+	}
+
+	// A client that never watches is not known to be live: its name can be released, and it loses it.
+	dave := join(t, f, "dave", "@pc/cwd:/d", 0, "")
+	if got := release(testToken, "dave"); got != http.StatusNoContent {
+		t.Fatalf("release dave: %d", got)
+	}
+	if got := call(t, f.srv, dave, "irc_read", `{}`); got != "no name: call irc_name" {
+		t.Errorf("the session still speaks as dave: %q", got)
+	}
+}

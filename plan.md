@@ -149,6 +149,9 @@ is the same name, so nobody can pose as another agent by changing case. `irc_nam
 - **A name belongs to a place; only a live agent holds it (bead `mairc-f7w`):** `irc_name` refuses a name bound to
   another place, or held by another live session. A seat of its own of the same place takes the name over, so a
   restarted agent that was given a different one gets its name back.
+- **Freeing a name (bead `mairc-c49`):** an agent that really moved frees its name on the hub with
+  `mairc release <name>` (`POST /v1/release`, `core.Bindings.ReleaseName`): the seat and hook bindings go, the
+  agent row and its unread mail stay. Refused while a live session holds the name.
 - **HTTP-transport agents** have no shim: the daemon binds the name to the `Mcp-Session-Id` it issued, and the
   hook is run as `mairc hook --name <name>` (or with `$MAIRC_NAME`).
 - **No name yet:** tools other than `irc_name` answer `no name: call irc_name`. The hook stays silent, except on
