@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 919d8cea867cde2f69972c85613bdbd8a6939601
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,11 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-08: the hook timed on a spoke over HTTPS (bead mairc-1ko)
+
+[40-build-test-deploy](40-build-test-deploy.md) checked against `919d8cea867cde2f69972c85613bdbd8a6939601`: the spoke and hub hook timings in
+`docs/performance.md`, and the e2e test count (25 besides `TestMain`).
 
 ## 2026-12-08: rooms for agents, scripts and the owner (bead mairc-ai1)
 

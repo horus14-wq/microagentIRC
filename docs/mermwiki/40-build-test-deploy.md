@@ -4,8 +4,8 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: a3a5549ae4544b04abccd3ae3394cc86f9e369fa
-last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md
+last_checked_commit: 919d8cea867cde2f69972c85613bdbd8a6939601
+last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
   - { id: gomod, resource: ../../go.mod, title: "go.mod" }
@@ -18,6 +18,7 @@ sources:
   - { id: smokesh, resource: ../../scripts/smoke-cli.sh, title: "scripts/smoke-cli.sh" }
   - { id: e2e, resource: ../../e2e/e2e_test.go, title: "e2e/e2e_test.go" }
   - { id: perf, resource: ../../e2e/perf_test.go, title: "e2e/perf_test.go" }
+  - { id: performance, resource: ../../docs/performance.md, title: "docs/performance.md" }
   - { id: smoke, resource: ../../e2e/smoke_test.go, title: "e2e/smoke_test.go" }
   - { id: chattest, resource: ../../internal/chat/chat_test.go, title: "internal/chat/chat_test.go" }
   - { id: handlertest, resource: ../../internal/daemon/handler_test.go, title: "internal/daemon/handler_test.go" }
@@ -105,10 +106,14 @@ Conventions, from AGENTS.md and plan.md, and where the code follows them:
 
 `TestMain` builds the real binary once with `go build` and `CGO_ENABLED=0` into a temporary folder. Each test gets
 its own home directory and loopback port, runs a daemon, stdio shims as agents, and hook runs. Nothing is
-faked.[^e2e] `rg '^func Test' e2e` finds **21** test functions besides `TestMain` at the checked commit (the
-wiki's own `e2e/mermwiki_test.go` is being added by this bead).
+faked.[^e2e] `rg '^func Test' e2e` finds **25** test functions besides `TestMain` at the checked commit, the
+wiki's own `TestMermwikiSourcesFootnotesAndLinks` among them.
 
 - `TestPerformance` measures the targets of `plan.md` and is skipped unless `MAIRC_PERF=1`.[^perf]
+- `docs/performance.md` records the runs, with date, machines and load. On 8 December 2026 the hook on a spoke
+  over HTTPS (`tailscale serve`, 22 ms away) took 115 ms at the median and 170 to 340 ms at p99, against 16 ms
+  and 47 to 63 ms on the hub. About one spoke run in 450 stalled in the network for a second or more and was
+  cut by `hook_timeout_ms` (1000); one such run lost a private message, the at-most-once case.[^performance]
 - `TestSmokeEachInstalledCLI` is built only with `-tags smoke`. It runs each installed agent CLI once, headless,
   against this machine's daemon, and spends the user's tokens.[^smoke] `scripts/smoke-cli.sh` asks first, then runs
   `CGO_ENABLED=0 go test -tags smoke -run TestSmokeEachInstalledCLI -count=1 -timeout 40m -v ./e2e`;
@@ -189,6 +194,7 @@ put `mairc.exe` in a folder on the user's `PATH`.[^readme] See
 [^smokesh]: [scripts/smoke-cli.sh](../../scripts/smoke-cli.sh)
 [^e2e]: [e2e/e2e_test.go](../../e2e/e2e_test.go)
 [^perf]: [e2e/perf_test.go](../../e2e/perf_test.go)
+[^performance]: [docs/performance.md](../../docs/performance.md)
 [^smoke]: [e2e/smoke_test.go](../../e2e/smoke_test.go)
 [^chattest]: [internal/chat/chat_test.go](../../internal/chat/chat_test.go)
 [^handlertest]: [internal/daemon/handler_test.go](../../internal/daemon/handler_test.go)
