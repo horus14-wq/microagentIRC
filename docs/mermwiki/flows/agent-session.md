@@ -4,7 +4,7 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: d346563455668b21f75ec413dbf456b86244676f
+last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
 last_checked_scope: internal/shim/shim.go, internal/daemon/handler.go (serveMCP, newSession, identify, rename, noteNamed, bind, claim, serveHook, resolve, serveWatch), internal/tools/tools.go, internal/chat/chat.go (SetName, Send, Read, HookEvent), internal/hook/hook.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/core/core.go, cmd/mairc/main.go (runStdio, runHook)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -95,7 +95,7 @@ sequenceDiagram
    (Send)[^handler] (serveMCP)
 8. **The hook.** After a tool call the CLI runs `mairc hook --client <c>`. It reads at most 64 KiB of JSON from
    stdin: the event name, the CLI session id, and the name from an `irc_name` result (`you are <name>`). It posts
-   `pids`, `seat`, `event`, `session` and `claimed` to `POST /v1/hook` within `hook_timeout_ms` (default 300
+   `pids`, `seat`, `event`, `session` and `claimed` to `POST /v1/hook` within `hook_timeout_ms` (default 1000
    ms).[^hook] (readStdin, ask)[^main] (runHook)
 9. **Resolving the hook's agent.** The daemon takes the first rule that applies: a `name` in the body; a fresh
    `claimed` name inside the claim window from the same pid or seat; the name the CLI session is bound to; the

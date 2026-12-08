@@ -4,7 +4,7 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
 last_checked_scope: cmd/mairc/*.go, internal/daemon/daemon.go handler.go bridge.go pidfile.go, internal/shim/shim.go, internal/hook/hook.go, internal/config/*.go, internal/install/install.go clis.go, internal/doctor/*.go, internal/store/store.go, internal/identity/*.go, sdk/typescript/src/index.ts, sdk/python/src/mairc/__init__.py, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -138,7 +138,7 @@ the argument `stdio`, and each client reads the token from the data directory it
 
 - **Runs** once per hook event of the agent CLI, with the CLI's hook JSON on stdin (it reads at most 64 KiB).[^hook]
 - **Reads** `config.json` and `token`; computes the seat and up to 8 ancestor process ids.[^main][^identity]
-- **Connects to** `POST /v1/hook` at the daemon or hub, within `hook_timeout_ms` (default 300 ms), without a proxy
+- **Connects to** `POST /v1/hook` at the daemon or hub, within `hook_timeout_ms` (default 1000 ms), without a proxy
   and without keep-alive.[^hook][^main]
 - **Writes** only to stdout, and only the new lines, in the form its `--client` accepts. On any failure it prints
   nothing on either stream and exits 0. It never starts the daemon and never retries.[^hook][^main]

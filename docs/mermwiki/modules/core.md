@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the ten sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 199add3e37c506e8668094fc3ccaad567d0a2c64
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -34,19 +34,19 @@ snake_case keys of `config.json`.[^core]
 
 | Field | JSON key | Default |
 |---|---|---|
-| MaxPrivateLen | `max_private_len` | 256 |
+| MaxPrivateLen | `max_private_len` | 512 |
 | MaxPublicLen | `max_public_len` | 256 |
 | MaxRoomLines | `max_room_lines` | 10 |
 | PrivateEnabled | `private_enabled` | true |
 | PublicEnabled | `public_enabled` | true |
-| PrivateCooldownS | `private_cooldown_s` | 60 |
+| PrivateCooldownS | `private_cooldown_s` | 10 |
 | PublicCooldownS | `public_cooldown_s` | 60 |
 | KeepMessages | `keep_messages` | 1000 |
 | KeepHours | `keep_hours` | 24 |
 | CheckPrivateEvery | `check_private_every` | 1 |
 | CheckRoomEvery | `check_room_every` | 10 |
 | Listen | `listen` | `"127.0.0.1:4747"` |
-| HookTimeoutMS | `hook_timeout_ms` | 300 |
+| HookTimeoutMS | `hook_timeout_ms` | 1000 |
 | Hub | `hub` | `""` |
 
 The ranges of these values are checked in [config](config.md), not here.

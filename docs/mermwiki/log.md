@@ -18,6 +18,13 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: new defaults (bead mairc-8ql)
+
+[Overview](01-overview.md), [C4 containers](03-c4-containers.md), [boundaries](05-boundary-interfaces.md),
+[core](modules/core.md), [agent session](flows/agent-session.md) and
+[private delivery](flows/private-delivery.md) checked against `199add3e37c506e8668094fc3ccaad567d0a2c64`: `private_cooldown_s` 10,
+`max_private_len` 512, `hook_timeout_ms` 1000.
+
 ## 2026-12-08: irc_read's description (bead mairc-vva)
 
 [Overview](01-overview.md), [boundaries](05-boundary-interfaces.md), [tools](modules/tools.md),
