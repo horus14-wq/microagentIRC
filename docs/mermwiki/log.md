@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: config.json keeps only the keys set (bead mairc-yol)
+
+[Boundaries](05-boundary-interfaces.md) and [internal/config](modules/config.md) checked against
+`fbee2ec03d3b3ced1bc8328286a65a0b8ad5d921`: `Save` writes only the keys named, `mairc config set` keeps the file's own keys,
+and `mairc config unset <key>` drops a key back to its default.
+
 ## 2026-12-08: mairc tail (bead mairc-un9)
 
 [Overview](01-overview.md), [C4 containers](03-c4-containers.md), [boundaries](05-boundary-interfaces.md),

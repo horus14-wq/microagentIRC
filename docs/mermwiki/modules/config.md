@@ -4,7 +4,7 @@ title: internal/config
 description: Where mairc keeps its files, the settings file with its ranges, the mairc config command, and the hub and machine tokens behind mairc token.
 tags: [config, settings, paths, tokens]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: fbee2ec03d3b3ced1bc8328286a65a0b8ad5d921
 last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -50,7 +50,9 @@ With no usable home it fails with texts such as `no home: set MAIRC_HOME, XDG_DA
   - a missing file gives `core.DefaultSettings()`;
   - an unknown key fails with `unknown setting: X`;
   - the result is checked with `Validate`.
-- `Save(path, s)` writes atomically: a temporary file, fsync, then rename, with mode 0600.[^config]
+- `Save(path, s, keys)` writes only the named keys, in `Keys` order. It writes atomically: a temporary file, fsync,
+  then rename, with mode 0600. A key not in the file takes its default on `Load`, so a default changed in a later
+  release reaches it.[^config]
 - `Get`, `Set` and `Keys` back `mairc config`. `Keys` follows the order of the settings table. `Set` accepts
   `true`/`on`/`1` and `false`/`off`/`0` for booleans.[^config]
 - `BaseURL(s)` is where clients find the daemon: the hub when one is set, else `http://<listen>`.[^config]
@@ -74,10 +76,13 @@ A value out of range fails with `<key>: must be between N and M`.[^config]
 
 ## The mairc config command
 
-`Run(args, p, out, errOut, reload)` implements `mairc config`, `mairc config get <key>` and
-`mairc config set <key> <value>`.[^config]
+`Run(args, p, out, errOut, reload)` implements `mairc config`, `mairc config get <key>`,
+`mairc config set <key> <value>` and `mairc config unset <key>`.[^config]
 
-- Exit codes are 0, 1 and 2. The usage line is `usage: mairc config [get <key> | set <key> <value>]`.
+- Exit codes are 0, 1 and 2. The usage line is
+  `usage: mairc config [get <key> | set <key> <value> | unset <key>]`.
+- `set` keeps the keys the file already has and adds or replaces the one set. `unset` drops the key, so it takes
+  its default, and prints `key = <default>`.[^config]
 - After a save it asks the running daemon to reload. If the reload fails it prints
   `saved; daemon not reloaded: <err>` and still exits 0.
 - [cmd/mairc](cmd-mairc.md) supplies the reload function, which POSTs to `/v1/reload`.[^main]

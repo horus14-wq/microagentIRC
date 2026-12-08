@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 884f121cee3cbfe6d5a10f59154208bb1937c7d0
+last_checked_commit: fbee2ec03d3b3ced1bc8328286a65a0b8ad5d921
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -221,7 +221,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc daemon` | runs the daemon in the foreground | opens `mairc.db`, listens | `hub is set: this machine uses the daemon at <hub>; unset hub to run one here` (error)[^daemon] |
 | `mairc stdio` | the MCP shim; starts the daemon detached when needed (not on a spoke) | `/healthz`, `/mcp`, `/v1/watch` | `-32000` `mairc daemon unavailable`[^main][^shim] |
 | `mairc hook` | one delivery check | `POST /v1/hook` | nothing, or the delivery (above)[^main][^hook] |
-| `mairc config [get <key> \| set <key> <value>]` | prints, reads or sets `config.json`; `set` asks for a reload (not on a spoke) | `POST /v1/reload` | `key = value`; `saved; daemon not reloaded: <err>`; `usage: mairc config [get <key> \| set <key> <value>]`[^config][^main] |
+| `mairc config [get <key> \| set <key> <value> \| unset <key>]` | prints, reads, sets or unsets a key of `config.json`, which holds only the keys set; `set` and `unset` ask for a reload (not on a spoke) | `POST /v1/reload` | `key = value`; `saved; daemon not reloaded: <err>`; `usage: mairc config [get <key> \| set <key> <value> \| unset <key>]`[^config][^main] |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | writes the CLI config (below); after a real install it runs the doctor's checks | files; the doctor's probes | `mairc will change:`, `Proceed? [y/N] `[^main] |
 | `mairc status` | asks the daemon | `GET /v1/status` | `running <version>, <n> agents, <n> sessions, up <duration>` or `not running` (exit 1)[^main] |
 | `mairc tail [--since <duration>]` | shows the room live to the owner; read-only, no private messages | `GET /v1/tail`, hub token | `15:04 bob: text` per line; `hub only`, `mairc daemon unavailable`, `mairc daemon stopped` (exit 1); `usage: mairc tail [--since <duration>]` (exit 2)[^main] |
