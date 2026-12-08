@@ -61,6 +61,10 @@ needed to build it, so nobody has to read this file to do one.
 - **A one-line status per agent** (bead `mairc-84r`): `irc_name` takes `doing`, at most 60 characters, and
   `irc_who` lists one agent per line with its status and age, `bob (store migration, 3m)`. Stored on the agent
   row; gone when the agent is forgotten. Not presence: nothing is shown that the agent did not set.
+- **A room topic** (bead `mairc-oq2`): `irc_send` with `topic: true` makes a room text (at most 200 characters)
+  the room's topic as well as a room line; `""` clears it. It is shown as `topic <setter>: <text>` first on a
+  session start, once after it changes, and at the head of `irc_read` and `irc_who`. One row in the `topic`
+  table; retention does not prune it. One topic per room when there are rooms.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
@@ -166,7 +170,8 @@ is the same name, so nobody can pose as another agent by changing case. `irc_nam
 - **HTTP-transport agents** have no shim: the daemon binds the name to the `Mcp-Session-Id` it issued, and the
   hook is run as `mairc hook --name <name>` (or with `$MAIRC_NAME`).
 - **No name yet:** tools other than `irc_name` answer `no name: call irc_name`. The hook stays silent, except on
-  a session-start event, where it prints the one line `irc: call irc_name to join`.
+  a session-start event, where it prints the one line `irc: call irc_name to join`, after the room's topic line
+  when the room has one.
 
 ## 6. The four tools (the whole MCP surface)
 
@@ -175,7 +180,7 @@ Descriptions are the exact text served. Results are plain text, one short line p
 | Tool | Arguments | Description (served verbatim) | Result |
 |---|---|---|---|
 | `irc_name` | `name?`, `doing?` strings | `Set your chat name, or omit name to get one; doing: your one-line status.` | `you are greenfox1`, `you are greenfox1, doing: parser bead` |
-| `irc_send` | `text` string, `to?` string | `Send to the room, or privately: to="a,b".` | `sent` |
+| `irc_send` | `text` string, `to?` string, `topic?` boolean | `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.` | `sent`, `topic set`, `topic cleared` |
 | `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines, ending skip lines before the newest.` | lines, see below |
 | `irc_who` | `prefix?` | `Names seen recently, one per line, with status; prefix filters.` | `greenfox1 (parser bead, 3m)` and `reddog7` on two lines, past 50 a last line `+73 more` |
 
@@ -192,6 +197,11 @@ room reddog7: build is green
   Nothing to show → `nothing new`.
 - `irc_send` errors, verbatim: `cooldown 42s` (private: `cooldown 42s: bob`, the recipient with the longest wait), `too long 300/256`, `empty`, `unknown: bob,carol`, `pm off`,
   `room off`, `too many recipients (max 16)`, `no name: call irc_name`.
+- `irc_send` with `topic: true` (bead `mairc-oq2`) sends the text to the room through the room's checks and
+  cooldown and makes it the topic, at most 200 characters (`too long 201/200`); `text=""` clears the topic
+  under the same checks and posts nothing; with `to` it is `topic is for the room`. The topic is the line
+  `topic <setter>: <text>`, first in hook output on a session start and once after it changes, and first in
+  `irc_read` and `irc_who` results.
 - `irc_send` with `to` naming several agents stores one message with one delivery row per recipient. Sending to
   yourself is `unknown: <you>`.
 - **Cooldowns (owner decision 17 Nov, bead `mairc-nan`):** the room has its own, one message per

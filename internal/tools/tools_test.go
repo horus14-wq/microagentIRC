@@ -33,7 +33,19 @@ type fakeChat struct {
 	gotN      int
 	gotSkip   int
 	sendSeen  bool
+	topic     core.Topic
+	topicSeen bool // SetTopic was called
 }
+
+func (f *fakeChat) SetTopic(_ context.Context, from, text string) (string, error) {
+	f.topicSeen, f.gotFrom, f.gotText = true, from, text
+	if f.err != nil {
+		return "", f.err
+	}
+	return strings.TrimSpace(text), nil
+}
+
+func (f *fakeChat) Topic(context.Context) (core.Topic, error) { return f.topic, nil }
 
 func (f *fakeChat) SetName(_ context.Context, want, seat string) (string, error) {
 	f.gotWant, f.gotSeat = want, seat
@@ -74,8 +86,8 @@ func (f *fakeChat) Who(_ context.Context, prefix string) ([]core.Seen, int, erro
 	return f.who, f.whoMore, nil
 }
 
-func (f *fakeChat) HookEvent(context.Context, string) ([]core.Message, error) { return nil, nil }
-func (f *fakeChat) Reload(core.Settings)                                      {}
+func (f *fakeChat) HookEvent(context.Context, string, bool) ([]core.Message, error) { return nil, nil }
+func (f *fakeChat) Reload(core.Settings)                                            {}
 
 func tool(t *testing.T, chat core.Chat, name string) core.Tool {
 	t.Helper()
@@ -91,7 +103,7 @@ func tool(t *testing.T, chat core.Chat, name string) core.Tool {
 func TestToolsVerbatimAndOrdered(t *testing.T) {
 	want := []struct{ name, desc, schema string }{
 		{"irc_name", "Set your chat name, or omit name to get one; doing: your one-line status.", `{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"}}}`},
-		{"irc_send", `Send to the room, or privately: to="a,b".`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}`},
+		{"irc_send", `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"},"topic":{"type":"boolean"}},"required":["text"]}`},
 		{"irc_read", "Unread private messages and the last n room lines, ending skip lines before the newest.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
 		{"irc_who", "Names seen recently, one per line, with status; prefix filters.", `{"type":"object","properties":{"prefix":{"type":"string"}}}`},
 	}
@@ -301,6 +313,16 @@ func TestIrcReadFormatting(t *testing.T) {
 	if res.IsError || res.Text != "nothing new" {
 		t.Fatalf("empty: %+v", res)
 	}
+	// mairc-oq2: the room's topic heads every read.
+	f.topic = core.Topic{Text: "goal: ship rc5", Setter: "bob", At: at}
+	res = tool(t, f, "irc_read").Call(t.Context(), &core.Session{Name: "alice"}, nil)
+	if res.IsError || res.Text != "topic bob: goal: ship rc5\npm greenfox1: hello\nroom reddog7: hello" {
+		t.Fatalf("topic: %+v", res)
+	}
+	res = tool(t, &fakeChat{topic: f.topic}, "irc_read").Call(t.Context(), &core.Session{Name: "alice"}, nil)
+	if res.IsError || res.Text != "topic bob: goal: ship rc5" {
+		t.Fatalf("only the topic: %+v", res)
+	}
 	for _, c := range []struct {
 		args string
 		skip int
@@ -334,6 +356,45 @@ func TestIrcWho(t *testing.T) {
 	res = tool(t, f, "irc_who").Call(t.Context(), &core.Session{}, []byte(`{"prefix":"red"}`))
 	if res.IsError || res.Text != "reddog7\nredfox2\n+10 more" || f.gotPrefix != "red" {
 		t.Fatalf("prefix and more: %+v, prefix %q", res, f.gotPrefix)
+	}
+	// mairc-oq2: the room's topic comes first.
+	f.topic = core.Topic{Text: "goal: ship rc5", Setter: "bob"}
+	res = tool(t, f, "irc_who").Call(t.Context(), &core.Session{}, nil)
+	if res.IsError || res.Text != "topic bob: goal: ship rc5\nreddog7\nredfox2\n+10 more" {
+		t.Fatalf("topic: %+v", res)
+	}
+	res = tool(t, &fakeChat{topic: f.topic}, "irc_who").Call(t.Context(), &core.Session{}, nil)
+	if res.IsError || res.Text != "topic bob: goal: ship rc5\nnobody yet" {
+		t.Fatalf("topic, nobody: %+v", res)
+	}
+}
+
+// mairc-oq2: irc_send with topic sets or clears the room's topic through chat.SetTopic, never through Send, and
+// refuses a private send.
+func TestIrcSendTopic(t *testing.T) {
+	for _, c := range []struct {
+		args, want string
+		isErr      bool
+		err        error
+		setTopic   bool
+	}{
+		{`{"text":"goal: ship rc5","topic":true}`, "topic set", false, nil, true},
+		{`{"text":"  ","topic":true}`, "topic cleared", false, nil, true},
+		{`{"text":"x","to":"bob","topic":true}`, "topic is for the room", true, nil, false},
+		{`{"text":"x","to":" , ","topic":true}`, "topic set", false, nil, true},
+		{`{"text":"x","topic":true}`, "cooldown 42s", true, errors.New("cooldown 42s"), true},
+		{`{"text":"x","topic":false}`, "sent", false, nil, false},
+		{`{"text":"x","topic":"yes"}`, "bad arguments", true, nil, false},
+	} {
+		f := &fakeChat{err: c.err}
+		res := tool(t, f, "irc_send").Call(t.Context(), &core.Session{Name: "alice"}, []byte(c.args))
+		if res.Text != c.want || res.IsError != c.isErr || f.topicSeen != c.setTopic {
+			t.Errorf("%s: %+v, SetTopic called %v", c.args, res, f.topicSeen)
+			continue
+		}
+		if c.setTopic && (f.sendSeen || f.gotFrom != "alice") {
+			t.Errorf("%s: Send called %v, from %q", c.args, f.sendSeen, f.gotFrom)
+		}
 	}
 }
 

@@ -10,7 +10,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from mairc import Doing, Mairc, MaircError, Who
+from mairc import Doing, Mairc, MaircError, Message, Who
 
 BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "bin" / "mairc")
 
@@ -122,6 +122,26 @@ class DaemonTest(unittest.TestCase):
         tens = everyone.who("Many0")
         self.assertEqual((sorted(tens.names), tens.more), ([f"Many0{i}" for i in range(10)], 0))
         self.assertEqual(everyone.who("nosuchprefix"), Who([], 0))
+
+    def test_topic_heads_who_and_read(self):
+        env = {"MAIRC_HOME": self.home}
+        setter = Mairc(env=env, seat="@e2e/env:pytset", as_agent=False)
+        clearer = Mairc(env=env, seat="@e2e/env:pytclr", as_agent=False)
+        setter.name("pytset")
+        clearer.name("pytclr")
+        with self.assertRaises(MaircError) as caught:
+            setter.send("goal: e2e", "pytclr", topic=True)
+        self.assertEqual(str(caught.exception), "topic is for the room")
+        setter.send("goal: e2e", topic=True)
+        try:
+            topic = Message("topic", "pytset", "goal: e2e", "topic pytset: goal: e2e")
+            self.assertEqual(clearer.who("pytclr").topic, topic)
+            got = clearer.read(1)
+            self.assertEqual(got[0], topic)
+            self.assertEqual(got[1], Message("room", "pytset", "goal: e2e", "room pytset: goal: e2e"))
+        finally:
+            clearer.send("", topic=True)  # its first room send: no cooldown yet; other tests expect no topic
+        self.assertIsNone(clearer.who().topic)
 
     def test_script_started_by_agent_acts_as_it(self):
         # This test process plays the agent CLI: it runs a real `mairc stdio`, whose shim reports this process's pid.

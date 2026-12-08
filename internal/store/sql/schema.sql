@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS delivery (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS delivery_unread ON delivery (recipient) WHERE delivered_ms IS NULL;
 
+-- The room's topic: one row while it has one. Pruning leaves it alone.
+CREATE TABLE IF NOT EXISTS topic (
+  id     INTEGER PRIMARY KEY CHECK (id = 1),
+  text   TEXT NOT NULL,
+  setter TEXT NOT NULL,
+  at_ms  INTEGER NOT NULL
+);
+
 -- Which name an agent CLI session's hook resolved to, so a daemon restart does not forget it.
 CREATE TABLE IF NOT EXISTS hook_session (
   session      TEXT PRIMARY KEY,

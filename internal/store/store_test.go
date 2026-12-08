@@ -1038,6 +1038,35 @@ func TestSetDoing(t *testing.T) {
 	}
 }
 
+func TestTopic(t *testing.T) {
+	ctx := context.Background()
+	t0 := start()
+	path := filepath.Join(t.TempDir(), "topic.db")
+	s, err := Open(ctx, path)
+	must(t, err)
+	if got, err := s.Topic(ctx); err != nil || got != (core.Topic{}) {
+		t.Fatalf("no topic yet = %+v %v", got, err)
+	}
+	must(t, s.SetTopic(ctx, core.Topic{Text: "goal: ship rc5", Setter: "Fox", At: t0}))
+	must(t, s.SetTopic(ctx, core.Topic{Text: "goal: ship rc6", Setter: "dog", At: t0.Add(time.Minute)}))
+	// Pruning every message, by age and by count, leaves the topic.
+	_, err = s.Prune(ctx, t0.Add(1000*time.Hour), 1, 1)
+	must(t, err)
+	must(t, s.Close())
+
+	s, err = Open(ctx, path)
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	want := core.Topic{Text: "goal: ship rc6", Setter: "dog", At: t0.Add(time.Minute)}
+	if got, err := s.Topic(ctx); err != nil || got.Text != want.Text || got.Setter != want.Setter || !got.At.Equal(want.At) {
+		t.Fatalf("after reopen = %+v %v, want %+v", got, err, want)
+	}
+	must(t, s.SetTopic(ctx, core.Topic{Setter: "dog", At: t0.Add(2 * time.Minute)}))
+	if got, err := s.Topic(ctx); err != nil || got != (core.Topic{}) {
+		t.Fatalf("cleared = %+v %v", got, err)
+	}
+}
+
 func TestFileBackedStoreKeepsItsData(t *testing.T) {
 	ctx := context.Background()
 	t0 := start()
@@ -1171,14 +1200,14 @@ func TestParseQueries(t *testing.T) {
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
 		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
-		"PruneOrphanPMs", "ReleaseName", "SetDoing",
+		"PruneOrphanPMs", "ReleaseName", "SetDoing", "Topic", "SetTopic", "ClearTopic",
 	} {
 		if embedded[name] == "" {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 43 {
-		t.Errorf("queries.sql has %d statements, the code uses 43", len(embedded))
+	if len(embedded) != 46 {
+		t.Errorf("queries.sql has %d statements, the code uses 46", len(embedded))
 	}
 }
 

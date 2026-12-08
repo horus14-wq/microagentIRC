@@ -469,6 +469,32 @@ func (s *Store) SetDoing(ctx context.Context, name, doing string, now time.Time)
 	return err
 }
 
+// Topic returns the room's topic, or a zero Topic when it has none (core.Store).
+func (s *Store) Topic(ctx context.Context) (core.Topic, error) {
+	var t core.Topic
+	var when int64
+	err := s.stmts["Topic"].QueryRowContext(ctx).Scan(&t.Text, &t.Setter, &when)
+	if errors.Is(err, sql.ErrNoRows) {
+		return core.Topic{}, nil
+	}
+	if err != nil {
+		return core.Topic{}, err
+	}
+	t.At = at(when)
+	return t, nil
+}
+
+// SetTopic replaces the room's topic; an empty Text clears it (core.Store).
+func (s *Store) SetTopic(ctx context.Context, t core.Topic) error {
+	var err error
+	if t.Text == "" {
+		_, err = s.stmts["ClearTopic"].ExecContext(ctx)
+	} else {
+		_, err = s.stmts["SetTopic"].ExecContext(ctx, t.Text, t.Setter, ms(t.At))
+	}
+	return err
+}
+
 // InsertRoom stores a room message and the sender's last public send time (core.Store).
 func (s *Store) InsertRoom(ctx context.Context, sender, body string, now time.Time) (core.Message, error) {
 	return s.insert(ctx, sender, core.KindRoom, nil, body, now)

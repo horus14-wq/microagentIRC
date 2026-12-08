@@ -296,6 +296,13 @@ class PureTest(unittest.TestCase):
             ("pm room: x", [Message("pm", "room", "x", "pm room: x")]),
             # Not a form the daemon sends: kept whole, never dropped.
             ("hello", [Message("notice", None, "hello", "hello")]),
+            (
+                "topic ann: goal: ship rc5\nroom ann: goal: ship rc5",
+                [
+                    Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5"),
+                    Message("room", "ann", "goal: ship rc5", "room ann: goal: ship rc5"),
+                ],
+            ),
         ]
         for text, want in cases:
             with self.subTest(text=text):
@@ -325,6 +332,13 @@ class PureTest(unittest.TestCase):
                     {"bob": Doing("store migration", "3m"), "cy": Doing("reviews, then (maybe) docs", "47h")},
                 ),
             ),
+            (
+                "topic ann: goal: ship rc5\nann\n+1 more",
+                Who(["ann"], 1, {}, Message("topic", "ann", "goal: ship rc5", "topic ann: goal: ship rc5")),
+            ),
+            ("topic ann: goal\nnobody yet", Who([], 0, {}, Message("topic", "ann", "goal", "topic ann: goal"))),
+            # An agent named "topic", with or without a status, is a name.
+            ("topic (store: x, 3m)\ntopic", Who(["topic", "topic"], 0, {"topic": Doing("store: x", "3m")})),
         ]
         for text, want in cases:
             with self.subTest(text=text):

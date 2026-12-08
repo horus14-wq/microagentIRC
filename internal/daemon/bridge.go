@@ -56,7 +56,7 @@ func (s *server) bridgeOnce(ctx context.Context, send sendFunc) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		msgs, err := s.chat.HookEvent(ctx, name)
+		msgs, err := s.chat.HookEvent(ctx, name, false)
 		if err != nil {
 			s.logf("error: bridge %s: %v", name, err)
 			continue

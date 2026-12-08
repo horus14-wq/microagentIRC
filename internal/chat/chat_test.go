@@ -55,6 +55,22 @@ type fakeStore struct {
 	counts   atomic.Int64   // RoomCountSince calls
 	// afterUnread runs once, after UnreadPMs has taken its messages and before it returns (a send racing a read).
 	afterUnread func()
+	topic       core.Topic
+}
+
+func (f *fakeStore) Topic(context.Context) (core.Topic, error) {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.topic, nil
+}
+
+func (f *fakeStore) SetTopic(_ context.Context, t core.Topic) error {
+	f.hit()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.topic = t
+	return nil
 }
 
 func newFakeStore() *fakeStore {
@@ -723,7 +739,7 @@ func TestHookPMCap(t *testing.T) {
 			st.mu.Lock()
 			st.dropped["alice"] = tc.dropped
 			st.mu.Unlock()
-			got, err := s.HookEvent(ctx, "alice")
+			got, err := s.HookEvent(ctx, "alice", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -734,7 +750,7 @@ func TestHookPMCap(t *testing.T) {
 			if tc.read {
 				got, err = s.Read(ctx, "alice", 1, 0)
 			} else {
-				got, err = s.HookEvent(ctx, "alice")
+				got, err = s.HookEvent(ctx, "alice", false)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -827,7 +843,7 @@ func TestDroppedNoticeComesFirst(t *testing.T) {
 				var got []core.Message
 				var err error
 				if tc.hook {
-					got, err = s.HookEvent(ctx, "alice")
+					got, err = s.HookEvent(ctx, "alice", false)
 				} else {
 					got, err = s.Read(ctx, "alice", 1, 0)
 				}
@@ -852,7 +868,7 @@ func TestDroppedNoticeComesFirst(t *testing.T) {
 func TestReadDoesNotLoseAPrivateMessageSentDuringTheRead(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, noCooldown(), "alice", "bob")
-	_, _ = s.HookEvent(ctx, "alice") // alice's hook state is in memory
+	_, _ = s.HookEvent(ctx, "alice", false) // alice's hook state is in memory
 	if err := s.Send(ctx, "bob", []string{"alice"}, "first"); err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +884,7 @@ func TestReadDoesNotLoseAPrivateMessageSentDuringTheRead(t *testing.T) {
 	if err != nil || len(got) == 0 || got[0].Body != "first" {
 		t.Fatalf("read %v %v", bodies(got), err)
 	}
-	got, _ = s.HookEvent(ctx, "alice")
+	got, _ = s.HookEvent(ctx, "alice", false)
 	if !slices.Equal(bodies(got), []string{"pm bob: late"}) {
 		t.Fatalf("the message sent during the read was not delivered by the next hook: %v", bodies(got))
 	}
@@ -879,12 +895,12 @@ func TestSendSucceedsAndUpdatesHookStateWhenPruneFails(t *testing.T) {
 	set := noCooldown()
 	set.CheckRoomEvery = 1
 	s, st, _ := setup(t, set, "alice", "bob")
-	_, _ = s.HookEvent(ctx, "alice")
+	_, _ = s.HookEvent(ctx, "alice", false)
 	st.pruneErr = errors.New("disk full")
 	if err := s.Send(ctx, "bob", nil, "kept"); err != nil {
 		t.Fatalf("a stored message must not be reported as failed: %v", err)
 	}
-	got, _ := s.HookEvent(ctx, "alice")
+	got, _ := s.HookEvent(ctx, "alice", false)
 	if !slices.Equal(bodies(got), []string{"room bob: kept"}) {
 		t.Fatalf("hook state not updated after a prune failure: %v", bodies(got))
 	}
@@ -996,6 +1012,105 @@ func TestSetDoing(t *testing.T) {
 	}
 }
 
+// topicLines returns the topic lines among delivered messages.
+func topicLines(ms []core.Message) []string {
+	var out []string
+	for _, m := range ms {
+		if m.Kind == core.KindTopic {
+			out = append(out, m.Line())
+		}
+	}
+	return out
+}
+
+// mairc-oq2: a topic is set with a room line under the room's rules, shown first on a hook event that starts a
+// session or that follows a change, not repeated otherwise, cleared without a line, and kept across a restart.
+func TestSetTopic(t *testing.T) {
+	ctx := t.Context()
+	s, st, clk := setup(t, noCooldown(), "alice", "bob")
+	mustNil := func(got []core.Message, err error) {
+		t.Helper()
+		if got != nil || err != nil {
+			t.Fatalf("HookEvent = %+v %v, want nothing", got, err)
+		}
+	}
+	mustNil(s.HookEvent(ctx, "alice", false))
+	mustNil(s.HookEvent(ctx, "bob", true)) // no topic yet
+	if got, err := s.SetTopic(ctx, "alice", " goal: ship rc5\n"); err != nil || got != "goal: ship rc5" {
+		t.Fatalf("SetTopic = %q %v", got, err)
+	}
+	if last := st.room[len(st.room)-1]; last.Sender != "alice" || last.Body != "goal: ship rc5" {
+		t.Fatalf("room line %+v", last)
+	}
+	want := []string{"topic alice: goal: ship rc5"}
+	got, err := s.HookEvent(ctx, "bob", false)
+	if err != nil || len(got) == 0 || got[0].Line() != want[0] {
+		t.Fatalf("first event after the change = %+v %v", got, err)
+	}
+	before := st.calls.Load()
+	mustNil(s.HookEvent(ctx, "bob", false)) // shown once
+	if st.calls.Load() != before {
+		t.Fatalf("a hook event with nothing due touched the store")
+	}
+	if got, err := s.HookEvent(ctx, "bob", true); err != nil || !slices.Equal(topicLines(got), want) || got[0].Line() != want[0] {
+		t.Fatalf("session start = %+v %v", got, err)
+	}
+	mustNil(s.HookEvent(ctx, "alice", false)) // the setter is not shown its own topic
+
+	s.Reload(core.DefaultSettings()) // a 60s room cooldown: alice just sent
+	for _, text := range []string{"goal: ship rc6", ""} {
+		if _, err := s.SetTopic(ctx, "alice", text); !errors.Is(err, core.ErrCooldown) {
+			t.Fatalf("SetTopic(%q) in cooldown = %v", text, err)
+		}
+	}
+	clk.add(time.Minute)
+	s.Reload(noCooldown())
+	if _, err := s.SetTopic(ctx, "alice", "goal: ship rc6"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.HookEvent(ctx, "bob", false); err != nil || len(got) == 0 || got[0].Line() != "topic alice: goal: ship rc6" {
+		t.Fatalf("after a change = %+v %v", got, err)
+	}
+
+	if _, err := s.SetTopic(ctx, "", "x"); !errors.Is(err, core.ErrNoName) {
+		t.Fatalf("no name: %v", err)
+	}
+	if _, err := s.SetTopic(ctx, "alice", strings.Repeat("é", 201)); !errors.Is(err, core.ErrTooLong) || err.Error() != "too long 201/200" {
+		t.Fatalf("201 characters: %v", err)
+	}
+	off := noCooldown()
+	off.PublicEnabled = false
+	s.Reload(off)
+	for _, text := range []string{"x", ""} {
+		if _, err := s.SetTopic(ctx, "alice", text); !errors.Is(err, core.ErrRoomOff) {
+			t.Fatalf("SetTopic(%q) with the room off = %v", text, err)
+		}
+	}
+	s.Reload(noCooldown())
+	if tp, err := s.Topic(ctx); err != nil || tp.Text != "goal: ship rc6" || tp.Setter != "alice" || !tp.At.Equal(clk.Now()) {
+		t.Fatalf("Topic = %+v %v", tp, err)
+	}
+
+	lines := len(st.room)
+	if got, err := s.SetTopic(ctx, "bob", "  "); err != nil || got != "" {
+		t.Fatalf("clear = %q %v", got, err)
+	}
+	if tp, _ := s.Topic(ctx); tp != (core.Topic{}) || st.topic != (core.Topic{}) || len(st.room) != lines {
+		t.Fatalf("cleared: %+v, stored %+v, %d room lines, want %d", tp, st.topic, len(st.room), lines)
+	}
+	if got, err := s.HookEvent(ctx, "bob", true); err != nil || topicLines(got) != nil {
+		t.Fatalf("cleared, session start = %+v %v", got, err)
+	}
+
+	if _, err := s.SetTopic(ctx, "bob", "goal: ship rc7"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(ctx, st, clk, noCooldown(), seqRand())
+	if tp, err := restarted.Topic(ctx); err != nil || tp.Text != "goal: ship rc7" || tp.Setter != "bob" {
+		t.Fatalf("after a restart = %+v %v", tp, err)
+	}
+}
+
 // mairc-irc-who-more-7go: past 50 names Who counts the rest; a prefix filters, ignoring case. The count query runs
 // only when more than 50 match.
 func TestWhoMoreAndPrefix(t *testing.T) {
@@ -1055,21 +1170,21 @@ func TestHookDefaultsPrivateNextEventRoomEveryTenth(t *testing.T) {
 	if err := s.Send(ctx, "bob", nil, "room1"); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := s.HookEvent(ctx, "alice")
+	got, _ := s.HookEvent(ctx, "alice", false)
 	if !slices.Equal(bodies(got), []string{"pm bob: pm1"}) {
 		t.Fatalf("event 1: %v", bodies(got))
 	}
 	for i := 2; i <= 9; i++ {
-		if got, _ := s.HookEvent(ctx, "alice"); got != nil {
+		if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 			t.Fatalf("event %d delivered %v", i, bodies(got))
 		}
 	}
-	got, _ = s.HookEvent(ctx, "alice")
+	got, _ = s.HookEvent(ctx, "alice", false)
 	if !slices.Equal(bodies(got), []string{"room bob: room1"}) {
 		t.Fatalf("event 10: %v", bodies(got))
 	}
 	for i := range 20 {
-		if got, _ := s.HookEvent(ctx, "alice"); got != nil {
+		if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 			t.Fatalf("redelivered at %d: %v", i, bodies(got))
 		}
 	}
@@ -1126,7 +1241,7 @@ func TestHookRoomMentions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := s.HookEvent(ctx, "bob")
+			got, err := s.HookEvent(ctx, "bob", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1210,7 +1325,7 @@ func TestHookRoomSkippedNotice(t *testing.T) {
 				st.gone = ids[tc.pruned]
 				st.mu.Unlock()
 			}
-			got, err := s.HookEvent(ctx, "alice")
+			got, err := s.HookEvent(ctx, "alice", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1233,11 +1348,11 @@ func TestHookCheckPrivateEveryThree(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 1; i <= 2; i++ {
-		if got, _ := s.HookEvent(ctx, "alice"); got != nil {
+		if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 			t.Fatalf("event %d: %v", i, bodies(got))
 		}
 	}
-	if got, _ := s.HookEvent(ctx, "alice"); len(got) != 1 {
+	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 1 {
 		t.Fatalf("event 3: %v", bodies(got))
 	}
 }
@@ -1250,7 +1365,7 @@ func TestHookNeverDeliversOwnRoomLines(t *testing.T) {
 	if err := s.Send(ctx, "alice", nil, "mine"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.HookEvent(ctx, "alice"); got != nil {
+	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 		t.Fatalf("own line delivered: %v", bodies(got))
 	}
 }
@@ -1262,7 +1377,7 @@ func TestReadAfterHookShowsRoomAsHistoryAndNoPrivate(t *testing.T) {
 	s, _, _ := setup(t, set, "alice", "bob")
 	_ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
 	_ = s.Send(ctx, "bob", nil, "room1")
-	if got, _ := s.HookEvent(ctx, "alice"); len(got) != 2 {
+	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 2 {
 		t.Fatalf("hook: %v", bodies(got))
 	}
 	got, _ := s.Read(ctx, "alice", 0, 0)
@@ -1276,13 +1391,13 @@ func TestReadClearsHookStateSoNothingIsRedelivered(t *testing.T) {
 	set := noCooldown()
 	set.CheckRoomEvery = 1
 	s, _, _ := setup(t, set, "alice", "bob")
-	_, _ = s.HookEvent(ctx, "alice") // load alice's state
+	_, _ = s.HookEvent(ctx, "alice", false) // load alice's state
 	_ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
 	_ = s.Send(ctx, "bob", nil, "room1")
 	if _, err := s.Read(ctx, "alice", 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.HookEvent(ctx, "alice"); got != nil {
+	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 		t.Fatalf("redelivered after read: %v", bodies(got))
 	}
 }
@@ -1291,7 +1406,7 @@ func TestHookUnnamedGetsNothing(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, noCooldown())
 	before := st.calls.Load()
-	if got, err := s.HookEvent(ctx, ""); got != nil || err != nil {
+	if got, err := s.HookEvent(ctx, "", true); got != nil || err != nil {
 		t.Fatalf("%v %v", got, err)
 	}
 	if st.calls.Load() != before {
@@ -1302,11 +1417,11 @@ func TestHookUnnamedGetsNothing(t *testing.T) {
 func TestHookZeroCostWhenNothingIsDue(t *testing.T) {
 	ctx := t.Context()
 	s, st, clk := setup(t, core.DefaultSettings(), "alice")
-	_, _ = s.HookEvent(ctx, "alice") // first sight loads state and touches
+	_, _ = s.HookEvent(ctx, "alice", false) // first sight loads state and touches
 	before := st.calls.Load()
 	touches := st.touches.Load()
 	for i := range 1000 {
-		if got, err := s.HookEvent(ctx, "alice"); got != nil || err != nil {
+		if got, err := s.HookEvent(ctx, "alice", false); got != nil || err != nil {
 			t.Fatalf("event %d: %v %v", i, got, err)
 		}
 		if i%100 == 0 {
@@ -1354,7 +1469,7 @@ func TestConcurrentSendReadHook(t *testing.T) {
 				case 2:
 					_, _ = s.Read(ctx, me, 3, 0)
 				default:
-					_, _ = s.HookEvent(ctx, me)
+					_, _ = s.HookEvent(ctx, me, false)
 				}
 			}
 		}(g)
@@ -1365,11 +1480,11 @@ func TestConcurrentSendReadHook(t *testing.T) {
 func BenchmarkHookEventEmpty(b *testing.B) {
 	ctx := b.Context()
 	s, _, _ := setup(b, core.DefaultSettings(), "alice")
-	_, _ = s.HookEvent(ctx, "alice")
+	_, _ = s.HookEvent(ctx, "alice", false)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_, _ = s.HookEvent(ctx, "alice")
+		_, _ = s.HookEvent(ctx, "alice", false)
 	}
 }
 
@@ -1383,17 +1498,17 @@ func TestHookDoesNotRedeliverAfterADaemonRestart(t *testing.T) {
 	if err := s.Send(ctx, "bob", nil, "before restart"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.HookEvent(ctx, "alice"); len(got) != 1 {
+	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 1 {
 		t.Fatalf("first session: %v", bodies(got))
 	}
 	restarted := New(ctx, st, clk, set, seqRand())
-	if got, _ := restarted.HookEvent(ctx, "alice"); got != nil {
+	if got, _ := restarted.HookEvent(ctx, "alice", false); got != nil {
 		t.Fatalf("redelivered after a daemon restart: %v", bodies(got))
 	}
 	if err := restarted.Send(ctx, "bob", nil, "after restart"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := restarted.HookEvent(ctx, "alice"); !slices.Equal(bodies(got), []string{"room bob: after restart"}) {
+	if got, _ := restarted.HookEvent(ctx, "alice", false); !slices.Equal(bodies(got), []string{"room bob: after restart"}) {
 		t.Fatalf("new line after restart: %v", bodies(got))
 	}
 }
@@ -1410,14 +1525,14 @@ func TestHookDoesNotRedeliverToANewSessionOfTheSameName(t *testing.T) {
 	if err := s.Send(ctx, "bob", nil, "seen once"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.HookEvent(ctx, "alice"); len(got) != 1 {
+	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 1 {
 		t.Fatalf("first session: %v", bodies(got))
 	}
 	// The same pane starts a new session and calls irc_name again.
 	if name, err := s.SetName(ctx, "alice", "seatA"); err != nil || name != "alice" {
 		t.Fatalf("rename: %q %v", name, err)
 	}
-	if got, _ := s.HookEvent(ctx, "alice"); got != nil {
+	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 		t.Fatalf("redelivered to a new session of the same name: %v", bodies(got))
 	}
 }

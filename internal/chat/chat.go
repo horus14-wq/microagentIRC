@@ -45,6 +45,7 @@ type agentState struct {
 	hasUnreadPM   bool
 	roomCursor    int64
 	lastTouch     time.Time
+	topicAt       time.Time // the At of the topic a hook last showed it; zero when none was
 }
 
 // Service implements core.Chat.
@@ -57,6 +58,7 @@ type Service struct {
 	settings  core.Settings
 	agents    map[string]*agentState // by names.Key
 	maxRoomID int64
+	topic     core.Topic // the room's topic as stored; this service is the database's only writer
 }
 
 var (
@@ -76,6 +78,10 @@ func New(ctx context.Context, store core.Store, clock core.Clock, settings core.
 	// A failed read leaves 0: the next room send raises it again.
 	if id, err := store.MaxRoomID(ctx); err == nil {
 		s.maxRoomID = id
+	}
+	// A failed read leaves no topic until one is set.
+	if t, err := store.Topic(ctx); err == nil {
+		s.topic = t
 	}
 	return s
 }
@@ -533,6 +539,61 @@ func (s *Service) SetDoing(ctx context.Context, name, doing string) (string, err
 	return doing, nil
 }
 
+// SetTopic makes text (control characters turned into spaces, trimmed) the room's topic and posts it as a room
+// line through Send, so the room's switch, length limit and cooldown apply; past core.MaxTopicLen it is
+// ErrTooLong. An empty text clears the topic after the same switch and cooldown checks and posts nothing.
+func (s *Service) SetTopic(ctx context.Context, from, text string) (string, error) {
+	if from == "" {
+		return "", core.ErrNoName
+	}
+	body := clean(text)
+	if n := utf8.RuneCountInString(body); n > core.MaxTopicLen {
+		return "", &detailError{core.ErrTooLong, "too long " + strconv.Itoa(n) + "/" + strconv.Itoa(core.MaxTopicLen)}
+	}
+	now := s.clock.Now()
+	if body != "" {
+		if err := s.Send(ctx, from, nil, body); err != nil {
+			return "", err
+		}
+	} else {
+		set := s.current()
+		if !set.PublicEnabled {
+			return "", core.ErrRoomOff
+		}
+		if err := s.checkCooldown(ctx, from, nil, set, now); err != nil {
+			return "", err
+		}
+	}
+	t := core.Topic{}
+	if body != "" {
+		t = core.Topic{Text: body, Setter: from, At: now}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.SetTopic(ctx, t); err != nil {
+		return "", err
+	}
+	s.topic = t
+	// The setter knows its own topic. Its state is loaded now if no hook has run for it yet, as HookEvent would.
+	key := names.Key(from)
+	if s.agents[key] == nil {
+		if st, err := s.load(ctx, from); err == nil {
+			s.agents[key] = st
+		}
+	}
+	if st := s.agents[key]; st != nil {
+		st.topicAt = t.At
+	}
+	return body, nil
+}
+
+// Topic returns the room's topic; a zero Topic when it has none.
+func (s *Service) Topic(context.Context) (core.Topic, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.topic, nil
+}
+
 // Who lists agents seen within the retention window, most recent first, at most 50, each with its status and the
 // time since it was set.
 func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, error) {
@@ -565,9 +626,11 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, err
 	return seen, more, nil
 }
 
-// HookEvent counts one hook event for the agent and returns what is due now, already marked delivered. When nothing
-// is due it returns nil without touching the store (apart from recording the agent as seen at most once a minute).
-func (s *Service) HookEvent(ctx context.Context, name string) ([]core.Message, error) {
+// HookEvent counts one hook event for the agent and returns what is due now, already marked delivered: the room's
+// topic first when start is true or the agent was not shown this topic yet, then private messages and room lines.
+// When nothing is due it returns nil without touching the store (apart from recording the agent as seen at most
+// once a minute).
+func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]core.Message, error) {
 	if name == "" {
 		return nil, nil
 	}
@@ -586,6 +649,10 @@ func (s *Service) HookEvent(ctx context.Context, name string) ([]core.Message, e
 	st.privateEvents++
 	st.roomEvents++
 	var out []core.Message
+	if s.topic.Text != "" && (start || !st.topicAt.Equal(s.topic.At)) {
+		st.topicAt = s.topic.At
+		out = append(out, s.topic.Message())
+	}
 	if st.privateEvents >= s.settings.CheckPrivateEvery {
 		st.privateEvents = 0
 		if st.hasUnreadPM {

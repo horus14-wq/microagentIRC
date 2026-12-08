@@ -409,6 +409,66 @@ func TestHookUnnamed(t *testing.T) {
 	}
 }
 
+// mairc-oq2: the room's topic comes first on SessionStart, named or not, once after it changes, and not again; the
+// tools show it at the head of irc_read and irc_who.
+func TestHookTopic(t *testing.T) {
+	f := newFixture(t, testSettings())
+	a := initialize(t, f.srv, "seat-a", 4241)
+	b := initialize(t, f.srv, "seat-b", 4242)
+	if got := call(t, f.srv, a, "irc_name", `{"name":"alice"}`); got != "you are alice" {
+		t.Fatal(got)
+	}
+	if got := call(t, f.srv, b, "irc_name", `{"name":"bob"}`); got != "you are bob" {
+		t.Fatal(got)
+	}
+	if rec := hook(f.srv, `{"name":"bob"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("no topic yet: %d %q", rec.Code, rec.Body.String())
+	}
+	if got := call(t, f.srv, a, "irc_send", `{"text":"x","to":"bob","topic":true}`); got != "topic is for the room" {
+		t.Fatal(got)
+	}
+	if got := call(t, f.srv, a, "irc_send", `{"text":"goal: ship rc5","topic":true}`); got != "topic set" {
+		t.Fatal(got)
+	}
+	const line = "topic alice: goal: ship rc5"
+	for _, c := range []struct {
+		name, body string
+		code       int
+		want       string
+	}{
+		{"unnamed session start", `{"pids":[5],"seat":"s","event":"SessionStart"}`, http.StatusOK, line + "\n" + joinLine},
+		{"after the change", `{"name":"bob"}`, http.StatusOK, line + "\nroom alice: goal: ship rc5"},
+		{"not repeated", `{"name":"bob"}`, http.StatusNoContent, ""},
+		{"session start", `{"name":"bob","event":"SessionStart"}`, http.StatusOK, line},
+		{"the setter", `{"name":"alice"}`, http.StatusNoContent, ""},
+	} {
+		if rec := hook(f.srv, c.body); rec.Code != c.code || rec.Body.String() != c.want {
+			t.Fatalf("%s: %d %q, want %d %q", c.name, rec.Code, rec.Body.String(), c.code, c.want)
+		}
+	}
+	if got := call(t, f.srv, b, "irc_who", `{}`); got != line+"\nalice\nbob" {
+		t.Fatalf("irc_who = %q", got)
+	}
+	if got := call(t, f.srv, b, "irc_read", `{"n":1}`); got != line+"\nroom alice: goal: ship rc5" {
+		t.Fatalf("irc_read = %q", got)
+	}
+	f.clock.add(time.Minute)
+	if got := call(t, f.srv, a, "irc_send", `{"text":"goal: ship rc6","topic":true}`); got != "topic set" {
+		t.Fatal(got)
+	}
+	if rec := hook(f.srv, `{"name":"bob"}`); rec.Code != http.StatusOK ||
+		rec.Body.String() != "topic alice: goal: ship rc6\nroom alice: goal: ship rc6" {
+		t.Fatalf("after a second change: %d %q", rec.Code, rec.Body.String())
+	}
+	f.clock.add(time.Minute)
+	if got := call(t, f.srv, b, "irc_send", `{"text":"","topic":true}`); got != "topic cleared" {
+		t.Fatal(got)
+	}
+	if rec := hook(f.srv, `{"pids":[5],"seat":"s","event":"SessionStart"}`); rec.Body.String() != joinLine {
+		t.Fatalf("cleared: %q", rec.Body.String())
+	}
+}
+
 // TestHookEmptyTouchesNoDatabase closes the store under a warmed-up agent: the empty path still answers 204 and
 // logs nothing, so it never reached the database.
 func TestHookEmptyTouchesNoDatabase(t *testing.T) {

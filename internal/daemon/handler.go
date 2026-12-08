@@ -1181,11 +1181,16 @@ func (s *server) serveHook(w http.ResponseWriter, r *http.Request, machine strin
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		// A newcomer sees the room's topic before it is told how to join.
+		out := joinLine
+		if t, err := s.chat.Topic(r.Context()); err == nil && t.Text != "" {
+			out = t.Message().Line() + "\n" + joinLine
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, joinLine)
+		_, _ = io.WriteString(w, out)
 		return
 	}
-	msgs, err := s.chat.HookEvent(r.Context(), name)
+	msgs, err := s.chat.HookEvent(r.Context(), name, req.Event == sessionStart)
 	if err != nil {
 		s.logf("error: hook: %v", err)
 		w.WriteHeader(http.StatusNoContent)

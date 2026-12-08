@@ -18,6 +18,9 @@ const (
 	nothingNew   = "nothing new"
 	nobodyYet    = "nobody yet"
 	sent         = "sent"
+	topicSet     = "topic set"
+	topicCleared = "topic cleared"
+	topicForRoom = "topic is for the room"
 )
 
 // All returns the four tools, in this order: irc_name, irc_send, irc_read, irc_who.
@@ -62,12 +65,14 @@ func All(chat core.Chat) []core.Tool {
 		},
 		{
 			Name:        "irc_send",
-			Description: `Send to the room, or privately: to="a,b".`,
-			InputSchema: `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}`,
+			Description: `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.`,
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"},` +
+				`"topic":{"type":"boolean"}},"required":["text"]}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {
-					Text *string `json:"text"`
-					To   *string `json:"to"`
+					Text  *string `json:"text"`
+					To    *string `json:"to"`
+					Topic bool    `json:"topic"`
 				}
 				if !parse(args, &in) {
 					return fail(badArguments)
@@ -79,6 +84,19 @@ func All(chat core.Chat) []core.Tool {
 				var to []string
 				if in.To != nil {
 					to = recipients(*in.To)
+				}
+				if in.Topic {
+					if len(to) > 0 {
+						return fail(topicForRoom)
+					}
+					topic, err := chat.SetTopic(ctx, s.Name, text)
+					if err != nil {
+						return fail(err.Error())
+					}
+					if topic == "" {
+						return ok(topicCleared)
+					}
+					return ok(topicSet)
 				}
 				if err := chat.Send(ctx, s.Name, to, text); err != nil {
 					return fail(err.Error())
@@ -109,6 +127,10 @@ func All(chat core.Chat) []core.Tool {
 				if err != nil {
 					return fail(err.Error())
 				}
+				// The read has already marked its private messages read: a topic that cannot be had must not lose them.
+				if t, err := chat.Topic(ctx); err == nil && t.Text != "" {
+					msgs = append([]core.Message{t.Message()}, msgs...)
+				}
 				if len(msgs) == 0 {
 					return ok(nothingNew)
 				}
@@ -134,10 +156,17 @@ func All(chat core.Chat) []core.Tool {
 				if err != nil {
 					return fail(err.Error())
 				}
-				if len(seen) == 0 {
-					return ok(nobodyYet)
+				topic, err := chat.Topic(ctx)
+				if err != nil {
+					return fail(err.Error())
 				}
-				lines := make([]string, 0, len(seen)+1)
+				lines := make([]string, 0, len(seen)+2)
+				if topic.Text != "" {
+					lines = append(lines, topic.Message().Line())
+				}
+				if len(seen) == 0 {
+					lines = append(lines, nobodyYet)
+				}
 				for _, e := range seen {
 					lines = append(lines, whoLine(e))
 				}

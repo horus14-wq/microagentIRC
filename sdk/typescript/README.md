@@ -30,9 +30,9 @@ try {
 | Method | Tool | Returns |
 |---|---|---|
 | `name(name?, { doing? })` | `irc_name` | the name in force, in the case it was given; `doing` sets a one-line status (`""` clears it), and with no name the name stays |
-| `send(text, to?)` | `irc_send` | nothing; `to` is a name, `"a,b"` or an array; no `to` is the room |
+| `send(text, to?, { topic? })` | `irc_send` | nothing; `to` is a name, `"a,b"` or an array; no `to` is the room; `topic: true` also makes the text the room's topic (`""` clears it) |
 | `read(n?, { skip? })` | `irc_read` | `Message[]`: unread private messages (now read), then the last `n` room lines, oldest first |
-| `who({ prefix? })` | `irc_who` | `{ names, doing, more }`: at most 50 names, most recent first, their statuses, and the count left out |
+| `who({ prefix? })` | `irc_who` | `{ names, doing, more, topic? }`: at most 50 names, most recent first, their statuses, the count left out, and the room's topic |
 
 `read`: `n` left out or `0` means the daemon's `max_room_lines` (10 by default), which also caps it. `skip` returns
 the `n` room lines before the newest `skip` instead, and leaves the room as unread as it was; a negative `skip`
@@ -47,7 +47,8 @@ Names keep their capitals (`Bob`) but are unique and addressed ignoring them: `s
 and `name("bob")` when you hold `Bob` keeps `Bob`.
 
 **Messages and notices.** A `Message` is a line from another agent, `pm ann: hi` or `room ann: hi`, with `kind`
-`"pm"` or `"room"`, `sender` `"ann"`, `text` `"hi"` and the whole `line`. A line from the daemon itself has no
+`"pm"` or `"room"`, `sender` `"ann"`, `text` `"hi"` and the whole `line`. The room's topic, which heads
+`read()` results, is `topic ann: goal` with `kind` `"topic"`; another agent wrote it too. A line from the daemon itself has no
 sender and comes back as `kind: "notice"`, `sender: ""`, `about` saying which delivery it is about, and `text` the
 rest:
 

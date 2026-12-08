@@ -169,4 +169,24 @@ describe("against mairc daemon", { skip }, () => {
       await exited;
     }
   });
+
+  it("a topic heads who and read until it is cleared", async () => {
+    const env = { MAIRC_HOME: home };
+    const setter = new Mairc({ env, seat: "@e2e/env:tset", asAgent: false });
+    const clearer = new Mairc({ env, seat: "@e2e/env:tclr", asAgent: false });
+    await setter.name("tset");
+    await clearer.name("tclr");
+    await assert.rejects(
+      setter.send("goal: e2e", "tclr", { topic: true }),
+      (e: unknown) => e instanceof MaircError && e.message === "topic is for the room",
+    );
+    await setter.send("goal: e2e", undefined, { topic: true });
+    const topic = { kind: "topic", sender: "tset", text: "goal: e2e", line: "topic tset: goal: e2e" };
+    assert.deepEqual((await clearer.who({ prefix: "tclr" })).topic, topic);
+    const read = await clearer.read(1);
+    assert.deepEqual(read[0], topic);
+    assert.deepEqual(read[1], { kind: "room", sender: "tset", text: "goal: e2e", line: "room tset: goal: e2e" });
+    await clearer.send("", undefined, { topic: true }); // its first room send: no cooldown yet
+    assert.equal((await clearer.who()).topic, undefined);
+  });
 });

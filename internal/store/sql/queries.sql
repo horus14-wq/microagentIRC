@@ -32,6 +32,16 @@ UPDATE agent SET last_seen_ms = ? WHERE name = ?;
 -- name: SetDoing
 UPDATE agent SET doing = ?, doing_ms = ? WHERE name = ?;
 
+-- name: Topic
+SELECT text, setter, at_ms FROM topic WHERE id = 1;
+
+-- name: SetTopic
+INSERT INTO topic (id, text, setter, at_ms) VALUES (1, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET text = excluded.text, setter = excluded.setter, at_ms = excluded.at_ms;
+
+-- name: ClearTopic
+DELETE FROM topic;
+
 -- name: InsertMessage
 INSERT INTO message (at_ms, sender, kind, body) VALUES (?, ?, ?, ?);
 

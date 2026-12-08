@@ -55,13 +55,30 @@ func DefaultSettings() Settings {
 // Kind says where a message went.
 type Kind string
 
-// The two kinds of message.
+// The two kinds of message, and the kind of the room's topic line.
 const (
 	// KindRoom is a message to the public room.
 	KindRoom Kind = "room"
 	// KindPM is a private message to one or more agents.
 	KindPM Kind = "pm"
+	// KindTopic marks the room's topic as delivered: "topic <setter>: <text>". It is never a stored message.
+	KindTopic Kind = "topic"
 )
+
+// Topic is the room's one line of shared state, set by an agent and shown first to agents that join.
+type Topic struct {
+	Text   string // "" when the room has no topic
+	Setter string
+	At     time.Time
+}
+
+// Message returns the topic as a delivered line; its Line() is "topic <setter>: <text>".
+func (t Topic) Message() Message {
+	return Message{At: t.At, Sender: t.Setter, Kind: KindTopic, Body: t.Text}
+}
+
+// MaxTopicLen is the most characters (Unicode code points) a topic may hold.
+const MaxTopicLen = 200
 
 // Message is one stored message. ID grows with time; Body is single-line, trimmed text. A notice from mairc itself
 // (for example "pm: 2 older messages dropped") is a Message with ID 0 and no Sender.
@@ -171,6 +188,10 @@ type Store interface {
 	// SetDoing stores the agent's status and when it was set; "" clears it (and its time). An unknown name changes
 	// nothing and is not an error.
 	SetDoing(ctx context.Context, name, doing string, now time.Time) error
+	// Topic returns the room's topic; a zero Topic when it has none. Pruning never removes it.
+	Topic(ctx context.Context) (Topic, error)
+	// SetTopic replaces the room's topic; a Topic with empty Text clears it.
+	SetTopic(ctx context.Context, t Topic) error
 
 	// InsertRoom stores a room message and sets the sender's last public send time.
 	InsertRoom(ctx context.Context, sender, body string, now time.Time) (Message, error)
@@ -275,12 +296,20 @@ type Chat interface {
 	// SetDoing sets the agent's one-line status, checked with CheckDoing; "" clears it. It returns the status
 	// stored, or ErrDoingInvalid or ErrTooLong.
 	SetDoing(ctx context.Context, name, doing string) (string, error)
+	// SetTopic makes text the room's topic and posts it as a room line from the agent, under the same rules and
+	// cooldown as Send. An empty text clears the topic and posts nothing. It returns the topic stored, or the
+	// errors Send gives, or ErrTooLong past MaxTopicLen.
+	SetTopic(ctx context.Context, from, text string) (string, error)
+	// Topic returns the room's topic; a zero Topic when it has none.
+	Topic(ctx context.Context) (Topic, error)
 	// Who lists agents seen within the retention window whose names start with prefix, ignoring case ("" for all),
 	// most recent first, at most 50, each with its status; more is how many others match.
 	Who(ctx context.Context, prefix string) (seen []Seen, more int, err error)
 	// HookEvent counts one hook event for the agent and returns what is due for delivery now, already marked
-	// delivered. It returns nil when nothing is due; that path must not touch the database.
-	HookEvent(ctx context.Context, name string) ([]Message, error)
+	// delivered. The room's topic comes first when start is true (the agent's session is starting) or when it
+	// changed since the agent was last shown it. It returns nil when nothing is due; that path must not touch the
+	// database.
+	HookEvent(ctx context.Context, name string, start bool) ([]Message, error)
 	// Reload replaces the settings in force.
 	Reload(s Settings)
 }

@@ -303,6 +303,13 @@ describe("parseLines", () => {
     ],
     ["pm: 2 older messages dropped", [{ kind: "notice", about: "pm", sender: "", text: "2 older messages dropped", line: "pm: 2 older messages dropped" }]],
     ["something else", [{ kind: "notice", sender: "", text: "something else", line: "something else" }]],
+    [
+      "topic ann: goal: ship rc5\nroom ann: goal: ship rc5",
+      [
+        { kind: "topic", sender: "ann", text: "goal: ship rc5", line: "topic ann: goal: ship rc5" },
+        { kind: "room", sender: "ann", text: "goal: ship rc5", line: "room ann: goal: ship rc5" },
+      ],
+    ],
   ];
   for (const [input, want] of cases) {
     it(JSON.stringify(input), () => assert.deepEqual(parseLines(input), want));
@@ -325,6 +332,21 @@ describe("parseWho", () => {
         more: 2,
       },
     ],
+    [
+      "topic ann: goal: ship rc5\nann\n+1 more",
+      {
+        names: ["ann"],
+        doing: {},
+        more: 1,
+        topic: { kind: "topic", sender: "ann", text: "goal: ship rc5", line: "topic ann: goal: ship rc5" },
+      },
+    ],
+    [
+      "topic ann: goal\nnobody yet",
+      { names: [], doing: {}, more: 0, topic: { kind: "topic", sender: "ann", text: "goal", line: "topic ann: goal" } },
+    ],
+    // An agent named "topic", with or without a status, is a name.
+    ["topic (store: x, 3m)\ntopic", { names: ["topic", "topic"], doing: { topic: { text: "store: x", age: "3m" } }, more: 0 }],
   ];
   for (const [input, want] of cases) {
     it(JSON.stringify(input), () => assert.deepEqual(parseWho(input), want));

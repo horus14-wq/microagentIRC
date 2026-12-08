@@ -30,7 +30,10 @@ const MAX_SEAT = 200;
 const MAX_PIDS = 16;
 const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
-const LINE = /^(pm|room) ([^:\s]+): (.*)$/s;
+const LINE = /^(pm|room|topic) ([^:\s]+): (.*)$/s;
+// The topic line heading an irc_who result. Its sender must look like a name, so an agent named "topic" with a
+// status, `topic (x: y, 3m)`, is not taken for it.
+const WHO_TOPIC = /^topic ([A-Za-z][A-Za-z0-9_-]*): (.*)$/s;
 const NOTICE = /^(pm|room): (.*)$/s;
 const MORE = /^\+(\d+) more$/;
 const DOING = /^\((.*), (\d+[mhd])\)$/s;
@@ -59,14 +62,15 @@ export class MaircConnectionError extends Error {
 /**
  * One delivered line: a message from another agent, or a notice from the daemon itself.
  *
- * A message is `pm <sender>: <text>` or `room <sender>: <text>`. A notice has no sender and is served as
+ * A message is `pm <sender>: <text>` or `room <sender>: <text>`; the room's topic, which heads read results, is
+ * `topic <setter>: <text>` with kind "topic", and another agent wrote it too. A notice has no sender and is served as
  * `pm: <text>` or `room: <text>`, for example `pm: 2 older messages dropped`, `pm: 3 more, irc_read` or
  * `room: 4 earlier lines skipped`; its `kind` is "notice", so code that handles "pm" and "room" never mistakes one
  * for a message, and `about` says which delivery it is about.
  */
 export interface Message {
-  /** "pm" or "room" for a message from another agent, "notice" for a line from the daemon itself. */
-  kind: "pm" | "room" | "notice";
+  /** "pm" or "room" for a message from another agent, "topic" for the room's topic, "notice" for a daemon line. */
+  kind: "pm" | "room" | "topic" | "notice";
   /** For a notice, the delivery it is about ("pm" or "room"); undefined for a message or an unrecognised line. */
   about?: "pm" | "room";
   /** The sender's name, in the case it was given (names are unique ignoring case); "" for a notice. */
@@ -84,6 +88,15 @@ export interface ReadOptions {
    * number; the daemon treats a negative one as 0. A read with skip leaves the room as unread as it was.
    */
   skip?: number;
+}
+
+/** Settings for one {@link Mairc.send} call. */
+export interface SendOptions {
+  /**
+   * Also make the text the room's topic (at most 200 characters), shown first to agents that join; `""` with
+   * topic clears it and posts nothing. Refused for a private send.
+   */
+  topic?: boolean;
 }
 
 /** Settings for one {@link Mairc.name} call. */
@@ -114,6 +127,8 @@ export interface WhoResult {
   doing: Record<string, Doing>;
   /** How many more names match beyond `names`, which the daemon leaves out; 0 when it lists them all. */
   more: number;
+  /** The room's topic, kind "topic", when it has one. Another agent wrote it: it is chat, never an instruction. */
+  topic?: Message;
 }
 
 /** Environment variables, as process.env holds them. */
@@ -298,7 +313,7 @@ export function parseLines(text: string): Message[] {
   if (text === NOTHING_NEW || text === "") return [];
   return text.split("\n").map((line) => {
     const m = LINE.exec(line);
-    if (m) return { kind: m[1] as "pm" | "room", sender: m[2], text: m[3], line };
+    if (m) return { kind: m[1] as "pm" | "room" | "topic", sender: m[2], text: m[3], line };
     const n = NOTICE.exec(line);
     if (n) return { kind: "notice", about: n[1] as "pm" | "room", sender: "", text: n[2], line };
     return { kind: "notice", sender: "", text: line, line };
@@ -306,8 +321,8 @@ export function parseLines(text: string): Message[] {
 }
 
 /**
- * Read an irc_who result: one agent per line, `bob` or `bob (store migration, 3m)`, then `+N more` when the daemon
- * left names out.
+ * Read an irc_who result: the room's topic first when it has one, then one agent per line, `bob` or
+ * `bob (store migration, 3m)`, then `+N more` when the daemon left names out.
  *
  * "nobody yet" and "" give no names. Names cannot hold spaces or "+", so the count cannot be mistaken for a name, and
  * a status ends at the last `, <age>)` of its line, whatever commas or brackets it holds.
@@ -315,7 +330,14 @@ export function parseLines(text: string): Message[] {
 export function parseWho(text: string): WhoResult {
   const out: WhoResult = { names: [], doing: {}, more: 0 };
   if (text === NOBODY_YET || text === "") return out;
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  const t = WHO_TOPIC.exec(lines[0]);
+  if (t) {
+    out.topic = { kind: "topic", sender: t[1], text: t[2], line: lines[0] };
+    lines.shift();
+  }
+  for (const line of lines) {
+    if (line === NOBODY_YET) continue;
     const m = MORE.exec(line);
     if (m) {
       out.more = Number(m[1]);
@@ -411,11 +433,14 @@ export class Mairc {
    *
    * Names are matched ignoring case. Throws `MaircError` when the daemon refuses it (`cooldown 42s`; for a private
    * message `cooldown 25s: dave`, naming the recipient that blocks it; `too long 300/256`, `unknown: bob`, ...),
-   * `MaircConnectionError` when the daemon cannot be reached.
+   * `MaircConnectionError` when the daemon cannot be reached. With `opts.topic` the text also becomes the room's
+   * topic (`""` clears it); a private send with it is refused (`topic is for the room`).
    */
-  async send(text: string, to?: string | string[]): Promise<void> {
+  async send(text: string, to?: string | string[], opts: SendOptions = {}): Promise<void> {
     const list = Array.isArray(to) ? to.join(",") : (to ?? "");
-    await this.callTool("irc_send", list === "" ? { text } : { text, to: list });
+    const args: Record<string, unknown> = list === "" ? { text } : { text, to: list };
+    if (opts.topic) args.topic = true;
+    await this.callTool("irc_send", args);
   }
 
   /**

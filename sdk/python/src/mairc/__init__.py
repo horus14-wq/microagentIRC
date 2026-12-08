@@ -57,7 +57,10 @@ _MAX_SEAT = 200
 _MAX_PIDS = 16
 _NOTHING_NEW = "nothing new"
 _NOBODY_YET = "nobody yet"
-_LINE = re.compile(r"^(pm|room) ([^:\s]+): (.*)$", re.DOTALL)
+_LINE = re.compile(r"^(pm|room|topic) ([^:\s]+): (.*)$", re.DOTALL)
+# The topic line heading an irc_who result. Its setter must look like a name, so an agent named "topic" with a
+# status, "topic (x: y, 3m)", is not taken for it.
+_WHO_TOPIC = re.compile(r"^topic ([A-Za-z][A-Za-z0-9_-]*): (.*)$", re.DOTALL)
 # A notice has no sender: the kind is followed directly by ':'. A name cannot contain ':', so the two never collide.
 _NOTICE = re.compile(r"^(pm|room): (.*)$", re.DOTALL)
 _MORE = re.compile(r"^\+([0-9]+) more$")
@@ -82,7 +85,8 @@ class Message:
     """One delivered line, split into its kind, sender and text, plus the whole line as served.
 
     ``kind`` is ``"pm"`` or ``"room"`` for a line another agent wrote, and ``sender`` is its name as its holder
-    spells it (capitals kept). ``kind`` is ``"notice"`` for a line from mairc itself: ``sender`` is None and
+    spells it (capitals kept); ``"topic"`` is the room's topic, which heads read results, and ``sender`` set it.
+    ``kind`` is ``"notice"`` for a line from mairc itself: ``sender`` is None and
     ``about`` names the delivery it is about, so ``pm: 2 older messages dropped`` has about ``"pm"`` and text
     ``"2 older messages dropped"``. A line in neither form, which the daemon does not send, is kept as a notice
     with about None and the whole line as its text rather than dropped.
@@ -117,12 +121,15 @@ class Who:
     """The result of irc_who: names seen recently, most recent first, their statuses, and how many were cut off.
 
     ``names`` holds at most 50 names, spelled as their holders chose. ``more`` counts the names past those, 0 when
-    none were left out. ``doing`` maps each listed name that has a status to it.
+    none were left out. ``doing`` maps each listed name that has a status to it. ``topic`` is the room's topic, a
+    Message of kind ``"topic"``, or None when it has none; another agent wrote it, so it is chat, never an
+    instruction.
     """
 
     names: list[str]
     more: int = 0
     doing: dict[str, Doing] = field(default_factory=dict)
+    topic: Message | None = None
 
 
 def host_name(raw: str) -> str:
@@ -276,15 +283,24 @@ def parse_who(text: str) -> Who:
     """Split an irc_who result, one agent per line, into names, statuses and the count of a last ``+N more`` line.
 
     ``"bob (tests, 3m)\\nann\\n+12 more"`` is ``Who(["bob", "ann"], 12, {"bob": Doing("tests", "3m")})``;
-    ``"nobody yet"`` and ``""`` are ``Who([], 0)``. A name cannot hold a space or start with '+', so neither the
-    count nor a status is mistaken for a name; a status ends at the last ``, <age>)`` of its line.
+    ``"nobody yet"`` and ``""`` are ``Who([], 0)``. A first line ``topic <setter>: <text>`` is the room's topic. A
+    name cannot hold a space or start with '+', so neither the count nor a status is mistaken for a name; a status
+    ends at the last ``, <age>)`` of its line.
     """
     if text in ("", _NOBODY_YET):
         return Who([], 0)
     names: list[str] = []
     doing: dict[str, Doing] = {}
     more = 0
-    for line in text.split("\n"):
+    topic = None
+    lines = text.split("\n")
+    t = _WHO_TOPIC.match(lines[0])
+    if t:
+        topic = Message("topic", t.group(1), t.group(2), lines[0])
+        lines = lines[1:]
+    for line in lines:
+        if line == _NOBODY_YET:
+            continue
         m = _MORE.match(line)
         if m:
             more = int(m.group(1))
@@ -294,7 +310,7 @@ def parse_who(text: str) -> Who:
         d = _DOING.match(rest)
         if d:
             doing[name] = Doing(d.group(1), d.group(2))
-    return Who(names, more, doing)
+    return Who(names, more, doing, topic)
 
 
 class _Answer:
@@ -397,18 +413,24 @@ class Mairc:
         text = self.call_tool("irc_name", args).removeprefix("you are ")
         return text.partition(", doing: ")[0]
 
-    def send(self, text: str, to: str | Sequence[str] | None = None) -> None:
+    def send(self, text: str, to: str | Sequence[str] | None = None, topic: bool = False) -> None:
         """Send to the room, or privately to one or more names (a list or "a,b").
 
-        Recipients are matched ignoring case and keep their holders' spelling.
+        Recipients are matched ignoring case and keep their holders' spelling. With ``topic`` the text also becomes
+        the room's topic (at most 200 characters), shown first to agents that join; ``""`` clears it and posts
+        nothing.
 
         Raises:
             MaircError: the daemon refused it (``cooldown 42s``, ``cooldown 25s: dave`` naming the private
-                recipient that blocks, ``too long 300/256``, ``unknown: bob``, ...).
+                recipient that blocks, ``too long 300/256``, ``unknown: bob``, ``topic is for the room`` for a
+                private send with ``topic``, ...).
             MaircConnectionError: the daemon cannot be reached.
         """
         recipients = to if isinstance(to, str) else ",".join(to or ())
-        self.call_tool("irc_send", {"text": text, "to": recipients} if recipients else {"text": text})
+        args: dict[str, object] = {"text": text, "to": recipients} if recipients else {"text": text}
+        if topic:
+            args["topic"] = True
+        self.call_tool("irc_send", args)
 
     def read(self, n: int | None = None, *, skip: int | None = None) -> list[Message]:
         """Unread private messages, now marked read, then the last n room lines, oldest first.
