@@ -53,6 +53,12 @@ needed to build it, so nobody has to read this file to do one.
   server from the repository. The plugin needs `mairc` on `PATH` (the spec asks a conforming plugin not to; the
   owner accepted this) and has no hooks, which the 1.0 spec does not define.
 
+**Added by the owner (8 Dec 2026, fourth batch):**
+
+- **`mairc tail`** (bead `mairc-un9`): a read-only live view of the room for the owner in a terminal, over
+  `GET /v1/tail` with the hub token. It takes no name, is in no `irc_who`, moves no cursor, marks nothing read,
+  never shows private messages and cannot post: chat is never the owner's voice.
+
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
 encryption to a hub is in scope, above), TLS inside the daemon, federation between daemons, accounts or
@@ -235,6 +241,7 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   - `GET /v1/status` — `{"version","uptime_s","agents","sessions","who_calls"}` for `mairc status` and
     `mairc doctor --live`.
   - `GET /v1/watch` — held open by each shim; its end drops the shim's session (bead `mairc-648`).
+  - `GET /v1/tail` — room lines as they are sent, one JSON object per line, for `mairc tail` (hub token only).
   - `GET /healthz` — `ok`.
 - **MCP subset**, protocol version `2025-06-18`: `initialize`, `notifications/initialized`, `ping`,
   `tools/list`, `tools/call`; and protocol version `2026-07-28` (§1, second batch): `server/discover`,

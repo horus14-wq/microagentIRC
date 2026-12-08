@@ -102,6 +102,8 @@ type binding struct {
 // server is the HTTP handler. Its mutable state (sessions and the pid index) sits behind one mutex.
 type server struct {
 	chat core.Chat
+	// feed reads the room for GET /v1/tail; nil when chat is not also a core.Feed, and the endpoint is then 404.
+	feed core.Feed
 	mcp  *mcp.Server
 	// The tokens the daemon accepts (guarded by authMu; replaced as a whole by setTokens): the hub token, which may
 	// do everything, and the SHA-256 of each machine token, which may act only for seats on its machine. With no hub
@@ -155,8 +157,10 @@ func Handler(chat core.Chat, mcpServer *mcp.Server, token, version string, reloa
 func newServer(chat core.Chat, mcpServer *mcp.Server, token, version string, reload func() error,
 	clock core.Clock, logf func(format string, args ...any),
 ) *server {
+	feed, _ := chat.(core.Feed)
 	return &server{
 		chat:     chat,
+		feed:     feed,
 		mcp:      mcpServer,
 		hub:      []byte(token),
 		version:  version,
@@ -266,6 +270,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/watch":
 		if method(w, r, http.MethodGet) {
 			s.serveWatch(w, r, machine)
+		}
+	case "/v1/tail":
+		if machine != "" {
+			w.WriteHeader(http.StatusForbidden) // watching the room is the hub owner's
+			return
+		}
+		if method(w, r, http.MethodGet) {
+			s.serveTail(w, r)
 		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -594,6 +606,107 @@ func (s *server) serveWatch(w http.ResponseWriter, r *http.Request, machine stri
 		delete(s.sessions, id)
 	}
 	s.mu.Unlock()
+}
+
+const (
+	// tailPage is how many room lines GET /v1/tail reads from the message log at a time.
+	tailPage = 100
+	// tailMaxSince bounds since_ms: no message is kept longer than a year, and the duration cannot overflow.
+	tailMaxSince = 366 * 24 * time.Hour
+)
+
+// tailLine is one room line as GET /v1/tail sends it: a JSON object on a line of its own.
+type tailLine struct {
+	ID     int64  `json:"id"`
+	AtMS   int64  `json:"at_ms"`
+	Sender string `json:"sender"`
+	Body   string `json:"body"`
+}
+
+// serveTail serves GET /v1/tail for `mairc tail`: room lines as they are sent, one JSON object per line, until the
+// client goes away or the daemon stops. With since_ms it first sends the kept lines of the last that many
+// milliseconds. It reads the message log by id, as MCP Events do: it takes no name, is in no irc_who, moves no
+// cursor and marks nothing read. Private messages are never sent. A since_ms that is not a positive integer is
+// 400.
+func (s *server) serveTail(w http.ResponseWriter, r *http.Request) {
+	if s.feed == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	cursor := "" // from now on
+	var maxAge time.Duration
+	if v := r.URL.Query().Get("since_ms"); v != "" {
+		ms, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || ms <= 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		cursor, maxAge = "0", tailMaxSince
+		if ms < int64(tailMaxSince/time.Millisecond) {
+			maxAge = time.Duration(ms) * time.Millisecond
+		}
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go func() {
+		select {
+		case <-s.stopping:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	rung := s.bell.current() // taken before the first read, so no send is missed
+	msgs, _, next, err := s.feed.After(ctx, "", core.KindRoom, cursor, maxAge, tailPage)
+	if err != nil {
+		s.logf("error: tail: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	// This response lasts as long as the client watches: the server's limits must not apply, but each write gets
+	// its own, so a client that stops reading does not hold it forever.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	h := w.Header()
+	h.Set("Content-Type", "application/x-ndjson")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	w.WriteHeader(http.StatusOK)
+	if rc.Flush() != nil {
+		return
+	}
+	for {
+		if len(msgs) > 0 {
+			var buf []byte
+			for _, m := range msgs {
+				line, err := json.Marshal(tailLine{ID: m.ID, AtMS: m.At.UnixMilli(), Sender: m.Sender, Body: m.Body})
+				if err != nil {
+					s.logf("error: tail: %v", err)
+					return
+				}
+				buf = append(append(buf, line...), '\n')
+			}
+			_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+			if _, err := w.Write(buf); err != nil || rc.Flush() != nil {
+				return
+			}
+		}
+		cursor = next
+		if len(msgs) < tailPage {
+			select {
+			case <-rung:
+				rung = s.bell.current()
+			case <-ctx.Done():
+				return
+			}
+		}
+		if msgs, _, next, err = s.feed.After(ctx, "", core.KindRoom, cursor, maxAge, tailPage); err != nil {
+			if ctx.Err() == nil {
+				s.logf("error: tail: %v", err)
+			}
+			return
+		}
+	}
 }
 
 // stop ends every open watch, so that a shutdown does not wait for them. It may be called more than once.

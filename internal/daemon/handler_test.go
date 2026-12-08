@@ -594,6 +594,7 @@ func TestProtocolDoc(t *testing.T) {
 		"### `POST /v1/release`", // mairc-c49
 		"### `GET /v1/status`",
 		"### `GET /v1/watch`", // added by bead mairc-648
+		"### `GET /v1/tail`",  // mairc-un9
 	}
 	if strings.Join(endpoints, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("endpoint headings %q, want %q", endpoints, want)
@@ -604,6 +605,7 @@ func TestProtocolDoc(t *testing.T) {
 		"`" + joinLine + "`", `{"version":"...","uptime_s":N,"agents":N,"sessions":N,"who_calls":N}`,
 		// The hook body gained `session` and `claimed` (bead mairc-seat-0fk).
 		`{"pids":[int,...],"seat":"...","name":"...","event":"...","session":"...","claimed":"..."}`,
+		`{"id":N,"at_ms":N,"sender":"bob","body":"yes, moved"}`, "application/x-ndjson", "`since_ms`",
 	} {
 		if !strings.Contains(doc, s) {
 			t.Errorf("docs/protocol.md does not mention %q", s)

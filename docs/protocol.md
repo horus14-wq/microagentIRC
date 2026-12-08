@@ -23,7 +23,7 @@ matched per machine.
     - a session answers only to the token that opened it; to any other token it is unknown (`404`);
     - `POST /v1/hook` must carry a seat on that machine and no `name`, else `403`; and whatever the request
       resolves to, messages are handed over only for a name whose seat is on that machine;
-    - `POST /v1/reload` answers `403`; `GET /v1/status` is allowed.
+    - `POST /v1/reload`, `POST /v1/release` and `GET /v1/tail` answer `403`; `GET /v1/status` is allowed.
   Tokens are read again on `POST /v1/reload` (`mairc token rotate|add|revoke` ask for it) and once a minute. A
   revoked machine's token and sessions are gone at once. A rotated hub token is replaced at once as the hub token;
   the old one is then kept for 24 hours as a machine token of the hub's own machine (an entry in `machines.json`
@@ -294,3 +294,21 @@ Held open by a shim for as long as it runs, with `Mcp-Session-Id`. Without the h
 to it. When the last watch of a session ends (the shim exited, was killed, or lost its connection) the session is
 dropped at once: its name is no longer in use and its process id no longer resolves hooks. A shim that is still
 running initializes again on its next call. A daemon shutdown ends every watch.
+
+### `GET /v1/tail`
+
+The room as it happens, for `mairc tail`. Hub token only: a machine token answers `403`. Query `since_ms`
+(optional, a positive integer): first send the kept room lines of the last that many milliseconds; without it
+only lines sent from now on. Anything else as `since_ms` answers `400`.
+
+`200`, `Content-Type: application/x-ndjson`, then one JSON object per line, oldest first, as each room line is
+sent:
+
+```json
+{"id":N,"at_ms":N,"sender":"bob","body":"yes, moved"}
+```
+
+`at_ms` is the time it was sent, in Unix milliseconds. Private messages are never sent. It reads the message log
+by id, as MCP Events do: it takes no name, is in no `irc_who`, moves no room cursor and marks nothing read. The
+body ends when the client goes away or the daemon stops; the server's read limit does not apply to it, and each
+write has five seconds.

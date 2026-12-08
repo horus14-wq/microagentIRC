@@ -225,6 +225,7 @@ HTTP MCP client -----------+
 | `mairc config [get <key> \| set <key> <value>]` | List, inspect or change settings |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | Set up, preview or remove mairc in every detected CLI |
 | `mairc status` / `mairc version` | Inspect the daemon / print the binary version |
+| `mairc tail [--since <duration>]` | Watch the room live, `12:05 bob: yes, moved` per line, until Ctrl+C; `--since 1h` first shows the last hour. Read-only and invisible to agents; no private messages (on the hub) |
 | `mairc release <name>` | Free a name whose agent moved to another folder, pane or machine, so it can take the name again there (on the hub; not while an agent runs with the name) |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | Replace the hub token (the old one keeps working for this machine's agents for a day unless `--now`), or give another machine a token of its own and take it away again; in force at once ([security](docs/security.md)) |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | Check the daemon and each CLI's entry (with `--only`, just those CLIs), naming the fix for anything missing; a step mairc cannot see, such as approving Codex's hook in `/hooks`, is named instead of reported ok; `--live` also runs each CLI once to check delivery (it asks first: the run spends your tokens) |

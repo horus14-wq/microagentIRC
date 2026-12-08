@@ -218,7 +218,8 @@ type Feed interface {
 	// After returns name's messages of kind after the cursor, oldest first, at most limit, none older than maxAge
 	// (0: any age). An empty cursor means now: no messages. truncated is true when messages after the cursor were
 	// already removed, or when the cursor is not one the feed issued (it then starts from now). cursor is the one to
-	// ask with next: the id of the newest message considered, in decimal.
+	// ask with next: the id of the newest message considered, in decimal. An empty name with KindRoom reads every
+	// room line, whoever sent it (`mairc tail`).
 	After(ctx context.Context, name string, kind Kind, after string, maxAge time.Duration, limit int) (
 		msgs []Message, truncated bool, cursor string, err error)
 }

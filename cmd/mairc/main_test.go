@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -11,9 +12,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const testToken = "test-token-0123"
@@ -62,6 +65,10 @@ type fakeDaemon struct {
 	status  string // body for /v1/status
 	hook    string // body for /v1/hook (200), or "" for 204
 	mcpBody string // body for /mcp (200)
+	tail    int    // status for /v1/tail; 200 sends tailBody, then holds the stream open if hold is set
+	// tailBody is what /v1/tail sends before it ends (or holds); tailQuery is the query it was asked with.
+	tailBody, tailQuery string
+	hold                bool
 }
 
 func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +84,16 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(f.reload)
 	case "/v1/release":
 		w.WriteHeader(f.release)
+	case "/v1/tail":
+		f.mu.Lock()
+		f.tailQuery = r.URL.RawQuery
+		f.mu.Unlock()
+		w.WriteHeader(f.tail)
+		_, _ = io.WriteString(w, f.tailBody)
+		if f.hold {
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		}
 	case "/v1/status":
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, f.status)
@@ -304,6 +321,86 @@ func TestRelease(t *testing.T) {
 				t.Fatalf("calls %v", f.calls)
 			}
 		})
+	}
+}
+
+// mairc-un9: mairc tail prints each room line as "15:04 sender: text" in local time, asks with --since in
+// milliseconds, and has a line and exit code for each way it ends.
+func TestTail(t *testing.T) {
+	at := time.Date(2026, 12, 8, 12, 5, 0, 0, time.UTC).UnixMilli()
+	hhmm := time.UnixMilli(at).Format("15:04")
+	body := `{"id":7,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"bob","body":"yes, moved"}` + "\n" +
+		`not json` + "\n" +
+		`{"id":8,"at_ms":` + strconv.FormatInt(at, 10) + `,"sender":"greenfox1","body":"thanks"}` + "\n"
+	printed := hhmm + " bob: yes, moved\n" + hhmm + " greenfox1: thanks\n"
+	cases := []struct {
+		name           string
+		args           []string
+		status         int // 0: no daemon
+		code           int
+		query          string
+		stdout, stderr string
+	}{
+		{"lines, then the daemon stops", []string{"tail"}, http.StatusOK, 1, "", printed, "mairc daemon stopped\n"},
+		{"since", []string{"tail", "--since", "1h"}, http.StatusOK, 1, "since_ms=3600000", "", "mairc daemon stopped\n"},
+		{"machine token", []string{"tail"}, http.StatusForbidden, 1, "", "", "hub only\n"},
+		{"other answer", []string{"tail"}, http.StatusNotFound, 1, "", "", "daemon answered 404\n"},
+		{"no daemon", []string{"tail"}, 0, 1, "", "", "mairc daemon unavailable\n"},
+		{"argument", []string{"tail", "room"}, http.StatusOK, 2, "", "", tailUsage + "\n"},
+		{"bad since", []string{"tail", "--since", "soon"}, http.StatusOK, 2, "", "", tailUsage + "\n"},
+		{"negative since", []string{"tail", "--since", "-1m"}, http.StatusOK, 2, "", "", tailUsage + "\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeDaemon{tail: c.status}
+			if c.query == "" && c.status == http.StatusOK {
+				f.tailBody = body
+			}
+			addr := refused(t)
+			if c.status != 0 {
+				addr = startFake(t, f)
+			}
+			code, out, errOut := runWith(c.args, map[string]string{"MAIRC_HOME": home(t, addr, true)}, nil)
+			if code != c.code || out != c.stdout || errOut != c.stderr {
+				t.Fatalf("= %d, stdout %q, stderr %q", code, out, errOut)
+			}
+			f.mu.Lock()
+			query := f.tailQuery
+			f.mu.Unlock()
+			if c.code != 2 && c.status != 0 && (!f.seen("GET /v1/tail") || query != c.query) {
+				t.Fatalf("query %q", query)
+			}
+		})
+	}
+}
+
+// lineSignal is a writer that reports its first write, so a test can stop a command once it printed something.
+type lineSignal struct {
+	bytes.Buffer
+	first chan struct{}
+}
+
+func (l *lineSignal) Write(p []byte) (int, error) {
+	n, err := l.Buffer.Write(p)
+	if l.Len() == n {
+		close(l.first)
+	}
+	return n, err
+}
+
+// Ctrl+C ends mairc tail with exit 0 and nothing on stderr, while the daemon still holds the stream open.
+func TestTailInterrupted(t *testing.T) {
+	f := &fakeDaemon{tail: http.StatusOK, hold: true, tailBody: `{"id":1,"at_ms":0,"sender":"bob","body":"hi"}` + "\n"}
+	env := envOf(map[string]string{"MAIRC_HOME": home(t, startFake(t, f), true)})
+	ctx, cancel := context.WithCancel(t.Context())
+	out := &lineSignal{first: make(chan struct{})}
+	var errOut bytes.Buffer
+	done := make(chan int)
+	go func() { done <- runTail(ctx, nil, env, out, &errOut) }()
+	<-out.first
+	cancel()
+	if code := <-done; code != 0 || errOut.Len() != 0 || !strings.HasSuffix(out.String(), " bob: hi\n") {
+		t.Fatalf("= %d, stdout %q, stderr %q", code, out.String(), errOut.String())
 	}
 }
 

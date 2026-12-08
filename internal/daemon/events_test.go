@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/horus14-wq/microagentIRC/internal/config"
 )
 
 // eventRequest is a modern events/* request from a seat, with the headers that revision requires.
@@ -201,5 +203,129 @@ func TestEventsStreamOverHTTP(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.Header.Get("Content-Type") != "application/json" || !strings.Contains(string(body), `"code":-32024`) {
 		t.Fatalf("nameless stream: %s %s", resp.Header.Get("Content-Type"), body)
+	}
+}
+
+// tailRecord is one line of GET /v1/tail.
+type tailRecord struct {
+	ID     int64  `json:"id"`
+	AtMS   int64  `json:"at_ms"`
+	Sender string `json:"sender"`
+	Body   string `json:"body"`
+}
+
+// GET /v1/tail (mairc-un9): with since_ms the kept room lines of that long ago, then each room line as it is sent;
+// never a private message; no agent's room cursor moves and nothing is marked read. It ends when the client goes
+// away and when the daemon stops. A machine token is 403, a bad since_ms 400, any other method 405.
+func TestTailOverHTTP(t *testing.T) {
+	f := boundFixture(t)
+	ts := httptest.NewServer(f.srv)
+	defer ts.Close()
+	seatOf := func(seat string) map[string]string { return map[string]string{headerSeat: seat} }
+	agents := map[string]string{"old": "@pc/tmux:%1", "owl": "@pc/tmux:%2", "fox": "@pc/tmux:%3", "hen": "@pc/tmux:%4"}
+	for name, seat := range agents {
+		if got := modernText(t, modernCall(f.srv, seatOf(seat), "irc_name", `{"name":"`+name+`"}`)); got != "you are "+name {
+			t.Fatal(got)
+		}
+	}
+	send := func(from, args string) {
+		t.Helper()
+		if got := modernText(t, modernCall(f.srv, seatOf(agents[from]), "irc_send", args)); got != "sent" {
+			t.Fatalf("%s sends %s: %s", from, args, got)
+		}
+	}
+	send("old", `{"text":"two hours ago"}`)
+	f.clock.add(2 * time.Hour)
+	send("owl", `{"text":"before"}`)
+	send("owl", `{"text":"secret","to":"fox"}`)
+
+	open := func(ctx context.Context, query string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/tail"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	next := func(r *bufio.Reader) tailRecord {
+		t.Helper()
+		line, err := r.ReadString('\n')
+		var rec tailRecord
+		if err != nil || json.Unmarshal([]byte(line), &rec) != nil {
+			t.Fatalf("read %q: %v", line, err)
+		}
+		return rec
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	resp := open(ctx, "?since_ms=3600000")
+	for k, v := range map[string]string{
+		"Content-Type": "application/x-ndjson", "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+	} {
+		if got := resp.Header.Get(k); resp.StatusCode != http.StatusOK || got != v {
+			t.Fatalf("%d, %s: %q, want %q", resp.StatusCode, k, got, v)
+		}
+	}
+	r := bufio.NewReader(resp.Body)
+	if got := next(r); got.Sender != "owl" || got.Body != "before" || got.AtMS != f.clock.Now().UnixMilli() {
+		t.Fatalf("backlog: %+v", got)
+	}
+	send("fox", `{"text":"live"}`)
+	if got := next(r); got.Sender != "fox" || got.Body != "live" {
+		t.Fatalf("live: %+v", got)
+	}
+	send("owl", `{"text":"also secret","to":"hen"}`)
+	send("hen", `{"text":"after"}`)
+	if got := next(r); got.Sender != "hen" || got.Body != "after" {
+		t.Fatalf("after a private message: %+v", got)
+	}
+	cancel()
+	_ = resp.Body.Close()
+
+	// Nothing was marked read and no room cursor moved.
+	for _, name := range []string{"fox", "hen"} {
+		a, ok, err := f.store.Agent(t.Context(), name)
+		if err != nil || !ok || a.RoomCursor != 0 {
+			t.Fatalf("%s: %+v %v %v", name, a, ok, err)
+		}
+	}
+	if got := modernText(t, modernCall(f.srv, seatOf(agents["fox"]), "irc_read", `{"n":1}`)); !strings.HasPrefix(got, "pm owl: secret") {
+		t.Fatalf("fox's irc_read after the tail: %q", got)
+	}
+
+	// Without since_ms it starts from now; the daemon stopping ends it.
+	resp = open(t.Context(), "")
+	r = bufio.NewReader(resp.Body)
+	send("old", `{"text":"now"}`)
+	if got := next(r); got.Sender != "old" || got.Body != "now" {
+		t.Fatalf("from now: %+v", got)
+	}
+	f.srv.stop()
+	if rest, err := io.ReadAll(r); err != nil || len(rest) != 0 {
+		t.Fatalf("after stop: %q %v", rest, err)
+	}
+	_ = resp.Body.Close()
+
+	machine := strings.Repeat("ab", 32)
+	f.srv.setTokens(testToken, map[string]string{config.HashToken(machine): "pc2"})
+	for _, c := range []struct {
+		name, method, query, token string
+		code                       int
+	}{
+		{"machine token", http.MethodGet, "", machine, http.StatusForbidden},
+		{"no token", http.MethodGet, "", "", http.StatusUnauthorized},
+		{"since 0", http.MethodGet, "?since_ms=0", testToken, http.StatusBadRequest},
+		{"since not a number", http.MethodGet, "?since_ms=1h", testToken, http.StatusBadRequest},
+		{"post", http.MethodPost, "", testToken, http.StatusMethodNotAllowed},
+	} {
+		rec := do(f.srv, c.method, "/v1/tail"+c.query, map[string]string{"Authorization": "Bearer " + c.token}, "")
+		if rec.Code != c.code {
+			t.Errorf("%s: %d, want %d", c.name, rec.Code, c.code)
+		}
 	}
 }
