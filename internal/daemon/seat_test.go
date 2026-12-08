@@ -459,7 +459,9 @@ func watching(t *testing.T, f *fixture, id string) (stop func()) {
 		f.srv.ServeHTTP(rec, req)
 		done <- rec.Code
 	}()
-	for range 2000 {
+	// A wall-clock deadline, not a count of yields: on a loaded host thousands of yields can pass before the
+	// goroutine registers the watch (mairc-watch-flake-0eo). A passing run is no slower; nothing sleeps.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		f.srv.mu.Lock()
 		sess := f.srv.sessions[id]
 		open := sess != nil && sess.watchers == 1
