@@ -3,8 +3,10 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,10 +45,44 @@ type agentState struct {
 	privateEvents int
 	roomEvents    int
 	hasUnreadPM   bool
-	roomCursor    int64
+	cursors       map[string]int64     // the rooms the agent hears, by room key, each with its newest line delivered
+	topicAt       map[string]time.Time // by room key, the At of the topic a hook last showed it
 	lastTouch     time.Time
-	topicAt       time.Time // the At of the topic a hook last showed it; zero when none was
 }
+
+// roomState is what the service keeps in memory for one room. The service is the database's only writer, so it
+// stays true while the daemon runs; a restart reads it again, except urgentID, which starts at 0.
+type roomState struct {
+	maxID    int64      // the newest line's id
+	urgentID int64      // the newest urgent line's id
+	topic    core.Topic // as stored
+}
+
+// roomOrder sorts room keys #all first, then by key.
+func roomOrder(a, b string) int {
+	switch {
+	case a == b:
+		return 0
+	case a == core.AllRoom:
+		return -1
+	case b == core.AllRoom:
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+// ordered returns the keys of the rooms an agent hears in roomOrder.
+func ordered(cursors map[string]int64) []string {
+	keys := make([]string, 0, len(cursors))
+	for k := range cursors {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, roomOrder)
+	return keys
+}
+
+// byID sorts messages oldest first.
+func byID(a, b core.Message) int { return cmp.Compare(a.ID, b.ID) }
 
 // local clears the sender's machine on lines from the reader's own machine, so that only a line from another
 // machine says where it came from. A reader whose seat names no machine cannot tell, and sees none.
@@ -71,14 +107,12 @@ type Service struct {
 	clock core.Clock
 	rnd   func(n int) int
 
-	mu        sync.Mutex
-	settings  core.Settings
-	agents    map[string]*agentState // by names.Key
-	maxRoomID int64
-	topic     core.Topic // the room's topic as stored; this service is the database's only writer
-	// urgentID is the newest urgent room line's id and urgentAt when each sender (by names.Key) last sent one. A
-	// restart forgets both: an urgent line waits for the usual room check, and the window starts again.
-	urgentID int64
+	mu       sync.Mutex
+	settings core.Settings
+	agents   map[string]*agentState // by names.Key
+	rooms    map[string]*roomState  // by room key: #all and every room an agent known here hears
+	// urgentAt is when each sender (by names.Key) last sent an urgent line, in any room. A restart forgets it, and
+	// the window starts again.
 	urgentAt map[string]time.Time
 }
 
@@ -95,17 +129,158 @@ func New(ctx context.Context, store core.Store, clock core.Clock, settings core.
 		rnd:      rnd,
 		settings: settings,
 		agents:   make(map[string]*agentState),
+		rooms:    make(map[string]*roomState),
 		urgentAt: make(map[string]time.Time),
 	}
-	// A failed read leaves 0: the next room send raises it again.
+	all := s.roomOf(core.AllRoom)
+	// A failed read leaves 0: the next send to #all raises it again.
 	if id, err := store.MaxRoomID(ctx, core.AllRoom); err == nil {
-		s.maxRoomID = id
+		all.maxID = id
 	}
 	// A failed read leaves no topic until one is set.
 	if t, err := store.Topic(ctx, core.AllRoom); err == nil {
-		s.topic = t
+		all.topic = t
 	}
 	return s
+}
+
+// roomOf returns the room's state, a zero one if it was never read. The caller holds s.mu.
+func (s *Service) roomOf(key string) *roomState {
+	r := s.rooms[key]
+	if r == nil {
+		r = &roomState{}
+		s.rooms[key] = r
+	}
+	return r
+}
+
+// readRoom reads the room's newest line and topic from the store into its state, keeping its urgent line. A join
+// reads it again: a room left empty may have lost its topic to retention since it was last read. The caller holds
+// s.mu.
+func (s *Service) readRoom(ctx context.Context, key string) (*roomState, error) {
+	id, err := s.store.MaxRoomID(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.store.Topic(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	r := s.roomOf(key)
+	r.maxID, r.topic = max(r.maxID, id), t
+	return r, nil
+}
+
+// state returns the agent's hot-path state, read from the store the first time the agent is seen, with the state
+// of each room it hears. The caller holds s.mu.
+func (s *Service) state(ctx context.Context, name string) (*agentState, error) {
+	key := names.Key(name)
+	if st := s.agents[key]; st != nil {
+		return st, nil
+	}
+	unread, err := s.store.HasUnreadPM(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	rooms, err := s.store.Rooms(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	st := &agentState{
+		hasUnreadPM: unread,
+		cursors:     make(map[string]int64, len(rooms)),
+		topicAt:     make(map[string]time.Time, len(rooms)),
+	}
+	for _, r := range rooms {
+		st.cursors[r.Room] = r.Cursor
+		if _, known := s.rooms[r.Room]; !known {
+			if _, err := s.readRoom(ctx, r.Room); err != nil {
+				return nil, err
+			}
+		}
+	}
+	s.agents[key] = st
+	return st, nil
+}
+
+// join adds the room to the agent's rooms from its newest line, so the agent does not get its backlog. The caller
+// holds s.mu.
+func (s *Service) join(ctx context.Context, name string, st *agentState, room string) error {
+	r, err := s.readRoom(ctx, room)
+	if err != nil {
+		return err
+	}
+	if err := s.store.Join(ctx, name, room, r.maxID); err != nil {
+		return err
+	}
+	st.cursors[room] = r.maxID
+	return nil
+}
+
+// tooManyForYou is the refusal of a join past max_rooms_per_agent.
+func tooManyForYou(set core.Settings) error {
+	return &detailError{core.ErrTooManyRooms, "too many rooms for you (" + strconv.Itoa(set.MaxRoomsPerAgent) + ")"}
+}
+
+// roomsFree refuses, with core.ErrTooManyRooms, rooms that do not exist yet when making them would take the daemon
+// past max_rooms. A room exists while it has a member or a line; #all always does.
+func (s *Service) roomsFree(ctx context.Context, rooms []string, set core.Settings) error {
+	held, err := s.store.RoomCount(ctx)
+	if err != nil {
+		return err
+	}
+	if held+len(rooms) <= set.MaxRooms {
+		return nil
+	}
+	for _, room := range rooms {
+		if room == core.AllRoom {
+			continue
+		}
+		members, err := s.store.AgentCount(ctx, room, time.Time{}, "")
+		if err != nil {
+			return err
+		}
+		newest, err := s.store.MaxRoomID(ctx, room)
+		if err != nil {
+			return err
+		}
+		if members == 0 && newest == 0 {
+			if held++; held > set.MaxRooms {
+				return core.ErrTooManyRooms
+			}
+		}
+	}
+	return nil
+}
+
+// target splits a send's recipients into a room key, #all when there are none, or names. A room must be the only
+// recipient (core.ErrBadRecipients) and pass core.ValidRoom (core.ErrBadRoom).
+func target(to []string) (room string, recipients []string, err error) {
+	if len(to) == 0 {
+		return core.AllRoom, nil, nil
+	}
+	if !slices.ContainsFunc(to, func(r string) bool { return strings.HasPrefix(strings.TrimSpace(r), "#") }) {
+		return "", to, nil
+	}
+	if len(to) != 1 {
+		return "", nil, core.ErrBadRecipients
+	}
+	name := strings.TrimSpace(to[0])
+	if !core.ValidRoom(name) {
+		return "", nil, core.ErrBadRoom
+	}
+	return core.RoomKey(name), nil, nil
+}
+
+// roomKey reads the room argument of SetTopic and Topic: "" is #all.
+func roomKey(room string) (string, error) {
+	if room = strings.TrimSpace(room); room == "" {
+		return core.AllRoom, nil
+	}
+	if !core.ValidRoom(room) {
+		return "", core.ErrBadRoom
+	}
+	return core.RoomKey(room), nil
 }
 
 // Reload replaces the settings in force. Counters keep their values.
@@ -140,10 +315,73 @@ func clean(text string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// SetName binds a name to the seat. An empty want keeps the seat's name or generates a free one. Names keep their
-// case and are unique without it: an all-lowercase want keeps the spelling already stored for that name, and a want
-// with a capital letter replaces it.
-func (s *Service) SetName(ctx context.Context, want, seat string) (string, error) {
+// SetName binds a name to the seat and, when rooms is not nil, makes them the rooms the agent hears: an empty list
+// leaves every room but #all. It returns the name and the rooms in force, "#all" first. An empty want keeps the
+// seat's name or generates a free one. Names keep their case and are unique without it: an all-lowercase want keeps
+// the spelling already stored for that name, and a want with a capital letter replaces it. The rooms are checked
+// before the name is bound.
+func (s *Service) SetName(ctx context.Context, want, seat string, rooms []string) (string, []string, error) {
+	var keys []string
+	if rooms != nil {
+		set := s.current()
+		seen := make(map[string]bool, len(rooms))
+		for _, raw := range rooms {
+			room := strings.TrimSpace(raw)
+			if !core.ValidRoom(room) {
+				return "", nil, core.ErrBadRoom
+			}
+			if key := core.RoomKey(room); !seen[key] {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
+		if len(keys) == 0 {
+			keys = []string{core.AllRoom}
+		}
+		if len(keys) > set.MaxRoomsPerAgent {
+			return "", nil, tooManyForYou(set)
+		}
+		if err := s.roomsFree(ctx, keys, set); err != nil {
+			return "", nil, err
+		}
+	}
+	name, err := s.bind(ctx, want, seat)
+	if err != nil {
+		return "", nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.state(ctx, name)
+	if err != nil {
+		return "", nil, err
+	}
+	if keys != nil {
+		for room := range st.cursors {
+			if !slices.Contains(keys, room) {
+				if err := s.store.Leave(ctx, name, room); err != nil {
+					return "", nil, err
+				}
+				delete(st.cursors, room)
+				delete(st.topicAt, room)
+			}
+		}
+		for _, room := range keys {
+			if _, in := st.cursors[room]; !in {
+				if err := s.join(ctx, name, st, room); err != nil {
+					return "", nil, err
+				}
+			}
+		}
+	}
+	in := ordered(st.cursors)
+	for i, room := range in {
+		in[i] = "#" + room
+	}
+	return name, in, nil
+}
+
+// bind is SetName's naming step: it binds a name to the seat and returns it.
+func (s *Service) bind(ctx context.Context, want, seat string) (string, error) {
 	now := s.clock.Now()
 	if want == "" {
 		if a, ok, err := s.store.AgentBySeat(ctx, seat); err != nil {
@@ -197,8 +435,10 @@ func (s *Service) NameForSeat(ctx context.Context, seat string) (string, error) 
 	return a.Name, nil
 }
 
-// Send posts to the room when to is empty, otherwise privately to every name in to. A room text marked urgent is
-// urgent once per sender per core.UrgentEvery; inside that window it is sent unmarked and demoted is true.
+// Send posts to #all when to is empty, to the room when to is one room ("#team"), otherwise privately to every name
+// in to. A send to a room the sender is not in joins it first, after every other check passed. A room text marked
+// urgent is urgent once per sender per core.UrgentEvery, across rooms; inside that window it is sent unmarked and
+// demoted is true.
 func (s *Service) Send(ctx context.Context, from string, to []string, text string) (demoted bool, err error) {
 	if from == "" {
 		return false, core.ErrNoName
@@ -207,8 +447,12 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 	if body == "" {
 		return false, core.ErrEmpty
 	}
+	key, to, err := target(to)
+	if err != nil {
+		return false, err
+	}
 	set := s.current()
-	room := len(to) == 0
+	room := key != ""
 	if room && !set.PublicEnabled {
 		return false, core.ErrRoomOff
 	}
@@ -254,8 +498,14 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 			return false, &detailError{core.ErrUnknown, "unknown: " + strings.Join(unknown, ",")}
 		}
 	}
+	joining := false
+	if room {
+		if joining, err = s.mustJoin(ctx, from, key, set); err != nil {
+			return false, err
+		}
+	}
 	now := s.clock.Now()
-	if err := s.checkCooldown(ctx, from, recipients, set, now); err != nil {
+	if err := s.checkCooldown(ctx, from, room, recipients, set, now); err != nil {
 		return false, err
 	}
 	if room && core.Urgent(body) {
@@ -267,7 +517,20 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 	}
 	var msg core.Message
 	if room {
-		msg, err = s.store.InsertRoom(ctx, core.AllRoom, from, body, now)
+		if joining {
+			s.mu.Lock()
+			st, err := s.state(ctx, from)
+			if err == nil {
+				if _, in := st.cursors[key]; !in {
+					err = s.join(ctx, from, st, key)
+				}
+			}
+			s.mu.Unlock()
+			if err != nil {
+				return false, err
+			}
+		}
+		msg, err = s.store.InsertRoom(ctx, key, from, body, now)
 	} else {
 		msg, err = s.store.InsertPM(ctx, from, recipients, body, now)
 	}
@@ -279,11 +542,10 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 	_, _ = s.store.Prune(ctx, now, set.KeepHours, set.KeepMessages)
 	s.mu.Lock()
 	if room {
-		if msg.ID > s.maxRoomID {
-			s.maxRoomID = msg.ID
-		}
-		if core.Urgent(body) && msg.ID > s.urgentID {
-			s.urgentID = msg.ID
+		r := s.roomOf(key)
+		r.maxID = max(r.maxID, msg.ID)
+		if core.Urgent(body) {
+			r.urgentID = max(r.urgentID, msg.ID)
 		}
 	} else {
 		for _, name := range recipients {
@@ -294,6 +556,27 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 	}
 	s.mu.Unlock()
 	return demoted, nil
+}
+
+// mustJoin reports whether from has to join room to send to it, refusing the join past max_rooms_per_agent, or past
+// max_rooms when the room is new. It joins nothing.
+func (s *Service) mustJoin(ctx context.Context, from, room string, set core.Settings) (bool, error) {
+	s.mu.Lock()
+	st, err := s.state(ctx, from)
+	if err != nil {
+		s.mu.Unlock()
+		return false, err
+	}
+	_, in := st.cursors[room]
+	hears := len(st.cursors)
+	s.mu.Unlock()
+	if in {
+		return false, nil
+	}
+	if hears >= set.MaxRoomsPerAgent {
+		return false, tooManyForYou(set)
+	}
+	return true, s.roomsFree(ctx, []string{room}, set)
 }
 
 // takeUrgent reports whether from may send an urgent line now and, if so, starts its window. Windows that have
@@ -325,14 +608,15 @@ func unmark(body string) string {
 
 // checkCooldown refuses a send that comes too soon after the sender's last one of the same kind. The two kinds are
 // counted apart:
-//   - the room (no recipients): one message per PublicCooldownS per sender;
+//   - a room: one message per PublicCooldownS per sender, whichever rooms the two went to;
 //   - private: one message per PrivateCooldownS per sender AND recipient. Writing to one agent does not stop the
 //     sender from writing to another. A message to several recipients is refused when any of them is still on
 //     cooldown, because a message goes to all of its recipients or to none. The refusal names the recipient with
 //     the longest time left (on a tie the alphabetically first), so the sender can drop that one and send to the
 //     rest: "cooldown 25s: dave".
-func (s *Service) checkCooldown(ctx context.Context, from string, recipients []string, set core.Settings, now time.Time) error {
-	room := len(recipients) == 0
+func (s *Service) checkCooldown(ctx context.Context, from string, room bool, recipients []string, set core.Settings,
+	now time.Time,
+) error {
 	cooldown := time.Duration(set.PrivateCooldownS) * time.Second
 	if room {
 		cooldown = time.Duration(set.PublicCooldownS) * time.Second
@@ -382,7 +666,8 @@ func (s *Service) checkCooldown(ctx context.Context, from string, recipients []s
 	return &detailError{core.ErrCooldown, text}
 }
 
-// Read returns the agent's unread private messages (now read), then the last n room lines.
+// Read returns the topics of the agent's rooms, its unread private messages (now read), then the last n lines of
+// its rooms together, ending skip lines before the newest.
 func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Message, error) {
 	if name == "" {
 		return nil, core.ErrNoName
@@ -391,6 +676,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 	if n <= 0 || n > set.MaxRoomLines {
 		n = set.MaxRoomLines
 	}
+	skip = min(max(skip, 0), math.MaxInt-n)
 	now := s.clock.Now()
 	machine, err := s.machineOf(ctx, name) // before any message is marked read
 	if err != nil {
@@ -400,35 +686,72 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 	// the next hook delivers it. Clearing it afterwards would lose that message for the hook (a spurious true only
 	// costs one empty UnreadPMs).
 	s.mu.Lock()
-	if st := s.agents[names.Key(name)]; st != nil {
-		st.hasUnreadPM = false
+	st, err := s.state(ctx, name)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	st.hasUnreadPM = false
+	rooms := ordered(st.cursors)
+	var out []core.Message
+	for _, room := range rooms {
+		if t := s.roomOf(room).topic; t.Text != "" {
+			m := t.Message()
+			m.Room = room
+			out = append(out, m)
+		}
 	}
 	s.mu.Unlock()
 	pms, _, err := s.unreadPMs(ctx, name, now, 0)
 	if err != nil {
 		return nil, err
 	}
-	tail, err := s.store.RoomTail(ctx, core.AllRoom, n, skip)
-	if err != nil {
-		return nil, err
+	out = append(out, pms...)
+	var tail []core.Message
+	if len(rooms) == 1 {
+		if tail, err = s.store.RoomTail(ctx, rooms[0], n, skip); err != nil {
+			return nil, err
+		}
+	} else {
+		// The last n+skip lines of each room hold the last n+skip of them all.
+		for _, room := range rooms {
+			lines, err := s.store.RoomTail(ctx, room, n+skip, 0)
+			if err != nil {
+				return nil, err
+			}
+			tail = append(tail, lines...)
+		}
+		slices.SortFunc(tail, byID)
+		end := max(len(tail)-skip, 0)
+		tail = tail[max(end-n, 0):end]
 	}
+	out = local(append(out, tail...), machine)
 	if skip > 0 {
-		return local(append(pms, tail...), machine), nil // paging back through history leaves the room cursor alone
+		return out, nil // paging back through history leaves the room cursors alone
 	}
+	// Each cursor moves to its room's newest line: the lines shown, and the older ones the read passed over.
 	s.mu.Lock()
-	cursor := s.maxRoomID
-	if len(tail) > 0 && tail[len(tail)-1].ID > cursor {
-		cursor = tail[len(tail)-1].ID
-		s.maxRoomID = cursor
+	for _, m := range tail {
+		r := s.roomOf(m.Room)
+		r.maxID = max(r.maxID, m.ID)
 	}
-	if st := s.agents[names.Key(name)]; st != nil {
-		st.roomCursor = cursor
+	moved := make(map[string]int64, len(rooms))
+	for _, room := range rooms {
+		cursor, in := st.cursors[room]
+		if newest := s.roomOf(room).maxID; in && newest > cursor {
+			st.cursors[room] = newest
+			moved[room] = newest
+		}
 	}
 	s.mu.Unlock()
-	if err := s.store.SetRoomCursor(ctx, name, core.AllRoom, cursor); err != nil {
-		return nil, err
+	for _, room := range rooms {
+		if id, ok := moved[room]; ok {
+			if err := s.store.SetRoomCursor(ctx, name, room, id); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return local(append(pms, tail...), machine), nil
+	return out, nil
 }
 
 // unreadPMs takes the agent's oldest limit unread private messages from the store (all when limit <= 0), after the
@@ -449,44 +772,84 @@ func (s *Service) unreadPMs(ctx context.Context, name string, now time.Time, lim
 	return pms, more > 0, nil
 }
 
-// roomSince reads the newest max_room_lines room lines after cursor that name did not send. It asks for one line
-// more, so a delivery the limit did not cut costs one query; when it did, the lines are counted and the notice
-// "room: N earlier lines skipped" comes first.
-func (s *Service) roomSince(ctx context.Context, name string, cursor int64) ([]core.Message, error) {
+// roomSince reads the newest max_room_lines lines, of all the rooms in due together, after the agent's cursors
+// that name did not send, oldest first. Each room is asked for one line more, so a delivery the limit did not cut
+// costs one query a room; a room whose lines it cut is counted, and its notice "room: N earlier lines skipped"
+// ("room #team: ...") comes first, one per room in roomOrder. The caller holds s.mu.
+func (s *Service) roomSince(ctx context.Context, name string, due []string, cursors map[string]int64) ([]core.Message,
+	error,
+) {
 	limit := s.settings.MaxRoomLines
-	lines, err := s.store.RoomSince(ctx, core.AllRoom, cursor, name, limit+1)
-	if err != nil || len(lines) <= limit {
-		return lines, err
+	var lines []core.Message
+	read := make(map[string]int, len(due))
+	for _, room := range due {
+		got, err := s.store.RoomSince(ctx, room, cursors[room], name, limit+1)
+		if err != nil {
+			return nil, err
+		}
+		read[room] = len(got)
+		lines = append(lines, got...)
 	}
-	lines = lines[1:]
-	total, err := s.store.RoomCountSince(ctx, core.AllRoom, cursor, name)
-	if err != nil {
-		return nil, err
+	if len(due) > 1 {
+		slices.SortFunc(lines, byID)
 	}
-	skipped := total - len(lines)
-	if skipped <= 0 {
+	if len(lines) <= limit {
 		return lines, nil
 	}
-	// The lines addressed to the reader, and urgent lines, are the ones it must not miss: of the skipped lines (the
-	// newest mentionScan of them), the newest limit that name the reader or are urgent are delivered too.
-	older, err := s.store.RoomBetween(ctx, core.AllRoom, cursor, lines[0].ID, name, mentionScan)
-	if err != nil {
-		return nil, err
+	lines = lines[len(lines)-limit:]
+	kept := make(map[string]int, len(due))
+	oldest := make(map[string]int64, len(due)) // each room's oldest line kept
+	for _, m := range lines {
+		if kept[m.Room] == 0 {
+			oldest[m.Room] = m.ID
+		}
+		kept[m.Room]++
 	}
+	// The lines addressed to the reader, and urgent lines, are the ones it must not miss: of each room's skipped
+	// lines (the newest mentionScan of them), the newest limit of all that name the reader or are urgent are
+	// delivered too.
+	skipped := make(map[string]int, len(due))
 	var named []core.Message
-	for _, m := range older {
-		if len(named) == limit {
-			break
+	for _, room := range due {
+		if read[room] == kept[room] {
+			continue // nothing of this room was cut
 		}
-		if mentions(m.Body, name) || core.Urgent(m.Body) {
-			named = append(named, m)
+		total := read[room] // all its lines, unless the room filled its own read too
+		if total > limit {
+			var err error
+			if total, err = s.store.RoomCountSince(ctx, room, cursors[room], name); err != nil {
+				return nil, err
+			}
+		}
+		if skipped[room] = total - kept[room]; skipped[room] <= 0 {
+			continue
+		}
+		before := int64(math.MaxInt64)
+		if kept[room] > 0 {
+			before = oldest[room]
+		}
+		older, err := s.store.RoomBetween(ctx, room, cursors[room], before, name, mentionScan)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range older {
+			if mentions(m.Body, name) || core.Urgent(m.Body) {
+				named = append(named, m)
+			}
 		}
 	}
-	slices.Reverse(named)
-	skipped -= len(named)
-	out := make([]core.Message, 0, 1+len(named)+len(lines))
-	if skipped > 0 {
-		out = append(out, core.Notice(core.KindRoom, count(skipped, "earlier line", "earlier lines")+" skipped"))
+	slices.SortFunc(named, byID)
+	named = named[max(len(named)-limit, 0):]
+	for _, m := range named {
+		skipped[m.Room]--
+	}
+	out := make([]core.Message, 0, len(due)+len(named)+len(lines))
+	for _, room := range due {
+		if skipped[room] > 0 {
+			notice := core.Notice(core.KindRoom, count(skipped[room], "earlier line", "earlier lines")+" skipped")
+			notice.Room = room
+			out = append(out, notice)
+		}
 	}
 	return append(append(out, named...), lines...), nil
 }
@@ -609,12 +972,17 @@ func (s *Service) SetDoing(ctx context.Context, name, doing string) (string, err
 	return doing, nil
 }
 
-// SetTopic makes text (control characters turned into spaces, trimmed) the room's topic and posts it as a room
-// line through Send, so the room's switch, length limit and cooldown apply; past core.MaxTopicLen it is
-// ErrTooLong. An empty text clears the topic after the same switch and cooldown checks and posts nothing.
-func (s *Service) SetTopic(ctx context.Context, from, text string) (string, error) {
+// SetTopic makes text (control characters turned into spaces, trimmed) the topic of room ("" for #all) and posts
+// it as a line of that room through Send, so the room's switch, length limit, cooldown and joining apply; past
+// core.MaxTopicLen it is ErrTooLong. An empty text clears the topic after the same switch and cooldown checks and
+// posts nothing.
+func (s *Service) SetTopic(ctx context.Context, from, room, text string) (string, error) {
 	if from == "" {
 		return "", core.ErrNoName
+	}
+	key, err := roomKey(room)
+	if err != nil {
+		return "", err
 	}
 	body := clean(text)
 	if n := utf8.RuneCountInString(body); n > core.MaxTopicLen {
@@ -622,7 +990,11 @@ func (s *Service) SetTopic(ctx context.Context, from, text string) (string, erro
 	}
 	now := s.clock.Now()
 	if body != "" {
-		demoted, err := s.Send(ctx, from, nil, body)
+		var to []string
+		if key != core.AllRoom {
+			to = []string{"#" + key}
+		}
+		demoted, err := s.Send(ctx, from, to, body)
 		if err != nil {
 			return "", err
 		}
@@ -634,7 +1006,7 @@ func (s *Service) SetTopic(ctx context.Context, from, text string) (string, erro
 		if !set.PublicEnabled {
 			return "", core.ErrRoomOff
 		}
-		if err := s.checkCooldown(ctx, from, nil, set, now); err != nil {
+		if err := s.checkCooldown(ctx, from, true, nil, set, now); err != nil {
 			return "", err
 		}
 	}
@@ -648,29 +1020,39 @@ func (s *Service) SetTopic(ctx context.Context, from, text string) (string, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.store.SetTopic(ctx, core.AllRoom, t); err != nil {
+	if err := s.store.SetTopic(ctx, key, t); err != nil {
 		return "", err
 	}
-	s.topic = t
+	s.roomOf(key).topic = t
 	// The setter knows its own topic. Its state is loaded now if no hook has run for it yet, as HookEvent would.
-	key := names.Key(from)
-	if s.agents[key] == nil {
-		if st, err := s.load(ctx, from); err == nil {
-			s.agents[key] = st
-		}
-	}
-	if st := s.agents[key]; st != nil {
-		st.topicAt = t.At
+	if st, err := s.state(ctx, from); err == nil {
+		st.topicAt[key] = t.At
 	}
 	return body, nil
 }
 
-// Topic returns the room's topic as name sees it, without the setter's machine when that is name's own (with it,
-// as stored, for no name); a zero Topic when it has none.
-func (s *Service) Topic(ctx context.Context, name string) (core.Topic, error) {
+// Topic returns the topic of room ("" for #all) as name sees it, without the setter's machine when that is name's
+// own (with it, as stored, for no name); a zero Topic when it has none or the room name is bad. A room this
+// service holds no state for is read from the store and not kept, so asking about rooms does not grow memory.
+func (s *Service) Topic(ctx context.Context, name, room string) (core.Topic, error) {
+	room = strings.TrimSpace(room)
+	if room != "" && !core.ValidRoom(room) {
+		return core.Topic{}, nil // names no room, so no topic
+	}
+	key, _ := roomKey(room) // valid by now
+	var err error
 	s.mu.Lock()
-	t := s.topic
+	r, known := s.rooms[key]
+	var t core.Topic
+	if known {
+		t = r.topic
+	}
 	s.mu.Unlock()
+	if !known {
+		if t, err = s.store.Topic(ctx, key); err != nil {
+			return core.Topic{}, err
+		}
+	}
 	if t.Machine == "" || name == "" { // no name: `mairc tail` and a newcomer compare with their own machine
 		return t, nil
 	}
@@ -683,21 +1065,32 @@ func (s *Service) Topic(ctx context.Context, name string) (core.Topic, error) {
 }
 
 // Who lists agents seen within the retention window, most recent first, at most 50, each with its status and the
-// time since it was set.
+// time since it was set. A prefix naming a room ("#team") lists that room's members; "#" alone lists the rooms with
+// members seen in the window, each as "#team 7".
 func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, error) {
 	now := s.clock.Now()
 	set := s.current()
 	since := now.Add(-time.Duration(set.KeepHours) * time.Hour)
 	prefix = strings.TrimSpace(prefix)
+	room := ""
+	switch {
+	case prefix == "#":
+		return s.roomsSeen(ctx, since)
+	case strings.HasPrefix(prefix, "#"):
+		if !core.ValidRoom(prefix) {
+			return nil, 0, nil // names no room, as a name prefix matching nobody
+		}
+		room, prefix = core.RoomKey(prefix), ""
+	}
 	// One more than the page: the count query runs only when there is something past it.
-	agents, err := s.store.Agents(ctx, "", since, prefix, whoLimit+1)
+	agents, err := s.store.Agents(ctx, room, since, prefix, whoLimit+1)
 	if err != nil {
 		return nil, 0, err
 	}
 	more := 0
 	if len(agents) > whoLimit {
 		agents = agents[:whoLimit]
-		total, err := s.store.AgentCount(ctx, "", since, prefix)
+		total, err := s.store.AgentCount(ctx, room, since, prefix)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -714,9 +1107,26 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, err
 	return seen, more, nil
 }
 
-// HookEvent counts one hook event for the agent and returns what is due now, already marked delivered: the room's
-// topic first when start is true or the agent was not shown this topic yet, then private messages and room lines.
-// Room lines are due every CheckRoomEvery events, or at once when an urgent line is past the agent's cursor.
+// roomsSeen lists the rooms with members seen since since, #all first, then by members and key, at most whoLimit,
+// each as a Seen named "#team 7"; more counts the rest.
+func (s *Service) roomsSeen(ctx context.Context, since time.Time) ([]core.Seen, int, error) {
+	list, err := s.store.RoomList(ctx, since)
+	if err != nil {
+		return nil, 0, err
+	}
+	more := max(len(list)-whoLimit, 0)
+	list = list[:len(list)-more]
+	seen := make([]core.Seen, 0, len(list))
+	for _, r := range list {
+		seen = append(seen, core.Seen{Name: "#" + r.Room + " " + strconv.Itoa(r.Members)})
+	}
+	return seen, more, nil
+}
+
+// HookEvent counts one hook event for the agent and returns what is due now, already marked delivered: the topic of
+// each of its rooms first when start is true or the agent was not shown that topic yet, then private messages and
+// the lines of its rooms. Lines are due every CheckRoomEvery events, or at once when an urgent line of one of its
+// rooms is past the agent's cursor there.
 // When nothing is due it returns nil without touching the store (apart from recording the agent as seen at most
 // once a minute).
 func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]core.Message, error) {
@@ -726,21 +1136,21 @@ func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]cor
 	now := s.clock.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := names.Key(name)
-	st := s.agents[key]
-	if st == nil {
-		var err error
-		if st, err = s.load(ctx, name); err != nil {
-			return nil, err
-		}
-		s.agents[key] = st
+	st, err := s.state(ctx, name)
+	if err != nil {
+		return nil, err
 	}
 	st.privateEvents++
 	st.roomEvents++
+	rooms := ordered(st.cursors)
 	var out []core.Message
-	if s.topic.Text != "" && (start || !st.topicAt.Equal(s.topic.At)) {
-		st.topicAt = s.topic.At
-		out = append(out, s.topic.Message())
+	for _, room := range rooms {
+		if t := s.roomOf(room).topic; t.Text != "" && (start || !st.topicAt[room].Equal(t.At)) {
+			st.topicAt[room] = t.At
+			m := t.Message()
+			m.Room = room
+			out = append(out, m)
+		}
 	}
 	if st.privateEvents >= s.settings.CheckPrivateEvery {
 		st.privateEvents = 0
@@ -753,16 +1163,27 @@ func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]cor
 			out = append(out, pms...)
 		}
 	}
-	if st.roomEvents >= s.settings.CheckRoomEvery || s.urgentID > st.roomCursor {
+	urgent := false
+	var due []string // the rooms with lines past the agent's cursor
+	for _, room := range rooms {
+		r := s.roomOf(room)
+		urgent = urgent || r.urgentID > st.cursors[room]
+		if r.maxID > st.cursors[room] {
+			due = append(due, room)
+		}
+	}
+	if st.roomEvents >= s.settings.CheckRoomEvery || urgent {
 		st.roomEvents = 0
-		if s.maxRoomID > st.roomCursor {
-			lines, err := s.roomSince(ctx, name, st.roomCursor)
+		if len(due) > 0 {
+			lines, err := s.roomSince(ctx, name, due, st.cursors)
 			if err != nil {
 				return nil, err
 			}
-			st.roomCursor = s.maxRoomID
-			if err := s.store.SetRoomCursor(ctx, name, core.AllRoom, st.roomCursor); err != nil {
-				return nil, err
+			for _, room := range due {
+				st.cursors[room] = s.roomOf(room).maxID
+				if err := s.store.SetRoomCursor(ctx, name, room, st.cursors[room]); err != nil {
+					return nil, err
+				}
 			}
 			out = append(out, lines...)
 		}
@@ -782,23 +1203,4 @@ func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]cor
 		local(out, machine)
 	}
 	return out, nil
-}
-
-// load reads an agent's hot-path state from the store the first time it is seen.
-func (s *Service) load(ctx context.Context, name string) (*agentState, error) {
-	unread, err := s.store.HasUnreadPM(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	rooms, err := s.store.Rooms(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	st := &agentState{hasUnreadPM: unread}
-	for _, r := range rooms {
-		if r.Room == core.AllRoom {
-			st.roomCursor = r.Cursor
-		}
-	}
-	return st, nil
 }

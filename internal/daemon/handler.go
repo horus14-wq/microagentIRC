@@ -1214,7 +1214,7 @@ func (s *server) serveHook(w http.ResponseWriter, r *http.Request, machine strin
 		}
 		// A newcomer sees the room's topic before it is told how to join.
 		out := joinLine
-		if t, err := s.chat.Topic(r.Context(), ""); err == nil && t.Text != "" {
+		if t, err := s.chat.Topic(r.Context(), "", ""); err == nil && t.Text != "" {
 			// A newcomer without a name has its seat's machine; with none, it is told none.
 			if host := identity.HostOf(req.Seat); host == "" || t.Machine == host {
 				t.Machine = ""
@@ -1539,7 +1539,7 @@ func (s *server) serveStatus(w http.ResponseWriter, r *http.Request, machine str
 			st.Who = append(st.Who, statusWho{Name: e.Name, Doing: e.Doing, AgeS: int64(e.Age / time.Second)})
 		}
 		st.WhoMore = more
-		topic, err := s.chat.Topic(r.Context(), "")
+		topic, err := s.chat.Topic(r.Context(), "", "")
 		if err != nil {
 			s.logf("error: status: %v", err)
 			w.WriteHeader(http.StatusInternalServerError)

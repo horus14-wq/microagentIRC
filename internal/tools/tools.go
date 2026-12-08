@@ -98,7 +98,7 @@ func All(chat core.Chat) []core.Tool {
 					if len(to) > 0 {
 						return fail(topicForRoom)
 					}
-					topic, err := chat.SetTopic(ctx, s.Name, text)
+					topic, err := chat.SetTopic(ctx, s.Name, "", text)
 					if err != nil {
 						return fail(err.Error())
 					}
@@ -140,10 +140,6 @@ func All(chat core.Chat) []core.Tool {
 				if err != nil {
 					return fail(err.Error())
 				}
-				// The read has already marked its private messages read: a topic that cannot be had must not lose them.
-				if t, err := chat.Topic(ctx, s.Name); err == nil && t.Text != "" {
-					msgs = append([]core.Message{t.Message()}, msgs...)
-				}
 				if len(msgs) == 0 {
 					return ok(nothingNew)
 				}
@@ -169,7 +165,7 @@ func All(chat core.Chat) []core.Tool {
 				if err != nil {
 					return fail(err.Error())
 				}
-				topic, err := chat.Topic(ctx, s.Name)
+				topic, err := chat.Topic(ctx, s.Name, "")
 				if err != nil {
 					return fail(err.Error())
 				}
@@ -215,7 +211,7 @@ func takeName(ctx context.Context, chat core.Chat, s *core.Session, wantName *st
 	if t := strings.TrimSpace(want); t != "" && s.HeldByOther != nil && s.HeldByOther(t) {
 		return "", fail(core.ErrNameTaken.Error()), false
 	}
-	name, err := chat.SetName(ctx, want, s.Seat)
+	name, _, err := chat.SetName(ctx, want, s.Seat, nil)
 	if err != nil {
 		return "", fail(err.Error()), false
 	}
@@ -274,7 +270,7 @@ func limited(limit core.SendLimit, to []string, topic bool) string {
 		return readOnly
 	case len(limit.To) == 0:
 		return ""
-	case topic || len(to) == 0:
+	case topic || len(to) == 0 || slices.ContainsFunc(to, func(r string) bool { return strings.HasPrefix(r, "#") }):
 		return roomNotAllowed
 	}
 	var refused []string

@@ -38,7 +38,7 @@ type fakeChat struct {
 	topicSeen bool // SetTopic was called
 }
 
-func (f *fakeChat) SetTopic(_ context.Context, from, text string) (string, error) {
+func (f *fakeChat) SetTopic(_ context.Context, from, _, text string) (string, error) {
 	f.topicSeen, f.gotFrom, f.gotText = true, from, text
 	if f.err != nil {
 		return "", f.err
@@ -46,17 +46,17 @@ func (f *fakeChat) SetTopic(_ context.Context, from, text string) (string, error
 	return strings.TrimSpace(text), nil
 }
 
-func (f *fakeChat) Topic(_ context.Context, name string) (core.Topic, error) {
+func (f *fakeChat) Topic(_ context.Context, name, _ string) (core.Topic, error) {
 	f.gotFrom = name
 	return f.topic, nil
 }
 
-func (f *fakeChat) SetName(_ context.Context, want, seat string) (string, error) {
+func (f *fakeChat) SetName(_ context.Context, want, seat string, _ []string) (string, []string, error) {
 	f.gotWant, f.gotSeat = want, seat
 	if f.err != nil {
-		return "", f.err
+		return "", nil, f.err
 	}
-	return f.name, nil
+	return f.name, []string{"#all"}, nil
 }
 
 func (f *fakeChat) NameForSeat(context.Context, string) (string, error) { return f.name, nil }
@@ -73,6 +73,9 @@ func (f *fakeChat) Read(_ context.Context, name string, n, skip int) ([]core.Mes
 	f.gotFrom, f.gotN, f.gotSkip = name, n, skip
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.topic.Text != "" { // chat.Read heads its result with the topic, as here
+		return append([]core.Message{f.topic.Message()}, f.msgs...), nil
 	}
 	return f.msgs, nil
 }
@@ -305,6 +308,8 @@ func TestIrcSendLimit(t *testing.T) {
 		{"pm: the room", pm, `{"text":"hi"}`, "room not allowed", true},
 		{"pm: an empty to is the room", pm, `{"text":"hi","to":" , "}`, "room not allowed", true},
 		{"pm: the topic", pm, `{"text":"hi","topic":true}`, "room not allowed", true},
+		{"pm: a room", pm, `{"text":"hi","to":" #team"}`, "room not allowed", true},
+		{"pm: a room among names", pm, `{"text":"hi","to":"fox,#team"}`, "room not allowed", true},
 		{"pm: others", pm, `{"text":"hi","to":"owl,fox,cat"}`, "not allowed: owl,cat", true},
 		{"pm: listed, any case", pm, `{"text":"hi","to":"FOX,bee"}`, "sent", false},
 	}

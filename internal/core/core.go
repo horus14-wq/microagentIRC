@@ -147,22 +147,29 @@ type Message struct {
 	// only a line from another machine carries it.
 	Machine string
 	Kind    Kind
-	// Room is the room key of a room line or a topic (AllRoom for #all), "" for a private message or a notice.
+	// Room is the room key of a room line, a topic or a room notice (AllRoom for #all), "" for a private message
+	// or a notice about private messages.
 	Room string
 	Body string
 }
 
 // Line renders a message the way tools and hooks show it: "pm greenfox1: text" or "room reddog7: text", with the
-// sender's machine when it is set ("pm owl@spoke1: text"), and a notice as "pm: text". A name cannot contain ':'
-// or '@', so neither a notice nor a machine can be mistaken for part of a name.
+// sender's machine when it is set ("pm owl@spoke1: text"), and a notice as "pm: text". A line, topic or notice of
+// a room other than #all names the room after its kind: "room #team bob: text", "topic #team bob: text",
+// "room #team: 12 earlier lines skipped". A name cannot contain ':', '@' or '#', so none of them can be mistaken
+// for part of a name.
 func (m Message) Line() string {
+	kind := string(m.Kind)
+	if m.Room != "" && m.Room != AllRoom {
+		kind += " #" + m.Room
+	}
 	if m.Sender == "" {
-		return string(m.Kind) + ": " + m.Body
+		return kind + ": " + m.Body
 	}
 	if m.Machine != "" {
-		return string(m.Kind) + " " + m.Sender + "@" + m.Machine + ": " + m.Body
+		return kind + " " + m.Sender + "@" + m.Machine + ": " + m.Body
 	}
-	return string(m.Kind) + " " + m.Sender + ": " + m.Body
+	return kind + " " + m.Sender + ": " + m.Body
 }
 
 // Notice is a line from mairc itself about the given kind of delivery.
@@ -223,6 +230,13 @@ var (
 	ErrCooldown          = errors.New("cooldown")
 	ErrTooLong           = errors.New("too long")
 	ErrUnknown           = errors.New("unknown")
+	// ErrBadRecipients is a send to a room and names together, or to two rooms.
+	ErrBadRecipients = errors.New("bad recipients")
+	// ErrBadRoom is a room name ValidRoom refuses.
+	ErrBadRoom = errors.New("bad room")
+	// ErrTooManyRooms refuses a new room past max_rooms; past max_rooms_per_agent it is wrapped with detail,
+	// "too many rooms for you (8)".
+	ErrTooManyRooms = errors.New("too many rooms")
 )
 
 // MaxRecipients is the most agents one private message may name.
@@ -367,34 +381,44 @@ type Feed interface {
 // Methods taking a name return ErrNoName when it is empty. Messages returned to an agent carry the sender's
 // Machine only when it differs from the agent's own.
 type Chat interface {
-	// SetName binds a name to the seat. An empty want generates one. It returns the name in force.
-	SetName(ctx context.Context, want, seat string) (string, error)
+	// SetName binds a name to the seat. An empty want generates one. It returns the name in force and the rooms
+	// the agent hears ("#all" first, then by name). rooms nil leaves them as they are; otherwise the list ("#a",
+	// "#b") replaces them, and an empty list leaves every room but #all. A room joined starts at its newest line.
+	// It fails with ErrBadRoom, ErrTooManyRooms (with detail past max_rooms_per_agent) before binding anything.
+	SetName(ctx context.Context, want, seat string, rooms []string) (name string, in []string, err error)
 	// NameForSeat returns the name remembered for the seat, or "".
 	NameForSeat(ctx context.Context, seat string) (string, error)
-	// Send posts to the room when to is empty, otherwise privately to every name in to. A room text marked
-	// urgent (Urgent) inside the sender's UrgentEvery window is sent without its marks, and demoted is true.
+	// Send posts to #all when to is empty, to the room when to is exactly one room ("#team"), otherwise privately
+	// to every name in to. A room and names together, or two rooms, are ErrBadRecipients; a bad room name is
+	// ErrBadRoom. Sending to a room joins it first, from its newest line, and makes it when it is new: past
+	// max_rooms that is ErrTooManyRooms, past max_rooms_per_agent ErrTooManyRooms with detail. A room text marked
+	// urgent (Urgent) inside the sender's UrgentEvery window, counted across rooms, is sent without its marks, and
+	// demoted is true.
 	Send(ctx context.Context, from string, to []string, text string) (demoted bool, err error)
-	// Read returns the agent's unread private messages (now read) and the n room lines before the newest skip;
-	// n <= 0 means the configured maximum, skip <= 0 the newest lines. Only a read with skip <= 0 moves the room
-	// cursor.
+	// Read returns the topics of the agent's rooms (#all first), its unread private messages (now read), and the n
+	// lines before the newest skip across its rooms, oldest first; n <= 0 means the configured maximum, skip <= 0
+	// the newest lines. Only a read with skip <= 0 moves the room cursors, each to its room's newest line.
 	Read(ctx context.Context, name string, n, skip int) ([]Message, error)
 	// SetDoing sets the agent's one-line status, checked with CheckDoing; "" clears it. It returns the status
 	// stored, or ErrDoingInvalid or ErrTooLong.
 	SetDoing(ctx context.Context, name, doing string) (string, error)
-	// SetTopic makes text the room's topic and posts it as a room line from the agent, under the same rules and
-	// cooldown as Send. An empty text clears the topic and posts nothing. It returns the topic stored, or the
-	// errors Send gives, or ErrTooLong past MaxTopicLen.
-	SetTopic(ctx context.Context, from, text string) (string, error)
-	// Topic returns the room's topic as name sees it (Machine cleared when the setter is on name's machine, kept for
-	// no name); a zero Topic when it has none.
-	Topic(ctx context.Context, name string) (Topic, error)
+	// SetTopic makes text the topic of room ("#team", or "" for #all) and posts it as a line of that room from the
+	// agent, under the same rules and cooldown as Send. An empty text clears the topic and posts nothing. It
+	// returns the topic stored, or the errors Send gives, or ErrTooLong past MaxTopicLen.
+	SetTopic(ctx context.Context, from, room, text string) (string, error)
+	// Topic returns the topic of room ("#team", or "" for #all) as name sees it (Machine cleared when the setter
+	// is on name's machine, kept for no name); a zero Topic when it has none or the room name is bad.
+	Topic(ctx context.Context, name, room string) (Topic, error)
 	// Who lists agents seen within the retention window whose names start with prefix, ignoring case ("" for all),
-	// most recent first, at most 50, each with its status; more is how many others match.
+	// most recent first, at most 50, each with its status; more is how many others match. A prefix naming a room
+	// ("#team") lists its members the same way; "#" alone lists the rooms with recent members, #all first, each
+	// as a Seen whose Name is the room and its count ("#team 7"). A room prefix that names no room lists nobody.
 	Who(ctx context.Context, prefix string) (seen []Seen, more int, err error)
 	// HookEvent counts one hook event for the agent and returns what is due for delivery now, already marked
-	// delivered; an urgent room line is due at the agent's next event. The room's topic comes first when start is
-	// true (the agent's session is starting) or when it changed since the agent was last shown it. It returns nil
-	// when nothing is due; that path must not touch the database.
+	// delivered: the newest lines of all its rooms together, at most max_room_lines, after one skip notice per
+	// room that had more; an urgent line is due at the agent's next event. The topic of each of its rooms comes
+	// first (#all first) when start is true (the agent's session is starting) or when it changed since the agent
+	// was last shown it. It returns nil when nothing is due; that path must not touch the database.
 	HookEvent(ctx context.Context, name string, start bool) ([]Message, error)
 	// Reload replaces the settings in force.
 	Reload(s Settings)

@@ -319,7 +319,10 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   core gained `Feed` (`After`: a name's messages after a cursor, implemented by `internal/chat`). Both read the
   message log by id and mark nothing delivered. For rooms (bead `mairc-wrc`) every room query of `core.Store` takes
   a room key, `core.Message` carries `Room`, and the store gained `Rooms`, `Join`, `Leave`, `RoomList` and
-  `RoomCount`; an agent's room cursors live in `agent_room`, one row per agent and room.
+  `RoomCount`; an agent's room cursors live in `agent_room`, one row per agent and room. For the rules of rooms
+  (bead `mairc-8fg`) `core.Chat.SetName` takes the rooms to hear (nil: unchanged) and returns those in force,
+  `SetTopic` and `Topic` take a room ("" is `#all`), `Message.Line` names a room other than `#all`
+  (`room #team bob: text`), and core gained the errors `bad recipients`, `bad room` and `too many rooms`.
 - **Retention:** after every insert and once a minute, delete messages older than `keep_hours`, read or not, and
   all but the newest `keep_messages` of each room's lines and of the private messages no recipient is still
   waiting for, counted apart; their delivery rows go with them. A room other than `#all` with no member and no

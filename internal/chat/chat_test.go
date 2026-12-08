@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -742,38 +744,38 @@ func TestZeroCooldownNeverRefuses(t *testing.T) {
 func TestSetName(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, noCooldown())
-	got, err := s.SetName(ctx, "", "seatA")
-	if err != nil || !names.Valid(got) {
-		t.Fatalf("generate: %q %v", got, err)
+	got, in, err := s.SetName(ctx, "", "seatA", nil)
+	if err != nil || !names.Valid(got) || !slices.Equal(in, []string{"#all"}) {
+		t.Fatalf("generate: %q %q %v", got, in, err)
 	}
-	again, err := s.SetName(ctx, "", "seatA")
+	again, _, err := s.SetName(ctx, "", "seatA", nil)
 	if err != nil || again != got {
 		t.Fatalf("repeat: %q %v, want %q", again, err, got)
 	}
-	if _, err := s.SetName(ctx, "9bad", "seatA"); !errors.Is(err, core.ErrNameInvalid) {
+	if _, _, err := s.SetName(ctx, "9bad", "seatA", nil); !errors.Is(err, core.ErrNameInvalid) {
 		t.Fatalf("invalid: %v", err)
 	}
-	if _, err := s.SetName(ctx, "room", "seatA"); !errors.Is(err, core.ErrNameInvalid) {
+	if _, _, err := s.SetName(ctx, "room", "seatA", nil); !errors.Is(err, core.ErrNameInvalid) {
 		t.Fatalf("reserved: %v", err)
 	}
 	if err := st.UpsertAgent(ctx, "bob", "seatB", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetName(ctx, "Bob", "seatA"); !errors.Is(err, core.ErrNameTaken) {
+	if _, _, err := s.SetName(ctx, "Bob", "seatA", nil); !errors.Is(err, core.ErrNameTaken) {
 		t.Fatalf("taken: %v", err)
 	}
-	name, err := s.SetName(ctx, "  Alice ", "seatA")
+	name, _, err := s.SetName(ctx, "  Alice ", "seatA", nil)
 	if err != nil || name != "Alice" {
 		t.Fatalf("rename: %q %v", name, err)
 	}
 	// Names keep their case; asking again in lowercase keeps the stored spelling, a capital letter replaces it.
-	if name, err := s.SetName(ctx, "alice", "seatA"); err != nil || name != "Alice" {
+	if name, _, err := s.SetName(ctx, "alice", "seatA", nil); err != nil || name != "Alice" {
 		t.Fatalf("same name again: %q %v", name, err)
 	}
-	if name, err := s.SetName(ctx, "ALICE", "seatA"); err != nil || name != "ALICE" {
+	if name, _, err := s.SetName(ctx, "ALICE", "seatA", nil); err != nil || name != "ALICE" {
 		t.Fatalf("respelled: %q %v", name, err)
 	}
-	if _, err := s.SetName(ctx, "alice", "seatB"); !errors.Is(err, core.ErrNameTaken) {
+	if _, _, err := s.SetName(ctx, "alice", "seatB", nil); !errors.Is(err, core.ErrNameTaken) {
 		t.Fatalf("taken without case: %v", err)
 	}
 }
@@ -782,7 +784,7 @@ func TestSetName(t *testing.T) {
 func TestSendAddressesNamesWithoutCase(t *testing.T) {
 	ctx := t.Context()
 	s, _, _ := setup(t, noCooldown(), "alice")
-	if _, err := s.SetName(ctx, "Bob", "seatB"); err != nil {
+	if _, _, err := s.SetName(ctx, "Bob", "seatB", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Send(ctx, "alice", []string{"BOB", "bob"}, "hi"); err != nil {
@@ -1202,7 +1204,7 @@ func TestUrgentLines(t *testing.T) {
 	event("bob") // not urgent: waits for the room check
 	send("bob", nil, "!bob has his own window", false)
 	event("carol", "room alice: again", "room bob: !bob has his own window")
-	if topic, err := s.SetTopic(ctx, "alice", "!goal: green main"); err != nil || topic != "goal: green main" {
+	if topic, err := s.SetTopic(ctx, "alice", "", "!goal: green main"); err != nil || topic != "goal: green main" {
 		t.Fatalf("SetTopic in the window = %q %v", topic, err)
 	}
 
@@ -1263,7 +1265,7 @@ func TestMachineOnLines(t *testing.T) {
 	if _, err := s.Send(ctx, "bob", []string{"owl@spoke1"}, "x"); err == nil || err.Error() != "unknown: owl@spoke1" {
 		t.Fatalf("to owl@spoke1: %v", err)
 	}
-	if _, err := s.SetTopic(ctx, "ann", "goal: two machines"); err != nil {
+	if _, err := s.SetTopic(ctx, "ann", "", "goal: two machines"); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -1288,8 +1290,9 @@ func TestMachineOnLines(t *testing.T) {
 			t.Errorf("HookEvent(%s) = %q %v, want %q", c.name, bodies(got), err, c.want)
 		}
 	}
-	if got, err := s.Read(ctx, "owl", 2, 0); err != nil || !slices.Equal(bodies(got),
-		[]string{"room owl: room from the spoke", "room ann@hub: goal: two machines"}) {
+	if got, err := s.Read(ctx, "owl", 2, 0); err != nil || !slices.Equal(bodies(got), []string{
+		"topic ann@hub: goal: two machines", "room owl: room from the spoke", "room ann@hub: goal: two machines",
+	}) {
 		t.Errorf("Read(owl) = %q %v", bodies(got), err)
 	}
 	if got, _, _, err := s.After(ctx, "bob", core.KindRoom, feedCursor, 0, 10); err != nil || !slices.Equal(bodies(got),
@@ -1301,7 +1304,7 @@ func TestMachineOnLines(t *testing.T) {
 		t.Errorf("After(tail) = %q %v", bodies(got), err)
 	}
 	for name, want := range map[string]string{"owl": "hub", "bob": "", "old": "", "": "hub"} {
-		if tp, err := s.Topic(ctx, name); err != nil || tp.Machine != want {
+		if tp, err := s.Topic(ctx, name, ""); err != nil || tp.Machine != want {
 			t.Errorf("Topic(%q) = %+v %v, want machine %q", name, tp, err, want)
 		}
 	}
@@ -1345,7 +1348,7 @@ func TestSetTopic(t *testing.T) {
 	}
 	mustNil(s.HookEvent(ctx, "alice", false))
 	mustNil(s.HookEvent(ctx, "bob", true)) // no topic yet
-	if got, err := s.SetTopic(ctx, "alice", " goal: ship rc5\n"); err != nil || got != "goal: ship rc5" {
+	if got, err := s.SetTopic(ctx, "alice", "", " goal: ship rc5\n"); err != nil || got != "goal: ship rc5" {
 		t.Fatalf("SetTopic = %q %v", got, err)
 	}
 	if last := st.room[len(st.room)-1]; last.Sender != "alice" || last.Body != "goal: ship rc5" {
@@ -1368,54 +1371,54 @@ func TestSetTopic(t *testing.T) {
 
 	s.Reload(core.DefaultSettings()) // a 60s room cooldown: alice just sent
 	for _, text := range []string{"goal: ship rc6", ""} {
-		if _, err := s.SetTopic(ctx, "alice", text); !errors.Is(err, core.ErrCooldown) {
+		if _, err := s.SetTopic(ctx, "alice", "", text); !errors.Is(err, core.ErrCooldown) {
 			t.Fatalf("SetTopic(%q) in cooldown = %v", text, err)
 		}
 	}
 	clk.add(time.Minute)
 	s.Reload(noCooldown())
-	if _, err := s.SetTopic(ctx, "alice", "goal: ship rc6"); err != nil {
+	if _, err := s.SetTopic(ctx, "alice", "", "goal: ship rc6"); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.HookEvent(ctx, "bob", false); err != nil || len(got) == 0 || got[0].Line() != "topic alice: goal: ship rc6" {
 		t.Fatalf("after a change = %+v %v", got, err)
 	}
 
-	if _, err := s.SetTopic(ctx, "", "x"); !errors.Is(err, core.ErrNoName) {
+	if _, err := s.SetTopic(ctx, "", "", "x"); !errors.Is(err, core.ErrNoName) {
 		t.Fatalf("no name: %v", err)
 	}
-	if _, err := s.SetTopic(ctx, "alice", strings.Repeat("é", 201)); !errors.Is(err, core.ErrTooLong) || err.Error() != "too long 201/200" {
+	if _, err := s.SetTopic(ctx, "alice", "", strings.Repeat("é", 201)); !errors.Is(err, core.ErrTooLong) || err.Error() != "too long 201/200" {
 		t.Fatalf("201 characters: %v", err)
 	}
 	off := noCooldown()
 	off.PublicEnabled = false
 	s.Reload(off)
 	for _, text := range []string{"x", ""} {
-		if _, err := s.SetTopic(ctx, "alice", text); !errors.Is(err, core.ErrRoomOff) {
+		if _, err := s.SetTopic(ctx, "alice", "", text); !errors.Is(err, core.ErrRoomOff) {
 			t.Fatalf("SetTopic(%q) with the room off = %v", text, err)
 		}
 	}
 	s.Reload(noCooldown())
-	if tp, err := s.Topic(ctx, "bob"); err != nil || tp.Text != "goal: ship rc6" || tp.Setter != "alice" || !tp.At.Equal(clk.Now()) {
+	if tp, err := s.Topic(ctx, "bob", ""); err != nil || tp.Text != "goal: ship rc6" || tp.Setter != "alice" || !tp.At.Equal(clk.Now()) {
 		t.Fatalf("Topic = %+v %v", tp, err)
 	}
 
 	lines := len(st.room)
-	if got, err := s.SetTopic(ctx, "bob", "  "); err != nil || got != "" {
+	if got, err := s.SetTopic(ctx, "bob", "", "  "); err != nil || got != "" {
 		t.Fatalf("clear = %q %v", got, err)
 	}
-	if tp, _ := s.Topic(ctx, "bob"); tp != (core.Topic{}) || len(st.topics) != 0 || len(st.room) != lines {
+	if tp, _ := s.Topic(ctx, "bob", ""); tp != (core.Topic{}) || len(st.topics) != 0 || len(st.room) != lines {
 		t.Fatalf("cleared: %+v, stored %+v, %d room lines, want %d", tp, st.topics, len(st.room), lines)
 	}
 	if got, err := s.HookEvent(ctx, "bob", true); err != nil || topicLines(got) != nil {
 		t.Fatalf("cleared, session start = %+v %v", got, err)
 	}
 
-	if _, err := s.SetTopic(ctx, "bob", "goal: ship rc7"); err != nil {
+	if _, err := s.SetTopic(ctx, "bob", "", "goal: ship rc7"); err != nil {
 		t.Fatal(err)
 	}
 	restarted := New(ctx, st, clk, noCooldown(), seqRand())
-	if tp, err := restarted.Topic(ctx, "bob"); err != nil || tp.Text != "goal: ship rc7" || tp.Setter != "bob" {
+	if tp, err := restarted.Topic(ctx, "bob", ""); err != nil || tp.Text != "goal: ship rc7" || tp.Setter != "bob" {
 		t.Fatalf("after a restart = %+v %v", tp, err)
 	}
 }
@@ -1448,7 +1451,7 @@ func TestWhoMoreAndPrefix(t *testing.T) {
 				if i >= tc.agents/2 {
 					colour = "blue"
 				}
-				if _, err := s.SetName(ctx, fmt.Sprintf("%s%d", colour, i+1), fmt.Sprintf("seat%d", i)); err != nil {
+				if _, _, err := s.SetName(ctx, fmt.Sprintf("%s%d", colour, i+1), fmt.Sprintf("seat%d", i), nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1724,23 +1727,37 @@ func TestHookUnnamedGetsNothing(t *testing.T) {
 }
 
 func TestHookZeroCostWhenNothingIsDue(t *testing.T) {
-	ctx := t.Context()
-	s, st, clk := setup(t, core.DefaultSettings(), "alice")
-	_, _ = s.HookEvent(ctx, "alice", false) // first sight loads state and touches
-	before := st.calls.Load()
-	touches := st.touches.Load()
-	for i := range 1000 {
-		if got, err := s.HookEvent(ctx, "alice", false); got != nil || err != nil {
-			t.Fatalf("event %d: %v %v", i, got, err)
+	for _, rooms := range [][]string{nil, {"#all", "#team", "#ops"}} {
+		ctx := t.Context()
+		s, st, clk := setup(t, core.DefaultSettings(), "alice", "bob")
+		if rooms != nil {
+			enter(t, s, st, "alice", rooms...)
+			for _, room := range rooms {
+				if _, err := s.Send(ctx, "bob", []string{room}, "seen"); err != nil {
+					t.Fatal(err)
+				}
+				clk.add(time.Minute) // past the room cooldown
+			}
 		}
-		if i%100 == 0 {
-			clk.add(30 * time.Second) // 1,000 events over ~5 minutes
+		_, _ = s.HookEvent(ctx, "alice", true) // first sight loads state and touches
+		for range core.DefaultSettings().CheckRoomEvery {
+			_, _ = s.HookEvent(ctx, "alice", false) // delivers what is there
 		}
-	}
-	extra := st.calls.Load() - before
-	newTouches := st.touches.Load() - touches
-	if extra != newTouches || newTouches > 5 {
-		t.Fatalf("store calls %d (touches %d): only once-a-minute touches allowed", extra, newTouches)
+		before := st.calls.Load()
+		touches := st.touches.Load()
+		for i := range 1000 {
+			if got, err := s.HookEvent(ctx, "alice", false); got != nil || err != nil {
+				t.Fatalf("%q: event %d: %v %v", rooms, i, got, err)
+			}
+			if i%100 == 0 {
+				clk.add(30 * time.Second) // 1,000 events over ~5 minutes
+			}
+		}
+		extra := st.calls.Load() - before
+		newTouches := st.touches.Load() - touches
+		if extra != newTouches || newTouches > 5 {
+			t.Fatalf("%q: store calls %d (touches %d): only once-a-minute touches allowed", rooms, extra, newTouches)
+		}
 	}
 }
 
@@ -1828,7 +1845,7 @@ func TestHookDoesNotRedeliverToANewSessionOfTheSameName(t *testing.T) {
 	set := noCooldown()
 	set.CheckRoomEvery = 1
 	s, _, _ := setup(t, set, "bob")
-	if _, err := s.SetName(ctx, "alice", "seatA"); err != nil {
+	if _, _, err := s.SetName(ctx, "alice", "seatA", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Send(ctx, "bob", nil, "seen once"); err != nil {
@@ -1838,7 +1855,7 @@ func TestHookDoesNotRedeliverToANewSessionOfTheSameName(t *testing.T) {
 		t.Fatalf("first session: %v", bodies(got))
 	}
 	// The same pane starts a new session and calls irc_name again.
-	if name, err := s.SetName(ctx, "alice", "seatA"); err != nil || name != "alice" {
+	if name, _, err := s.SetName(ctx, "alice", "seatA", nil); err != nil || name != "alice" {
 		t.Fatalf("rename: %q %v", name, err)
 	}
 	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
@@ -1930,5 +1947,437 @@ func TestFeedAfter(t *testing.T) {
 	// Nothing was marked read: fox still has its three private messages to read.
 	if msgs, err := svc.Read(ctx, "fox", 0, 0); err != nil || len(msgs) < 3 || msgs[0].Body != "p1" {
 		t.Fatalf("Read after the feed: %v %v", msgs, err)
+	}
+}
+
+// ---- rooms ----
+
+// enter makes rooms the rooms name hears, keeping its seat, and returns the rooms in force.
+func enter(t *testing.T, s *Service, st *fakeStore, name string, rooms ...string) []string {
+	t.Helper()
+	a, _, _ := st.Agent(t.Context(), name)
+	if rooms == nil {
+		rooms = []string{}
+	}
+	_, in, err := s.SetName(t.Context(), name, a.Seat, rooms)
+	if err != nil {
+		t.Fatalf("SetName(%s, %q): %v", name, rooms, err)
+	}
+	return in
+}
+
+// heard is the rooms name hears in the store, with their cursors.
+func heard(st *fakeStore, name string) map[string]int64 {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return maps.Clone(st.rooms[names.Key(name)])
+}
+
+func TestLineNamesARoomOtherThanAll(t *testing.T) {
+	skipped := func(room string) core.Message {
+		m := core.Notice(core.KindRoom, "12 earlier lines skipped")
+		m.Room = room
+		return m
+	}
+	for _, c := range []struct {
+		m    core.Message
+		want string
+	}{
+		{core.Message{Kind: core.KindRoom, Room: core.AllRoom, Sender: "bob", Body: "hi"}, "room bob: hi"},
+		{core.Message{Kind: core.KindRoom, Room: "team", Sender: "bob", Body: "hi"}, "room #team bob: hi"},
+		{core.Message{Kind: core.KindRoom, Room: "team", Sender: "bob", Machine: "spoke1", Body: "hi"}, "room #team bob@spoke1: hi"},
+		{core.Message{Kind: core.KindTopic, Room: "team", Sender: "bob", Body: "goal"}, "topic #team bob: goal"},
+		{core.Message{Kind: core.KindTopic, Room: core.AllRoom, Sender: "bob", Body: "goal"}, "topic bob: goal"},
+		{skipped("team"), "room #team: 12 earlier lines skipped"},
+		{skipped(core.AllRoom), "room: 12 earlier lines skipped"},
+		{core.Message{Kind: core.KindPM, Sender: "bob", Body: "hi"}, "pm bob: hi"},
+	} {
+		if got := c.m.Line(); got != c.want {
+			t.Errorf("Line(%+v) = %q, want %q", c.m, got, c.want)
+		}
+	}
+}
+
+func TestSendToARoom(t *testing.T) {
+	ctx := t.Context()
+	set := noCooldown()
+	set.MaxRooms, set.MaxRoomsPerAgent, set.CheckRoomEvery = 3, 3, 1
+	s, st, _ := setup(t, set, "alice", "bob")
+	for _, c := range []struct {
+		to   []string
+		want string
+	}{
+		{[]string{"#team", "bob"}, "bad recipients"},
+		{[]string{"bob", "#team"}, "bad recipients"},
+		{[]string{"#team", "#ops"}, "bad recipients"},
+		{[]string{"#t"}, "bad room"},
+		{[]string{"#9lives"}, "bad room"},
+		{[]string{"#team!"}, "bad room"},
+	} {
+		if _, err := s.Send(ctx, "alice", c.to, "hi"); err == nil || err.Error() != c.want {
+			t.Errorf("Send(to %q) = %v, want %q", c.to, err, c.want)
+		}
+	}
+	if got := heard(st, "alice"); len(got) != 1 {
+		t.Fatalf("a refused send joined: %v", got)
+	}
+	enter(t, s, st, "bob", "#all", "#team")
+	if _, err := s.Send(ctx, "bob", []string{"#team"}, "before alice"); err != nil {
+		t.Fatal(err)
+	}
+	// A send joins the room from its newest line: alice gets none of the backlog, bob gets her line.
+	if _, err := s.Send(ctx, "alice", []string{" #Team"}, "hi team"); err != nil {
+		t.Fatal(err)
+	}
+	if got := heard(st, "alice"); !maps.Equal(got, map[string]int64{core.AllRoom: 0, "team": 1}) {
+		t.Fatalf("alice hears %v", got)
+	}
+	if got, err := s.HookEvent(ctx, "alice", false); err != nil || got != nil {
+		t.Fatalf("alice got the backlog: %q %v", bodies(got), err)
+	}
+	if got, err := s.HookEvent(ctx, "bob", false); err != nil || !slices.Equal(bodies(got), []string{"room #team alice: hi team"}) {
+		t.Fatalf("bob: %q %v", bodies(got), err)
+	}
+	// #all and #team are held: one more room, #ops, may be made, and no other.
+	if _, err := s.Send(ctx, "alice", []string{"#ops"}, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from, room, want string
+	}{
+		{"bob", "#dev", "too many rooms"},
+		{"alice", "#dev", "too many rooms for you (3)"},
+		{"alice", "#ops", ""},
+		{"bob", "#ops", ""},
+	} {
+		_, err := s.Send(ctx, c.from, []string{c.room}, "x")
+		if got := fmt.Sprint(err); (c.want == "" && err != nil) || (c.want != "" && got != c.want) {
+			t.Errorf("%s to %s: %v, want %q", c.from, c.room, err, c.want)
+		}
+	}
+	if _, in := heard(st, "bob")["dev"]; in {
+		t.Fatal("a refused send joined #dev")
+	}
+	set.PublicEnabled = false
+	s.Reload(set)
+	if _, err := s.Send(ctx, "alice", []string{"#team"}, "x"); !errors.Is(err, core.ErrRoomOff) {
+		t.Fatalf("room off: %v", err)
+	}
+}
+
+// Cooldown and the urgent window are the sender's, whichever rooms its lines go to.
+func TestRoomCooldownAndUrgentAcrossRooms(t *testing.T) {
+	ctx := t.Context()
+	set := noCooldown()
+	set.PublicCooldownS = 60
+	s, st, clk := setup(t, set, "alice", "bob")
+	if _, err := s.Send(ctx, "alice", []string{"#team"}, "a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range [][]string{nil, {"#team"}, {"#ops"}} {
+		if _, err := s.Send(ctx, "alice", to, "b"); !errors.Is(err, core.ErrCooldown) {
+			t.Fatalf("to %q in cooldown: %v", to, err)
+		}
+	}
+	if _, in := heard(st, "alice")["ops"]; in {
+		t.Fatal("a send refused by cooldown joined #ops")
+	}
+	if _, err := s.Send(ctx, "alice", []string{"bob"}, "private is counted apart"); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(61 * time.Second)
+	if demoted, err := s.Send(ctx, "alice", []string{"#team"}, "!fire"); err != nil || demoted {
+		t.Fatalf("first urgent: %v %v", demoted, err)
+	}
+	clk.add(61 * time.Second)
+	if demoted, err := s.Send(ctx, "alice", nil, "!again"); err != nil || !demoted {
+		t.Fatalf("second urgent in another room: %v %v", demoted, err)
+	}
+}
+
+func TestSetNameRooms(t *testing.T) {
+	cases := []struct {
+		name  string
+		rooms []string
+		want  []string // the rooms in force after
+		err   string
+	}{
+		{"nil leaves them", nil, []string{"#all", "#team"}, ""},
+		{"empty leaves only #all", []string{}, []string{"#all"}, ""},
+		{"a list replaces them, leaving #all", []string{"#Ops", " #team ", "#ops"}, []string{"#ops", "#team"}, ""},
+		{"#all named stays", []string{"#all", "#ops", "#dev"}, []string{"#all", "#dev", "#ops"}, ""},
+		{"past the agent's cap", []string{"#all", "#ops", "#dev", "#qa"}, []string{"#all", "#team"}, "too many rooms for you (3)"},
+		{"past the daemon's cap", []string{"#ops", "#dev", "#qa"}, []string{"#all", "#team"}, "too many rooms"},
+		{"a bad room", []string{"#team", "#t"}, []string{"#all", "#team"}, "bad room"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := t.Context()
+			set := noCooldown()
+			set.MaxRooms, set.MaxRoomsPerAgent = 4, 3
+			s, st, _ := setup(t, set, "alice")
+			enter(t, s, st, "alice", "#all", "#team")
+			name, in, err := s.SetName(ctx, "alice", "seat0", c.rooms)
+			if (c.err == "" && err != nil) || (c.err != "" && fmt.Sprint(err) != c.err) {
+				t.Fatalf("SetName = %q %q %v, want %q", name, in, err, c.err)
+			}
+			if err == nil && (name != "alice" || !slices.Equal(in, c.want)) {
+				t.Fatalf("SetName = %q %q, want %q", name, in, c.want)
+			}
+			if _, now, _ := s.SetName(ctx, "alice", "seat0", nil); !slices.Equal(now, c.want) {
+				t.Fatalf("rooms in force %q, want %q", now, c.want)
+			}
+			if got := len(heard(st, "alice")); got != len(c.want) {
+				t.Fatalf("store holds %d rooms, want %d", got, len(c.want))
+			}
+		})
+	}
+	// Joining a room skips its backlog; leaving it stops its lines.
+	ctx := t.Context()
+	set := noCooldown()
+	set.CheckRoomEvery = 1
+	s, st, _ := setup(t, set, "alice", "bob")
+	for _, text := range []string{"old 1", "old 2"} {
+		if _, err := s.Send(ctx, "bob", []string{"#ops"}, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enter(t, s, st, "alice", "#all", "#ops")
+	if got, err := s.HookEvent(ctx, "alice", false); err != nil || got != nil {
+		t.Fatalf("backlog after joining: %q %v", bodies(got), err)
+	}
+	if _, err := s.Send(ctx, "bob", []string{"#ops"}, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.HookEvent(ctx, "alice", false); !slices.Equal(bodies(got), []string{"room #ops bob: new"}) {
+		t.Fatalf("after joining: %q", bodies(got))
+	}
+	enter(t, s, st, "alice")
+	if _, err := s.Send(ctx, "bob", []string{"#ops"}, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
+		t.Fatalf("after leaving: %q", bodies(got))
+	}
+}
+
+func TestReadAcrossRooms(t *testing.T) {
+	ctx := t.Context()
+	set := noCooldown()
+	set.MaxRoomLines = 4
+	s, st, _ := setup(t, set, "alice", "bob", "cat")
+	enter(t, s, st, "alice", "#all", "#team")
+	enter(t, s, st, "cat", "#team", "#ops")
+	if _, err := s.SetTopic(ctx, "cat", "#team", "goal team"); err != nil { // id 1
+		t.Fatal(err)
+	}
+	if _, err := s.SetTopic(ctx, "bob", "", "goal all"); err != nil { // id 2
+		t.Fatal(err)
+	}
+	for _, l := range []struct{ from, room, text string }{
+		{"bob", "", "a1"}, {"cat", "#team", "t1"}, {"bob", "", "a2"}, {"cat", "#team", "t2"}, // ids 3-6
+		{"bob", "", "a3"}, {"cat", "#team", "t3"}, {"cat", "#ops", "not alice's"}, // ids 7-9
+	} {
+		var to []string
+		if l.room != "" {
+			to = []string{l.room}
+		}
+		if _, err := s.Send(ctx, l.from, to, l.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	topics := []string{"topic bob: goal all", "topic #team cat: goal team"}
+	for _, c := range []struct {
+		n, skip int
+		lines   []string
+	}{
+		{3, 2, []string{"room #team cat: t1", "room bob: a2", "room #team cat: t2"}},
+		{3, 6, []string{"room #team cat: goal team", "room bob: goal all"}},
+		{3, 8, nil},
+		{3, math.MaxInt, nil},
+		{0, 1, []string{"room #team cat: t1", "room bob: a2", "room #team cat: t2", "room bob: a3"}},
+		{100, 1, []string{"room #team cat: t1", "room bob: a2", "room #team cat: t2", "room bob: a3"}},
+	} {
+		got, err := s.Read(ctx, "alice", c.n, c.skip)
+		if want := append(slices.Clone(topics), c.lines...); err != nil || !slices.Equal(bodies(got), want) {
+			t.Errorf("Read(%d, %d) = %q %v, want %q", c.n, c.skip, bodies(got), err, want)
+		}
+	}
+	if got := heard(st, "alice"); !maps.Equal(got, map[string]int64{core.AllRoom: 0, "team": 0}) {
+		t.Fatalf("paging back moved the cursors: %v", got)
+	}
+	if _, err := s.Send(ctx, "bob", []string{"alice"}, "psst"); err != nil {
+		t.Fatal(err)
+	}
+	want := append(slices.Clone(topics), "pm bob: psst", "room #team cat: t2", "room bob: a3", "room #team cat: t3")
+	if got, err := s.Read(ctx, "alice", 3, 0); err != nil || !slices.Equal(bodies(got), want) {
+		t.Fatalf("Read(3, 0) = %q %v, want %q", bodies(got), err, want)
+	}
+	if got := heard(st, "alice"); !maps.Equal(got, map[string]int64{core.AllRoom: 7, "team": 8}) {
+		t.Fatalf("cursors after the read: %v", got)
+	}
+}
+
+func TestHookAcrossRooms(t *testing.T) {
+	ctx := t.Context()
+	set := noCooldown()
+	set.MaxRoomLines, set.CheckRoomEvery = 3, 1
+	s, st, clk := setup(t, set, "alice", "bob")
+	enter(t, s, st, "alice", "#all", "#team")
+	enter(t, s, st, "bob", "#all", "#team")
+	if _, err := s.SetTopic(ctx, "bob", "#team", "goal team"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetTopic(ctx, "bob", "", "goal all"); err != nil {
+		t.Fatal(err)
+	}
+	send := func(room string, texts ...string) {
+		t.Helper()
+		var to []string
+		if room != "" {
+			to = []string{room}
+		}
+		for _, text := range texts {
+			if _, err := s.Send(ctx, "bob", to, text); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	steps := []struct {
+		name  string
+		do    func()
+		start bool
+		want  []string
+	}{
+		{"topics at start, #all first", nil, true, []string{
+			"topic bob: goal all", "topic #team bob: goal team", "room #team bob: goal team", "room bob: goal all",
+		}},
+		{"nothing new", nil, false, nil},
+		{"a topic once after it changes", func() {
+			clk.add(time.Second) // a topic is told apart from the last by when it was set
+			if _, err := s.SetTopic(ctx, "bob", "#team", "goal two"); err != nil {
+				t.Fatal(err)
+			}
+		}, false, []string{"topic #team bob: goal two", "room #team bob: goal two"}},
+		{"the cap counts every room, one notice a room, mentions kept", func() {
+			send("", "a1", "alice: see this", "a3", "a4")
+			send("#team", "t1", "t2", "t3", "t4", "t5")
+		}, false, []string{
+			"room: 3 earlier lines skipped", "room #team: 2 earlier lines skipped", "room bob: alice: see this",
+			"room #team bob: t3", "room #team bob: t4", "room #team bob: t5",
+		}},
+		{"nothing new", nil, false, nil},
+		{"lines of a room alice does not hear", func() { send("#ops", "ops") }, false, nil},
+		{"one room's lines alone", func() { send("#team", "t6") }, false, []string{"room #team bob: t6"}},
+	}
+	for _, step := range steps {
+		if step.do != nil {
+			step.do()
+		}
+		if got, err := s.HookEvent(ctx, "alice", step.start); err != nil || !slices.Equal(bodies(got), step.want) {
+			t.Errorf("%s: %q %v, want %q", step.name, bodies(got), err, step.want)
+		}
+	}
+	// An urgent line in any room is due at once; the sender's window covers every room.
+	set.CheckRoomEvery = 100
+	s.Reload(set)
+	send("#team", "!fire")
+	if got, _ := s.HookEvent(ctx, "alice", false); !slices.Equal(bodies(got), []string{"room #team bob: !fire"}) {
+		t.Fatalf("urgent in #team: %q", bodies(got))
+	}
+	send("", "!again")
+	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
+		t.Fatalf("a second urgent line in the window: %q", bodies(got))
+	}
+}
+
+func TestTopicPerRoom(t *testing.T) {
+	ctx := t.Context()
+	set := noCooldown()
+	set.CheckRoomEvery = 1
+	s, st, clk := setup(t, set, "alice", "bob")
+	if got, err := s.SetTopic(ctx, "alice", "#Team", " goal: team "); err != nil || got != "goal: team" {
+		t.Fatalf("SetTopic: %q %v", got, err)
+	}
+	if _, in := heard(st, "alice")["team"]; !in {
+		t.Fatal("setting a room's topic did not join it")
+	}
+	for _, c := range []struct {
+		room, want string
+	}{{"#team", "goal: team"}, {"#TEAM", "goal: team"}, {"", ""}, {"#all", ""}, {"#t", ""}, {"#nosuch", ""}} {
+		if tp, err := s.Topic(ctx, "bob", c.room); err != nil || tp.Text != c.want || (c.want != "" && tp.Setter != "alice") {
+			t.Errorf("Topic(%q) = %+v %v, want %q", c.room, tp, err, c.want)
+		}
+	}
+	if _, err := s.SetTopic(ctx, "alice", "#t", "x"); !errors.Is(err, core.ErrBadRoom) {
+		t.Fatalf("bad room: %v", err)
+	}
+	// A room joined later shows its topic at the next hook event.
+	enter(t, s, st, "bob", "#all", "#team")
+	if got, _ := s.HookEvent(ctx, "bob", false); !slices.Equal(topicLines(got), []string{"topic #team alice: goal: team"}) {
+		t.Fatalf("bob after joining: %q", bodies(got))
+	}
+	// A restarted service reads a room it holds no state for from the store, and does not keep it.
+	restarted := New(ctx, st, clk, set, seqRand())
+	if tp, err := restarted.Topic(ctx, "bob", "#team"); err != nil || tp.Text != "goal: team" {
+		t.Fatalf("after a restart: %+v %v", tp, err)
+	}
+	if _, kept := restarted.rooms["team"]; kept {
+		t.Fatal("Topic kept a room's state")
+	}
+	if got, err := s.SetTopic(ctx, "bob", "#team", ""); err != nil || got != "" {
+		t.Fatalf("clear: %q %v", got, err)
+	}
+	if tp, _ := s.Topic(ctx, "alice", "#team"); tp != (core.Topic{}) {
+		t.Fatalf("cleared topic: %+v", tp)
+	}
+}
+
+func TestWhoRooms(t *testing.T) {
+	ctx := t.Context()
+	s, st, clk := setup(t, noCooldown(), "alice", "bob", "cat")
+	enter(t, s, st, "alice", "#all", "#team")
+	enter(t, s, st, "bob", "#team")
+	enter(t, s, st, "cat", "#all", "#ops")
+	who := func(prefix string) []string {
+		t.Helper()
+		got, _, err := s.Who(ctx, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(got))
+		for _, e := range got {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		prefix string
+		want   []string
+	}{
+		{"#team", []string{"alice", "bob"}},
+		{" #TEAM ", []string{"alice", "bob"}},
+		{"#all", []string{"alice", "cat"}},
+		{"#", []string{"#all 2", "#team 2", "#ops 1"}},
+		{"#t", []string{}},
+		{"#nosuch", []string{}},
+		{"#bad!", []string{}},
+	} {
+		if got := who(c.prefix); !slices.Equal(got, c.want) {
+			t.Errorf("Who(%q) = %q, want %q", c.prefix, got, c.want)
+		}
+	}
+	// Fifty rooms are listed, the rest counted.
+	st.mu.Lock()
+	for i := range 60 {
+		st.rooms[names.Key("cat")][fmt.Sprintf("r%02d", i)] = 0
+	}
+	st.mu.Unlock()
+	if got, more, err := s.Who(ctx, "#"); err != nil || len(got) != 50 || more != 13 || got[0].Name != "#all 2" {
+		t.Fatalf("Who(#) = %d entries, %d more, first %v: %v", len(got), more, got[0], err)
+	}
+	clk.add(time.Duration(noCooldown().KeepHours+1) * time.Hour)
+	if got := who("#"); len(got) != 0 {
+		t.Fatalf("rooms of agents not seen in the window: %q", got)
 	}
 }
