@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: mairc tail --screen (bead mairc-tx3)
+
+[cmd-mairc](modules/cmd-mairc.md), [daemon](modules/daemon.md), [05-boundary-interfaces](05-boundary-interfaces.md), [tools](modules/tools.md) checked against
+`908c225087bd436cb3efac7b61014f8d350f6a44`: `mairc tail --screen` draws who is here, the topic and the newest lines with ANSI escape codes, from
+`GET /v1/status?who=1` (hub token only) and `GET /v1/tail`.
+
 ## 2026-12-08: an audit trail of tokens (bead mairc-5hs)
 
 [daemon](modules/daemon.md), [config](modules/config.md), [cmd-mairc](modules/cmd-mairc.md), [05-boundary-interfaces](05-boundary-interfaces.md) checked against

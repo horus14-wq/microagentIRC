@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 05192211a911cf9d06da57415e34b56dfd640a78
+last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -14,6 +14,7 @@ sources:
   - { id: windows, resource: ../../../cmd/mairc/platform_windows.go, title: "cmd/mairc/platform_windows.go" }
   - { id: main-test, resource: ../../../cmd/mairc/main_test.go, title: "cmd/mairc/main_test.go" }
   - { id: windows-test, resource: ../../../cmd/mairc/platform_windows_test.go, title: "cmd/mairc/platform_windows_test.go" }
+  - { id: screen, resource: ../../../cmd/mairc/screen.go, title: "cmd/mairc/screen.go" }
 ---
 
 # cmd/mairc
@@ -40,8 +41,8 @@ one, it prints `usage: mairc daemon|stdio|hook|config|install|status|doctor|toke
 | `mairc config [get K \| set K V]` | `config.Run` | Reload goes to `POST /v1/reload` with a 1 s limit. |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | `install.Run`, then a doctor check | May copy the binary to a stable path first. |
 | `mairc status` | `GET /v1/status` | Prints `running %s, %d agents, %d sessions, up %s` or `not running` (exit 1). |
-| `mairc tail [--since <duration>]` | `GET /v1/tail` | Prints each room line as `15:04 bob: text` in local time, `15:04 owl@spoke1: text` for a line from another
-machine than this one, until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemon unavailable` or `mairc daemon stopped` (exit 1). Each connection step has 5 s. |
+| `mairc tail [--since <duration>] [--screen]` | `GET /v1/tail`; `--screen` also `GET /v1/status?who=1` | Prints each room line as `15:04 bob: text` in local time, `15:04 owl@spoke1: text` for a line from another
+machine than this one, until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemon unavailable` or `mairc daemon stopped` (exit 1). Each connection step has 5 s. `--screen` draws a full-screen view instead (below); stdout not a terminal is `not a terminal` (exit 2). |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | `install.Statuses`, `doctor.Run` | `--live` asks before spending tokens. |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | `config` token functions, then a reload | In `token.go`. |
 | `mairc release <name>` | `POST /v1/release` | Prints `released <name>`, `unknown: <name>`, `name in use`, `hub only` or `mairc daemon unavailable`. |
@@ -76,6 +77,18 @@ machine than this one, until Ctrl+C (exit 0). Ends with `hub only`, `mairc daemo
     `machine <m>, mode: <mode>`. `list` shows each machine's mode and its last use from
     `machines-used.json` (`last used 3m ago`, `5h`, `2d`, or `never used` when none is recorded for this token).
   - Every change is put in force by asking the daemon to reload.
+- `screen.go` is `mairc tail --screen`:[^screen][^unix][^windows]
+  - `screenView.frame(cols, rows)` lays out a frame: `mairc on <hub>  <n> agents  15:04`, the topic line, who is
+    here as `tools.WhoLine` renders them in at most a third of the rows (the last `+N more` when not all fit), a
+    rule, then the newest room lines; every row is cut at the width with `…`. `paint` turns it into escape codes.
+  - `showScreen` enters the alternate screen with the cursor hidden, draws at the start and on each
+    one-second tick when the frame changed, and on Ctrl+C or the end of the stream restores the terminal.
+  - `runScreen` feeds it: the tail stream's lines (`tailLine`, shared with plain `mairc tail`), who is here every
+    5 s from `GET /v1/status?who=1` (`fetchWho`), and a ticker. It starts from the last 24 hours
+    (`screenSince`) and keeps 500 lines.
+  - The size is `COLUMNS` and `LINES`, else `termSize` (ioctl `TIOCGWINSZ` on unix, `GetConsoleScreenBufferInfo`
+    on Windows), else 80x24, read on every tick, so a resize needs no signal. On Windows `enableVT` turns on
+    the console's virtual terminal processing.
 
 ```mermaid
 flowchart LR
@@ -112,3 +125,4 @@ than this one and `modernc.org/sqlite`'s closure.[^main-test]
 [^windows]: [cmd/mairc/platform_windows.go](../../../cmd/mairc/platform_windows.go)
 [^main-test]: [cmd/mairc/main_test.go](../../../cmd/mairc/main_test.go)
 [^windows-test]: [cmd/mairc/platform_windows_test.go](../../../cmd/mairc/platform_windows_test.go)
+[^screen]: [cmd/mairc/screen.go](../../../cmd/mairc/screen.go)

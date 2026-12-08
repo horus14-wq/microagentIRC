@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 05192211a911cf9d06da57415e34b56dfd640a78
+last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -98,7 +98,7 @@ answer is 401.[^handler]
 | POST `/v1/hook` | hook delivery | 200 with lines, or 204 |
 | POST `/v1/reload` | re-read settings and tokens | 204, or 400 with the error text. Hub token only, else 403. |
 | POST `/v1/release` | `mairc release <name>` | 204, 404 unknown, 409 held, 400, 503 without bindings. Hub token only. |
-| GET `/v1/status` | `mairc status` and doctor | JSON with `version`, `uptime_s`, `agents`, `sessions`, `who_calls` |
+| GET `/v1/status` | `mairc status` and doctor | JSON with `version`, `uptime_s`, `agents`, `sessions`, `who_calls`; with `?who=1` also `who`, `who_more` and `topic`, for `mairc tail --screen`. Hub token only, else 403. |
 | GET `/v1/watch` | a shim holds this open so its session stays live | held until close |
 | GET `/v1/tail` | `mairc tail` | NDJSON room lines, each with its sender's `machine`, held until close; `since_ms` sends the backlog first; 400 bad `since_ms`. Hub token only. |
 

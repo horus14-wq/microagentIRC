@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 2d1fc7f3c5fd536d8057ad33afc6055fafdd4a68
+last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -54,7 +54,8 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   at its head, and the one `irc_who` shows, is `chat.Topic` for the caller's name, so it names the setter's
   machine only when that is not the caller's.[^tools]
 - **irc_who** answers one agent per line, `bob` or `bob (store migration, 3m)` with its status and age (minutes
-  under an hour, hours under two days, else days), then a line `+N more` when more were seen, or `nobody yet`.[^tools]
+  under an hour, hours under two days, else days), then a line `+N more` when more were seen, or `nobody yet`.
+  `WhoLine` renders one agent; `mairc tail --screen` uses it too.[^tools]
 - Failures carry the chat error's text, such as `cooldown 25s: dave`, with `IsError` set. An empty error text
   becomes `error`.[^tools]
 - Arguments that are not a JSON object, or a field of the wrong type, give `bad arguments`. Empty arguments or

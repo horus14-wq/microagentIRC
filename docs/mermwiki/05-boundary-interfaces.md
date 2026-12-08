@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 05192211a911cf9d06da57415e34b56dfd640a78
+last_checked_commit: 908c225087bd436cb3efac7b61014f8d350f6a44
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -91,7 +91,7 @@ flowchart LR
 | `/v1/hook` | POST | hub or machine token (machine: seat on that machine, no `name`, else `403`) | `200` text lines, or `204` |
 | `/v1/reload` | POST | hub token only (machine: `403`) | `204`; invalid config `400` with the error text |
 | `/v1/release` | POST | hub token only (machine: `403`) | `204`; `400` no name; `404` unknown name; `409` held by a live session; `503` when the daemon has no stored bindings |
-| `/v1/status` | GET | hub or machine token | `200` JSON `{"version","uptime_s","agents","sessions","who_calls"}` |
+| `/v1/status` | GET | hub or machine token; `?who=1` hub token only (machine: `403`) | `200` JSON `{"version","uptime_s","agents","sessions","who_calls"}`; with `?who=1` also `who` (`[{"name","doing","age_s"}]`), `who_more` and `topic` (`{"setter","machine","text"}`) |
 | `/v1/watch` | GET | hub or machine token, with `Mcp-Session-Id` | `200`, held open; `400` without the header; `404` unknown session |
 | `/v1/tail` | GET | hub token only (machine: `403`) | `200` `application/x-ndjson`, one `{"id","at_ms","sender","machine","body"}` per room line (`machine` left out when the seat named none), held open; `400` bad `since_ms` |
 
@@ -233,7 +233,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc config [get <key> \| set <key> <value> \| unset <key>]` | prints, reads, sets or unsets a key of `config.json`, which holds only the keys set; `set` and `unset` ask for a reload (not on a spoke) | `POST /v1/reload` | `key = value`; `saved; daemon not reloaded: <err>`; `usage: mairc config [get <key> \| set <key> <value> \| unset <key>]`[^config][^main] |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | writes the CLI config (below); after a real install it runs the doctor's checks | files; the doctor's probes | `mairc will change:`, `Proceed? [y/N] `[^main] |
 | `mairc status` | asks the daemon | `GET /v1/status` | `running <version>, <n> agents, <n> sessions, up <duration>` or `not running` (exit 1)[^main] |
-| `mairc tail [--since <duration>]` | shows the room live to the owner; read-only, no private messages | `GET /v1/tail`, hub token | `15:04 bob: text` per line; `hub only`, `mairc daemon unavailable`, `mairc daemon stopped` (exit 1); `usage: mairc tail [--since <duration>]` (exit 2)[^main] |
+| `mairc tail [--since <duration>] [--screen]` | shows the room live to the owner; read-only, no private messages; `--screen` full-screen with who is here | `GET /v1/tail`, `GET /v1/status?who=1`, hub token | `15:04 bob: text` per line; `hub only`, `mairc daemon unavailable`, `mairc daemon stopped` (exit 1); `usage: mairc tail [--since <duration>] [--screen]`, `not a terminal` (exit 2)[^main] |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | checks the daemon, each CLI's MCP entry and hook; `--live` runs a CLI once | `/healthz`, `/v1/status`, the hook command | one line per check[^main] |
 | `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | manages the hub and machine tokens, and what each machine may send | the token files; `rotate`, `add`, `mode` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
 | `mairc release <name>` | frees a name for an agent that moved | `POST /v1/release`, hub token | `released <name>`, `unknown: <name>`, `name in use`, `hub only`, `mairc daemon unavailable`[^main] |
