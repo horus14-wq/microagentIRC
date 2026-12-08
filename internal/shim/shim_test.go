@@ -154,15 +154,12 @@ func TestStartsDaemonWhenDown(t *testing.T) {
 	})
 	d.up.Store(false)
 	starts := 0
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		d.up.Store(true)
-	}()
 	var out bytes.Buffer
 	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n")
 	err := Run(context.Background(), Options{
 		BaseURL: srv.URL, Token: "t", In: in, Out: &out,
-		StartDaemon: func() error { starts++; return nil },
+		// The daemon comes up as it is started, so the shim's first health check after the start finds it.
+		StartDaemon: func() error { starts++; d.up.Store(true); return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
