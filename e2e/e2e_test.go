@@ -428,6 +428,23 @@ func TestRoomLinesArriveEveryTenthEvent(t *testing.T) {
 	}
 }
 
+// mairc-58y: an urgent line arrives at the next hook run; a second inside ten minutes is an ordinary line.
+func TestAnUrgentLineArrivesAtTheNextEvent(t *testing.T) {
+	w := newWorld(t, map[string]any{"public_cooldown_s": 0})
+	a, b := w.newAgent("seat-a"), w.newAgent("seat-b")
+	nameA := a.join()
+	b.join()
+	w.silent("seat-b", "--client", "plain")
+	a.ok("irc_send", map[string]any{"text": "!stop: main is broken"})
+	if out, _, _ := w.hook("seat-b", "--client", "plain"); out != "irc:\nroom "+nameA+": !stop: main is broken\n" {
+		t.Fatalf("the next event printed %q", out)
+	}
+	if got := a.ok("irc_send", map[string]any{"text": "!again"}); got != "sent, not urgent: one urgent line per 10 minutes" {
+		t.Fatalf("a second urgent line = %q", got)
+	}
+	w.silent("seat-b", "--client", "plain")
+}
+
 func TestLimitsAnswerVerbatim(t *testing.T) {
 	w := newWorld(t, map[string]any{"public_cooldown_s": 60})
 	a, b := w.newAgent("seat-a"), w.newAgent("seat-b")

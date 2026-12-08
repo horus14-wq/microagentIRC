@@ -80,6 +80,17 @@ func (t Topic) Message() Message {
 // MaxTopicLen is the most characters (Unicode code points) a topic may hold.
 const MaxTopicLen = 200
 
+// UrgentMark starts an urgent room line: the hook delivers it to every agent at its next event, whatever
+// CheckRoomEvery says. A sender has one urgent line per UrgentEvery; a later one inside that window is sent with
+// the leading marks removed, as an ordinary line.
+const UrgentMark = "!"
+
+// UrgentEvery is how often one sender may send an urgent room line.
+const UrgentEvery = 10 * time.Minute
+
+// Urgent reports whether a room line's body is marked urgent.
+func Urgent(body string) bool { return strings.HasPrefix(body, UrgentMark) }
+
 // Message is one stored message. ID grows with time; Body is single-line, trimmed text. A notice from mairc itself
 // (for example "pm: 2 older messages dropped") is a Message with ID 0 and no Sender.
 type Message struct {
@@ -287,8 +298,9 @@ type Chat interface {
 	SetName(ctx context.Context, want, seat string) (string, error)
 	// NameForSeat returns the name remembered for the seat, or "".
 	NameForSeat(ctx context.Context, seat string) (string, error)
-	// Send posts to the room when to is empty, otherwise privately to every name in to.
-	Send(ctx context.Context, from string, to []string, text string) error
+	// Send posts to the room when to is empty, otherwise privately to every name in to. A room text marked
+	// urgent (Urgent) inside the sender's UrgentEvery window is sent without its marks, and demoted is true.
+	Send(ctx context.Context, from string, to []string, text string) (demoted bool, err error)
 	// Read returns the agent's unread private messages (now read) and the n room lines before the newest skip;
 	// n <= 0 means the configured maximum, skip <= 0 the newest lines. Only a read with skip <= 0 moves the room
 	// cursor.
@@ -306,9 +318,9 @@ type Chat interface {
 	// most recent first, at most 50, each with its status; more is how many others match.
 	Who(ctx context.Context, prefix string) (seen []Seen, more int, err error)
 	// HookEvent counts one hook event for the agent and returns what is due for delivery now, already marked
-	// delivered. The room's topic comes first when start is true (the agent's session is starting) or when it
-	// changed since the agent was last shown it. It returns nil when nothing is due; that path must not touch the
-	// database.
+	// delivered; an urgent room line is due at the agent's next event. The room's topic comes first when start is
+	// true (the agent's session is starting) or when it changed since the agent was last shown it. It returns nil
+	// when nothing is due; that path must not touch the database.
 	HookEvent(ctx context.Context, name string, start bool) ([]Message, error)
 	// Reload replaces the settings in force.
 	Reload(s Settings)

@@ -33,6 +33,7 @@ type fakeChat struct {
 	gotN      int
 	gotSkip   int
 	sendSeen  bool
+	demoted   bool // what Send reports
 	topic     core.Topic
 	topicSeen bool // SetTopic was called
 }
@@ -57,9 +58,12 @@ func (f *fakeChat) SetName(_ context.Context, want, seat string) (string, error)
 
 func (f *fakeChat) NameForSeat(context.Context, string) (string, error) { return f.name, nil }
 
-func (f *fakeChat) Send(_ context.Context, from string, to []string, text string) error {
+func (f *fakeChat) Send(_ context.Context, from string, to []string, text string) (bool, error) {
 	f.sendSeen, f.gotFrom, f.gotTo, f.gotText = true, from, to, text
-	return f.err
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.demoted, nil
 }
 
 func (f *fakeChat) Read(_ context.Context, name string, n, skip int) ([]core.Message, error) {
@@ -394,6 +398,23 @@ func TestIrcSendTopic(t *testing.T) {
 		}
 		if c.setTopic && (f.sendSeen || f.gotFrom != "alice") {
 			t.Errorf("%s: Send called %v, from %q", c.args, f.sendSeen, f.gotFrom)
+		}
+	}
+}
+
+// mairc-58y: a room text Send demoted from urgent answers so; the text reaches Send as written.
+func TestIrcSendDemoted(t *testing.T) {
+	for _, c := range []struct {
+		args, want string
+		demoted    bool
+	}{
+		{`{"text":"!stop: main is broken"}`, "sent", false},
+		{`{"text":"!again"}`, "sent, not urgent: one urgent line per 10 minutes", true},
+	} {
+		f := &fakeChat{demoted: c.demoted}
+		res := tool(t, f, "irc_send").Call(t.Context(), &core.Session{Name: "alice"}, []byte(c.args))
+		if res.Text != c.want || res.IsError || f.gotText[0] != '!' {
+			t.Errorf("%s: %+v, Send got %q", c.args, res, f.gotText)
 		}
 	}
 }

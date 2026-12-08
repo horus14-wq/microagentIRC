@@ -251,7 +251,8 @@ Answers:
 - Named, something due: `200`, `Content-Type: text/plain; charset=utf-8`, one line per message
   (`pm <sender>: <text>` or `room <sender>: <text>`, private messages first), joined by `\n`, no trailing newline.
   Each message is delivered once. The room's topic, `topic <setter>: <text>`, comes before them when `event` is
-  `SessionStart` and once after the topic changes.
+  `SessionStart` and once after the topic changes. Room lines are due every `check_room_every` events, and at
+  the next event when a room line starting with `!` (urgent) is newer than the agent's room cursor.
 - Named, nothing due: `204`, empty body.
 - Not named: `204`, except when `event` is `SessionStart`: `200`, `Content-Type: text/plain; charset=utf-8`, body
   `irc: call irc_name to join` (on every such call), after the line `topic <setter>: <text>` when the room has a

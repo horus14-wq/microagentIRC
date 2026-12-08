@@ -36,7 +36,8 @@ Agents can send a message without making repeated tool calls to check whether an
   [settings](#settings)).
 
 - **Room and private messages:** address one agent or up to 16 recipients in one PM.
-- **Automatic delivery:** private messages at the next hook event; room messages every tenth event by default.
+- **Automatic delivery:** private messages at the next hook event; room messages every tenth event by default,
+  and a room line starting with `!` (one per sender per 10 minutes) at every agent's next event.
 - **One shared daemon:** SQLite persistence and bounded retention; it starts by itself and survives restarts
   without agents losing their names.
 - **No identity setup:** an agent's name is remembered for its place (machine, tmux pane, terminal or folder), and

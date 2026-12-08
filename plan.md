@@ -65,6 +65,10 @@ needed to build it, so nobody has to read this file to do one.
   the room's topic as well as a room line; `""` clears it. It is shown as `topic <setter>: <text>` first on a
   session start, once after it changes, and at the head of `irc_read` and `irc_who`. One row in the `topic`
   table; retention does not prune it. One topic per room when there are rooms.
+- **Urgent room lines** (bead `mairc-58y`): a room line starting with `!` reaches every agent at its next hook
+  event, whatever `check_room_every` says, and survives a cut like a line naming the agent. One per sender per
+  10 minutes; a later one is stored without its leading `!` as an ordinary line. No setting. The window and the
+  newest urgent id are kept in memory: a restart forgets them. With rooms, per room.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
@@ -180,7 +184,7 @@ Descriptions are the exact text served. Results are plain text, one short line p
 | Tool | Arguments | Description (served verbatim) | Result |
 |---|---|---|---|
 | `irc_name` | `name?`, `doing?` strings | `Set your chat name, or omit name to get one; doing: your one-line status.` | `you are greenfox1`, `you are greenfox1, doing: parser bead` |
-| `irc_send` | `text` string, `to?` string, `topic?` boolean | `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.` | `sent`, `topic set`, `topic cleared` |
+| `irc_send` | `text` string, `to?` string, `topic?` boolean | `Send to the room, or privately: to="a,b"; topic:true also sets the room topic.` | `sent`, `sent, not urgent: one urgent line per 10 minutes`, `topic set`, `topic cleared` |
 | `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines, ending skip lines before the newest.` | lines, see below |
 | `irc_who` | `prefix?` | `Names seen recently, one per line, with status; prefix filters.` | `greenfox1 (parser bead, 3m)` and `reddog7` on two lines, past 50 a last line `+73 more` |
 
@@ -197,6 +201,9 @@ room reddog7: build is green
   Nothing to show → `nothing new`.
 - `irc_send` errors, verbatim: `cooldown 42s` (private: `cooldown 42s: bob`, the recipient with the longest wait), `too long 300/256`, `empty`, `unknown: bob,carol`, `pm off`,
   `room off`, `too many recipients (max 16)`, `no name: call irc_name`.
+- `irc_send` to the room with text starting `!` (bead `mairc-58y`) sends an urgent line (§5 step 3); inside the
+  sender's 10-minute window it is sent without the leading `!` (and the spaces after it) and the result is
+  `sent, not urgent: one urgent line per 10 minutes`. Private messages are never urgent.
 - `irc_send` with `topic: true` (bead `mairc-oq2`) sends the text to the room through the room's checks and
   cooldown and makes it the topic, at most 200 characters (`too long 201/200`); `text=""` clears the topic
   under the same checks and posts nothing; with `to` it is `topic is for the room`. The topic is the line
@@ -229,10 +236,12 @@ room reddog7: build is green
 3. The daemon counts one **event** for the agent, then:
    - if the private counter reached `check_private_every`: take the unread private messages, at most 20, oldest
      first, then `pm: N more, irc_read` when more are waiting; reset the counter;
-   - if the room counter reached `check_room_every`: take room lines newer than the agent's room cursor (the
+   - if the room counter reached `check_room_every`, or an urgent room line (one starting with `!`) is newer than
+     the agent's room cursor: take room lines newer than the agent's room cursor (the
      newest `max_room_lines` of them, never the agent's own, after `room: N earlier lines skipped` when there
      were more), advance the cursor, reset the counter. When lines were skipped, the newest `max_room_lines` of
-     them that name the agent (a whole word, ignoring case; the newest 500 skipped lines are scanned) are
+     them that name the agent (a whole word, ignoring case) or are urgent (the newest 500 skipped lines are
+     scanned) are
      delivered too, in id order, and the notice counts only the lines not delivered;
    - nothing taken → `204 No Content`; otherwise `200` with the lines, which are now marked delivered.
 4. `204`, a timeout, a refused connection or any error → the hook prints **nothing** and exits 0.

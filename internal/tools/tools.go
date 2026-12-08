@@ -18,6 +18,7 @@ const (
 	nothingNew   = "nothing new"
 	nobodyYet    = "nobody yet"
 	sent         = "sent"
+	sentDemoted  = "sent, not urgent: one urgent line per 10 minutes"
 	topicSet     = "topic set"
 	topicCleared = "topic cleared"
 	topicForRoom = "topic is for the room"
@@ -98,8 +99,12 @@ func All(chat core.Chat) []core.Tool {
 					}
 					return ok(topicSet)
 				}
-				if err := chat.Send(ctx, s.Name, to, text); err != nil {
+				demoted, err := chat.Send(ctx, s.Name, to, text)
+				if err != nil {
 					return fail(err.Error())
+				}
+				if demoted {
+					return ok(sentDemoted)
 				}
 				return ok(sent)
 			},

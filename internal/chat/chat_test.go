@@ -466,7 +466,7 @@ func TestSendRulesInOrderWithExactTexts(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s, _, _ := setup(t, c.set, "alice", "bob")
-			err := s.Send(t.Context(), c.from, c.to, c.text)
+			_, err := s.Send(t.Context(), c.from, c.to, c.text)
 			if err == nil || err.Error() != c.want || !errors.Is(err, c.is) {
 				t.Fatalf("got %v, want %q (is %v)", err, c.want, c.is)
 			}
@@ -477,7 +477,7 @@ func TestSendRulesInOrderWithExactTexts(t *testing.T) {
 func TestSendUnknownNamesInOrderGiven(t *testing.T) {
 	ctx := t.Context()
 	s, _, _ := setup(t, noCooldown(), "alice")
-	err := s.Send(ctx, "alice", []string{"bob", "carol"}, "hi")
+	_, err := s.Send(ctx, "alice", []string{"bob", "carol"}, "hi")
 	if err == nil || err.Error() != "unknown: bob,carol" || !errors.Is(err, core.ErrUnknown) {
 		t.Fatalf("got %v", err)
 	}
@@ -486,16 +486,16 @@ func TestSendUnknownNamesInOrderGiven(t *testing.T) {
 func TestSendCleansAndCountsRunes(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, noCooldown(), "alice")
-	if err := s.Send(ctx, "alice", nil, "a\n\tb  "); err != nil {
+	if _, err := s.Send(ctx, "alice", nil, "a\n\tb  "); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.room[0].Body; got != "a b" {
 		t.Fatalf("stored %q, want %q", got, "a b")
 	}
-	if err := s.Send(ctx, "alice", nil, strings.Repeat("é", 256)); err != nil {
+	if _, err := s.Send(ctx, "alice", nil, strings.Repeat("é", 256)); err != nil {
 		t.Fatalf("256 multi-byte runes refused: %v", err)
 	}
-	err := s.Send(ctx, "alice", nil, strings.Repeat("é", 257))
+	_, err := s.Send(ctx, "alice", nil, strings.Repeat("é", 257))
 	if err == nil || err.Error() != "too long 257/256" {
 		t.Fatalf("257 runes: %v", err)
 	}
@@ -506,19 +506,19 @@ func TestSendCooldown(t *testing.T) {
 	set := core.DefaultSettings()
 	set.PrivateCooldownS, set.PublicCooldownS = 60, 60 // the times below are worked out for these
 	s, st, clk := setup(t, set, "alice", "bob")
-	if err := s.Send(ctx, "alice", nil, "one"); err != nil {
+	if _, err := s.Send(ctx, "alice", nil, "one"); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(18 * time.Second)
-	if err := s.Send(ctx, "alice", nil, "two"); err == nil || err.Error() != "cooldown 42s" || !errors.Is(err, core.ErrCooldown) {
+	if _, err := s.Send(ctx, "alice", nil, "two"); err == nil || err.Error() != "cooldown 42s" || !errors.Is(err, core.ErrCooldown) {
 		t.Fatalf("at 18s: %v", err)
 	}
 	clk.add(41 * time.Second) // 59 s after the first send
-	if err := s.Send(ctx, "alice", nil, "two"); err == nil || err.Error() != "cooldown 1s" {
+	if _, err := s.Send(ctx, "alice", nil, "two"); err == nil || err.Error() != "cooldown 1s" {
 		t.Fatalf("at 59s: %v", err)
 	}
 	// Room and private cooldowns are independent.
-	if err := s.Send(ctx, "alice", []string{"bob"}, "pm"); err != nil {
+	if _, err := s.Send(ctx, "alice", []string{"bob"}, "pm"); err != nil {
 		t.Fatalf("pm under a room cooldown: %v", err)
 	}
 	for _, name := range []string{"carol", "dave"} {
@@ -528,36 +528,36 @@ func TestSendCooldown(t *testing.T) {
 	}
 	// The private cooldown is per recipient (bead mairc-nan; before, one private message blocked the sender from
 	// writing to anyone for a minute): alice can write to carol at once, but not to bob again.
-	if err := s.Send(ctx, "alice", []string{"carol"}, "pm2"); err != nil {
+	if _, err := s.Send(ctx, "alice", []string{"carol"}, "pm2"); err != nil {
 		t.Fatalf("a pm to another agent right after one to bob: %v", err)
 	}
 	clk.add(20 * time.Second)
-	if err := s.Send(ctx, "alice", []string{"bob"}, "again"); err == nil || err.Error() != "cooldown 40s: bob" || !errors.Is(err, core.ErrCooldown) {
+	if _, err := s.Send(ctx, "alice", []string{"bob"}, "again"); err == nil || err.Error() != "cooldown 40s: bob" || !errors.Is(err, core.ErrCooldown) {
 		t.Fatalf("a second pm to bob at 20s: %v", err)
 	}
 	// One recipient on cooldown refuses the whole message, naming the one with the longest time left (bob and carol
 	// tie: the alphabetically first), and nobody gets it.
 	sent := len(st.pms)
-	if err := s.Send(ctx, "alice", []string{"dave", "carol", "bob"}, "all"); err == nil || err.Error() != "cooldown 40s: bob" {
+	if _, err := s.Send(ctx, "alice", []string{"dave", "carol", "bob"}, "all"); err == nil || err.Error() != "cooldown 40s: bob" {
 		t.Fatalf("a multi-recipient pm with bob and carol on cooldown: %v", err)
 	}
 	if len(st.pms) != sent || len(st.unread["dave"]) != 0 {
 		t.Fatalf("a refused message was stored or delivered: %d pms, dave %v", len(st.pms), st.unread["dave"])
 	}
 	// dave alone is fine, and bob's own cooldown towards alice is his own: he can answer at once.
-	if err := s.Send(ctx, "alice", []string{"dave"}, "you"); err != nil {
+	if _, err := s.Send(ctx, "alice", []string{"dave"}, "you"); err != nil {
 		t.Fatalf("a pm to dave: %v", err)
 	}
-	if err := s.Send(ctx, "bob", []string{"alice"}, "reply"); err != nil {
+	if _, err := s.Send(ctx, "bob", []string{"alice"}, "reply"); err != nil {
 		t.Fatalf("bob's reply: %v", err)
 	}
 	// A private message does not start the room cooldown.
 	clk.add(time.Second) // 60 s after alice's first room send, 21 s after her pms
-	if err := s.Send(ctx, "alice", nil, "two"); err != nil {
+	if _, err := s.Send(ctx, "alice", nil, "two"); err != nil {
 		t.Fatalf("room at 60s: %v", err)
 	}
 	clk.add(39 * time.Second) // 60 s after the pms to bob and carol
-	if err := s.Send(ctx, "alice", []string{"bob", "carol"}, "now"); err != nil {
+	if _, err := s.Send(ctx, "alice", []string{"bob", "carol"}, "now"); err != nil {
 		t.Fatalf("after the cooldown: %v", err)
 	}
 }
@@ -565,7 +565,7 @@ func TestSendCooldown(t *testing.T) {
 func TestSendMultiRecipientIsOneSend(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, core.DefaultSettings(), "alice", "bob", "carol")
-	if err := s.Send(ctx, "alice", []string{"bob", "Carol", "bob"}, "hi"); err != nil {
+	if _, err := s.Send(ctx, "alice", []string{"bob", "Carol", "bob"}, "hi"); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.pms) != 1 || len(st.unread["bob"]) != 1 || len(st.unread["carol"]) != 1 {
@@ -580,7 +580,7 @@ func TestZeroCooldownNeverRefuses(t *testing.T) {
 	ctx := t.Context()
 	s, _, _ := setup(t, noCooldown(), "alice")
 	for i := range 5 {
-		if err := s.Send(ctx, "alice", nil, strconv.Itoa(i)); err != nil {
+		if _, err := s.Send(ctx, "alice", nil, strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -634,17 +634,17 @@ func TestSendAddressesNamesWithoutCase(t *testing.T) {
 	if _, err := s.SetName(ctx, "Bob", "seatB"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(ctx, "alice", []string{"BOB", "bob"}, "hi"); err != nil {
+	if _, err := s.Send(ctx, "alice", []string{"BOB", "bob"}, "hi"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Read(ctx, "bob", 0, 0)
 	if err != nil || len(got) != 1 || got[0].Line() != "pm alice: hi" {
 		t.Fatalf("Read = %v %v", got, err)
 	}
-	if err := s.Send(ctx, "Bob", []string{"ALICE"}, "back"); err != nil {
+	if _, err := s.Send(ctx, "Bob", []string{"ALICE"}, "back"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(ctx, "bob", []string{"BOB"}, "me"); !errors.Is(err, core.ErrUnknown) || err.Error() != "unknown: BOB" {
+	if _, err := s.Send(ctx, "bob", []string{"BOB"}, "me"); !errors.Is(err, core.ErrUnknown) || err.Error() != "unknown: BOB" {
 		t.Fatalf("to self in another case: %v", err)
 	}
 }
@@ -655,11 +655,11 @@ func TestReadPrivateFirstThenRoomAndMovesCursor(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, noCooldown(), "alice", "bob")
 	for i := range 12 {
-		if err := s.Send(ctx, "bob", nil, fmt.Sprint("r", i)); err != nil {
+		if _, err := s.Send(ctx, "bob", nil, fmt.Sprint("r", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.Send(ctx, "bob", []string{"alice"}, "secret"); err != nil {
+	if _, err := s.Send(ctx, "bob", []string{"alice"}, "secret"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Read(ctx, "alice", 99, 0)
@@ -730,7 +730,7 @@ func TestHookPMCap(t *testing.T) {
 			s, st, _ := setup(t, set, "alice", "bob")
 			send := func(from, to int) {
 				for i := from; i <= to; i++ {
-					if err := s.Send(ctx, "bob", []string{"alice"}, fmt.Sprintf("m%d", i)); err != nil {
+					if _, err := s.Send(ctx, "bob", []string{"alice"}, fmt.Sprintf("m%d", i)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -795,11 +795,11 @@ func TestReadSkipPagesBack(t *testing.T) {
 			ctx := t.Context()
 			s, st, _ := setup(t, noCooldown(), "alice", "bob")
 			for i := 1; i <= 30; i++ {
-				if err := s.Send(ctx, "bob", nil, fmt.Sprintf("r%d", i)); err != nil {
+				if _, err := s.Send(ctx, "bob", nil, fmt.Sprintf("r%d", i)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := s.Send(ctx, "bob", []string{"alice"}, "hi"); err != nil {
+			if _, err := s.Send(ctx, "bob", []string{"alice"}, "hi"); err != nil {
 				t.Fatal(err)
 			}
 			got, err := s.Read(ctx, "alice", tc.n, tc.skip)
@@ -833,7 +833,7 @@ func TestDroppedNoticeComesFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			s, st, _ := setup(t, noCooldown(), "alice", "bob")
-			if err := s.Send(ctx, "bob", []string{"alice"}, "kept"); err != nil {
+			if _, err := s.Send(ctx, "bob", []string{"alice"}, "kept"); err != nil {
 				t.Fatal(err)
 			}
 			st.mu.Lock()
@@ -869,13 +869,13 @@ func TestReadDoesNotLoseAPrivateMessageSentDuringTheRead(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := setup(t, noCooldown(), "alice", "bob")
 	_, _ = s.HookEvent(ctx, "alice", false) // alice's hook state is in memory
-	if err := s.Send(ctx, "bob", []string{"alice"}, "first"); err != nil {
+	if _, err := s.Send(ctx, "bob", []string{"alice"}, "first"); err != nil {
 		t.Fatal(err)
 	}
 	// A second message lands while Read is between taking the unread messages and finishing.
 	st.mu.Lock()
 	st.afterUnread = func() {
-		if err := s.Send(ctx, "bob", []string{"alice"}, "late"); err != nil {
+		if _, err := s.Send(ctx, "bob", []string{"alice"}, "late"); err != nil {
 			t.Error(err)
 		}
 	}
@@ -897,7 +897,7 @@ func TestSendSucceedsAndUpdatesHookStateWhenPruneFails(t *testing.T) {
 	s, st, _ := setup(t, set, "alice", "bob")
 	_, _ = s.HookEvent(ctx, "alice", false)
 	st.pruneErr = errors.New("disk full")
-	if err := s.Send(ctx, "bob", nil, "kept"); err != nil {
+	if _, err := s.Send(ctx, "bob", nil, "kept"); err != nil {
 		t.Fatalf("a stored message must not be reported as failed: %v", err)
 	}
 	got, _ := s.HookEvent(ctx, "alice", false)
@@ -946,7 +946,7 @@ func TestCooldownNamesTheBlockingRecipient(t *testing.T) {
 			for _, sd := range tc.sends {
 				clk.add(sd.at - elapsed)
 				elapsed = sd.at
-				err := s.Send(ctx, "a", sd.to, "hi")
+				_, err := s.Send(ctx, "a", sd.to, "hi")
 				got := ""
 				if err != nil {
 					got = err.Error()
@@ -1013,6 +1013,64 @@ func TestSetDoing(t *testing.T) {
 }
 
 // topicLines returns the topic lines among delivered messages.
+// mairc-58y: an urgent room line is delivered at every agent's next event with the lines before it, once per sender
+// per ten minutes; a later one in the window is stored unmarked and reported demoted; private messages and other
+// senders keep their own windows; an urgent line survives a cut like a mention.
+func TestUrgentLines(t *testing.T) {
+	ctx := t.Context()
+	s, st, clk := setup(t, noCooldown(), "alice", "bob", "carol")
+	event := func(name string, want ...string) {
+		t.Helper()
+		got, err := s.HookEvent(ctx, name, false)
+		if err != nil || !slices.Equal(bodies(got), want) {
+			t.Fatalf("HookEvent(%s) = %q %v, want %q", name, bodies(got), err, want)
+		}
+	}
+	send := func(from string, to []string, text string, demoted bool) {
+		t.Helper()
+		if got, err := s.Send(ctx, from, to, text); err != nil || got != demoted {
+			t.Fatalf("Send(%s, %q) = %v %v, want demoted %v", from, text, got, err, demoted)
+		}
+	}
+	event("bob")
+	send("alice", nil, "chatter", false)
+	event("bob") // the room is checked every tenth event
+	send("alice", []string{"bob"}, "!a private one", false)
+	event("bob", "pm alice: !a private one")
+	send("alice", nil, "!stop: main is broken, do not push", false)
+	event("bob", "room alice: chatter", "room alice: !stop: main is broken, do not push")
+	event("bob")
+	event("carol", "room alice: chatter", "room alice: !stop: main is broken, do not push")
+
+	clk.add(time.Minute)
+	send("alice", nil, "! ! again", true)
+	if last := st.room[len(st.room)-1]; last.Body != "again" {
+		t.Fatalf("demoted line stored as %q", last.Body)
+	}
+	if _, err := s.Send(ctx, "alice", nil, " !! "); !errors.Is(err, core.ErrEmpty) {
+		t.Fatalf("a demoted line with nothing left = %v", err)
+	}
+	event("bob") // not urgent: waits for the room check
+	send("bob", nil, "!bob has his own window", false)
+	event("carol", "room alice: again", "room bob: !bob has his own window")
+	if topic, err := s.SetTopic(ctx, "alice", "!goal: green main"); err != nil || topic != "goal: green main" {
+		t.Fatalf("SetTopic in the window = %q %v", topic, err)
+	}
+
+	clk.add(core.UrgentEvery - time.Minute)
+	send("alice", nil, "!window over", false)
+
+	cut := noCooldown()
+	cut.MaxRoomLines = 2
+	s.Reload(cut)
+	for _, text := range []string{"one", "two", "three"} {
+		send("carol", nil, text, false)
+	}
+	// bob had not had "again" nor the topic's line either
+	event("bob", "topic alice: goal: green main", "room: 3 earlier lines skipped", "room alice: !window over",
+		"room carol: two", "room carol: three")
+}
+
 func topicLines(ms []core.Message) []string {
 	var out []string
 	for _, m := range ms {
@@ -1164,10 +1222,10 @@ func TestWhoMoreAndPrefix(t *testing.T) {
 func TestHookDefaultsPrivateNextEventRoomEveryTenth(t *testing.T) {
 	ctx := t.Context()
 	s, _, _ := setup(t, noCooldown(), "alice", "bob")
-	if err := s.Send(ctx, "bob", []string{"alice"}, "pm1"); err != nil {
+	if _, err := s.Send(ctx, "bob", []string{"alice"}, "pm1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(ctx, "bob", nil, "room1"); err != nil {
+	if _, err := s.Send(ctx, "bob", nil, "room1"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.HookEvent(ctx, "alice", false)
@@ -1237,7 +1295,7 @@ func TestHookRoomMentions(t *testing.T) {
 				if !ok {
 					body = fmt.Sprintf("r%d", i)
 				}
-				if err := s.Send(ctx, "carol", nil, body); err != nil {
+				if _, err := s.Send(ctx, "carol", nil, body); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1309,13 +1367,13 @@ func TestHookRoomSkippedNotice(t *testing.T) {
 			set.CheckRoomEvery, set.MaxRoomLines = 1, 3
 			s, st, _ := setup(t, set, "alice", "bob")
 			for i := range tc.own {
-				if err := s.Send(ctx, "alice", nil, fmt.Sprintf("a%d", i+1)); err != nil {
+				if _, err := s.Send(ctx, "alice", nil, fmt.Sprintf("a%d", i+1)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			var ids []int64
 			for i := range tc.others {
-				if err := s.Send(ctx, "bob", nil, fmt.Sprintf("r%d", i+1)); err != nil {
+				if _, err := s.Send(ctx, "bob", nil, fmt.Sprintf("r%d", i+1)); err != nil {
 					t.Fatal(err)
 				}
 				ids = append(ids, st.nextID)
@@ -1344,7 +1402,7 @@ func TestHookCheckPrivateEveryThree(t *testing.T) {
 	set := noCooldown()
 	set.CheckPrivateEvery = 3
 	s, _, _ := setup(t, set, "alice", "bob")
-	if err := s.Send(ctx, "bob", []string{"alice"}, "pm1"); err != nil {
+	if _, err := s.Send(ctx, "bob", []string{"alice"}, "pm1"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 1; i <= 2; i++ {
@@ -1362,7 +1420,7 @@ func TestHookNeverDeliversOwnRoomLines(t *testing.T) {
 	set := noCooldown()
 	set.CheckRoomEvery = 1
 	s, _, _ := setup(t, set, "alice")
-	if err := s.Send(ctx, "alice", nil, "mine"); err != nil {
+	if _, err := s.Send(ctx, "alice", nil, "mine"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
@@ -1375,8 +1433,8 @@ func TestReadAfterHookShowsRoomAsHistoryAndNoPrivate(t *testing.T) {
 	set := noCooldown()
 	set.CheckRoomEvery = 1
 	s, _, _ := setup(t, set, "alice", "bob")
-	_ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
-	_ = s.Send(ctx, "bob", nil, "room1")
+	_, _ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
+	_, _ = s.Send(ctx, "bob", nil, "room1")
 	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 2 {
 		t.Fatalf("hook: %v", bodies(got))
 	}
@@ -1392,8 +1450,8 @@ func TestReadClearsHookStateSoNothingIsRedelivered(t *testing.T) {
 	set.CheckRoomEvery = 1
 	s, _, _ := setup(t, set, "alice", "bob")
 	_, _ = s.HookEvent(ctx, "alice", false) // load alice's state
-	_ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
-	_ = s.Send(ctx, "bob", nil, "room1")
+	_, _ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
+	_, _ = s.Send(ctx, "bob", nil, "room1")
 	if _, err := s.Read(ctx, "alice", 0, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -1443,7 +1501,7 @@ func TestReloadChangesLimitsImmediately(t *testing.T) {
 	set := noCooldown()
 	set.MaxPublicLen = 3
 	s.Reload(set)
-	if err := s.Send(ctx, "alice", nil, "four"); err == nil || err.Error() != "too long 4/3" {
+	if _, err := s.Send(ctx, "alice", nil, "four"); err == nil || err.Error() != "too long 4/3" {
 		t.Fatalf("after reload: %v", err)
 	}
 }
@@ -1463,9 +1521,9 @@ func TestConcurrentSendReadHook(t *testing.T) {
 			for i := range 200 {
 				switch i % 4 {
 				case 0:
-					_ = s.Send(ctx, me, nil, "hi")
+					_, _ = s.Send(ctx, me, nil, "hi")
 				case 1:
-					_ = s.Send(ctx, me, []string{peer}, "pm")
+					_, _ = s.Send(ctx, me, []string{peer}, "pm")
 				case 2:
 					_, _ = s.Read(ctx, me, 3, 0)
 				default:
@@ -1495,7 +1553,7 @@ func TestHookDoesNotRedeliverAfterADaemonRestart(t *testing.T) {
 	set := noCooldown()
 	set.CheckRoomEvery = 1
 	s, st, clk := setup(t, set, "alice", "bob")
-	if err := s.Send(ctx, "bob", nil, "before restart"); err != nil {
+	if _, err := s.Send(ctx, "bob", nil, "before restart"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 1 {
@@ -1505,7 +1563,7 @@ func TestHookDoesNotRedeliverAfterADaemonRestart(t *testing.T) {
 	if got, _ := restarted.HookEvent(ctx, "alice", false); got != nil {
 		t.Fatalf("redelivered after a daemon restart: %v", bodies(got))
 	}
-	if err := restarted.Send(ctx, "bob", nil, "after restart"); err != nil {
+	if _, err := restarted.Send(ctx, "bob", nil, "after restart"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := restarted.HookEvent(ctx, "alice", false); !slices.Equal(bodies(got), []string{"room bob: after restart"}) {
@@ -1522,7 +1580,7 @@ func TestHookDoesNotRedeliverToANewSessionOfTheSameName(t *testing.T) {
 	if _, err := s.SetName(ctx, "alice", "seatA"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(ctx, "bob", nil, "seen once"); err != nil {
+	if _, err := s.Send(ctx, "bob", nil, "seen once"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.HookEvent(ctx, "alice", false); len(got) != 1 {
