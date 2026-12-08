@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -618,22 +619,45 @@ func fetchStatus(getenv func(string) string) (daemonStatus, bool) {
 }
 
 // tailUsage is the usage line of `mairc tail`.
-const tailUsage = "usage: mairc tail [--since <duration>]"
+const tailUsage = "usage: mairc tail [--since <duration>] [--screen]"
 
 // runTail prints the room as it happens until ctx ends (Ctrl+C, exit 0): GET /v1/tail with the token, one line
 // per room message, "15:04 bob: text" in local time, "15:04 owl@spoke1: text" for a line from another machine than
-// this one. --since first prints the kept lines of that long ago. It
+// this one. --since first prints the kept lines of that long ago. --screen shows a full-screen view instead
+// (screen.go); with stdout not a terminal it prints "not a terminal" and exits 2. It
 // prints "mairc daemon unavailable" when the daemon cannot be asked, "hub only" for a machine token, and "mairc
 // daemon stopped" when the daemon ends the stream; each exits 1.
 func runTail(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tail", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	since := fs.Duration("since", 0, "")
+	screen := fs.Bool("screen", false, "")
 	if fs.Parse(args) != nil || fs.NArg() > 0 || *since < 0 {
 		_, _ = fmt.Fprintln(stderr, tailUsage)
 		return 2
 	}
-	resp, err := openTail(ctx, getenv, *since)
+	var term *os.File
+	if *screen {
+		// A terminal is what answers a size query: /dev/null is a character device too.
+		f, isFile := stdout.(*os.File)
+		if !isFile {
+			_, _ = fmt.Fprintln(stderr, "not a terminal")
+			return 2
+		}
+		if _, _, ok := termSize(f); !ok {
+			_, _ = fmt.Fprintln(stderr, "not a terminal")
+			return 2
+		}
+		term = f
+		if *since == 0 {
+			*since = screenSince
+		}
+	}
+	target, err := tailTarget(getenv)
+	var resp *http.Response
+	if err == nil {
+		resp, err = openTail(ctx, target, *since)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0
@@ -651,23 +675,18 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 		_, _ = fmt.Fprintf(stderr, "daemon answered %d\n", resp.StatusCode)
 		return 1
 	}
-	here := identity.HostName(os.Hostname)
+	if term != nil {
+		if stopped := runScreen(ctx, term, getenv, target, resp.Body); !stopped {
+			return 0
+		}
+		_, _ = fmt.Fprintln(stderr, "mairc daemon stopped")
+		return 1
+	}
 	lines := bufio.NewScanner(resp.Body)
 	for lines.Scan() {
-		var m struct {
-			AtMS    int64  `json:"at_ms"`
-			Sender  string `json:"sender"`
-			Machine string `json:"machine"`
-			Body    string `json:"body"`
+		if line, ok := tailLine(lines.Bytes(), target.here); ok {
+			_, _ = fmt.Fprintln(stdout, line)
 		}
-		if json.Unmarshal(lines.Bytes(), &m) != nil {
-			continue
-		}
-		if m.Machine != "" && m.Machine != here {
-			m.Sender += "@" + m.Machine
-		}
-		// The daemon stores only cleaned text (no control characters), so a line cannot drive the terminal.
-		_, _ = fmt.Fprintf(stdout, "%s %s: %s\n", time.UnixMilli(m.AtMS).Format("15:04"), m.Sender, m.Body)
 	}
 	if ctx.Err() != nil {
 		return 0
@@ -676,33 +695,68 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 	return 1
 }
 
+// tailLine renders one line of GET /v1/tail, "15:04 bob: text" in local time, with "@<machine>" after the sender
+// when it is not here; false for a line that does not decode.
+func tailLine(raw []byte, here string) (string, bool) {
+	var m struct {
+		AtMS    int64  `json:"at_ms"`
+		Sender  string `json:"sender"`
+		Machine string `json:"machine"`
+		Body    string `json:"body"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return "", false
+	}
+	if m.Machine != "" && m.Machine != here {
+		m.Sender += "@" + m.Machine
+	}
+	// The daemon stores only cleaned text (no control characters), so a line cannot drive the terminal.
+	return time.UnixMilli(m.AtMS).Format("15:04") + " " + m.Sender + ": " + m.Body, true
+}
+
 // tailConnect bounds each step of reaching the daemon for `mairc tail` (the connection, TLS to a hub, the answer's
 // headers); the body then lasts as long as the user watches.
 const tailConnect = 5 * time.Second
 
-// openTail asks GET /v1/tail with the token. The body of the answer lasts until ctx ends or the daemon stops.
-func openTail(ctx context.Context, getenv func(string) string, since time.Duration) (*http.Response, error) {
+// target is the daemon `mairc tail` asks: its base URL, the token, the hub's name for the screen's header and this
+// machine's name.
+type target struct {
+	base, token, hub, here string
+}
+
+// tailTarget reads the settings and the token. The hub is the host of the hub setting, else this machine.
+func tailTarget(getenv func(string) string) (target, error) {
 	p, err := config.ResolvePaths(getenv)
 	if err != nil {
-		return nil, err
+		return target{}, err
 	}
 	settings, err := config.Load(p.Config)
 	if err != nil {
-		return nil, err
+		return target{}, err
 	}
 	token, err := config.ReadToken(p.Token)
 	if err != nil {
-		return nil, err
+		return target{}, err
 	}
-	url := config.BaseURL(settings) + "/v1/tail"
+	t := target{base: config.BaseURL(settings), token: token, here: identity.HostName(os.Hostname)}
+	t.hub = t.here
+	if u, err := url.Parse(settings.Hub); err == nil && u.Hostname() != "" {
+		t.hub = u.Hostname()
+	}
+	return t, nil
+}
+
+// openTail asks GET /v1/tail with the token. The body of the answer lasts until ctx ends or the daemon stops.
+func openTail(ctx context.Context, t target, since time.Duration) (*http.Response, error) {
+	u := t.base + "/v1/tail"
 	if since > 0 {
-		url += "?since_ms=" + strconv.FormatInt(max(since.Milliseconds(), 1), 10)
+		u += "?since_ms=" + strconv.FormatInt(max(since.Milliseconds(), 1), 10)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+t.token)
 	client := &http.Client{Transport: &http.Transport{
 		Proxy: nil, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: tailConnect}).DialContext,
 		TLSHandshakeTimeout: tailConnect, ResponseHeaderTimeout: tailConnect,

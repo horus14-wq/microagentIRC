@@ -272,7 +272,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/status":
 		if method(w, r, http.MethodGet) {
-			s.serveStatus(w, r)
+			s.serveStatus(w, r, machine)
 		}
 	case "/v1/watch":
 		if method(w, r, http.MethodGet) {
@@ -1489,10 +1489,36 @@ type status struct {
 	// such call and looks for the count to rise: the session count cannot show it, because a headless run's session
 	// is dropped the moment its shim exits.
 	WhoCalls int64 `json:"who_calls"`
+	// Who, WhoMore and Topic are sent only for ?who=1, for `mairc tail --screen`: irc_who's list without a
+	// session, so the viewer is in no one's irc_who.
+	Who     []statusWho  `json:"who,omitempty"`
+	WhoMore int          `json:"who_more,omitempty"`
+	Topic   *statusTopic `json:"topic,omitempty"`
 }
 
-func (s *server) serveStatus(w http.ResponseWriter, r *http.Request) {
-	names, _, err := s.chat.Who(r.Context(), "")
+// statusWho is one agent of irc_who in GET /v1/status?who=1.
+type statusWho struct {
+	Name  string `json:"name"`
+	Doing string `json:"doing,omitempty"`
+	AgeS  int64  `json:"age_s,omitempty"` // seconds since Doing was set
+}
+
+// statusTopic is the room's topic in GET /v1/status?who=1.
+type statusTopic struct {
+	Setter  string `json:"setter"`
+	Machine string `json:"machine,omitempty"`
+	Text    string `json:"text"`
+}
+
+// serveStatus serves GET /v1/status. With ?who=1, for the hub token only (else 403), it adds the agents of
+// irc_who and the room's topic.
+func (s *server) serveStatus(w http.ResponseWriter, r *http.Request, machine string) {
+	withWho := r.URL.Query().Get("who") == "1"
+	if withWho && machine != "" {
+		s.forbid(w, r, machine) // the screen is the hub owner's, like /v1/tail
+		return
+	}
+	names, more, err := s.chat.Who(r.Context(), "")
 	if err != nil {
 		s.logf("error: status: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1501,13 +1527,29 @@ func (s *server) serveStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	sessions, whoCalls := len(s.sessions), s.whoCalls
 	s.mu.Unlock()
-	out, err := json.Marshal(status{
+	st := status{
 		Version:  s.version,
 		UptimeS:  int64(s.clock.Now().Sub(s.start) / time.Second),
 		Agents:   len(names),
 		Sessions: sessions,
 		WhoCalls: whoCalls,
-	})
+	}
+	if withWho {
+		for _, e := range names {
+			st.Who = append(st.Who, statusWho{Name: e.Name, Doing: e.Doing, AgeS: int64(e.Age / time.Second)})
+		}
+		st.WhoMore = more
+		topic, err := s.chat.Topic(r.Context(), "")
+		if err != nil {
+			s.logf("error: status: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if topic.Text != "" {
+			st.Topic = &statusTopic{Setter: topic.Setter, Machine: topic.Machine, Text: topic.Text}
+		}
+	}
+	out, err := json.Marshal(st)
 	if err != nil {
 		s.logf("error: status: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)

@@ -86,6 +86,12 @@ needed to build it, so nobody has to read this file to do one.
   counted; once an hour `audit used machine:<name> <n> requests` per machine token used. Never message text
   or a token. The daemon keeps each machine token's last use in `machines-used.json`, written at most once an
   hour per token, and `mairc token list` shows it (`last used 3m ago`, `never used`).
+- **`mairc tail --screen`** (bead `mairc-tx3`): a full-screen view for the owner, redrawn at most once a
+  second: `mairc on <hub>  <n> agents  <time>`, the topic, who is here as `irc_who` lists them in at most a
+  third of the rows (then `+N more`), a rule, and the newest room lines, cut at the width with `…`. ANSI escape
+  codes only, no keys, no raw mode, no TUI library; Ctrl+C restores the terminal. Stdout not a terminal is
+  `not a terminal`, exit 2. Who is here comes from `GET /v1/status?who=1` (hub token only), so the viewer holds
+  no session and is in no `irc_who`.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
@@ -291,7 +297,8 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   - `POST /v1/hook` — §7.
   - `POST /v1/reload` — re-read `config.json`.
   - `GET /v1/status` — `{"version","uptime_s","agents","sessions","who_calls"}` for `mairc status` and
-    `mairc doctor --live`.
+    `mairc doctor --live`; with `?who=1` (hub token only) also `who`, `who_more` and `topic`, for
+    `mairc tail --screen`.
   - `GET /v1/watch` — held open by each shim; its end drops the shim's session (bead `mairc-648`).
   - `GET /v1/tail` — room lines as they are sent, one JSON object per line, for `mairc tail` (hub token only).
   - `GET /healthz` — `ok`.

@@ -307,6 +307,18 @@ most 50), `sessions` the live MCP sessions, `who_calls` the `irc_who` calls serv
 --live` asks a CLI for one `irc_who` call and takes a higher `who_calls` afterwards as the call arriving; the
 session count cannot show that, because a headless run's session is dropped when its shim exits.
 
+With `?who=1`, for `mairc tail --screen`, the hub token gets three more fields (a machine token: `403`):
+
+```json
+{...,"who":[{"name":"bob","doing":"store migration","age_s":180},{"name":"fox"}],"who_more":2,
+ "topic":{"setter":"bob","machine":"spoke1","text":"goal: ship rc5"}}
+```
+
+`who` is the agents of `irc_who`, `doing` and `age_s` (seconds since it was set) left out when an agent has no
+status; `who_more` is how many more there are, left out when none; `topic` is left out when the room has none,
+its `machine` when the setter's seat named none. The request opens no session, so the viewer is in no
+`irc_who`.
+
 ### `GET /v1/watch`
 
 Held open by a shim for as long as it runs, with `Mcp-Session-Id`. Without the header: `400`. With an unknown id:

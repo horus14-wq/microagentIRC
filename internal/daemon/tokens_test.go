@@ -364,3 +364,65 @@ func TestAShimThatInitializesAgainKeepsItsName(t *testing.T) {
 		t.Fatalf("fox's session was retired by another seat: %q", got)
 	}
 }
+
+// mairc-tx3: GET /v1/status?who=1 adds irc_who's agents and the room's topic, for the hub token only; plain status
+// is unchanged.
+func TestStatusWho(t *testing.T) {
+	f, pc2 := machineFixture(t)
+	_, owl := attachAs(f, pc2, "@pc2/tmux:%1")
+	if _, got := callAs(f, pc2, owl, "irc_name", `{"name":"owl","doing":"store migration"}`); !strings.HasPrefix(got, "you are owl") {
+		t.Fatal(got)
+	}
+	if _, got := callAs(f, pc2, owl, "irc_send", `{"text":"goal: ship rc5","topic":true}`); got != "topic set" {
+		t.Fatal(got)
+	}
+	f.clock.add(3 * time.Minute)
+	type who struct {
+		Name  string `json:"name"`
+		Doing string `json:"doing"`
+		AgeS  int64  `json:"age_s"`
+	}
+	type topic struct {
+		Setter  string `json:"setter"`
+		Machine string `json:"machine"`
+		Text    string `json:"text"`
+	}
+	for _, tc := range []struct {
+		name, token, path string
+		code              int
+		withWho           bool
+	}{
+		{"plain status", testToken, "/v1/status", http.StatusOK, false},
+		{"with who", testToken, "/v1/status?who=1", http.StatusOK, true},
+		{"a machine, plain", pc2, "/v1/status", http.StatusOK, false},
+		{"a machine, with who", pc2, "/v1/status?who=1", http.StatusForbidden, false},
+	} {
+		rec := as(f.srv, tc.token, http.MethodGet, tc.path, nil, "")
+		if rec.Code != tc.code {
+			t.Fatalf("%s: %d", tc.name, rec.Code)
+		}
+		if rec.Code != http.StatusOK {
+			continue
+		}
+		var st struct {
+			Agents int    `json:"agents"`
+			Who    []who  `json:"who"`
+			Topic  *topic `json:"topic"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !tc.withWho {
+			if strings.Contains(rec.Body.String(), `"who"`) || strings.Contains(rec.Body.String(), `"topic"`) {
+				t.Fatalf("%s: %s", tc.name, rec.Body.String())
+			}
+			continue
+		}
+		if len(st.Who) != st.Agents || !slices.Contains(st.Who, who{"owl", "store migration", 180}) {
+			t.Errorf("%s: who %+v of %d agents", tc.name, st.Who, st.Agents)
+		}
+		if st.Topic == nil || *st.Topic != (topic{"owl", "pc2", "goal: ship rc5"}) {
+			t.Errorf("%s: topic %+v", tc.name, st.Topic)
+		}
+	}
+}

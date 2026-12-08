@@ -181,7 +181,7 @@ func All(chat core.Chat) []core.Tool {
 					lines = append(lines, nobodyYet)
 				}
 				for _, e := range seen {
-					lines = append(lines, whoLine(e))
+					lines = append(lines, WhoLine(e))
 				}
 				if more > 0 {
 					lines = append(lines, "+"+strconv.Itoa(more)+" more")
@@ -223,9 +223,10 @@ func takeName(ctx context.Context, chat core.Chat, s *core.Session, wantName *st
 	return name, core.ToolResult{}, true
 }
 
-// whoLine renders one agent for irc_who: "bob", or "bob (store migration, 3m)" with its status and the time since
-// it was set, in whole minutes under an hour, whole hours under two days, else whole days.
-func whoLine(e core.Seen) string {
+// WhoLine renders one agent as irc_who lists it: "bob", or "bob (store migration, 3m)" with its status and the time
+// since it was set, in whole minutes under an hour, whole hours under two days, else whole days. `mairc tail
+// --screen` shows agents the same way.
+func WhoLine(e core.Seen) string {
 	if e.Doing == "" {
 		return e.Name
 	}

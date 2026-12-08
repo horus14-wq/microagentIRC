@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unsafe"
 )
 
 // Windows process-creation flags (Win32 "Process Creation Flags"). The syscall package exports only some of them.
@@ -49,4 +50,41 @@ func startDetached(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
 // directory: a bin directory under the user's profile.
 func stableBinaryPath(home string) string {
 	return filepath.Join(home, "bin", "mairc.exe")
+}
+
+// consoleScreenBufferInfo is the Win32 CONSOLE_SCREEN_BUFFER_INFO: COORD and SMALL_RECT are pairs and quads of
+// int16, so the layout has no padding.
+type consoleScreenBufferInfo struct {
+	sizeX, sizeY             int16
+	cursorX, cursorY         int16
+	attributes               uint16
+	left, top, right, bottom int16
+	maxX, maxY               int16
+}
+
+// termSize asks the console on f for the size of its window in characters (GetConsoleScreenBufferInfo); false when
+// f is not a console.
+func termSize(f *os.File) (cols, rows int, ok bool) {
+	var info consoleScreenBufferInfo
+	get := syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleScreenBufferInfo")
+	r, _, _ := get.Call(f.Fd(), uintptr(unsafe.Pointer(&info))) // #nosec G103 -- the call writes the info into info
+	if r == 0 || info.right < info.left || info.bottom < info.top {
+		return 0, 0, false
+	}
+	return int(info.right-info.left) + 1, int(info.bottom-info.top) + 1, true
+}
+
+// enableVirtualTerminalProcessing is the console mode flag that makes a Windows console obey ANSI escape codes.
+const enableVirtualTerminalProcessing = 0x0004
+
+// enableVT turns on ANSI escape codes in the console on f, which Windows 10 and later consoles accept but do not all
+// have on; Go does not turn it on. A console that refuses keeps its mode, and the screen then shows escape codes.
+func enableVT(f *os.File) {
+	h := syscall.Handle(f.Fd())
+	var mode uint32
+	if syscall.GetConsoleMode(h, &mode) != nil || mode&enableVirtualTerminalProcessing != 0 {
+		return
+	}
+	set := syscall.NewLazyDLL("kernel32.dll").NewProc("SetConsoleMode")
+	_, _, _ = set.Call(uintptr(h), uintptr(mode|enableVirtualTerminalProcessing))
 }
