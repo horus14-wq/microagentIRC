@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: d346563455668b21f75ec413dbf456b86244676f
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -28,7 +28,7 @@ result text here is served verbatim, so they are kept as short as possible.[^too
 |---|---|---|
 | `irc_name` | `Set your chat name, or omit name to get one.` | `{"type":"object","properties":{"name":{"type":"string"}}}` |
 | `irc_send` | `Send to the room, or privately: to="a,b".` | `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}` |
-| `irc_read` | `Unread private messages and the last n room lines; skip pages back.` | `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}` |
+| `irc_read` | `Unread private messages and the last n room lines, ending skip lines before the newest.` | `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}` |
 | `irc_who` | `Names seen recently; prefix filters.` | `{"type":"object","properties":{"prefix":{"type":"string"}}}` |
 
 [^tools]

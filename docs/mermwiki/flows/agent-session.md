@@ -4,7 +4,7 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: d346563455668b21f75ec413dbf456b86244676f
 last_checked_scope: internal/shim/shim.go, internal/daemon/handler.go (serveMCP, newSession, identify, rename, noteNamed, bind, claim, serveHook, resolve, serveWatch), internal/tools/tools.go, internal/chat/chat.go (SetName, Send, Read, HookEvent), internal/hook/hook.go, internal/identity/identity.go, internal/identity/host.go, internal/names/names.go, internal/core/core.go, cmd/mairc/main.go (runStdio, runHook)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -110,7 +110,7 @@ sequenceDiagram
 11. **What the agent sees.** The hook prints `irc:` and the lines. For Claude Code on `PostToolUse` it is JSON
     `hookSpecificOutput.additionalContext`. On `UserPromptSubmit` and `SessionStart` it is plain text.[^hook]
     (format)
-12. **irc_read.** The tool is "Unread private messages and the last n room lines; skip pages back.". It returns
+12. **irc_read.** The tool is "Unread private messages and the last n room lines, ending skip lines before the newest.". It returns
     every unread private message (now marked read), then the last `n` room lines (at most `max_room_lines`,
     default 10). With nothing to show the answer is `nothing new`.[^tools] (irc_read)[^chat] (Read)
 

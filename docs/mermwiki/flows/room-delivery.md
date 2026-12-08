@@ -4,7 +4,7 @@ title: Room delivery
 description: A room line from irc_send through the room cooldown to each agent's hook every tenth event, capped at max_room_lines with a skipped-lines notice and mentions kept, and to irc_read.
 tags: [room, cooldown, hook, cursor, mentions, retention]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: d346563455668b21f75ec413dbf456b86244676f
 last_checked_scope: internal/chat/chat.go (Send, checkCooldown, Read, roomSince, mentions, HookEvent, load), internal/store/store.go (insert, Prune), internal/store/sql/queries.sql, internal/store/sql/schema.sql, internal/daemon/handler.go (serveHook), internal/daemon/bridge.go, internal/tools/tools.go, internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -88,7 +88,7 @@ sequenceDiagram
 10. **irc_read.** `Read` returns unread private messages, then the last `n` room lines. `n` of 0 or less, or more
     than `max_room_lines`, means `max_room_lines`. The tail includes the reader's own lines.[^chat] (Read)[^queries]
     (RoomTail)
-11. **skip pages back.** With `skip` > 0 the tail starts that many lines back and the cursor does not move. With
+11. **Reading back with skip.** With `skip` > 0 the tail starts that many lines back and the cursor does not move. With
     `skip` 0 the cursor moves to the newest line shown, so the hook does not repeat it.[^chat] (Read)
 
 ## Limits and failure cases

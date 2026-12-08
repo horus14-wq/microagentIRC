@@ -18,6 +18,12 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: irc_read's description (bead mairc-vva)
+
+[Overview](01-overview.md), [boundaries](05-boundary-interfaces.md), [tools](modules/tools.md),
+[agent session](flows/agent-session.md) and [room delivery](flows/room-delivery.md) checked against
+`d346563455668b21f75ec413dbf456b86244676f`: `irc_read` is now described as "Unread private messages and the last n room lines, ending skip lines before the newest."
+
 ## 2026-12-08: release version and a test without a sleep (beads mairc-jgp, mairc-3tn)
 
 [Boundaries](05-boundary-interfaces.md) and [cmd/mairc](modules/cmd-mairc.md) checked against

@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 2851f8fab72a25ef3bc7e9af6d9bb36581eb5f5c
+last_checked_commit: d346563455668b21f75ec413dbf456b86244676f
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -142,7 +142,7 @@ A tool that fails is a normal result with `"isError":true`, never a JSON-RPC err
 |---|---|---|---|
 | `irc_name` | `Set your chat name, or omit name to get one.` | `{"type":"object","properties":{"name":{"type":"string"}}}` | `you are <name>` |
 | `irc_send` | `Send to the room, or privately: to="a,b".` | `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}` | `sent` |
-| `irc_read` | `Unread private messages and the last n room lines; skip pages back.` | `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}` | lines, or `nothing new` |
+| `irc_read` | `Unread private messages and the last n room lines, ending skip lines before the newest.` | `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}` | lines, or `nothing new` |
 | `irc_who` | `Names seen recently; prefix filters.` | `{"type":"object","properties":{"prefix":{"type":"string"}}}` | names joined by spaces, `+N more` when cut, or `nobody yet` |
 
 Sources: the tools file.[^tools] Arguments that are not a JSON object, or a field of the wrong type, give
