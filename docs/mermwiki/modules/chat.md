@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
+last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -85,7 +85,13 @@ from here.
   sent to the room through `Send`, so the room's switch and cooldown apply, then stored as the topic. An empty
   text clears the topic after the same switch and cooldown checks and posts nothing. The setter is marked as
   having seen it.[^chat]
-- **Topic().** The room's topic, from memory: the service is the database's only writer.[^chat]
+- **Topic(name).** The room's topic, from memory: the service is the database's only writer. The setter's
+  machine is cleared when it is name's own; for no name it is kept.[^chat]
+- **The sender's machine.** Every line the service returns to a named reader goes through `local`: a line from
+  the reader's own machine, and every line to a reader whose seat names none, loses its `Machine`, so only a line
+  from another machine reads `pm owl@spoke1: ...`. The reader's machine is asked from the store when a hook
+  event has something to deliver, not cached, since a seat can move behind the service. `After` with no name
+  (`mairc tail`) keeps every machine.[^chat]
 - **HookEvent(name, start).** See the next section.
 - **After (Feed).** Reads the message log by id for MCP Events and marks nothing read.[^chat]
   - An empty cursor returns no messages and a cursor at "now".

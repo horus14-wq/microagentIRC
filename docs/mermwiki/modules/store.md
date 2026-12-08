@@ -4,7 +4,7 @@ title: internal/store
 description: The SQLite implementation of core.Store and core.Bindings - one connection, 4 tables, 42 named queries, pruning with a per-recipient unread ceiling of 500.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -38,7 +38,8 @@ diagram, is on the [database page](../04-database.md).
 - At open, in this order:[^store]
   1. The schema is applied.
   2. `caseless()` rebuilds, once, an older schema whose name columns lacked `NOCASE`.
-  3. `addColumn` adds `pm_dropped`, `doing` and `doing_ms` to an older `agent` table.
+  3. `addColumn` adds `pm_dropped`, `doing` and `doing_ms` to an older `agent` table, and `machine` to an older
+     `message` and `topic` table.
   4. `parseQueries` splits `queries.sql` at each `-- name:` line, and every statement is prepared.
 - `*Store` has the Store and Bindings methods listed on the [core page](core.md).[^core]
 
@@ -56,9 +57,9 @@ There are 4 tables and 3 indexes.[^schema]
 | Table | Key columns |
 |---|---|
 | `agent` | `name` (NOCASE, primary key), `seat` (UNIQUE), `last_seen_ms`, `last_public_ms`, `last_private_ms`, `room_cursor`, `pm_dropped`, `doing` (the status, `''` for none) and `doing_ms`. It is `WITHOUT ROWID`. |
-| `message` | `id` (AUTOINCREMENT), `at_ms`, `sender` (NOCASE), `kind` (CHECK room or pm), `body` |
+| `message` | `id` (AUTOINCREMENT), `at_ms`, `sender` (NOCASE), `kind` (CHECK room or pm), `body`, `machine` (the sender's seat's machine when it sent, `''` for none) |
 | `delivery` | `message_id` (foreign key, ON DELETE CASCADE), `recipient` (NOCASE), `delivered_ms` (NULL means unread). Primary key is (`message_id`, `recipient`). |
-| `topic` | `id` (primary key, always 1), `text`, `setter`, `at_ms`: the room's topic, one row while it has one. Pruning leaves it. |
+| `topic` | `id` (primary key, always 1), `text`, `setter`, `at_ms`, `machine`: the room's topic, one row while it has one. Pruning leaves it. |
 | `hook_session` | `session` (primary key), `name`, `last_used_ms` |
 
 The indexes are `message_room` (partial), `message_at` and `delivery_unread` (partial).[^schema]

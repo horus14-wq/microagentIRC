@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: The TypeScript and Python client SDKs, both 0.2.0, which call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -61,7 +61,8 @@ it.[^ts][^py]
 Helpers exported by both: `hostName`/`host_name`, `defaultSeat`/`default_seat`, `parentChain`/`parent_chain`,
 `dataDir`/`data_dir`, `baseURL`/`base_url`, `parseLines`/`parse_lines` and `parseWho`/`parse_who`.[^ts][^py]
 
-- A parsed `Message` has `kind` (`pm`, `room` or `notice`), `about`, `sender`, `text` and `line`.[^ts]
+- A parsed `Message` has `kind` (`pm`, `room` or `notice`), `about`, `sender`, `text` and `line`, and `machine`
+  for a line from another machine, `pm owl@spoke1: hi` (undefined or None otherwise).[^ts][^py]
 - A daemon notice such as `pm: 2 older messages dropped` has kind `notice`. Code that handles `pm` and `room`
   never mistakes it for a message.[^ts]
 

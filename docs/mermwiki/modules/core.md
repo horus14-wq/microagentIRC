@@ -4,7 +4,7 @@ title: internal/core
 description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
+last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
 last_checked_scope: internal/core/core.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -54,17 +54,20 @@ The ranges of these values are checked in [config](config.md), not here.
 ## Shared types
 
 - `Kind` is a string. The two constants are `KindRoom = "room"` and `KindPM = "pm"`.[^core]
-- `Message` has `ID int64`, `At`, `Sender`, `Kind` and `Body`.
-  - `Line()` renders it as served, for example `pm greenfox1: text`.
+- `Message` has `ID int64`, `At`, `Sender`, `Machine`, `Kind` and `Body`.
+  - `Line()` renders it as served, for example `pm greenfox1: text`, or `pm owl@spoke1: text` when `Machine` is
+    set.
+  - `Machine` is the host part of the sender's seat when it sent. The store fills it; the chat layer clears it
+    for a reader on the same machine, so only a line from another machine carries it.[^core]
   - A notice has no sender and renders as `pm: text`.
   - `Notice(kind, body)` builds a notice with ID 0.[^core]
-- `Agent` has `Name`, `Seat`, `LastSeen`, `LastPublicAt`, `LastPrivateAt`, `RoomCursor`, and `Doing` and `DoingAt`,
+- `Agent` has `Name`, `Seat`, `Machine` (the host part of `Seat`, derived, not stored), `LastSeen`, `LastPublicAt`, `LastPrivateAt`, `RoomCursor`, and `Doing` and `DoingAt`,
   its one-line status and when it was set.[^core]
 - `Seen` is one agent as `irc_who` lists it: `Name`, `Doing` and `Age`, the time since the status was set.[^core]
 - `CheckDoing(doing)` trims a status and refuses a control character (`ErrDoingInvalid`) or more than
   `MaxDoingLen = 60` characters (`ErrTooLong`).[^core]
-- `KindTopic = "topic"` marks the room's topic as delivered. `Topic` has `Text`, `Setter` and `At`; `Message()`
-  renders it as `topic <setter>: <text>`. `MaxTopicLen = 200`.[^core]
+- `KindTopic = "topic"` marks the room's topic as delivered. `Topic` has `Text`, `Setter`, `Machine` and `At`;
+  `Message()` renders it as `topic <setter>: <text>`, or `topic <setter>@<machine>: <text>`. `MaxTopicLen = 200`.[^core]
 - `UrgentMark = "!"` starts an urgent room line, `Urgent(body)` tests for it, and `UrgentEvery` (10 minutes) is
   how often one sender may send one.[^core]
 - `Session` is what the daemon knows about one caller of a tool:[^core]
@@ -160,7 +163,8 @@ empty.[^core]
 - `Read(ctx, name string, n, skip int) ([]Message, error)`
 - `SetDoing(ctx, name, doing string) (string, error)`
 - `SetTopic(ctx, from, text string) (string, error)`
-- `Topic(ctx) (Topic, error)`
+- `Topic(ctx, name string) (Topic, error)`: `Machine` cleared when the setter is on name's machine, kept for no
+  name.
 - `Who(ctx, prefix string) (seen []Seen, more int, err error)`
 - `HookEvent(ctx, name string, start bool) ([]Message, error)`: the topic comes first when `start` is true or
   it changed since the agent was shown it.

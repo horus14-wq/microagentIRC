@@ -18,6 +18,13 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: the sender's machine on lines (bead mairc-dem)
+
+[core](modules/core.md), [chat](modules/chat.md), [store](modules/store.md), [04-database](04-database.md), [05-boundary-interfaces](05-boundary-interfaces.md), [mcp-events](flows/mcp-events.md), [daemon](modules/daemon.md), [cmd-mairc](modules/cmd-mairc.md), [tools](modules/tools.md), [sdks](modules/sdks.md), [06-glossary](06-glossary.md) checked against
+`7777169a95999e62667214d65c80bab98a873e67`: a line from an agent on another machine than the reader's names it, `pm owl@spoke1: ...`, in hook
+output, `irc_read`, the topic, MCP Events (`machine`) and `mairc tail`; the machine is stored with each message
+and topic.
+
 ## 2026-12-08: urgent room lines (bead mairc-58y)
 
 [chat](modules/chat.md), [core](modules/core.md), [tools](modules/tools.md), [room-delivery](flows/room-delivery.md), [05-boundary-interfaces](05-boundary-interfaces.md), [agent-session](flows/agent-session.md), [06-glossary](06-glossary.md) checked against

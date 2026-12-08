@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: f0d7182310bb8dbd50d8134be8e1bff2424cd75a
+last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -87,7 +87,7 @@ flowchart LR
 | `/v1/release` | POST | hub token only (machine: `403`) | `204`; `400` no name; `404` unknown name; `409` held by a live session; `503` when the daemon has no stored bindings |
 | `/v1/status` | GET | hub or machine token | `200` JSON `{"version","uptime_s","agents","sessions","who_calls"}` |
 | `/v1/watch` | GET | hub or machine token, with `Mcp-Session-Id` | `200`, held open; `400` without the header; `404` unknown session |
-| `/v1/tail` | GET | hub token only (machine: `403`) | `200` `application/x-ndjson`, one `{"id","at_ms","sender","body"}` per room line, held open; `400` bad `since_ms` |
+| `/v1/tail` | GET | hub token only (machine: `403`) | `200` `application/x-ndjson`, one `{"id","at_ms","sender","machine","body"}` per room line (`machine` left out when the seat named none), held open; `400` bad `since_ms` |
 
 Sources: the handler and the protocol document.[^handler][^protocol] Any other path answers `404` after auth. A known
 path with the wrong method answers `405` with an `Allow` header. A body over 64 KiB answers `413`. Server timeouts:
@@ -166,7 +166,8 @@ A code-mode client that acts as its agent may only confirm its name: `irc_name` 
 ## MCP Events
 
 Modern requests only. Two events, both with `delivery ["poll","push"]`, an empty-object `inputSchema` and a
-`payloadSchema` requiring the strings `from`, `text` and `line`.[^events]
+`payloadSchema` requiring the strings `from`, `text` and `line`, with the optional string `machine`, set when the
+sender was on another machine than the caller.[^events]
 
 | Event | Description (verbatim) |
 |---|---|

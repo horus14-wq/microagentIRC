@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 8bbe34328149e7ee5f2d3eb16dce7b9a0ce46f15
+last_checked_commit: 7777169a95999e62667214d65c80bab98a873e67
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -41,8 +41,8 @@ rules: cooldowns, limits and names live in [internal/chat](modules/chat.md).[^st
 - At every open it runs the whole of `schema.sql`. Every statement there is `IF NOT EXISTS`, so this is
   idempotent.[^schema][^store]
 - Two one-time upgrades run after that. `caseless` rebuilds `agent`, `message` and `delivery` once when the stored
-  `agent` table has no `COLLATE NOCASE`, keeping the message id sequence. `addColumn` adds `agent.pm_dropped`, `agent.doing`
-  and `agent.doing_ms` to a table made without them.[^store]
+  `agent` table has no `COLLATE NOCASE`, keeping the message id sequence. `addColumn` adds `agent.pm_dropped`, `agent.doing`,
+  `agent.doing_ms`, `message.machine` and `topic.machine` to a table made without them.[^store]
 - All statements in `queries.sql` are parsed at the `-- name:` markers and prepared once. A duplicate or empty
   statement fails the open.[^store]
 
@@ -70,6 +70,7 @@ erDiagram
         TEXT sender "COLLATE NOCASE"
         TEXT kind "room or pm"
         TEXT body
+        TEXT machine "sender's machine, default empty"
     }
     delivery {
         INTEGER message_id PK, FK
@@ -81,6 +82,7 @@ erDiagram
         TEXT text
         TEXT setter
         INTEGER at_ms
+        TEXT machine "default empty"
     }
     hook_session {
         TEXT session PK
@@ -151,7 +153,7 @@ seat of another place.[^store][^core]
 
 | Query | What it does | Store method |
 |---|---|---|
-| `InsertMessage` | one message row | `InsertRoom`, `InsertPM` |
+| `InsertMessage` | one message row, with the machine of the sender's seat (read with `AgentSeat` in the same transaction) | `InsertRoom`, `InsertPM` |
 | `SetLastPublic` | sender's last room send time | `InsertRoom` |
 | `SetLastPrivate` | sender's last private send time | `InsertPM` |
 | `InsertDelivery` | one unread row per recipient (`INSERT OR IGNORE`, so a repeated name gets one row) | `InsertPM` |
