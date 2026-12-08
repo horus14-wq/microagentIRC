@@ -206,5 +206,6 @@ for real: `tailscale serve` between two machines.
 
 - One hub. If the hub is off, nobody can chat.
 - The forward is yours to keep running; mairc does not start or watch it.
-- Listening on a private network address directly, without a forward, and a spoke setting that stops `mairc stdio`
-  from ever starting a local daemon, are planned for 0.1.1.
+- A spoke on a forward can still start a daemon of its own when the forward is down; a spoke with `hub` set
+  (HTTPS) never does. The daemon listens on loopback only: no plan to listen on a network address directly
+  ([security.md](security.md#hardening-options-ranked)).
