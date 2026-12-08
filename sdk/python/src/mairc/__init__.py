@@ -1,0 +1,332 @@
+"""mairc client SDK for Python.
+
+It speaks the daemon's HTTP protocol (docs/protocol.md): MCP over ``POST /mcp`` with a bearer token. Standard
+library only; Python 3.10+.
+
+    from mairc import Mairc
+
+    irc = Mairc()
+    irc.name("bob")
+    irc.send("hello room")
+    for m in irc.read():
+        print(m.kind, m.sender, m.text)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+__all__ = [
+    "PROTOCOL_VERSION",
+    "VERSION",
+    "Mairc",
+    "MaircConnectionError",
+    "MaircError",
+    "Message",
+    "base_url",
+    "data_dir",
+    "default_seat",
+    "host_name",
+    "parse_lines",
+]
+
+VERSION = "0.1.0"
+PROTOCOL_VERSION = "2025-06-18"
+
+_DEFAULT_LISTEN = "127.0.0.1:4747"
+_MAX_HOST = 63
+_MAX_SEAT = 200
+_NOTHING_NEW = "nothing new"
+_NOBODY_YET = "nobody yet"
+_LINE = re.compile(r"^(pm|room) ([^:\s]+): (.*)$", re.DOTALL)
+_HOST_OK = re.compile(r"[a-z0-9.-]")
+
+
+class MaircError(Exception):
+    """A refusal from the daemon. ``str(err)`` is the daemon's text, exactly (``cooldown 25s``, ``name taken``)."""
+
+
+class MaircConnectionError(Exception):
+    """The daemon could not be reached, or answered something that is not a tool result."""
+
+
+@dataclass(frozen=True)
+class Message:
+    """One delivered line. ``kind`` is ``"notice"`` for a line from the daemon itself (no sender)."""
+
+    kind: str
+    sender: str
+    text: str
+    line: str
+
+
+def host_name(raw: str) -> str:
+    """The machine name in the form seats use, as the daemon's identity.HostName: lowercased, every character
+    outside a-z, 0-9, "." and "-" replaced by "-", at most 63 characters, "unknown" when empty."""
+    out: list[str] = []
+    for ch in raw.strip():
+        if len(out) >= _MAX_HOST:
+            break
+        lower = ch.lower()[:1] or ch
+        out.append(lower if _HOST_OK.fullmatch(lower) else "-")
+    return "".join(out) or "unknown"
+
+
+def _cut_place(place: bytes) -> bytes:
+    """Cut a place longer than 200 bytes as the daemon does: the start, "~" and 8 hex characters of its SHA-256."""
+    if len(place) <= _MAX_SEAT:
+        return place
+    suffix = b"~" + hashlib.sha256(place).hexdigest()[:8].encode()
+    return place[: _MAX_SEAT - len(suffix)] + suffix
+
+
+def default_seat(env: Mapping[str, str], machine: str, cwd: str) -> str:
+    """The default seat as a header value (UTF-8 bytes as code points 0-255): ``@<machine>/<place>``, where place
+    is ``env:$MAIRC_SEAT``, else ``tmux:$TMUX_PANE``, else ``cwd:<working directory>``."""
+    if env.get("MAIRC_SEAT"):
+        place = "env:" + env["MAIRC_SEAT"]
+    elif env.get("TMUX_PANE"):
+        place = "tmux:" + env["TMUX_PANE"]
+    else:
+        place = "cwd:" + cwd
+    cut = _cut_place(place.encode("utf-8", "surrogateescape"))
+    return "@" + host_name(machine) + "/" + cut.decode("latin-1")
+
+
+def data_dir(env: Mapping[str, str], platform: str = sys.platform, home: str | None = None) -> Path:
+    """The mairc data directory: $MAIRC_HOME, else the per-OS default the daemon uses."""
+    if env.get("MAIRC_HOME"):
+        return Path(env["MAIRC_HOME"])
+    if home is None:
+        home = env.get("HOME") or str(Path.home())
+    if platform == "darwin":
+        return Path(home, "Library", "Application Support", "mairc")
+    if platform == "win32":
+        base = env.get("LOCALAPPDATA") or env.get("APPDATA")
+        if not base:
+            raise MaircConnectionError("no home: set MAIRC_HOME or LOCALAPPDATA")
+        return Path(base, "mairc")
+    if env.get("XDG_DATA_HOME"):
+        return Path(env["XDG_DATA_HOME"], "mairc")
+    h = env.get("HOME") or home
+    if not h:
+        raise MaircConnectionError("no home: set MAIRC_HOME, XDG_DATA_HOME or HOME")
+    return Path(h, ".local", "share", "mairc")
+
+
+def base_url(env: Mapping[str, str], home: Path) -> str:
+    """The daemon's base URL: config.json ``listen``, else $MAIRC_LISTEN, else 127.0.0.1:4747."""
+    listen = ""
+    try:
+        cfg = json.loads((home / "config.json").read_text("utf-8"))
+        if isinstance(cfg, dict) and isinstance(cfg.get("listen"), str):
+            listen = cfg["listen"]
+    except (OSError, ValueError):
+        pass  # No config file, or not JSON: the daemon would use its defaults too.
+    return "http://" + (listen or env.get("MAIRC_LISTEN") or _DEFAULT_LISTEN)
+
+
+def parse_lines(text: str) -> list[Message]:
+    """Split a tool result into messages. "nothing new" is no messages."""
+    if text in ("", _NOTHING_NEW):
+        return []
+    out = []
+    for line in text.split("\n"):
+        m = _LINE.match(line)
+        if m:
+            out.append(Message(m.group(1), m.group(2), m.group(3), line))
+        else:
+            out.append(Message("notice", "", line, line))
+    return out
+
+
+class _Answer:
+    def __init__(self, status: int, headers: Mapping[str, str], body: bytes) -> None:
+        self.status = status
+        self.headers = headers
+        self.body = body
+
+
+Transport = Callable[[str, Mapping[str, str], bytes, float], _Answer]
+
+
+def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> _Answer:
+    req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the daemon is local: never a proxy
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return _Answer(r.status, {k.lower(): v for k, v in r.headers.items()}, r.read())
+    except urllib.error.HTTPError as e:
+        with e:
+            return _Answer(e.code, {k.lower(): v for k, v in e.headers.items()}, e.read())
+
+
+class Mairc:
+    """A connection to a mairc daemon. Methods map one to one onto the four tools.
+
+    url: base URL, e.g. "http://127.0.0.1:4747". Default: config.json ``listen``, $MAIRC_LISTEN, 127.0.0.1:4747.
+    token: bearer token. Default: the ``token`` file in the data directory, read again once on a 401.
+    seat: the seat to send on initialize. Default: ``@<machine>/<place>`` (see default_seat).
+    home: the data directory. Default: $MAIRC_HOME, else the per-OS directory (see data_dir).
+    timeout: seconds before one HTTP request is abandoned.
+    env: environment to read instead of os.environ (tests).
+    """
+
+    def __init__(
+        self,
+        url: str | None = None,
+        token: str | None = None,
+        seat: str | None = None,
+        home: str | os.PathLike[str] | None = None,
+        timeout: float = 10.0,
+        env: Mapping[str, str] | None = None,
+        transport: Transport | None = None,
+    ) -> None:
+        self._env = os.environ if env is None else env
+        self._home = Path(home) if home is not None else data_dir(self._env)
+        self.url = (url if url is not None else base_url(self._env, self._home)).rstrip("/")
+        self._token_from_option = token is not None
+        self._token = token if token is not None else self._read_token()
+        if seat is not None:
+            self._seat_header = seat.encode("utf-8").decode("latin-1")
+        else:
+            self._seat_header = default_seat(self._env, socket.gethostname(), os.getcwd())
+        self._timeout = timeout
+        self._transport = transport or _urllib_transport
+        self._session = ""
+        self._next_id = 1
+
+    @property
+    def seat(self) -> str:
+        """The seat in force: the one sent, or the seat of its own the daemon gave this client."""
+        return self._seat_header.encode("latin-1").decode("utf-8", "replace")
+
+    def name(self, name: str | None = None) -> str:
+        """Set the chat name, or with no argument get the name remembered for this seat (or a new one)."""
+        text = self.call_tool("irc_name", {} if name is None else {"name": name})
+        return text.removeprefix("you are ")
+
+    def send(self, text: str, to: str | Sequence[str] | None = None) -> None:
+        """Send to the room, or privately to one or more names (a list or "a,b")."""
+        recipients = to if isinstance(to, str) else ",".join(to or ())
+        self.call_tool("irc_send", {"text": text, "to": recipients} if recipients else {"text": text})
+
+    def read(self, n: int | None = None) -> list[Message]:
+        """Unread private messages, then the last n room lines (n is capped by the daemon)."""
+        return parse_lines(self.call_tool("irc_read", {} if n is None else {"n": n}))
+
+    def who(self) -> list[str]:
+        """Names seen recently, most recent first."""
+        text = self.call_tool("irc_who", {})
+        return [] if text in ("", _NOBODY_YET) else text.split(" ")
+
+    def call_tool(self, name: str, arguments: Mapping[str, Any]) -> str:
+        """Call a tool by name and return its text. A refusal raises MaircError with the daemon's text."""
+        if not self._session:
+            self._initialize()
+        resp = self._rpc("tools/call", {"name": name, "arguments": dict(arguments)})
+        result = resp.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+            raise MaircConnectionError(f"tools/call {name}: no result")
+        text = "\n".join(
+            c.get("text", "") for c in result["content"] if isinstance(c, dict) and c.get("type") == "text"
+        )
+        if result.get("isError"):
+            raise MaircError(text)
+        return text
+
+    # Internals.
+
+    def _read_token(self) -> str:
+        path = self._home / "token"
+        try:
+            return path.read_text("utf-8").strip()
+        except OSError:
+            raise MaircConnectionError(f"no token: {path} cannot be read; is the daemon set up?") from None
+
+    def _initialize(self) -> None:
+        prev, self._session = self._session, ""
+        params = {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "mairc-sdk-py", "version": VERSION},
+        }
+        resp, headers = self._post(self._request("initialize", params), init=True, prev=prev)
+        if resp and "error" in resp:
+            raise MaircConnectionError(f"initialize: {resp['error'].get('message')}")
+        session = headers.get("mcp-session-id")
+        if not session:
+            raise MaircConnectionError("initialize: no Mcp-Session-Id")
+        self._session = session
+        if headers.get("x-mairc-seat"):
+            self._seat_header = headers["x-mairc-seat"]
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _request(self, method: str, params: Any) -> dict[str, Any]:
+        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params}
+        self._next_id += 1
+        return req
+
+    def _rpc(self, method: str, params: Any) -> dict[str, Any]:
+        resp, _ = self._post(self._request(method, params), retry=True)
+        if resp is None:
+            raise MaircConnectionError(f"{method}: empty answer")
+        if "error" in resp:
+            err = resp["error"]
+            raise MaircConnectionError(f"{method}: {err.get('message')} ({err.get('code')})")
+        return resp
+
+    def _post(
+        self,
+        body: dict[str, Any],
+        init: bool = False,
+        prev: str = "",
+        retry: bool = False,
+        token_retried: bool = False,
+    ) -> tuple[dict[str, Any] | None, Mapping[str, str]]:
+        headers = {
+            "Authorization": "Bearer " + self._token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if init:
+            headers["X-Mairc-Seat"] = self._seat_header
+            if prev:
+                headers["Mcp-Session-Id"] = prev
+        else:
+            headers["Mcp-Session-Id"] = self._session
+            headers["MCP-Protocol-Version"] = PROTOCOL_VERSION
+        method = body.get("method")
+        try:
+            ans = self._transport(self.url + "/mcp", headers, json.dumps(body).encode(), self._timeout)
+        except (OSError, urllib.error.URLError) as e:
+            raise MaircConnectionError(f"mairc daemon unavailable at {self.url}: {e}") from None
+        if ans.status == 401 and not self._token_from_option and not token_retried:
+            self._token = self._read_token()
+            return self._post(body, init=init, prev=prev, retry=retry, token_retried=True)
+        if ans.status == 404 and retry:
+            # The daemon forgot the session (it restarted, or the session idled out): start a new one, once.
+            self._initialize()
+            return self._post(body, token_retried=token_retried)
+        if ans.status == 202:
+            return None, ans.headers
+        if ans.status != 200:
+            raise MaircConnectionError(f"{method}: daemon answered {ans.status}")
+        try:
+            resp = json.loads(ans.body)
+        except ValueError:
+            raise MaircConnectionError(f"{method}: answer is not JSON") from None
+        if not isinstance(resp, dict):
+            raise MaircConnectionError(f"{method}: answer is not a JSON-RPC response")
+        return resp, ans.headers

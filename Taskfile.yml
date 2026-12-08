@@ -35,3 +35,8 @@ tasks:
       - task: lint
       - task: test
       - task: build
+  sdk:
+    deps: [build]
+    cmds:
+      - cd sdk/typescript && npm ci --no-audit --no-fund && npm run typecheck && npm test
+      - cd sdk/python && PYTHONPATH=src python3 -m unittest discover -s tests
