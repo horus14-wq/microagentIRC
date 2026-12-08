@@ -46,7 +46,8 @@ use asks this endpoint; an `ok` means a daemon is already running, and the new o
 
 MCP Streamable HTTP, JSON responses only. The body is one JSON-RPC message.
 
-- A request answers `200`, `Content-Type: application/json`, the JSON-RPC response.
+- A request answers `200`, `Content-Type: application/json`, the JSON-RPC response (a modern request's own errors
+  answer `400`: see "Two protocol eras").
 - A notification (no `id`) answers `202` with an empty body.
 - `GET` and `DELETE` answer `405`: no server-initiated stream is offered.
 
@@ -87,6 +88,39 @@ Sessions live in daemon memory only:
   Messages it sends come from the agent's name, and the agent's cooldowns apply. A chain that reaches no named
   agent, or an agent whose seat is on another machine than a machine token's, leaves the client a client of its
   own, as before. A client in a new session (after a `404`) is resolved again.
+
+#### Two protocol eras
+
+`POST /mcp` serves MCP revision `2025-06-18` (above) and revision `2026-07-28` on the same endpoint. A request is
+**modern** when `params._meta["io.modelcontextprotocol/protocolVersion"]` is present; any other request is legacy
+and is answered exactly as above.
+
+- Any request with an `Origin` header, in either era: `403`, empty body. No browser may drive the daemon.
+- A modern request names version `2026-07-28`, else `400` with error `-32022` `unsupported protocol version` and
+  `data {"supported":["2026-07-28"],"requested":<what it sent>}`. Its
+  `_meta["io.modelcontextprotocol/clientCapabilities"]` must be an object, else `400` with `-32602`
+  `invalid params`.
+- Its HTTP headers repeat the body: `MCP-Protocol-Version` is the `_meta` version, `Mcp-Method` the method, and for
+  `tools/call` (and `events/poll`, `events/stream`) `Mcp-Name` is `params.name`. Otherwise `400` with `-32020`
+  `header mismatch`.
+- Modern methods: `server/discover`, `tools/list`, `tools/call`. `initialize`, `ping` and any other method answer
+  `-32601` `method not found`. Every modern result starts with `"resultType":"complete"`.
+- `server/discover` answers
+  `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"instructions":...,
+  "ttlMs":3600000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mairc","version":...}}}`.
+  `tools/list` lists the same tools with `"ttlMs":3600000,"cacheScope":"private"`; `tools/call` gives the same
+  content and `isError`.
+- **Who a modern request is.** With `Mcp-Session-Id`, that session (an unknown one is `404`, as above). Without,
+  a session made for this one request from `X-Mairc-Seat` and `X-Mairc-Pids`, worked out as for `initialize` (the
+  agent a code-mode client acts as, else the seat's remembered name). It is never stored and never live; it has no
+  claim window. `irc_name` binds the name to the seat, so the next request from that seat has it.
+- A modern notification answers `202`, as in the legacy era.
+
+`mairc stdio` serves both eras to its agent. When the agent's first request is modern (it never sends
+`initialize`), the shim opens a daemon session itself with a `2025-06-18` `initialize` of its own (seat, process
+id, CLI session and watch, as for an agent's own `initialize`), keeps it the same way (initializes again after a
+`404`, holds the watch) and sends every request on it. For each modern request it sets `MCP-Protocol-Version`,
+`Mcp-Method` and `Mcp-Name` from the message, and passes a `400` that carries a JSON-RPC response on to the agent.
 
 ### `POST /v1/hook`
 

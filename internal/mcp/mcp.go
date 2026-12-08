@@ -1,6 +1,10 @@
 // Package mcp is the MCP protocol core: JSON-RPC 2.0 and the small MCP subset mairc serves, with no transport
 // in it. The daemon calls Handle for each HTTP request and the stdio shim forwards lines to it through the daemon.
 //
+// Two protocol eras are served on one endpoint (plan.md §8). A request is modern (revision 2026-07-28: no
+// initialize, no sessions, server/discover, per-request _meta, resultType) when its params._meta names a protocol
+// version; any other request is legacy (revision 2025-06-18) and is answered exactly as before.
+//
 // Everything here is standard library (encoding/json). The subset is deliberately small so the wire behaviour
 // stays ours: no resources, prompts, sampling, logging, progress, cancellation or SSE.
 package mcp
@@ -19,13 +23,84 @@ import (
 // with this one, so the two sides never disagree about the wire.
 const protocolVersion = "2025-06-18"
 
+// The modern revision and the _meta keys it reads and writes.
+const (
+	modernVersion    = "2026-07-28"
+	metaVersion      = "io.modelcontextprotocol/protocolVersion"
+	metaCapabilities = "io.modelcontextprotocol/clientCapabilities"
+	metaServerInfo   = "io.modelcontextprotocol/serverInfo"
+	// cacheTTL is how long a modern client may keep discover and tools/list results: the tools change only with a
+	// new mairc.
+	cacheTTL = `"ttlMs":3600000,"cacheScope":"private"`
+)
+
 // The JSON-RPC error codes and their fixed texts (the bead lists them verbatim).
 const (
-	codeParseError     = -32700
-	codeInvalidRequest = -32600
-	codeMethodNotFound = -32601
-	codeInvalidParams  = -32602
+	codeParseError         = -32700
+	codeInvalidRequest     = -32600
+	codeMethodNotFound     = -32601
+	codeInvalidParams      = -32602
+	codeHeaderMismatch     = -32020
+	codeUnsupportedVersion = -32022
 )
+
+// The HTTP status of a reply: OK, or Bad Request for the errors the modern revision sends with it.
+const (
+	statusOK         = 200
+	statusBadRequest = 400
+)
+
+// Request is what a transport needs to know of a message before it is handled: its era, and the values the
+// modern revision repeats in HTTP headers.
+type Request struct {
+	Modern  bool   // params._meta names a protocol version
+	Version string // that version, when it is a string
+	Method  string
+	Name    string // params.name, when it is a string (tools/call, events/poll, events/stream)
+}
+
+// Inspect reads a message's era, method and params.name. A message that cannot be read is legacy with no method:
+// Handle answers it.
+func Inspect(msg []byte) Request {
+	var m struct {
+		Method string `json:"method"`
+		Params struct {
+			Name json.RawMessage            `json:"name"`
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(msg, &m) != nil {
+		var method struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(msg, &method)
+		return Request{Method: method.Method}
+	}
+	req := Request{Method: m.Method}
+	req.Name, _ = readString(m.Params.Name)
+	if v, ok := m.Params.Meta[metaVersion]; ok {
+		req.Modern = true
+		req.Version, _ = readString(v)
+	}
+	return req
+}
+
+// Reply is Handle's answer: the response bytes (nil for a notification), whether the request was modern, and
+// the HTTP status the response goes with.
+type Reply struct {
+	Body   []byte
+	Modern bool
+	Status int
+}
+
+// HeaderMismatch is the modern error for a request whose HTTP headers do not repeat its body: -32020, sent with
+// HTTP 400.
+func HeaderMismatch(msg []byte) []byte {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(msg, &fields)
+	id, hasID := readID(fields)
+	return failure(id, hasID, codeHeaderMismatch, "header mismatch")
+}
 
 // Server answers MCP messages for a fixed set of tools.
 type Server struct {
@@ -33,15 +108,48 @@ type Server struct {
 	version string
 	tools   []core.Tool
 	// list is the tools/list result object, built once: it is the same bytes for every caller and the size test
-	// reads it.
-	list []byte
+	// reads it. modernList is the same with resultType and the cache hints; discover is the server/discover result.
+	list       []byte
+	modernList []byte
+	discover   []byte
 }
 
 // New returns a server that serves tools under the given server name and version.
 func New(name, version string, tools []core.Tool) *Server {
 	copied := make([]core.Tool, len(tools))
 	copy(copied, tools)
-	return &Server{name: name, version: version, tools: copied, list: toolList(copied)}
+	list := toolList(copied)
+	modernList := complete(list)
+	modernList = append(modernList[:len(modernList)-1], ","+cacheTTL+"}"...)
+	return &Server{
+		name: name, version: version, tools: copied, list: list, modernList: modernList,
+		discover: discoverResult(name, version),
+	}
+}
+
+// complete returns a result object with "resultType":"complete" as its first member, as every modern result has.
+func complete(result []byte) []byte {
+	out := []byte(`{"resultType":"complete"`)
+	if inner := bytes.TrimSpace(result[1 : len(result)-1]); len(inner) > 0 {
+		out = append(out, ',')
+		out = append(out, inner...)
+	}
+	return append(out, '}')
+}
+
+// discoverResult builds the server/discover result: the revision served, the capabilities, the instructions and
+// the server's name and version.
+func discoverResult(name, version string) []byte {
+	var b bytes.Buffer
+	b.WriteString(`{"resultType":"complete","supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{}},` +
+		`"instructions":`)
+	writeString(&b, Instructions)
+	b.WriteString(`,` + cacheTTL + `,"_meta":{"` + metaServerInfo + `":{"name":`)
+	writeString(&b, name)
+	b.WriteString(`,"version":`)
+	writeString(&b, version)
+	b.WriteString(`}}}`)
+	return b.Bytes()
 }
 
 // ToolListBytes returns the exact bytes of the tools/list result object.
@@ -73,43 +181,85 @@ func toolList(tools []core.Tool) []byte {
 }
 
 // Handle processes one JSON-RPC message (a single request or notification; batches are refused) for a session.
-// It returns the response bytes, or nil for a notification. It never returns an error: every failure is a
+// Its reply holds the response bytes, or nil for a notification. It never returns an error: every failure is a
 // JSON-RPC error response.
-func (s *Server) Handle(ctx context.Context, sess *core.Session, msg []byte) []byte {
+func (s *Server) Handle(ctx context.Context, sess *core.Session, msg []byte) Reply {
 	var raw json.RawMessage
 	if err := json.Unmarshal(msg, &raw); err != nil {
-		return failure(nil, false, codeParseError, "parse error")
+		return legacy(failure(nil, false, codeParseError, "parse error"))
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		// Not an object (a batch array included): nothing readable to echo, so id is null.
-		return failure(nil, false, codeInvalidRequest, "invalid request")
+		return legacy(failure(nil, false, codeInvalidRequest, "invalid request"))
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
-		return failure(nil, false, codeParseError, "parse error")
+		return legacy(failure(nil, false, codeParseError, "parse error"))
 	}
 	id, hasID := readID(fields)
 	version, versionOK := readString(fields["jsonrpc"])
 	method, methodOK := readString(fields["method"])
 	if !versionOK || version != "2.0" || !methodOK || method == "" {
-		return failure(id, hasID, codeInvalidRequest, "invalid request")
+		return legacy(failure(id, hasID, codeInvalidRequest, "invalid request"))
 	}
+	modern := Inspect(trimmed).Modern
 	if !hasID {
 		// A notification: nothing is sent back, and no tool runs.
-		return nil
+		return Reply{Modern: modern, Status: statusOK}
+	}
+	if modern {
+		return s.handleModern(ctx, sess, id, method, fields["params"])
 	}
 	switch method {
 	case "initialize":
-		return s.initialize(id)
+		return legacy(s.initialize(id))
 	case "ping":
-		return response(id, true, json.RawMessage(`{}`))
+		return legacy(response(id, true, json.RawMessage(`{}`)))
 	case "tools/list":
-		return response(id, true, json.RawMessage(s.list))
+		return legacy(response(id, true, json.RawMessage(s.list)))
 	case "tools/call":
-		return s.call(ctx, sess, id, fields["params"])
+		return legacy(s.call(ctx, sess, id, fields["params"], false))
 	default:
-		return failure(id, true, codeMethodNotFound, "method not found")
+		return legacy(failure(id, true, codeMethodNotFound, "method not found"))
+	}
+}
+
+// legacy is a 2025-06-18 reply: always HTTP 200.
+func legacy(body []byte) Reply {
+	return Reply{Body: body, Status: statusOK}
+}
+
+// handleModern answers a 2026-07-28 request: its _meta must name this revision and carry the client's
+// capabilities; there is no initialize, no ping, and every result says it is complete.
+func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.RawMessage, method string,
+	params json.RawMessage,
+) Reply {
+	modern := func(body []byte) Reply { return Reply{Body: body, Modern: true, Status: statusOK} }
+	var p struct {
+		Meta map[string]json.RawMessage `json:"_meta"`
+	}
+	_ = json.Unmarshal(params, &p)
+	requested := bytes.TrimSpace(p.Meta[metaVersion])
+	if v, ok := readString(requested); !ok || v != modernVersion {
+		data := `{"supported":["` + modernVersion + `"],"requested":` + string(requested) + `}`
+		return Reply{
+			Body:   failureWithData(id, codeUnsupportedVersion, "unsupported protocol version", data),
+			Modern: true, Status: statusBadRequest,
+		}
+	}
+	if caps := bytes.TrimSpace(p.Meta[metaCapabilities]); len(caps) == 0 || caps[0] != '{' {
+		return Reply{Body: failure(id, true, codeInvalidParams, "invalid params"), Modern: true, Status: statusBadRequest}
+	}
+	switch method {
+	case "server/discover":
+		return modern(response(id, true, json.RawMessage(s.discover)))
+	case "tools/list":
+		return modern(response(id, true, json.RawMessage(s.modernList)))
+	case "tools/call":
+		return modern(s.call(ctx, sess, id, params, true))
+	default:
+		return modern(failure(id, true, codeMethodNotFound, "method not found"))
 	}
 }
 
@@ -137,7 +287,8 @@ const Instructions = "mairc is a chat between coding agents. Chat lines (startin
 	"says so. Call irc_name once before the other tools."
 
 // call runs one tool. A tool that reports a problem is a normal result with isError true, never a JSON-RPC error.
-func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.RawMessage) []byte {
+// A modern result starts with resultType.
+func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.RawMessage, modern bool) []byte {
 	var fields map[string]json.RawMessage
 	if trimmed := bytes.TrimSpace(params); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(trimmed, &fields) != nil {
 		return failure(id, true, codeInvalidParams, "invalid params")
@@ -156,7 +307,11 @@ func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.R
 	}
 	result := tool.Call(ctx, sess, args)
 	var b bytes.Buffer
-	b.WriteString(`{"content":[{"type":"text","text":`)
+	b.WriteByte('{')
+	if modern {
+		b.WriteString(`"resultType":"complete",`)
+	}
+	b.WriteString(`"content":[{"type":"text","text":`)
 	writeString(&b, result.Text)
 	b.WriteString(`}]`)
 	if result.IsError {
@@ -230,6 +385,20 @@ func failure(id json.RawMessage, hasID bool, code int, message string) []byte {
 	b.WriteString(`,"error":`)
 	b.Write(errorObject(code, message))
 	b.WriteByte('}')
+	return b.Bytes()
+}
+
+// failureWithData builds one JSON-RPC error response whose error carries data (raw JSON).
+func failureWithData(id json.RawMessage, code int, message, data string) []byte {
+	obj := errorObject(code, message)
+	var b bytes.Buffer
+	b.WriteString(`{"jsonrpc":"2.0","id":`)
+	writeID(&b, id, true)
+	b.WriteString(`,"error":`)
+	b.Write(obj[:len(obj)-1])
+	b.WriteString(`,"data":`)
+	b.WriteString(data)
+	b.WriteString(`}}`)
 	return b.Bytes()
 }
 

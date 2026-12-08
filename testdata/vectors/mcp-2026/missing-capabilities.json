@@ -1,0 +1,5 @@
+{
+  "in": "{\"jsonrpc\":\"2.0\",\"id\":\"x8\",\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}",
+  "out": "{\"jsonrpc\":\"2.0\",\"id\":\"x8\",\"error\":{\"code\":-32602,\"message\":\"invalid params\"}}",
+  "status": 400
+}

@@ -45,6 +45,11 @@ const (
 	headerWatch = "X-Mairc-Watch"
 	// headerPids is a code-mode client's process chain on initialize, nearest first: "812,640,77".
 	headerPids = "X-Mairc-Pids"
+	// The modern revision's headers (2026-07-28): each repeats a value of the body, for what routes requests
+	// without reading them. They must agree with the body.
+	headerProtocolVersion = "MCP-Protocol-Version"
+	headerMethod          = "Mcp-Method"
+	headerName            = "Mcp-Name"
 )
 
 const (
@@ -318,18 +323,32 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
-// serveMCP is MCP Streamable HTTP with JSON responses only.
+// serveMCP is MCP Streamable HTTP with JSON responses only, in both protocol eras (mcp.Inspect tells them apart).
 func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string) {
 	if !method(w, r, http.MethodPost) {
+		return
+	}
+	if r.Header.Get("Origin") != "" {
+		// No browser may drive the daemon: a web page could otherwise post to loopback with the user's token.
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	body, ok := readBody(w, r)
 	if !ok {
 		return
 	}
+	req := mcp.Inspect(body)
+	if req.Modern && !headersMatch(r, req) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(mcp.HeaderMismatch(body))
+		return
+	}
 	var id string
 	var sess core.Session
-	if isInitialize(body) {
+	stored := true
+	switch {
+	case !req.Modern && isInitialize(body):
 		// A machine token opens sessions only for seats on its own machine.
 		if !machineSeat(machine, r.Header.Get(headerSeat)) {
 			w.WriteHeader(http.StatusForbidden)
@@ -345,12 +364,9 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		if sess.Seat != "" {
 			w.Header().Set(headerSeat, sess.Seat) // the seat in force, which may be the session's own
 		}
-	} else {
+	case r.Header.Get(headerSession) != "":
+		// Either era: mairc's own shim keeps a session on its agent's behalf and sends modern requests on it too.
 		id = r.Header.Get(headerSession)
-		if id == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
 		s.mu.Lock()
 		known := s.sessions[id]
 		// A session answers only to the token that opened it; to any other it does not exist.
@@ -366,15 +382,35 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+	case req.Modern:
+		// A modern client without a session: who it is comes from this request's headers, worked out as for
+		// initialize, and is forgotten after the reply. irc_name binds the name to the seat, so the next request
+		// from that seat has it.
+		if !machineSeat(machine, r.Header.Get(headerSeat)) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var err error
+		if sess, err = s.requestSession(r, machine); err != nil {
+			s.logf("error: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		stored = false
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 	before := sess.Name
-	out := s.mcp.Handle(r.Context(), &sess, body)
-	if sess.Name != before {
+	reply := s.mcp.Handle(r.Context(), &sess, body)
+	if stored && sess.Name != before {
 		s.rename(r.Context(), id, sess.Name)
 	}
 	switch toolCalled(body) {
 	case "irc_name":
-		if !sess.Acting { // a code-mode client only confirms its agent's name: no claim window of its own
+		// A code-mode client only confirms its agent's name, and a request without a session has no hook to claim
+		// it: neither opens a claim window.
+		if stored && !sess.Acting {
 			s.noteNamed(id, sess.Name)
 		}
 	case "irc_who":
@@ -382,12 +418,26 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		s.whoCalls++
 		s.mu.Unlock()
 	}
-	if out == nil {
+	if reply.Body == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(out)
+	w.WriteHeader(reply.Status)
+	_, _ = w.Write(reply.Body)
+}
+
+// headersMatch reports whether a modern request's headers repeat its body: the protocol version and the method
+// always, and params.name for the methods that name something.
+func headersMatch(r *http.Request, req mcp.Request) bool {
+	if r.Header.Get(headerProtocolVersion) != req.Version || r.Header.Get(headerMethod) != req.Method {
+		return false
+	}
+	switch req.Method {
+	case "tools/call", "events/poll", "events/stream":
+		return r.Header.Get(headerName) == req.Name
+	}
+	return true
 }
 
 // serveWatch serves GET /v1/watch: a shim holds this request open for as long as it runs, which is how the daemon
@@ -466,11 +516,10 @@ func toolCalled(body []byte) string {
 
 // newSession creates a session from the shim's headers and returns its id and a copy of what the tools see.
 func (s *server) newSession(r *http.Request, machine string) (string, core.Session, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
+	id, err := newSessionID()
+	if err != nil {
 		return "", core.Session{}, err
 	}
-	id := hex.EncodeToString(raw[:])
 	now := s.clock.Now()
 	sess := &session{Session: core.Session{Seat: r.Header.Get(headerSeat)}, machine: machine, lastUsed: now}
 	if pid, err := strconv.Atoi(r.Header.Get(headerPid)); err == nil && pid > 0 {
@@ -496,41 +545,19 @@ func (s *server) newSession(r *http.Request, machine string) (string, core.Sessi
 		}
 		s.mu.Unlock()
 	}
-	// A code-mode client (a client SDK) started by an agent acts as that agent: its process chain reaches the
-	// agent's shim the way a hook's does (rule 4 of "Who the hook runs for"). It shares the name and never changes
-	// it, reports no process id, is never live, and plays no part in the seat, name-in-use and hook-session rules.
-	if name := s.actingName(r, sess.Seat, machine); name != "" {
-		sess.Name, sess.Acting = name, true
+	who, err := s.identify(r, machine, id, now)
+	if err != nil {
+		return "", core.Session{}, err
+	}
+	sess.Session = who
+	if who.Acting {
+		// It reports no process id, is never live, and plays no part in the seat, name-in-use and hook-session
+		// rules.
 		sess.pid, sess.hookSession, sess.grace = 0, "", time.Time{}
 		s.mu.Lock()
 		s.sessions[id] = sess
 		s.mu.Unlock()
 		return id, sess.Session, nil
-	}
-	if sess.Seat != "" {
-		name, err := s.nameForSeat(r.Context(), sess.Seat)
-		if err != nil {
-			return "", core.Session{}, err
-		}
-		s.mu.Lock()
-		taken := false
-		for _, other := range s.sessions {
-			if other.live(now) && (other.Seat == sess.Seat || (name != "" && other.Name == name)) {
-				taken = true
-				break
-			}
-		}
-		s.mu.Unlock()
-		if taken {
-			// A session known to be live is attached from this seat (it may not have a name yet: agent CLIs
-			// started together attach before any of them calls irc_name) or is using the seat's name, so this is
-			// a second agent in the same place.
-			// It gets a seat of its own and starts without a name; irc_name then gives it one that is remembered
-			// for that seat. The shim is told the seat and sends it again after a daemon restart.
-			sess.Seat = identity.OwnSeat(sess.Seat, id)
-			name = ""
-		}
-		sess.Name = name
 	}
 	s.mu.Lock()
 	s.sessions[id] = sess
@@ -546,6 +573,67 @@ func (s *server) newSession(r *http.Request, machine string) (string, core.Sessi
 		}
 	}
 	return id, sess.Session, nil
+}
+
+// identify works out who a new session from this request is: the seat it sends and the name it starts with.
+// id names the session, for a seat of its own.
+func (s *server) identify(r *http.Request, machine, id string, now time.Time) (core.Session, error) {
+	who := core.Session{Seat: r.Header.Get(headerSeat)}
+	// A code-mode client (a client SDK) started by an agent acts as that agent: its process chain reaches the
+	// agent's shim the way a hook's does (rule 4 of "Who the hook runs for"). It shares the name and never changes
+	// it.
+	if name := s.actingName(r, who.Seat, machine); name != "" {
+		who.Name, who.Acting = name, true
+		return who, nil
+	}
+	if who.Seat == "" {
+		return who, nil
+	}
+	name, err := s.nameForSeat(r.Context(), who.Seat)
+	if err != nil {
+		return core.Session{}, err
+	}
+	s.mu.Lock()
+	taken := false
+	for _, other := range s.sessions {
+		if other.live(now) && (other.Seat == who.Seat || (name != "" && other.Name == name)) {
+			taken = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if taken {
+		// A session known to be live is attached from this seat (it may not have a name yet: agent CLIs started
+		// together attach before any of them calls irc_name) or is using the seat's name, so this is a second agent
+		// in the same place.
+		// It gets a seat of its own and starts without a name; irc_name then gives it one that is remembered for
+		// that seat. The shim is told the seat and sends it again after a daemon restart.
+		who.Seat = identity.OwnSeat(who.Seat, id)
+		name = ""
+	}
+	who.Name = name
+	return who, nil
+}
+
+// requestSession is the session of one modern request that has none (mcp.Inspect): identified as initialize
+// would identify it, never stored and never live.
+func (s *server) requestSession(r *http.Request, machine string) (core.Session, error) {
+	id, err := newSessionID()
+	if err != nil {
+		return core.Session{}, err
+	}
+	s.attach.Lock()
+	defer s.attach.Unlock()
+	return s.identify(r, machine, id, s.clock.Now())
+}
+
+// newSessionID returns 16 random bytes in hex.
+func newSessionID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
 }
 
 // actingName returns the name of the agent whose process started a code-mode client, or "": the first pid of

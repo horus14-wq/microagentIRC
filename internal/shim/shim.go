@@ -33,6 +33,11 @@ type Options struct {
 	Client    *http.Client // default: 10 s timeout
 }
 
+// ownInit is the initialize the shim sends for a modern (2026-07-28) client, which never sends one: the daemon
+// session it opens carries this agent's seat, process id and watch, as an agent's own initialize does.
+const ownInit = `{"jsonrpc":"2.0","id":"mairc-stdio","method":"initialize","params":{"protocolVersion":"2025-06-18",` +
+	`"capabilities":{},"clientInfo":{"name":"mairc-stdio","version":"1"}}}`
+
 const (
 	errUnavailable = `{"code":-32000,"message":"mairc daemon unavailable"}`
 	healthPath     = "/healthz"
@@ -129,27 +134,35 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 		}
 	}
 	isInit := probe.Method == "initialize"
-	resp, err := s.post(ctx, line, isInit)
+	modern := modernHeaders(line, probe.Method)
+	if modern != nil && len(s.initLine) == 0 {
+		// A modern client: it has no initialize of its own, so the shim opens the daemon session for it.
+		if !s.initialize(ctx) {
+			return s.unavailable(probe.ID)
+		}
+	}
+	post := func() (*http.Response, error) { return s.post(ctx, line, isInit, modern) }
+	resp, err := post()
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && s.o.ReadToken != nil {
 		// The token was changed (`mairc token rotate`, or a new machine token was put in place): read the file
 		// again and, if it holds another token, retry once with it. The session is still the daemon's.
 		if token, terr := s.o.ReadToken(); terr == nil && token != "" && token != s.o.Token {
 			_ = resp.Body.Close()
 			s.o.Token = token
-			resp, err = s.post(ctx, line, isInit)
+			resp, err = post()
 		}
 	}
 	if err == nil && resp.StatusCode == http.StatusNotFound && len(s.initLine) > 0 {
 		_ = resp.Body.Close()
 		// The daemon restarted and forgot the session: re-initialize, then retry once.
-		initResp, ierr := s.post(ctx, s.initLine, true)
+		initResp, ierr := s.post(ctx, s.initLine, true, nil)
 		if ierr != nil {
 			return s.unavailable(probe.ID)
 		}
 		s.takeSession(initResp)
 		_ = initResp.Body.Close()
 		s.watch(ctx)
-		resp, err = s.post(ctx, line, isInit)
+		resp, err = post()
 	}
 	if err != nil {
 		return s.unavailable(probe.ID)
@@ -162,9 +175,11 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 		s.watch(ctx)
 	}
 	switch resp.StatusCode {
-	case http.StatusOK:
+	case http.StatusOK, http.StatusBadRequest:
+		// A modern error (unsupported version, header mismatch, invalid _meta) comes with 400 and a JSON-RPC body;
+		// a 400 without one is the daemon refusing the request itself.
 		body, err := io.ReadAll(resp.Body)
-		if err != nil {
+		if err != nil || len(bytes.TrimSpace(body)) == 0 {
 			return s.unavailable(probe.ID)
 		}
 		_, _ = s.o.Out.Write(append(bytes.TrimRight(body, " \r\n\t"), '\n'))
@@ -176,9 +191,54 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 	return nil
 }
 
-// post sends one raw message to POST /mcp with auth, seat/pid on initialize, and the session id
-// when one is known.
-func (s *shim) post(ctx context.Context, body []byte, isInit bool) (*http.Response, error) {
+// initialize opens the daemon session for a modern client with the shim's own initialize, and reports whether it
+// did. The session is then kept exactly as an agent's own: re-initialized after a 404, and watched.
+func (s *shim) initialize(ctx context.Context) bool {
+	resp, err := s.post(ctx, []byte(ownInit), true, nil)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Mcp-Session-Id") == "" {
+		return false
+	}
+	s.sessionID = resp.Header.Get("Mcp-Session-Id")
+	s.initLine = []byte(ownInit)
+	s.takeSeat(resp)
+	s.watch(ctx)
+	return true
+}
+
+// modernRequest is what the 2026-07-28 revision repeats of a request in HTTP headers.
+type modernRequest struct {
+	version, method, name string
+}
+
+// modernHeaders reads a modern request's version, method and params.name; nil for a legacy message.
+func modernHeaders(line []byte, method string) *modernRequest {
+	var m struct {
+		Params struct {
+			Name json.RawMessage            `json:"name"`
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(line, &m) != nil {
+		return nil
+	}
+	raw, ok := m.Params.Meta["io.modelcontextprotocol/protocolVersion"]
+	if !ok {
+		return nil
+	}
+	h := &modernRequest{method: method}
+	_ = json.Unmarshal(raw, &h.version) // not a string: no header, and the daemon answers the version error
+	_ = json.Unmarshal(m.Params.Name, &h.name)
+	return h
+}
+
+// post sends one raw message to POST /mcp with auth, seat/pid on initialize, the session id when one is known, and
+// a modern request's headers.
+func (s *shim) post(ctx context.Context, body []byte, isInit bool, m *modernRequest) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.o.BaseURL+mcpPath, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -195,6 +255,15 @@ func (s *shim) post(ctx context.Context, body []byte, isInit bool) (*http.Respon
 	}
 	if s.sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", s.sessionID)
+	}
+	if m != nil {
+		if m.version != "" {
+			req.Header.Set("MCP-Protocol-Version", m.version)
+		}
+		req.Header.Set("Mcp-Method", m.method)
+		if m.name != "" {
+			req.Header.Set("Mcp-Name", m.name)
+		}
 	}
 	return s.client.Do(req)
 }

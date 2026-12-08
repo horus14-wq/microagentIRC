@@ -61,16 +61,23 @@ func server() *Server {
 
 // vector is one golden case: the message handed to Handle and the response it must return. Both are raw text so
 // the comparison is byte for byte, and a case whose input is not valid JSON can still be a file. A null out is a
-// notification: nothing is sent back.
+// notification: nothing is sent back. Status is the HTTP status of a modern reply (mcp-2026 only).
 type vector struct {
-	In  string  `json:"in"`
-	Out *string `json:"out"`
+	In     string  `json:"in"`
+	Out    *string `json:"out"`
+	Status int     `json:"status"`
 }
 
-// vectors loads every case from testdata/vectors/mcp.
+// vectors loads every legacy case, from testdata/vectors/mcp.
 func vectors(t *testing.T) map[string]vector {
 	t.Helper()
-	dir := filepath.Join("..", "..", "testdata", "vectors", "mcp")
+	return vectorsIn(t, "mcp")
+}
+
+// vectorsIn loads every case from one directory of testdata/vectors.
+func vectorsIn(t *testing.T, name string) map[string]vector {
+	t.Helper()
+	dir := filepath.Join("..", "..", "testdata", "vectors", name)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read vectors: %v", err)
@@ -110,7 +117,11 @@ func TestVectors(t *testing.T) {
 	for name, v := range cases {
 		t.Run(name, func(t *testing.T) {
 			sess := &core.Session{}
-			got := server().Handle(context.Background(), sess, []byte(v.In))
+			reply := server().Handle(context.Background(), sess, []byte(v.In))
+			if reply.Modern || reply.Status != 200 {
+				t.Fatalf("legacy reply: modern %v, status %d", reply.Modern, reply.Status)
+			}
+			got := reply.Body
 			if v.Out == nil {
 				if got != nil {
 					t.Fatalf("notification answered %q, want nothing", got)
@@ -121,6 +132,103 @@ func TestVectors(t *testing.T) {
 				t.Fatalf("response\n got: %s\nwant: %s", got, *v.Out)
 			}
 		})
+	}
+}
+
+// TestModernVectors runs the 2026-07-28 golden cases (testdata/vectors/mcp-2026): the bytes, that the reply is
+// modern, and the HTTP status it goes with.
+func TestModernVectors(t *testing.T) {
+	cases := vectorsIn(t, "mcp-2026")
+	for _, name := range []string{
+		"server-discover", "tools-list", "tools-call-ok", "tools-call-tool-error", "ping-removed",
+		"initialize-removed", "unsupported-version", "missing-capabilities", "notification",
+	} {
+		if _, ok := cases[name]; !ok {
+			t.Fatalf("missing vector %q", name)
+		}
+	}
+	for name, v := range cases {
+		t.Run(name, func(t *testing.T) {
+			reply := server().Handle(context.Background(), &core.Session{}, []byte(v.In))
+			if !reply.Modern || reply.Status != v.Status {
+				t.Fatalf("modern %v, status %d; want true, %d", reply.Modern, reply.Status, v.Status)
+			}
+			if v.Out == nil {
+				if reply.Body != nil {
+					t.Fatalf("notification answered %q, want nothing", reply.Body)
+				}
+				return
+			}
+			if string(reply.Body) != *v.Out {
+				t.Fatalf("response\n got: %s\nwant: %s", reply.Body, *v.Out)
+			}
+		})
+	}
+}
+
+// The other modern refusals: a version that is not a string, capabilities that are not an object, an unknown tool,
+// a method mairc does not serve.
+func TestModernRefusals(t *testing.T) {
+	const caps = `"io.modelcontextprotocol/clientCapabilities":{}`
+	cases := []struct {
+		in, want string
+		status   int
+	}{
+		{
+			`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":7,` + caps + `}}}`,
+			`{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"unsupported protocol version","data":{"supported":["2026-07-28"],"requested":7}}}`,
+			400,
+		},
+		{
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":[]}}}`,
+			`{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"invalid params"}}`,
+			400,
+		},
+		{
+			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nope","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` + caps + `}}}`,
+			`{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"unknown tool: nope"}}`,
+			200,
+		},
+		{
+			`{"jsonrpc":"2.0","id":4,"method":"resources/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` + caps + `}}}`,
+			`{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"method not found"}}`,
+			200,
+		},
+	}
+	for _, c := range cases {
+		reply := server().Handle(context.Background(), &core.Session{}, []byte(c.in))
+		if string(reply.Body) != c.want || !reply.Modern || reply.Status != c.status {
+			t.Errorf("%s\n got: %s (modern %v, %d)\nwant: %s (%d)", c.in, reply.Body, reply.Modern, reply.Status, c.want, c.status)
+		}
+	}
+	// A legacy client asking for server/discover (no _meta) is told it does not exist, as before.
+	reply := server().Handle(context.Background(), &core.Session{}, []byte(`{"jsonrpc":"2.0","id":5,"method":"server/discover"}`))
+	if reply.Modern || string(reply.Body) != `{"jsonrpc":"2.0","id":5,"error":{"code":-32601,"message":"method not found"}}` {
+		t.Fatalf("legacy discover: %s", reply.Body)
+	}
+}
+
+func TestInspect(t *testing.T) {
+	cases := []struct {
+		in   string
+		want Request
+	}{
+		{`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, Request{Method: "tools/list"}},
+		{
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"irc_send","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`,
+			Request{Modern: true, Version: "2026-07-28", Method: "tools/call", Name: "irc_send"},
+		},
+		{`{"jsonrpc":"2.0","id":1,"method":"x","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":1}}}`, Request{Modern: true, Method: "x"}},
+		{`{"jsonrpc":"2.0","id":1,"method":"x","params":[1]}`, Request{Method: "x"}},
+		{`not json`, Request{}},
+	}
+	for _, c := range cases {
+		if got := Inspect([]byte(c.in)); got != c.want {
+			t.Errorf("Inspect(%s) = %+v, want %+v", c.in, got, c.want)
+		}
+	}
+	if got := string(HeaderMismatch([]byte(`{"jsonrpc":"2.0","id":"a","method":"tools/list"}`))); got != `{"jsonrpc":"2.0","id":"a","error":{"code":-32020,"message":"header mismatch"}}` {
+		t.Fatal(got)
 	}
 }
 
@@ -161,7 +269,7 @@ func TestCallPassesRawArgumentsAndTheSession(t *testing.T) {
 	s := New("mairc", "0.1.0", []core.Tool{rename})
 	sess := &core.Session{Seat: "seat-1"}
 	msg := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rename","arguments":{"name":"reddog7","extra":[1,2]}}}`
-	if got := s.Handle(context.Background(), sess, []byte(msg)); got == nil {
+	if got := s.Handle(context.Background(), sess, []byte(msg)).Body; got == nil {
 		t.Fatal("a request must answer")
 	}
 	if want := `{"name":"reddog7","extra":[1,2]}`; seenArgs != want {
@@ -188,7 +296,7 @@ func TestMissingArgumentsMeansEmptyObject(t *testing.T) {
 		},
 	}
 	msg := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"probe"}}`
-	if got := New("mairc", "0.1.0", []core.Tool{probe}).Handle(context.Background(), &core.Session{}, []byte(msg)); got == nil {
+	if got := New("mairc", "0.1.0", []core.Tool{probe}).Handle(context.Background(), &core.Session{}, []byte(msg)).Body; got == nil {
 		t.Fatal("a request must answer")
 	}
 	if seen != "{}" {
@@ -203,7 +311,7 @@ func TestInitializeAnswersThisRevision(t *testing.T) {
 		msg := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + asked + `"}}`
 		note, _ := json.Marshal(Instructions)
 		want := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"mairc","version":"0.1.0"},"instructions":` + string(note) + `}}`
-		if got := string(server().Handle(context.Background(), &core.Session{}, []byte(msg))); got != want {
+		if got := string(server().Handle(context.Background(), &core.Session{}, []byte(msg)).Body); got != want {
 			t.Fatalf("asked %q\n got: %s\nwant: %s", asked, got, want)
 		}
 	}
@@ -218,7 +326,7 @@ func TestCallWithoutANameIsInvalidParams(t *testing.T) {
 		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":10,"method":"tools/call"}`,
 	} {
-		if got := string(server().Handle(context.Background(), &core.Session{}, []byte(msg))); got != want {
+		if got := string(server().Handle(context.Background(), &core.Session{}, []byte(msg)).Body); got != want {
 			t.Fatalf("%s\n got: %s\nwant: %s", msg, got, want)
 		}
 	}
@@ -240,12 +348,12 @@ func TestNotificationsAnswerNothingButRequestsAlwaysDo(t *testing.T) {
 	}
 	s := server()
 	for _, msg := range notifications {
-		if got := s.Handle(context.Background(), &core.Session{}, []byte(msg)); got != nil {
+		if got := s.Handle(context.Background(), &core.Session{}, []byte(msg)).Body; got != nil {
 			t.Fatalf("%s answered %q, want nothing", msg, got)
 		}
 	}
 	for _, msg := range requests {
-		if got := s.Handle(context.Background(), &core.Session{}, []byte(msg)); got == nil {
+		if got := s.Handle(context.Background(), &core.Session{}, []byte(msg)).Body; got == nil {
 			t.Fatalf("%s answered nothing, want a response", msg)
 		}
 	}
@@ -264,7 +372,7 @@ func TestInvalidRequestsEchoNullID(t *testing.T) {
 	}
 	s := server()
 	for msg, want := range cases {
-		if got := string(s.Handle(context.Background(), &core.Session{}, []byte(msg))); got != want {
+		if got := string(s.Handle(context.Background(), &core.Session{}, []byte(msg)).Body); got != want {
 			t.Fatalf("%s\n got: %s\nwant: %s", msg, got, want)
 		}
 	}
@@ -284,7 +392,7 @@ func FuzzHandle(f *testing.F) {
 	}
 	s := server()
 	f.Fuzz(func(t *testing.T, msg []byte) {
-		got := s.Handle(context.Background(), &core.Session{}, msg)
+		got := s.Handle(context.Background(), &core.Session{}, msg).Body
 		if got == nil {
 			return
 		}

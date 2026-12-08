@@ -449,3 +449,50 @@ func TestUnreachableHubIsAnUnavailableDaemon(t *testing.T) {
 		t.Fatalf("out %q", got)
 	}
 }
+
+// A modern (2026-07-28) client sends no initialize: the shim opens the daemon session itself, with this agent's
+// seat, process id and watch, then forwards each request on it with the headers that revision requires. A modern
+// error comes back with HTTP 400 and is passed on, not turned into "daemon unavailable" (mairc-pvc).
+func TestAModernClientGetsASessionTheShimOpens(t *testing.T) {
+	const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+	type headers struct{ version, method, name string }
+	got := make(chan headers, 8)
+	d, srv := newFakeDaemon(t, func(s reqSeen, r *http.Request) (int, string, http.Header) {
+		h := http.Header{}
+		if strings.Contains(s.body, `"method":"initialize"`) {
+			h.Set("Mcp-Session-Id", "s1")
+			return http.StatusOK, `{"jsonrpc":"2.0","id":"mairc-stdio","result":{}}`, h
+		}
+		got <- headers{r.Header.Get("MCP-Protocol-Version"), r.Header.Get("Mcp-Method"), r.Header.Get("Mcp-Name")}
+		if strings.Contains(s.body, `"id":2`) {
+			return http.StatusBadRequest, `{"jsonrpc":"2.0","id":2,"error":{"code":-32022,"message":"unsupported protocol version"}}`, h
+		}
+		return http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[]}}`, h
+	})
+	var out bytes.Buffer
+	in := strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"irc_who","arguments":{},` + meta + `}}` + "\n" +
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{` + meta + `}}` + "\n")
+	if err := runShim(Options{BaseURL: srv.URL, Token: "t", Seat: "tmux:%3", AgentPID: 77, In: in, Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	lines := outLines(&out)
+	if len(lines) != 2 || !strings.Contains(lines[0], `"resultType":"complete"`) || !strings.Contains(lines[1], `-32022`) {
+		t.Fatalf("out %q", out.String())
+	}
+	init := <-d.seen
+	if !strings.Contains(init.body, `"id":"mairc-stdio"`) || init.seat != "tmux:%3" || init.pid != "77" {
+		t.Fatalf("own initialize: %+v", init)
+	}
+	if id := <-d.watches; id != "s1" {
+		t.Fatalf("watch on %q", id)
+	}
+	for i, want := range []headers{{"2026-07-28", "tools/call", "irc_who"}, {"2026-07-28", "tools/list", ""}} {
+		if s := <-d.seen; s.sessionID != "s1" {
+			t.Fatalf("request %d on session %q", i, s.sessionID)
+		}
+		if h := <-got; h != want {
+			t.Fatalf("request %d headers %+v, want %+v", i, h, want)
+		}
+	}
+}

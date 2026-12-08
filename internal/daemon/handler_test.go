@@ -604,3 +604,159 @@ func BenchmarkHookEmpty(b *testing.B) {
 		}
 	}
 }
+
+// modernMeta is the _meta every 2026-07-28 request carries.
+const modernMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+
+// modernCall sends a 2026-07-28 tools/call with the headers that revision requires, plus extra ones.
+func modernCall(h http.Handler, extra map[string]string, tool, args string) *httptest.ResponseRecorder {
+	headers := map[string]string{headerProtocolVersion: "2026-07-28", headerMethod: "tools/call", headerName: tool}
+	for k, v := range extra {
+		headers[k] = v
+	}
+	body := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + args + `,` +
+		modernMeta + `}}`
+	return do(h, http.MethodPost, "/mcp", headers, body)
+}
+
+// modernText is the text of a modern tools/call result, which must say it is complete.
+func modernText(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var resp struct {
+		Result struct {
+			ResultType string `json:"resultType"`
+			Content    []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resp) != nil ||
+		resp.Result.ResultType != "complete" || len(resp.Result.Content) != 1 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	return resp.Result.Content[0].Text
+}
+
+// No browser may drive the daemon, in either era (mairc-pvc).
+func TestARequestWithAnOriginIsRefused(t *testing.T) {
+	f := newFixture(t, core.DefaultSettings())
+	for _, body := range []string{
+		initializeBody,
+		`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{` + modernMeta + `}}`,
+	} {
+		rec := do(f.h, http.MethodPost, "/mcp", map[string]string{
+			"Origin":              "https://evil.example",
+			headerProtocolVersion: "2026-07-28", headerMethod: "server/discover",
+		}, body)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d", body, rec.Code)
+		}
+	}
+}
+
+// A modern request's headers must repeat its body; otherwise 400 with -32020 (mairc-pvc).
+func TestModernHeadersMustMatchTheBody(t *testing.T) {
+	f := newFixture(t, core.DefaultSettings())
+	const mismatch = `{"jsonrpc":"2.0","id":9,"error":{"code":-32020,"message":"header mismatch"}}`
+	cases := []struct {
+		name    string
+		headers map[string]string
+		code    int
+	}{
+		{"all match", nil, http.StatusOK},
+		{"no version header", map[string]string{headerProtocolVersion: ""}, http.StatusBadRequest},
+		{"other version header", map[string]string{headerProtocolVersion: "2025-06-18"}, http.StatusBadRequest},
+		{"no method header", map[string]string{headerMethod: ""}, http.StatusBadRequest},
+		{"other method header", map[string]string{headerMethod: "tools/list"}, http.StatusBadRequest},
+		{"no name header", map[string]string{headerName: ""}, http.StatusBadRequest},
+		{"other name header", map[string]string{headerName: "irc_send"}, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		rec := modernCall(f.h, c.headers, "irc_who", `{}`)
+		if rec.Code != c.code {
+			t.Errorf("%s: %d %s", c.name, rec.Code, rec.Body.String())
+			continue
+		}
+		if c.code == http.StatusBadRequest && rec.Body.String() != mismatch {
+			t.Errorf("%s: %s", c.name, rec.Body.String())
+		}
+	}
+	// discover names nothing, so it needs no Mcp-Name.
+	rec := do(f.h, http.MethodPost, "/mcp", map[string]string{
+		headerProtocolVersion: "2026-07-28",
+		headerMethod:          "server/discover",
+	}, `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{`+modernMeta+`}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"supportedVersions":["2026-07-28"]`) {
+		t.Fatalf("discover: %d %s", rec.Code, rec.Body.String())
+	}
+	// An unsupported version whose header agrees is the version error, with its 400.
+	rec = do(f.h, http.MethodPost, "/mcp", map[string]string{
+		headerProtocolVersion: "2027-01-01",
+		headerMethod:          "tools/list",
+	}, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2027-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":-32022`) {
+		t.Fatalf("version: %d %s", rec.Code, rec.Body.String())
+	}
+	// A modern notification is accepted with nothing sent back.
+	rec = do(f.h, http.MethodPost, "/mcp", map[string]string{
+		headerProtocolVersion: "2026-07-28",
+		headerMethod:          "notifications/cancelled",
+	}, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,`+modernMeta+`}}`)
+	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+		t.Fatalf("notification: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// A modern request without a session is who its seat is: the seat's remembered name, and irc_name in a fresh seat
+// sticks for that seat's next request. Nothing is stored for it (mairc-pvc).
+func TestAModernRequestWithoutASessionIsItsSeat(t *testing.T) {
+	f := boundFixture(t)
+	owl := initialize(t, f.h, "@pc/tmux:%2", 0)
+	if got := call(t, f.h, owl, "irc_name", `{"name":"owl"}`); got != "you are owl" {
+		t.Fatal(got)
+	}
+	fox := initialize(t, f.h, "@pc/tmux:%1", 0) // not watched: not live, so the seat is free again
+	if got := call(t, f.h, fox, "irc_name", `{"name":"fox"}`); got != "you are fox" {
+		t.Fatal(got)
+	}
+	f.srv.mu.Lock()
+	before := len(f.srv.sessions)
+	f.srv.mu.Unlock()
+
+	seatOf := func(seat string) map[string]string { return map[string]string{headerSeat: seat} }
+	if got := modernText(t, modernCall(f.h, seatOf("@pc/tmux:%1"), "irc_send", `{"text":"from fox","to":"owl"}`)); got != "sent" {
+		t.Fatalf("send as fox: %q", got)
+	}
+	if got := call(t, f.h, owl, "irc_read", `{}`); got != "pm fox: from fox" {
+		t.Fatalf("owl read %q", got)
+	}
+	// A fresh seat has no name until irc_name, which then holds for its next request.
+	if got := modernText(t, modernCall(f.h, seatOf("@pc/tmux:%3"), "irc_send", `{"text":"x","to":"owl"}`)); got != "no name: call irc_name" {
+		t.Fatalf("nameless send: %q", got)
+	}
+	if got := modernText(t, modernCall(f.h, seatOf("@pc/tmux:%3"), "irc_name", `{"name":"elk"}`)); got != "you are elk" {
+		t.Fatalf("irc_name: %q", got)
+	}
+	if got := modernText(t, modernCall(f.h, seatOf("@pc/tmux:%3"), "irc_send", `{"text":"from elk","to":"owl"}`)); got != "sent" {
+		t.Fatalf("send as elk: %q", got)
+	}
+	if got := call(t, f.h, owl, "irc_read", `{}`); got != "pm elk: from elk" {
+		t.Fatalf("owl read %q", got)
+	}
+	f.srv.mu.Lock()
+	after := len(f.srv.sessions)
+	f.srv.mu.Unlock()
+	if after != before {
+		t.Fatalf("sessions %d -> %d: a request without a session was stored", before, after)
+	}
+	// A modern request with a session id is that session, as mairc's shim sends it.
+	if got := modernText(t, modernCall(f.h, map[string]string{headerSession: fox}, "irc_send", `{"text":"again","to":"owl"}`)); got != "sent" {
+		t.Fatalf("send on the session: %q", got)
+	}
+	if got := call(t, f.h, owl, "irc_read", `{}`); got != "pm fox: again" {
+		t.Fatalf("owl read %q", got)
+	}
+	if rec := modernCall(f.h, map[string]string{headerSession: "nope"}, "irc_who", `{}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown session: %d", rec.Code)
+	}
+}
