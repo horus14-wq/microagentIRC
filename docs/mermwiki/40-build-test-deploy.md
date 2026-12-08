@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: a3a5549ae4544b04abccd3ae3394cc86f9e369fa
 last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -92,9 +92,9 @@ Conventions, from AGENTS.md and plan.md, and where the code follows them:
   defaults to the wall clock.[^core][^daemon] `internal/chat` and `internal/daemon` tests define a `fakeClock`.[^chattest][^handlertest]
 - **A temporary database.** Store tests open a file under `t.TempDir()`.[^storetest]
 - **No sleeps.** Tests wait by polling with a deadline, not by sleeping.[^agents][^plan] No lint rule enforces
-  this. At the checked commit `rg -n 'time\.Sleep' internal e2e cmd` finds two: a 150 ms sleep in a goroutine of
-  `TestStartsDaemonWhenDown` that brings a fake daemon up, and the 5 ms polling interval of the end-to-end
-  helper.[^shimtest][^e2e]
+  this (the `forbidigo` rule forbids only `panic` and `reflect`).[^golangci] At the checked commit
+  `rg -n 'time\.Sleep' internal e2e cmd` finds one: the 5 ms polling interval of the end-to-end helper. The shim's
+  `TestStartsDaemonWhenDown` brings its fake daemon up from the fake start function instead.[^shimtest][^e2e]
 - **Per-OS rules tested on any host.** The OS name is a parameter: for example the data-directory rules and the
   hook command quoting for Windows paths are tested on Linux.[^configtest][^platformtest]
 - **Golden files.** Wire shapes (MCP of both eras, MCP Events, tools, hook input and output, install output, the
@@ -150,10 +150,11 @@ flowchart LR
 - **Targets:** linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64. Archives are
   `mairc_<os>_<arch>.tar.gz`, or `.zip` for Windows.[^release]
 - **Verify:** downloads its platform's archive, checks it against `SHA256SUMS`, and runs `mairc version`,
-  `mairc install --dry-run --yes` and `mairc doctor` (the last two may fail without failing the job).[^release]
-- **Version string:** `mairc version` prints the `version` variable in `cmd/mairc/main.go`, `0.1.0`, which
-  `-ldflags "-X main.version=..."` can override.[^main] The release workflow passes only `-ldflags "-s -w"`, so a
-  released binary prints `0.1.0` whatever the tag.[^release]
+  `mairc install --dry-run --yes` and `mairc doctor` (the last two may fail without failing the job). The job
+  fails when `mairc version` differs from the tag without its `v`.[^release]
+- **Version string:** `mairc version` prints the `version` variable in `cmd/mairc/main.go`, `0.1.0` in the
+  source.[^main] The release build sets it with `-ldflags "-X main.version=${TAG#v}"`, so a binary built for tag
+  `v0.1.0-rc5` prints `0.1.0-rc5`; local and Taskfile builds print the source default.[^release]
 - The SDKs are versioned `0.2.0` in their manifests.[^tspkg][^pyproject] How they are published is **unclear**:
   no workflow or script in the repository publishes them.
 

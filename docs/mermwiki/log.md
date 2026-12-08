@@ -18,6 +18,13 @@ sources:
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
 
+## 2026-12-08: release version and a test without a sleep (beads mairc-jgp, mairc-3tn)
+
+[Boundaries](05-boundary-interfaces.md) and [cmd/mairc](modules/cmd-mairc.md) checked against
+`2851f8fab72a25ef3bc7e9af6d9bb36581eb5f5c` (mairc-jgp): release builds now report the tag as their version, and
+the verify job checks it. [Build, test and deploy](40-build-test-deploy.md) checked against
+`a3a5549ae4544b04abccd3ae3394cc86f9e369fa` (mairc-3tn, which follows it): the same, and no unit test sleeps.
+
 ## 2026-12-08: first version (bead mairc-mermwiki-dhs)
 
 **Checked against** `6ef3839228f6623fa683e03f17d517a8d93e9060`, the head of `main` when writing began. The wiki
@@ -53,8 +60,8 @@ pages (database, boundaries), the 16 module pages and the 9 flow pages. 35 pages
 
 **Found while writing**, filed as beads:[^beads]
 
-- `mairc-jgp`: release builds never set `main.version`, so a tagged binary reports `0.1.0`.
-- `mairc-3tn`: `TestStartsDaemonWhenDown` in `internal/shim` sleeps 150 ms.
+- `mairc-jgp`: release builds never set `main.version`, so a tagged binary reports `0.1.0` (fixed the same day).
+- `mairc-3tn`: `TestStartsDaemonWhenDown` in `internal/shim` sleeps 150 ms (fixed the same day).
 
 **Not done**
 

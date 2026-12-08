@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 2851f8fab72a25ef3bc7e9af6d9bb36581eb5f5c
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -23,7 +23,7 @@ sources:
 `cmd/mairc` is the `mairc` binary. It only parses the command line and calls the packages. Beyond flags, the
 environment, signals and starting the daemon in the background, it adds no logic of its own.[^main]
 
-`version` defaults to `0.1.0` and can be overridden with `-ldflags "-X main.version=..."`.[^main] This is the
+`version` defaults to `0.1.0`; release builds set it to the tag without its `v` with `-ldflags "-X main.version=..."`.[^main] This is the
 binary's version, separate from the SDKs' `0.2.0`.
 
 ## Subcommands

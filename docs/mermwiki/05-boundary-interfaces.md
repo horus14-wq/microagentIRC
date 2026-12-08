@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 2851f8fab72a25ef3bc7e9af6d9bb36581eb5f5c
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -226,7 +226,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | checks the daemon, each CLI's MCP entry and hook; `--live` runs a CLI once | `/healthz`, `/v1/status`, the hook command | one line per check[^main] |
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | manages the hub and machine tokens | the token files; `rotate`, `add` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
 | `mairc release <name>` | frees a name for an agent that moved | `POST /v1/release`, hub token | `released <name>`, `unknown: <name>`, `name in use`, `hub only`, `mairc daemon unavailable`[^main] |
-| `mairc version` | prints the version | none | `0.1.0`[^main] |
+| `mairc version` | prints the version | none | `0.1.0` from source, the tag without its `v` from a release[^main] |
 
 `status`, `release` and the reload use a 1 s timeout and no proxy.[^main]
 
