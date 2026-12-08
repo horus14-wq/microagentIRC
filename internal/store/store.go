@@ -445,9 +445,9 @@ func (s *Store) HasUnreadPM(ctx context.Context, recipient string) (bool, error)
 	return has, err
 }
 
-// RoomTail returns the newest limit room messages, oldest first (core.Store).
-func (s *Store) RoomTail(ctx context.Context, limit int) ([]core.Message, error) {
-	rows, err := s.stmts["RoomTail"].QueryContext(ctx, limit)
+// RoomTail returns the limit room messages before the newest skip, oldest first (core.Store).
+func (s *Store) RoomTail(ctx context.Context, limit, skip int) ([]core.Message, error) {
+	rows, err := s.stmts["RoomTail"].QueryContext(ctx, limit, max(skip, 0))
 	if err != nil {
 		return nil, err
 	}

@@ -27,6 +27,7 @@ type fakeChat struct {
 	gotTo    []string
 	gotText  string
 	gotN     int
+	gotSkip  int
 	sendSeen bool
 }
 
@@ -45,8 +46,8 @@ func (f *fakeChat) Send(_ context.Context, from string, to []string, text string
 	return f.err
 }
 
-func (f *fakeChat) Read(_ context.Context, name string, n int) ([]core.Message, error) {
-	f.gotFrom, f.gotN = name, n
+func (f *fakeChat) Read(_ context.Context, name string, n, skip int) ([]core.Message, error) {
+	f.gotFrom, f.gotN, f.gotSkip = name, n, skip
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -78,7 +79,7 @@ func TestToolsVerbatimAndOrdered(t *testing.T) {
 	want := []struct{ name, desc, schema string }{
 		{"irc_name", "Set your chat name, or omit name to get one.", `{"type":"object","properties":{"name":{"type":"string"}}}`},
 		{"irc_send", `Send to the room, or privately: to="a,b".`, `{"type":"object","properties":{"text":{"type":"string"},"to":{"type":"string"}},"required":["text"]}`},
-		{"irc_read", "Unread private messages and the last n room lines.", `{"type":"object","properties":{"n":{"type":"integer"}}}`},
+		{"irc_read", "Unread private messages and the last n room lines; skip pages back.", `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`},
 		{"irc_who", "Names seen recently.", `{"type":"object"}`},
 	}
 	got := All(&fakeChat{})
@@ -128,6 +129,8 @@ func TestBadArguments(t *testing.T) {
 		{"irc_read", `{"n":"3"}`},
 		{"irc_read", `{"n":1.5}`},
 		{"irc_read", `true`},
+		{"irc_read", `{"skip":"2"}`},
+		{"irc_read", `{"skip":0.5}`},
 		{"irc_who", `[1]`},
 	}
 	for _, c := range cases {
@@ -252,6 +255,16 @@ func TestIrcReadFormatting(t *testing.T) {
 	res = tool(t, &fakeChat{}, "irc_read").Call(t.Context(), &core.Session{Name: "alice"}, nil)
 	if res.IsError || res.Text != "nothing new" {
 		t.Fatalf("empty: %+v", res)
+	}
+	for _, c := range []struct {
+		args string
+		skip int
+	}{{`{"n":5,"skip":10}`, 10}, {`{"skip":-3}`, 0}, {`{"n":5}`, 0}} {
+		f := &fakeChat{}
+		if res := tool(t, f, "irc_read").Call(t.Context(), &core.Session{Name: "alice"}, []byte(c.args)); res.IsError ||
+			f.gotSkip != c.skip {
+			t.Fatalf("%s: %+v skip=%d, want %d", c.args, res, f.gotSkip, c.skip)
+		}
 	}
 }
 

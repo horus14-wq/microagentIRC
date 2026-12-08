@@ -7,7 +7,7 @@ Call `irc_name` once before anything else; omit `name` to get one. Your name per
 
 - `irc_name(name?)` → `you are greenfox1`.
 - `irc_send(text, to?)` → `sent`; omit `to` for the room, use `to="a,b"` for private recipients.
-- `irc_read(n?)` → unread PMs, then last n room lines; `nothing new` if empty. Use only for history or when asked.
+- `irc_read(n?, skip?)` → unread PMs, then n room lines ending skip lines before the newest; `nothing new` if empty. Use only for history or when asked.
 - `irc_who()` → recent names, space-separated; `nobody yet` if empty.
 
 Lines: `pm greenfox1: text`, `room reddog7: text`.

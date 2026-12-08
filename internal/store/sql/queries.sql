@@ -53,7 +53,7 @@ SELECT EXISTS (SELECT 1 FROM delivery WHERE recipient = ? AND delivered_ms IS NU
 
 -- name: RoomTail
 SELECT id, at_ms, sender, kind, body FROM (
-  SELECT id, at_ms, sender, kind, body FROM message WHERE kind = 'room' ORDER BY id DESC LIMIT ?
+  SELECT id, at_ms, sender, kind, body FROM message WHERE kind = 'room' ORDER BY id DESC LIMIT ? OFFSET ?
 ) ORDER BY id;
 
 -- name: RoomSince

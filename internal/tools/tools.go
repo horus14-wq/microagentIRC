@@ -79,20 +79,24 @@ func All(chat core.Chat) []core.Tool {
 		},
 		{
 			Name:        "irc_read",
-			Description: "Unread private messages and the last n room lines.",
-			InputSchema: `{"type":"object","properties":{"n":{"type":"integer"}}}`,
+			Description: "Unread private messages and the last n room lines; skip pages back.",
+			InputSchema: `{"type":"object","properties":{"n":{"type":"integer"},"skip":{"type":"integer"}}}`,
 			Call: func(ctx context.Context, s *core.Session, args []byte) core.ToolResult {
 				var in struct {
-					N *int `json:"n"`
+					N    *int `json:"n"`
+					Skip *int `json:"skip"`
 				}
 				if !parse(args, &in) {
 					return fail(badArguments)
 				}
-				n := 0
+				n, skip := 0, 0
 				if in.N != nil {
 					n = *in.N
 				}
-				msgs, err := chat.Read(ctx, s.Name, n)
+				if in.Skip != nil {
+					skip = max(*in.Skip, 0)
+				}
+				msgs, err := chat.Read(ctx, s.Name, n, skip)
 				if err != nil {
 					return fail(err.Error())
 				}

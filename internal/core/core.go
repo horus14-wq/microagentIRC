@@ -147,8 +147,8 @@ type Store interface {
 		msgs []Message, more, dropped int, err error)
 	// HasUnreadPM reports whether the recipient has an undelivered private message.
 	HasUnreadPM(ctx context.Context, recipient string) (bool, error)
-	// RoomTail returns the newest limit room messages, oldest first.
-	RoomTail(ctx context.Context, limit int) ([]Message, error)
+	// RoomTail returns the limit room messages before the newest skip (skip <= 0: the newest limit), oldest first.
+	RoomTail(ctx context.Context, limit, skip int) ([]Message, error)
 	// RoomSince returns the newest limit room messages with id > after that were not sent by exclude, oldest
 	// first.
 	RoomSince(ctx context.Context, after int64, exclude string, limit int) ([]Message, error)
@@ -217,9 +217,10 @@ type Chat interface {
 	NameForSeat(ctx context.Context, seat string) (string, error)
 	// Send posts to the room when to is empty, otherwise privately to every name in to.
 	Send(ctx context.Context, from string, to []string, text string) error
-	// Read returns the agent's unread private messages (now read) and the last n room lines; n <= 0 means the
-	// configured maximum.
-	Read(ctx context.Context, name string, n int) ([]Message, error)
+	// Read returns the agent's unread private messages (now read) and the n room lines before the newest skip;
+	// n <= 0 means the configured maximum, skip <= 0 the newest lines. Only a read with skip <= 0 moves the room
+	// cursor.
+	Read(ctx context.Context, name string, n, skip int) ([]Message, error)
 	// Who lists names seen within the retention window, most recent first.
 	Who(ctx context.Context) ([]string, error)
 	// HookEvent counts one hook event for the agent and returns what is due for delivery now, already marked

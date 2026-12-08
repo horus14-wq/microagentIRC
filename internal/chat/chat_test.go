@@ -226,12 +226,13 @@ func (f *fakeStore) HasUnreadPM(_ context.Context, recipient string) (bool, erro
 	return len(f.unread[recipient]) > 0, nil
 }
 
-func (f *fakeStore) RoomTail(_ context.Context, limit int) ([]core.Message, error) {
+func (f *fakeStore) RoomTail(_ context.Context, limit, skip int) ([]core.Message, error) {
 	f.hit()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	start := max(0, len(f.room)-limit)
-	return slices.Clone(f.room[start:]), nil
+	end := max(0, len(f.room)-max(skip, 0))
+	start := max(0, end-limit)
+	return slices.Clone(f.room[start:end]), nil
 }
 
 func (f *fakeStore) RoomSince(_ context.Context, after int64, exclude string, limit int) ([]core.Message, error) {
@@ -565,7 +566,7 @@ func TestReadPrivateFirstThenRoomAndMovesCursor(t *testing.T) {
 	if err := s.Send(ctx, "bob", []string{"alice"}, "secret"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Read(ctx, "alice", 99)
+	got, err := s.Read(ctx, "alice", 99, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,11 +576,11 @@ func TestReadPrivateFirstThenRoomAndMovesCursor(t *testing.T) {
 	if st.agents["alice"].RoomCursor != 12 {
 		t.Fatalf("cursor %d", st.agents["alice"].RoomCursor)
 	}
-	got, _ = s.Read(ctx, "alice", 2)
+	got, _ = s.Read(ctx, "alice", 2, 0)
 	if len(got) != 2 || got[0].Kind != core.KindRoom {
 		t.Fatalf("second read %v", bodies(got))
 	}
-	if _, err := s.Read(ctx, "", 1); !errors.Is(err, core.ErrNoName) {
+	if _, err := s.Read(ctx, "", 1, 0); !errors.Is(err, core.ErrNoName) {
 		t.Fatalf("no name: %v", err)
 	}
 }
@@ -651,7 +652,7 @@ func TestHookPMCap(t *testing.T) {
 			}
 			send(tc.unread+1, tc.unread+tc.between)
 			if tc.read {
-				got, err = s.Read(ctx, "alice", 1)
+				got, err = s.Read(ctx, "alice", 1, 0)
 			} else {
 				got, err = s.HookEvent(ctx, "alice")
 			}
@@ -666,6 +667,57 @@ func TestHookPMCap(t *testing.T) {
 			}
 			if !slices.Equal(pms, tc.second) {
 				t.Fatalf("second delivery %q, want %q", pms, tc.second)
+			}
+		})
+	}
+}
+
+// irc_read's skip pages back through the room: n lines before the newest skip, oldest first. Private messages
+// come as always; only a read with skip <= 0 moves the room cursor.
+func TestReadSkipPagesBack(t *testing.T) {
+	lines := func(from, to int) []string {
+		var out []string
+		for i := from; i <= to; i++ {
+			out = append(out, fmt.Sprintf("room bob: r%d", i))
+		}
+		return out
+	}
+	cases := []struct {
+		name       string
+		n, skip    int
+		want       []string
+		moveCursor bool
+	}{
+		{"11th to 20th newest", 10, 10, append([]string{"pm bob: hi"}, lines(11, 20)...), false},
+		{"past the oldest: short", 10, 25, append([]string{"pm bob: hi"}, lines(1, 5)...), false},
+		{"past the oldest: empty", 10, 30, []string{"pm bob: hi"}, false},
+		{"no skip", 3, 0, append([]string{"pm bob: hi"}, lines(28, 30)...), true},
+		{"negative acts as 0", 3, -4, append([]string{"pm bob: hi"}, lines(28, 30)...), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, st, _ := setup(t, noCooldown(), "alice", "bob")
+			for i := 1; i <= 30; i++ {
+				if err := s.Send(ctx, "bob", nil, fmt.Sprintf("r%d", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Send(ctx, "bob", []string{"alice"}, "hi"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Read(ctx, "alice", tc.n, tc.skip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(bodies(got), tc.want) {
+				t.Fatalf("got %q, want %q", bodies(got), tc.want)
+			}
+			st.mu.Lock()
+			cursor := st.agents["alice"].RoomCursor
+			st.mu.Unlock()
+			if moved := cursor != 0; moved != tc.moveCursor {
+				t.Fatalf("room cursor %d: moved %v, want %v", cursor, moved, tc.moveCursor)
 			}
 		})
 	}
@@ -697,7 +749,7 @@ func TestDroppedNoticeComesFirst(t *testing.T) {
 				if tc.hook {
 					got, err = s.HookEvent(ctx, "alice")
 				} else {
-					got, err = s.Read(ctx, "alice", 1)
+					got, err = s.Read(ctx, "alice", 1, 0)
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -732,7 +784,7 @@ func TestReadDoesNotLoseAPrivateMessageSentDuringTheRead(t *testing.T) {
 		}
 	}
 	st.mu.Unlock()
-	got, err := s.Read(ctx, "alice", 1)
+	got, err := s.Read(ctx, "alice", 1, 0)
 	if err != nil || len(got) == 0 || got[0].Body != "first" {
 		t.Fatalf("read %v %v", bodies(got), err)
 	}
@@ -897,7 +949,7 @@ func TestReadAfterHookShowsRoomAsHistoryAndNoPrivate(t *testing.T) {
 	if got, _ := s.HookEvent(ctx, "alice"); len(got) != 2 {
 		t.Fatalf("hook: %v", bodies(got))
 	}
-	got, _ := s.Read(ctx, "alice", 0)
+	got, _ := s.Read(ctx, "alice", 0, 0)
 	if !slices.Equal(bodies(got), []string{"room bob: room1"}) {
 		t.Fatalf("read after hook: %v", bodies(got))
 	}
@@ -911,7 +963,7 @@ func TestReadClearsHookStateSoNothingIsRedelivered(t *testing.T) {
 	_, _ = s.HookEvent(ctx, "alice") // load alice's state
 	_ = s.Send(ctx, "bob", []string{"alice"}, "pm1")
 	_ = s.Send(ctx, "bob", nil, "room1")
-	if _, err := s.Read(ctx, "alice", 0); err != nil {
+	if _, err := s.Read(ctx, "alice", 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.HookEvent(ctx, "alice"); got != nil {
@@ -984,7 +1036,7 @@ func TestConcurrentSendReadHook(t *testing.T) {
 				case 1:
 					_ = s.Send(ctx, me, []string{peer}, "pm")
 				case 2:
-					_, _ = s.Read(ctx, me, 3)
+					_, _ = s.Read(ctx, me, 3, 0)
 				default:
 					_, _ = s.HookEvent(ctx, me)
 				}
@@ -1130,7 +1182,7 @@ func TestFeedAfter(t *testing.T) {
 		}
 	}
 	// Nothing was marked read: fox still has its three private messages to read.
-	if msgs, err := svc.Read(ctx, "fox", 0); err != nil || len(msgs) < 3 || msgs[0].Body != "p1" {
+	if msgs, err := svc.Read(ctx, "fox", 0, 0); err != nil || len(msgs) < 3 || msgs[0].Body != "p1" {
 		t.Fatalf("Read after the feed: %v %v", msgs, err)
 	}
 }

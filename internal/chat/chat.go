@@ -292,7 +292,7 @@ func (s *Service) checkCooldown(ctx context.Context, from string, recipients []s
 }
 
 // Read returns the agent's unread private messages (now read), then the last n room lines.
-func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message, error) {
+func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Message, error) {
 	if name == "" {
 		return nil, core.ErrNoName
 	}
@@ -313,9 +313,12 @@ func (s *Service) Read(ctx context.Context, name string, n int) ([]core.Message,
 	if err != nil {
 		return nil, err
 	}
-	tail, err := s.store.RoomTail(ctx, n)
+	tail, err := s.store.RoomTail(ctx, n, skip)
 	if err != nil {
 		return nil, err
+	}
+	if skip > 0 {
+		return append(pms, tail...), nil // paging back through history leaves the room cursor where it is
 	}
 	s.mu.Lock()
 	cursor := s.maxRoomID

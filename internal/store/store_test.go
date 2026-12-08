@@ -390,15 +390,30 @@ func TestRoomReads(t *testing.T) {
 		t.Fatalf("MaxRoomID = %d, want %d (err %v)", id, ids[5], err)
 	}
 
-	tail, err := s.RoomTail(ctx, 3)
+	tail, err := s.RoomTail(ctx, 3, 0)
 	must(t, err)
 	if !equal(bodies(tail), []string{"line 3", "line 4", "line 5"}) || tail[0].Line() != "room dog: line 3" {
 		t.Fatalf("tail 3, oldest first: %v", bodies(tail))
 	}
-	all, err := s.RoomTail(ctx, 100)
+	all, err := s.RoomTail(ctx, 100, 0)
 	must(t, err)
 	if len(all) != 6 {
 		t.Fatalf("tail 100 returned %d lines", len(all))
+	}
+	// skip pages back from the newest; past the oldest stored line there is less, then nothing.
+	for _, c := range []struct {
+		limit, skip int
+		want        []string
+	}{
+		{2, 2, []string{"line 2", "line 3"}},
+		{3, 4, []string{"line 0", "line 1"}},
+		{3, 6, nil},
+	} {
+		page, err := s.RoomTail(ctx, c.limit, c.skip)
+		must(t, err)
+		if !equal(bodies(page), c.want) {
+			t.Fatalf("RoomTail(%d, skip %d) = %v, want %v", c.limit, c.skip, bodies(page), c.want)
+		}
 	}
 
 	// More new lines than the limit: the newest ones, in ascending order, without the reader's own.
@@ -782,7 +797,7 @@ func TestFileBackedStoreKeepsItsData(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	a, ok, err := s.AgentBySeat(ctx, "cwd:/work")
 	must(t, err)
-	tail, err := s.RoomTail(ctx, 10)
+	tail, err := s.RoomTail(ctx, 10, 0)
 	must(t, err)
 	if !ok || a.Name != "fox" || !equal(bodies(tail), []string{"still here"}) {
 		t.Fatalf("after reopening: agent %+v ok=%v, room %v", a, ok, bodies(tail))
@@ -844,7 +859,7 @@ func TestConcurrentUse(t *testing.T) {
 	if delivered != workers*each {
 		t.Fatalf("private messages delivered = %d, want %d: each exactly once", delivered, workers*each)
 	}
-	all, err := s.RoomTail(ctx, workers*each*2)
+	all, err := s.RoomTail(ctx, workers*each*2, 0)
 	must(t, err)
 	seen := make(map[string]bool, len(all))
 	for _, m := range all {

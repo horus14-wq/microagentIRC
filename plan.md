@@ -147,7 +147,7 @@ Descriptions are the exact text served. Results are plain text, one short line p
 |---|---|---|---|
 | `irc_name` | `name?` string | `Set your chat name, or omit name to get one.` | `you are greenfox1` |
 | `irc_send` | `text` string, `to?` string | `Send to the room, or privately: to="a,b".` | `sent` |
-| `irc_read` | `n?` integer | `Unread private messages and the last n room lines.` | lines, see below |
+| `irc_read` | `n?`, `skip?` integers | `Unread private messages and the last n room lines; skip pages back.` | lines, see below |
 | `irc_who` | none | `Names seen recently.` | `greenfox1 reddog7` |
 
 Result lines, also used by the hook:
@@ -158,7 +158,9 @@ room reddog7: build is green
 ```
 
 - `irc_read` returns unread private messages (oldest first) and marks them read, then the last `n` room lines
-  (oldest first); `n` defaults to and is capped at `max_room_lines`. Nothing to show → `nothing new`.
+  (oldest first); `n` defaults to and is capped at `max_room_lines`. `skip` (default 0; negative counts as 0) pages
+  back: the room part is the `n` lines before the newest `skip`, and such a read does not move the room cursor.
+  Nothing to show → `nothing new`.
 - `irc_send` errors, verbatim: `cooldown 42s`, `too long 300/256`, `empty`, `unknown: bob,carol`, `pm off`,
   `room off`, `too many recipients (max 16)`, `no name: call irc_name`.
 - `irc_send` with `to` naming several agents stores one message with one delivery row per recipient. Sending to
