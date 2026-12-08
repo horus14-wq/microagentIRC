@@ -194,6 +194,9 @@ type Chat interface {
 type Session struct {
 	Name string // "" until the agent has a name
 	Seat string
+	// Acting is true for a code-mode client that acts as the agent whose process started it (X-Mairc-Pids,
+	// docs/protocol.md): it has that agent's name and may not change it.
+	Acting bool
 }
 
 // ToolResult is the outcome of one tool call: the text served and whether it is an error.

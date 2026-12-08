@@ -594,3 +594,147 @@ func TestASeatSharedByDifferentNamesIsSkipped(t *testing.T) {
 		t.Fatalf("dog by name: %q", got)
 	}
 }
+
+// actingSession reports the session's name and whether it acts as its agent ("<no session>" when there is none).
+func actingSession(f *fixture, id string) (string, bool) {
+	f.srv.mu.Lock()
+	defer f.srv.mu.Unlock()
+	if sess := f.srv.sessions[id]; sess != nil {
+		return sess.Name, sess.Acting
+	}
+	return "<no session>", false
+}
+
+// initializeScript initializes a code-mode client in the seat with the process chain pids.
+func initializeScript(t *testing.T, f *fixture, seat, pids string) (id, inForce string) {
+	t.Helper()
+	rec := do(f.srv, http.MethodPost, "/mcp", map[string]string{headerSeat: seat, headerPids: pids}, initializeBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initialize: %d", rec.Code)
+	}
+	return rec.Header().Get(headerSession), rec.Header().Get(headerSeat)
+}
+
+// A script an agent runs in code mode is a child of the agent CLI, as the agent's shim is. Its chain reaches the
+// shim's process, so it acts as that agent: same name, same seat, and it can confirm the name but not change it
+// (mairc-sdk-act-as-9hy).
+func TestACodeModeClientActsAsTheAgentThatStartedIt(t *testing.T) {
+	f := boundFixture(t)
+	const seat = "@pc/tmux:%1"
+	agent, _ := attach(t, f, seat, 100)
+	if got := call(t, f.srv, agent, "irc_name", `{"name":"fox"}`); got != "you are fox" {
+		t.Fatal(got)
+	}
+	stop := watching(t, f, agent)
+	owl, _ := attach(t, f, "@pc/tmux:%2", 200)
+	if got := call(t, f.srv, owl, "irc_name", `{"name":"owl"}`); got != "you are owl" {
+		t.Fatal(got)
+	}
+
+	script, inForce := initializeScript(t, f, seat, "4242, 100,1")
+	if name, acting := actingSession(f, script); name != "fox" || !acting || inForce != seat {
+		t.Fatalf("script: name %q, acting %v, seat %q; want fox, true, %s", name, acting, inForce, seat)
+	}
+	for _, c := range []struct{ args, want string }{
+		{`{}`, "you are fox"},
+		{`{"name":"Fox"}`, "you are fox"},
+		{`{"name":"wolf"}`, "name taken"},
+	} {
+		if got := call(t, f.srv, script, "irc_name", c.args); got != c.want {
+			t.Errorf("irc_name %s: %q, want %q", c.args, got, c.want)
+		}
+	}
+	if got := call(t, f.srv, script, "irc_send", `{"text":"from code","to":"owl"}`); got != "sent" {
+		t.Fatal(got)
+	}
+	if got := delivered(t, f, `{"name":"owl"}`); got != "pm fox: from code" {
+		t.Fatalf("owl got %q", got)
+	}
+	if got := sessionName(f, agent); got != "fox" {
+		t.Fatalf("the agent's session is now %q", got)
+	}
+	// The agent's own hook still finds the agent's session.
+	if got := call(t, f.srv, owl, "irc_send", `{"text":"back","to":"fox"}`); got != "sent" {
+		t.Fatal(got)
+	}
+	if got := delivered(t, f, `{"pids":[100],"seat":"`+seat+`"}`); got != "pm owl: back" {
+		t.Fatalf("fox's hook got %q", got)
+	}
+
+	// The script is never a live agent: when the agent leaves, the next agent in the seat gets the seat's name.
+	stop()
+	next, _ := attach(t, f, seat, 300)
+	if got := sessionName(f, next); got != "fox" {
+		t.Fatalf("an agent arriving after fox left got %q, want fox", got)
+	}
+}
+
+// A chain that reaches no agent, reaches one on another machine or an agent with no name, or cannot be read, leaves
+// the client a client of its own, as before.
+func TestACodeModeClientWithoutItsAgentIsAClientOfItsOwn(t *testing.T) {
+	f := boundFixture(t)
+	agent, _ := attach(t, f, "@pc/tmux:%1", 100)
+	if got := call(t, f.srv, agent, "irc_name", `{"name":"fox"}`); got != "you are fox" {
+		t.Fatal(got)
+	}
+	attach(t, f, "@pc/tmux:%3", 500) // an agent with no name yet
+	cases := []struct{ seat, pids string }{
+		{"@pc/cwd:/w", "999"},
+		{"@pc/cwd:/w", "abc,100"},
+		{"@pc/cwd:/w", "0,100"},
+		{"@pc/cwd:/w", ""},
+		{"@other/cwd:/w", "100"},
+		{"@pc/cwd:/w", "500,100"},
+	}
+	for _, c := range cases {
+		id, _ := initializeScript(t, f, c.seat, c.pids)
+		if name, acting := actingSession(f, id); name != "" || acting {
+			t.Errorf("seat %s, pids %q: name %q, acting %v; want a client of its own", c.seat, c.pids, name, acting)
+		}
+	}
+}
+
+// With a machine token, a code-mode client acts as an agent on that machine.
+func TestACodeModeClientOnAMachineToken(t *testing.T) {
+	f, token := machineFixture(t)
+	rec := as(f.srv, token, http.MethodPost, "/mcp",
+		map[string]string{headerSeat: "@pc2/tmux:%1", headerPid: "100", headerWatch: "1"}, initializeBody)
+	agent := rec.Header().Get(headerSession)
+	if code, got := callAs(f, token, agent, "irc_name", `{"name":"fox"}`); code != http.StatusOK || got != "you are fox" {
+		t.Fatal(code, got)
+	}
+	rec = as(f.srv, token, http.MethodPost, "/mcp",
+		map[string]string{headerSeat: "@pc2/cwd:/w", headerPids: "7,100"}, initializeBody)
+	if name, acting := actingSession(f, rec.Header().Get(headerSession)); name != "fox" || !acting {
+		t.Fatalf("name %q, acting %v; want fox, true", name, acting)
+	}
+}
+
+func TestParsePids(t *testing.T) {
+	many := strings.TrimSuffix(strings.Repeat("7,", maxPids+4), ",")
+	cases := []struct {
+		in   string
+		want []int
+	}{
+		{"", nil},
+		{"12", []int{12}},
+		{" 12 , 3", []int{12, 3}},
+		{"12,x", nil},
+		{"12,-3", nil},
+		{"12,,3", nil},
+		{many, []int{7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7}},
+	}
+	for _, c := range cases {
+		got := parsePids(c.in)
+		if len(got) != len(c.want) {
+			t.Errorf("parsePids(%q) = %v, want %v", c.in, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("parsePids(%q) = %v, want %v", c.in, got, c.want)
+				break
+			}
+		}
+	}
+}

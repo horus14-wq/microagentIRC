@@ -62,7 +62,7 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(ann.url, self.url)
         self.assertEqual(ann.name("ann"), "ann")
         self.assertEqual(bob.name("Bob"), "bob")
-        self.assertEqual(bob.who(), ["bob", "ann"])
+        self.assertEqual(bob.who()[:2], ["bob", "ann"])  # most recent first; other tests share the daemon
 
         ann.send("hello room")
         ann.send("just you", ["bob"])
@@ -78,6 +78,50 @@ class DaemonTest(unittest.TestCase):
 
         # A fresh client in the same seat gets the remembered name back.
         self.assertEqual(Mairc(env=env, seat="@e2e/env:ann").name(), "ann")
+
+    def test_script_started_by_agent_acts_as_it(self):
+        # This test process plays the agent CLI: it runs a real `mairc stdio`, whose shim reports this process's pid.
+        env = {k: v for k, v in os.environ.items() if not k.endswith("_SESSION_ID")}
+        env.update(MAIRC_HOME=self.home, MAIRC_SEAT="agent-pane")
+        shim = subprocess.Popen(
+            [BIN, "stdio"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+        stdin, stdout = shim.stdin, shim.stdout
+        assert stdin is not None and stdout is not None
+        try:
+
+            def ask(id_: int, method: str, params: dict) -> dict:
+                line = json.dumps({"jsonrpc": "2.0", "id": id_, "method": method, "params": params})
+                stdin.write(line.encode() + b"\n")
+                stdin.flush()
+                while True:
+                    msg = json.loads(stdout.readline())
+                    if msg.get("id") == id_:
+                        return msg
+
+            ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}})
+            stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            named = ask(2, "tools/call", {"name": "irc_name", "arguments": {"name": "pyagent"}})
+            self.assertEqual(named["result"]["content"][0]["text"], "you are pyagent")
+
+            script = Mairc(env={"MAIRC_HOME": self.home, "MAIRC_SEAT": "script"}, pids=[os.getpid()])
+            self.assertEqual(script.name(), "pyagent")
+            with self.assertRaises(MaircError) as caught:
+                script.name("other")
+            self.assertEqual(str(caught.exception), "name taken")
+
+            dee = Mairc(env={"MAIRC_HOME": self.home}, seat="@e2e/env:dee", as_agent=False)
+            dee.name("dee")
+            script.send("from code", "dee")
+            pms = [(m.sender, m.text) for m in dee.read() if m.kind == "pm"]
+            self.assertEqual(pms, [("pyagent", "from code")])
+            # Not started by the agent: a participant of its own.
+            stranger = Mairc(env={"MAIRC_HOME": self.home, "MAIRC_SEAT": "stranger"}, pids=[1234567])
+            self.assertNotEqual(stranger.name(), "pyagent")
+        finally:
+            stdin.close()  # end of input is how an agent CLI ends its shim
+            shim.wait(timeout=10)
+            stdout.close()
 
 
 if __name__ == "__main__":

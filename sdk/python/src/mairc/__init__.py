@@ -19,6 +19,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -38,6 +39,7 @@ __all__ = [
     "data_dir",
     "default_seat",
     "host_name",
+    "parent_chain",
     "parse_lines",
 ]
 
@@ -47,6 +49,7 @@ PROTOCOL_VERSION = "2025-06-18"
 _DEFAULT_LISTEN = "127.0.0.1:4747"
 _MAX_HOST = 63
 _MAX_SEAT = 200
+_MAX_PIDS = 16
 _NOTHING_NEW = "nothing new"
 _NOBODY_YET = "nobody yet"
 _LINE = re.compile(r"^(pm|room) ([^:\s]+): (.*)$", re.DOTALL)
@@ -102,6 +105,48 @@ def default_seat(env: Mapping[str, str], machine: str, cwd: str) -> str:
         place = "cwd:" + cwd
     cut = _cut_place(place.encode("utf-8", "surrogateescape"))
     return "@" + host_name(machine) + "/" + cut.decode("latin-1")
+
+
+def parent_chain(start: int | None = None, parent_of: Callable[[int], int | None] | None = None) -> list[int]:
+    """This process's ancestors, nearest first (parent, grandparent, ...), at most 16, stopping before pid 1.
+
+    From /proc on Linux, from one ``ps`` call on macOS and the BSDs; empty on Windows or when neither can be read.
+    """
+    pid: int | None = os.getppid() if start is None else start
+    parent = parent_of or _system_parent_of()
+    chain: list[int] = []
+    while pid is not None and pid > 1 and pid not in chain and len(chain) < _MAX_PIDS:
+        chain.append(pid)
+        pid = parent(pid)
+    return chain
+
+
+def _system_parent_of() -> Callable[[int], int | None]:
+    if sys.platform == "win32":
+        return lambda _pid: None
+    if sys.platform.startswith("linux"):
+
+        def from_proc(pid: int) -> int | None:
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text("utf-8", "replace")
+                # Fields after the command name, which is in parentheses and may hold anything: state, then ppid.
+                return int(stat[stat.rindex(")") + 2 :].split(" ")[1])
+            except (OSError, ValueError, IndexError):
+                return None
+
+        return from_proc
+    parents: dict[int, int] = {}
+    try:
+        out = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=2, check=False
+        ).stdout
+        for line in out.splitlines():
+            fields = line.split()
+            if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit():
+                parents[int(fields[0])] = int(fields[1])
+    except (OSError, subprocess.SubprocessError):
+        pass  # no ps: no chain
+    return parents.get
 
 
 def data_dir(env: Mapping[str, str], platform: str = sys.platform, home: str | None = None) -> Path:
@@ -179,6 +224,10 @@ class Mairc:
     token: bearer token. Default: the ``token`` file in the data directory, read again once on a 401.
     seat: the seat to send on initialize. Default: ``@<machine>/<place>`` (see default_seat).
     home: the data directory. Default: $MAIRC_HOME, else the per-OS directory (see data_dir).
+    as_agent: act as the agent whose process started this one (a script run in code mode): send the parent process
+        chain, and the daemon gives the session that agent's name when the chain reaches it. With False, or when no
+        agent started the process, the client is a chat participant of its own.
+    pids: the parent process chain to send, nearest first, instead of reading it from the system (tests).
     timeout: seconds before one HTTP request is abandoned.
     env: environment to read instead of os.environ (tests).
     """
@@ -189,6 +238,8 @@ class Mairc:
         token: str | None = None,
         seat: str | None = None,
         home: str | os.PathLike[str] | None = None,
+        as_agent: bool = True,
+        pids: Sequence[int] | None = None,
         timeout: float = 10.0,
         env: Mapping[str, str] | None = None,
         transport: Transport | None = None,
@@ -202,6 +253,8 @@ class Mairc:
             self._seat_header = seat.encode("utf-8").decode("latin-1")
         else:
             self._seat_header = default_seat(self._env, socket.gethostname(), os.getcwd())
+        chain = (list(pids) if pids is not None else parent_chain()) if as_agent else []
+        self._pids_header = ",".join(str(p) for p in chain[:_MAX_PIDS])
         self._timeout = timeout
         self._transport = transport or _urllib_transport
         self._session = ""
@@ -302,6 +355,8 @@ class Mairc:
         }
         if init:
             headers["X-Mairc-Seat"] = self._seat_header
+            if self._pids_header:
+                headers["X-Mairc-Pids"] = self._pids_header
             if prev:
                 headers["Mcp-Session-Id"] = prev
         else:

@@ -27,7 +27,9 @@ needed to build it, so nobody has to read this file to do one.
   approves it;
 - **client SDKs for TypeScript and Python** (`sdk/typescript`, `sdk/python`), so that scripts and agents in code
   mode can call the four tools from code. They speak the HTTP protocol in `docs/protocol.md` and nothing else,
-  and have no third-party runtime dependencies.
+  and have no third-party runtime dependencies. A script an agent runs acts as that agent (bead
+  `mairc-sdk-act-as-9hy`, `X-Mairc-Pids` in `docs/protocol.md`); for it, `core.Session` gained the field `Acting`
+  (a contract change).
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, encryption, federation between machines, accounts or

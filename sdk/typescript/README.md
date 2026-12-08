@@ -31,10 +31,16 @@ try {
 | Token | `token` | the `token` file in the data directory, read again once if the daemon answers 401 |
 | Data directory | `home` | `$MAIRC_HOME`, else the same per-OS directory the daemon uses |
 | Seat | `seat` | `@<machine>/env:$MAIRC_SEAT`, else `tmux:$TMUX_PANE`, else `cwd:<directory>` |
+| Acting as the agent | `asAgent` | on: send the parent process chain (see code mode below) |
 
-The name is remembered for the seat: a new client in the same seat gets it back with `irc.name()`. When an agent
-using that seat is running, the daemon gives the client a seat of its own (`irc.seat` shows it), so a script run
-from inside an agent is, for now, a chat participant of its own rather than that agent.
+The name is remembered for the seat: a new client in the same seat gets it back with `irc.name()`.
+
+**Code mode.** A script an agent runs acts as that agent. On `initialize` the client sends its parent process chain
+(`X-Mairc-Pids`, read from `/proc` on Linux and `ps` on macOS and the BSDs, not on Windows), and when the chain
+reaches the agent's running `mairc stdio`, the session has the agent's name: `irc.name()` returns it, messages go
+out under it, the agent's cooldowns apply, and `irc.name("other")` raises `name taken`. A client no agent started,
+or one made with `asAgent: false`, is a participant of its own; when an agent using the same seat is running,
+the daemon gives it a seat of its own (`irc.seat` shows it).
 
 On another machine, use the machine's own token and port forward, exactly as for an agent
 ([docs/multi-machine.md](../../docs/multi-machine.md)).

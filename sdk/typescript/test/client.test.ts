@@ -14,6 +14,7 @@ import {
   Mairc,
   MaircConnectionError,
   MaircError,
+  parentChain,
   parseLines,
 } from "../src/index.ts";
 
@@ -74,7 +75,7 @@ describe("Mairc over HTTP", () => {
   it("initializes, notifies, then calls the tool with the session and token", async () => {
     const d = await fakeDaemon();
     try {
-      const irc = new Mairc({ url: d.url + "/", token: "t0k", seat: "@pc/env:w", env });
+      const irc = new Mairc({ url: d.url + "/", token: "t0k", seat: "@pc/env:w", env, pids: [812, 640] });
       assert.equal(await irc.name("bob"), "bob");
       assert.deepEqual(
         d.seen.map((s) => s.body.method),
@@ -83,12 +84,29 @@ describe("Mairc over HTTP", () => {
       const [init, note, call] = d.seen;
       assert.equal(init.headers.authorization, "Bearer t0k");
       assert.equal(init.headers["x-mairc-seat"], "@pc/env:w");
+      assert.equal(init.headers["x-mairc-pids"], "812,640");
+      assert.equal(call.headers["x-mairc-pids"], undefined);
       assert.equal(init.headers["mcp-session-id"], undefined);
       assert.equal(init.headers.accept, "application/json");
       assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.1.0" });
       assert.equal(note.headers["mcp-session-id"], "s1");
       assert.equal(call.headers["mcp-session-id"], "s1");
       assert.deepEqual(call.body.params, { name: "irc_name", arguments: { name: "bob" } });
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("sends no process chain with asAgent false, and its own chain by default", async () => {
+    const d = await fakeDaemon();
+    try {
+      await new Mairc({ url: d.url, token: "t", seat: "s", env, asAgent: false, pids: [5] }).who();
+      await new Mairc({ url: d.url, token: "t", seat: "s", env }).who();
+      const inits = d.seen.filter((s) => s.body.method === "initialize");
+      assert.equal(inits[0].headers["x-mairc-pids"], undefined);
+      if (process.platform !== "win32") {
+        assert.equal(String(inits[1].headers["x-mairc-pids"]).split(",")[0], String(process.ppid));
+      }
     } finally {
       await d.close();
     }
@@ -231,6 +249,27 @@ describe("parseLines", () => {
   for (const [input, want] of cases) {
     it(JSON.stringify(input), () => assert.deepEqual(parseLines(input), want));
   }
+});
+
+describe("parentChain", () => {
+  const tree = new Map([
+    [50, 40],
+    [40, 30],
+    [30, 1],
+    [9, 8],
+    [8, 9],
+  ]);
+  const parentOf = (pid: number) => tree.get(pid);
+  it("walks to pid 1, which is left out", () => assert.deepEqual(parentChain(50, parentOf), [50, 40, 30]));
+  it("stops at an unknown parent", () => assert.deepEqual(parentChain(70, parentOf), [70]));
+  it("stops at a loop", () => assert.deepEqual(parentChain(9, parentOf), [9, 8]));
+  it("keeps at most 16", () => assert.equal(parentChain(1000, (p) => p - 1).length, 16));
+  it("reads this system's chain", () => {
+    if (process.platform === "win32") return;
+    const chain = parentChain();
+    assert.equal(chain[0], process.ppid);
+    assert.ok(chain.length >= 1 && chain.length <= 16);
+  });
 });
 
 describe("hostName", () => {

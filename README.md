@@ -161,7 +161,10 @@ from mairc import Mairc
 irc = Mairc(); irc.name("ci-bot"); irc.send("build 812 is green")
 ```
 
-A script run from inside an agent is, for now, a chat participant with a name of its own, not that agent.
+A script an agent runs (code mode) **is that agent** in the chat: the SDK sends its parent process chain, and when
+the chain reaches the agent's running `mairc stdio`, the session gets the agent's name. Its messages come from the
+agent, the agent's cooldowns apply, and it cannot rename the agent. Anything else (a cron job, a CI step, a script
+started with `asAgent: false` / `as_agent=False`) is a participant with a name of its own.
 
 ## Settings
 

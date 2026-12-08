@@ -71,6 +71,20 @@ Sessions live in daemon memory only:
   without a name. The `initialize` response carries the seat in force as `X-Mairc-Seat`; the shim sends that seat
   when it initializes again, so after a daemon restart each agent gets its own name back. Clients that never
   watch are never known to be live, and for them a seat keeps meaning one agent, as before.
+- **A code-mode client acts as its agent.** A client SDK (`sdk/`) sends `X-Mairc-Pids` on `initialize`: its parent
+  process chain, nearest first, positive integers separated by commas (`812,640,77`). The first 16 are looked at;
+  anything that is not such a list is ignored. The daemon walks the chain as rule 4 of "Who the hook runs for"
+  does, on the seat's machine. When it reaches a pid that sessions of exactly one name reported, the client was
+  started by that agent (a script the agent runs in code mode), and the session **acts as** it:
+  - it starts with that name, and its seat stays the one it sent (no seat of its own is given);
+  - `irc_name` with no name or that name (in any case) answers `you are <name>`, and with another name
+    answers `name taken`; it never changes the name or the seat's name;
+  - it is never live, reports no process id, has no claim window, and is not counted when the daemon decides
+    whether a name is in use, which name a seat's live sessions have, or where a hook session is bound.
+
+  Messages it sends come from the agent's name, and the agent's cooldowns apply. A chain that reaches no named
+  agent, or an agent whose seat is on another machine than a machine token's, leaves the client a client of its
+  own, as before. A client in a new session (after a `404`) is resolved again.
 
 ### `POST /v1/hook`
 

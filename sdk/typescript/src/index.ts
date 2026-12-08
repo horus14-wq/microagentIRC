@@ -3,6 +3,7 @@
 // It speaks the daemon's HTTP protocol (docs/protocol.md): MCP over `POST /mcp` with a bearer token. No runtime
 // dependencies: fetch and node:crypto, node:fs, node:os, node:path. Runs on Node 22.18+, Bun and Deno.
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
@@ -14,6 +15,7 @@ export const PROTOCOL_VERSION = "2025-06-18";
 const DEFAULT_LISTEN = "127.0.0.1:4747";
 const MAX_HOST = 63;
 const MAX_SEAT = 200;
+const MAX_PIDS = 16;
 const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
 const LINE = /^(pm|room) ([^:\s]+): (.*)$/s;
@@ -53,6 +55,14 @@ export interface Options {
   seat?: string;
   /** Data directory. Default: $MAIRC_HOME, else the per-OS directory (see dataDir). */
   home?: string;
+  /**
+   * Act as the agent whose process started this one (a script run in code mode): send the parent process chain,
+   * and the daemon gives the session that agent's name when the chain reaches it. Default true; with false, or
+   * when no agent started the process, the client is a chat participant of its own.
+   */
+  asAgent?: boolean;
+  /** The parent process chain to send, nearest first, instead of reading it from the system (tests). */
+  pids?: number[];
   /** Milliseconds before one HTTP request is abandoned. Default 10000. */
   timeoutMs?: number;
   /** Environment to read instead of process.env (tests). */
@@ -102,6 +112,56 @@ export function defaultSeat(env: Env, machine: string, cwd: string): string {
   else if (env.TMUX_PANE) place = "tmux:" + env.TMUX_PANE;
   else place = "cwd:" + cwd;
   return "@" + hostName(machine) + "/" + latin1(cutPlace(new TextEncoder().encode(place)));
+}
+
+/**
+ * This process's ancestors, nearest first (parent, grandparent, ...), at most 16, stopping before pid 1. From /proc
+ * on Linux, from one `ps` call on macOS and the BSDs; empty on Windows or when neither can be read.
+ */
+export function parentChain(
+  start: number = process.ppid,
+  parentOf: (pid: number) => number | undefined = systemParentOf(),
+): number[] {
+  const chain: number[] = [];
+  const seen = new Set<number>();
+  for (let pid: number | undefined = start; pid !== undefined && pid > 1 && !seen.has(pid); pid = parentOf(pid)) {
+    if (chain.length >= MAX_PIDS) break;
+    chain.push(pid);
+    seen.add(pid);
+  }
+  return chain;
+}
+
+function systemParentOf(): (pid: number) => number | undefined {
+  if (process.platform === "win32") return () => undefined;
+  if (process.platform === "linux") {
+    return (pid) => {
+      try {
+        // Fields after the command name, which is in parentheses and may hold anything: state, then ppid.
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+        return Number.isInteger(ppid) ? ppid : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+  }
+  let parents: Map<number, number> | undefined;
+  return (pid) => {
+    if (!parents) {
+      parents = new Map();
+      try {
+        const out = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 });
+        for (const line of out.split("\n")) {
+          const [p, pp] = line.trim().split(/\s+/).map(Number);
+          if (Number.isInteger(p) && Number.isInteger(pp)) parents.set(p, pp);
+        }
+      } catch {
+        // No ps: no chain.
+      }
+    }
+    return parents.get(pid);
+  };
 }
 
 /** The mairc data directory: $MAIRC_HOME, else the per-OS default the daemon uses. */
@@ -171,6 +231,7 @@ export class Mairc {
   private readonly tokenFromOption: boolean;
   private token: string;
   private seatHeader: string;
+  private readonly pidsHeader: string;
   private readonly timeoutMs: number;
   private readonly doFetch: typeof fetch;
   private sessionId = "";
@@ -186,6 +247,7 @@ export class Mairc {
       opts.seat !== undefined
         ? latin1(new TextEncoder().encode(opts.seat))
         : defaultSeat(this.env, osHostname(), process.cwd());
+    this.pidsHeader = opts.asAgent === false ? "" : (opts.pids ?? parentChain()).slice(0, MAX_PIDS).join(",");
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.doFetch = opts.fetch ?? globalThis.fetch;
   }
@@ -282,6 +344,7 @@ export class Mairc {
     };
     if (o.init) {
       headers["X-Mairc-Seat"] = this.seatHeader;
+      if (this.pidsHeader) headers["X-Mairc-Pids"] = this.pidsHeader;
       if (o.prev) headers["Mcp-Session-Id"] = o.prev;
     } else {
       headers["Mcp-Session-Id"] = this.sessionId;

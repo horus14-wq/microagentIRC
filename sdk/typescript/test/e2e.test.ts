@@ -2,10 +2,12 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 
 import { Mairc, MaircError } from "../src/index.ts";
@@ -82,5 +84,49 @@ describe("against mairc daemon", { skip }, () => {
     // A fresh client in the same seat gets the remembered name back.
     const ann2 = new Mairc({ env, seat: "@e2e/env:ann" });
     assert.equal(await ann2.name(), "ann");
+  });
+
+  it("a script started by an agent acts as that agent", async () => {
+    // This test process plays the agent CLI: it runs a real `mairc stdio`, whose shim reports this process's pid.
+    const agentEnv: NodeJS.ProcessEnv = { ...process.env, MAIRC_HOME: home, MAIRC_SEAT: "agent-pane" };
+    for (const k of ["CLAUDE_CODE_SESSION_ID", "GEMINI_SESSION_ID", "GROK_SESSION_ID"]) delete agentEnv[k];
+    const shim = spawn(bin, ["stdio"], { env: agentEnv, stdio: ["pipe", "pipe", "ignore"] });
+    try {
+      const lines = createInterface({ input: shim.stdout! });
+      const answers = new Map<number, (v: unknown) => void>();
+      lines.on("line", (line) => {
+        const msg = JSON.parse(line) as { id?: number };
+        if (typeof msg.id === "number") answers.get(msg.id)?.(msg);
+      });
+      const ask = (id: number, method: string, params: unknown) =>
+        new Promise<{ result?: { content: { text: string }[] } }>((ok) => {
+          answers.set(id, ok as (v: unknown) => void);
+          shim.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        });
+      await ask(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
+      shim.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+      const named = await ask(2, "tools/call", { name: "irc_name", arguments: { name: "agent" } });
+      assert.equal(named.result?.content[0].text, "you are agent");
+
+      const script = new Mairc({ env: { MAIRC_HOME: home, MAIRC_SEAT: "script" }, pids: [process.pid] });
+      assert.equal(await script.name(), "agent");
+      await assert.rejects(script.name("other"), (e: unknown) => e instanceof MaircError && e.message === "name taken");
+
+      const cy = new Mairc({ env: { MAIRC_HOME: home }, seat: "@e2e/env:cy", asAgent: false });
+      await cy.name("cy");
+      await script.send("from code", "cy");
+      assert.deepEqual(
+        (await cy.read()).filter((m) => m.kind === "pm").map((m) => [m.sender, m.text]),
+        [["agent", "from code"]],
+      );
+      // Not started by the agent: a participant of its own.
+      const stranger = new Mairc({ env: { MAIRC_HOME: home, MAIRC_SEAT: "stranger" }, pids: [1234567] });
+      assert.notEqual(await stranger.name(), "agent");
+    } finally {
+      // End of input is how an agent CLI ends its shim.
+      const exited = once(shim, "exit");
+      shim.stdin!.end();
+      await exited;
+    }
   });
 });

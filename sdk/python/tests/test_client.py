@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 import tempfile
 import threading
 import unittest
@@ -14,6 +16,7 @@ from mairc import (
     data_dir,
     default_seat,
     host_name,
+    parent_chain,
     parse_lines,
 )
 
@@ -85,18 +88,29 @@ class ClientTest(unittest.TestCase):
 
     def test_initialize_notify_then_call(self):
         d = self.daemon()
-        irc = Mairc(url=d.url + "/", token="t0k", seat="@pc/env:w", env=ENV)
+        irc = Mairc(url=d.url + "/", token="t0k", seat="@pc/env:w", env=ENV, pids=[812, 640])
         self.assertEqual(irc.name("bob"), "bob")
         self.assertEqual(d.methods(), ["initialize", "notifications/initialized", "tools/call"])
         init, note, call = d.seen
         self.assertEqual(init["headers"]["authorization"], "Bearer t0k")
         self.assertEqual(init["headers"]["x-mairc-seat"], "@pc/env:w")
+        self.assertEqual(init["headers"]["x-mairc-pids"], "812,640")
+        self.assertNotIn("x-mairc-pids", call["headers"])
         self.assertNotIn("mcp-session-id", init["headers"])
         self.assertEqual(init["headers"]["accept"], "application/json")
         self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.1.0"})
         self.assertEqual(note["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["body"]["params"], {"name": "irc_name", "arguments": {"name": "bob"}})
+
+    def test_process_chain_header(self):
+        d = self.daemon()
+        Mairc(url=d.url, token="t", seat="s", env=ENV, as_agent=False, pids=[5]).who()
+        Mairc(url=d.url, token="t", seat="s", env=ENV).who()
+        inits = [s for s in d.seen if s["body"].get("method") == "initialize"]
+        self.assertNotIn("x-mairc-pids", inits[0]["headers"])
+        if sys.platform != "win32":
+            self.assertEqual(inits[1]["headers"]["x-mairc-pids"].split(",")[0], str(os.getppid()))
 
     def test_send_arguments(self):
         d = self.daemon()
@@ -197,6 +211,17 @@ class ClientTest(unittest.TestCase):
 
 
 class PureTest(unittest.TestCase):
+    def test_parent_chain(self):
+        tree = {50: 40, 40: 30, 30: 1, 9: 8, 8: 9}
+        self.assertEqual(parent_chain(50, tree.get), [50, 40, 30])
+        self.assertEqual(parent_chain(70, tree.get), [70])
+        self.assertEqual(parent_chain(9, tree.get), [9, 8])
+        self.assertEqual(len(parent_chain(1000, lambda p: p - 1)), 16)
+        if sys.platform != "win32":
+            chain = parent_chain()
+            self.assertEqual(chain[0], os.getppid())
+            self.assertTrue(1 <= len(chain) <= 16)
+
     def test_parse_lines(self):
         cases = [
             ("nothing new", []),

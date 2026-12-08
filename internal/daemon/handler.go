@@ -43,6 +43,8 @@ const (
 	headerHookSession = "X-Mairc-Session"
 	// headerWatch is "1" on an initialize whose shim is about to open a watch (GET /v1/watch).
 	headerWatch = "X-Mairc-Watch"
+	// headerPids is a code-mode client's process chain on initialize, nearest first: "812,640,77".
+	headerPids = "X-Mairc-Pids"
 )
 
 const (
@@ -54,6 +56,8 @@ const (
 	bindingIdle = 7 * 24 * time.Hour
 	// bindingSave is how often a binding in use has its last-used time written to the database.
 	bindingSave = time.Hour
+	// maxPids is how many process ids of X-Mairc-Pids are looked at.
+	maxPids = 16
 )
 
 // session is one MCP session: what the tools see, the process id a shim reported, and when it was last used.
@@ -370,7 +374,9 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 	}
 	switch toolCalled(body) {
 	case "irc_name":
-		s.noteNamed(id, sess.Name)
+		if !sess.Acting { // a code-mode client only confirms its agent's name: no claim window of its own
+			s.noteNamed(id, sess.Name)
+		}
 	case "irc_who":
 		s.mu.Lock()
 		s.whoCalls++
@@ -490,6 +496,17 @@ func (s *server) newSession(r *http.Request, machine string) (string, core.Sessi
 		}
 		s.mu.Unlock()
 	}
+	// A code-mode client (a client SDK) started by an agent acts as that agent: its process chain reaches the
+	// agent's shim the way a hook's does (rule 4 of "Who the hook runs for"). It shares the name and never changes
+	// it, reports no process id, is never live, and plays no part in the seat, name-in-use and hook-session rules.
+	if name := s.actingName(r, sess.Seat, machine); name != "" {
+		sess.Name, sess.Acting = name, true
+		sess.pid, sess.hookSession, sess.grace = 0, "", time.Time{}
+		s.mu.Lock()
+		s.sessions[id] = sess
+		s.mu.Unlock()
+		return id, sess.Session, nil
+	}
 	if sess.Seat != "" {
 		name, err := s.nameForSeat(r.Context(), sess.Seat)
 		if err != nil {
@@ -529,6 +546,42 @@ func (s *server) newSession(r *http.Request, machine string) (string, core.Sessi
 		}
 	}
 	return id, sess.Session, nil
+}
+
+// actingName returns the name of the agent whose process started a code-mode client, or "": the first pid of
+// X-Mairc-Pids, on the seat's machine, that live sessions of exactly one name reported. A machine token gets only a
+// name whose seat is on its own machine.
+func (s *server) actingName(r *http.Request, seat, machine string) string {
+	pids := parsePids(r.Header.Get(headerPids))
+	if len(pids) == 0 {
+		return ""
+	}
+	name, _, _ := s.nameForPids(identity.HostOf(seat), pids)
+	if name == "" || (machine != "" && !s.nameOnMachine(r.Context(), name, machine)) {
+		return ""
+	}
+	return name
+}
+
+// parsePids reads X-Mairc-Pids: positive integers separated by commas, of which the first maxPids count. Anything
+// else means no chain.
+func parsePids(v string) []int {
+	if v == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) > maxPids {
+		parts = parts[:maxPids]
+	}
+	pids := make([]int, 0, len(parts))
+	for _, p := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(p))
+		if err != nil || n <= 0 {
+			return nil
+		}
+		pids = append(pids, n)
+	}
+	return pids
 }
 
 // nameForSeat returns the name remembered for the seat. A host-qualified seat with no name also tries the form the
@@ -603,7 +656,7 @@ func (s *server) rename(ctx context.Context, id, name string) {
 // nameInUse reports whether a live session has the name. Callers hold mu.
 func (s *server) nameInUse(name string) bool {
 	for _, sess := range s.sessions {
-		if sess.Name == name {
+		if sess.Name == name && !sess.Acting {
 			return true
 		}
 	}
@@ -874,7 +927,7 @@ func (s *server) liveNameForSeat(seat string) (name string, several bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, sess := range s.sessions {
-		if sess.Name == "" || identity.SharedSeat(sess.Seat) != seat {
+		if sess.Name == "" || sess.Acting || identity.SharedSeat(sess.Seat) != seat {
 			continue
 		}
 		if name != "" && name != sess.Name {

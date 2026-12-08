@@ -170,6 +170,29 @@ func TestIrcName(t *testing.T) {
 	}
 }
 
+// A code-mode client acting as its agent confirms the agent's name and never changes it; the store is not asked.
+func TestIrcNameActing(t *testing.T) {
+	cases := []struct {
+		args    string
+		text    string
+		isError bool
+	}{
+		{``, "you are fox", false},
+		{`{}`, "you are fox", false},
+		{`{"name":"fox"}`, "you are fox", false},
+		{`{"name":" FOX "}`, "you are fox", false},
+		{`{"name":"wolf"}`, "name taken", true},
+	}
+	for _, c := range cases {
+		f := &fakeChat{name: "wolf"}
+		s := &core.Session{Name: "fox", Seat: "seatA", Acting: true}
+		res := tool(t, f, "irc_name").Call(t.Context(), s, []byte(c.args))
+		if res.Text != c.text || res.IsError != c.isError || s.Name != "fox" || f.gotSeat != "" {
+			t.Errorf("args %q: %+v, session %+v, store asked for seat %q", c.args, res, s, f.gotSeat)
+		}
+	}
+}
+
 func TestIrcSendRecipients(t *testing.T) {
 	cases := []struct {
 		to   string

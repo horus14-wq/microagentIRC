@@ -36,6 +36,13 @@ func All(chat core.Chat) []core.Tool {
 				if in.Name != nil {
 					want = *in.Name
 				}
+				if s.Acting {
+					// A code-mode client shares its agent's name: it may confirm it, never change it.
+					if t := strings.TrimSpace(want); t == "" || strings.EqualFold(t, s.Name) {
+						return ok("you are " + s.Name)
+					}
+					return fail(core.ErrNameTaken.Error())
+				}
 				name, err := chat.SetName(ctx, want, s.Seat)
 				if err != nil {
 					return fail(err.Error())
