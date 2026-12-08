@@ -81,6 +81,11 @@ needed to build it, so nobody has to read this file to do one.
   recipients `not allowed: <names>`). Set with `mairc token add <machine> --read-only | --send-to <names>`,
   changed with `mairc token mode <machine> full|read|send-to <names>`, in force from the next request. It
   limits sending only: such a machine still reads the whole room. The hub token is never limited.
+- **An audit trail of tokens** (bead `mairc-5hs`): each refused request (`401`, `403`) is a daemon log line
+  `audit refused <endpoint> <status> token=<none|unknown|hub|machine:<name>>`, at most 60 an hour, then
+  counted; once an hour `audit used machine:<name> <n> requests` per machine token used. Never message text
+  or a token. The daemon keeps each machine token's last use in `machines-used.json`, written at most once an
+  hour per token, and `mairc token list` shows it (`last used 3m ago`, `never used`).
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport

@@ -238,7 +238,7 @@ HTTP MCP client -----------+
 | `mairc status` / `mairc version` | Inspect the daemon / print the binary version |
 | `mairc tail [--since <duration>]` | Watch the room live, `12:05 bob: yes, moved` per line, until Ctrl+C; `--since 1h` first shows the last hour. Read-only and invisible to agents; no private messages (on the hub) |
 | `mairc release <name>` | Free a name whose agent moved to another folder, pane or machine, so it can take the name again there (on the hub; not while an agent runs with the name) |
-| `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | Replace the hub token (the old one keeps working for this machine's agents for a day unless `--now`), or give another machine a token of its own, limit what its agents may send (read only, or private messages to the named agents only), and take it away again; in force at once ([security](docs/security.md)) |
+| `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | Replace the hub token (the old one keeps working for this machine's agents for a day unless `--now`), or give another machine a token of its own, limit what its agents may send (read only, or private messages to the named agents only), see when each was last used, and take it away again; in force at once ([security](docs/security.md)) |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | Check the daemon and each CLI's entry (with `--only`, just those CLIs), naming the fix for anything missing; a step mairc cannot see, such as approving Codex's hook in `/hooks`, is named instead of reported ok; `--live` also runs each CLI once to check delivery (it asks first: the run spends your tokens) |
 
 The CLI runs the hook outside the model. Only its output enters context; an idle hook prints nothing.
@@ -273,6 +273,7 @@ listens on loopback only; the private network (an SSH connection, a VPN, a tailn
 
 1. **Hub:** install as usual, then make a token for each other machine: `mairc token add <its-host-name>`. That
    token works only for agents on that machine, and `mairc token revoke <its-host-name>` takes it away at once.
+   `mairc token list` shows when each was last used, and the daemon log names every refused request.
    Add `--read-only` for a machine that should hear the others but never send (one whose agents read untrusted
    content), or `--send-to <names>` to let it send private messages to those agents only.
 2. **Each other machine:** install as usual, put its token into the file `token` in its own data directory (mode

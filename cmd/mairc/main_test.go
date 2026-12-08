@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/horus14-wq/microagentIRC/internal/config"
 	"github.com/horus14-wq/microagentIRC/internal/identity"
 )
 
@@ -187,9 +188,47 @@ func TestTokenModes(t *testing.T) {
 			t.Fatalf("list: %q", list)
 		}
 	}
-	for i, want := range []string{"  mode: send-to fox", "  mode: full", "  mode: read"} {
+	for i, want := range []string{"  mode: send-to fox  never used", "  mode: full  never used", "  mode: read  never used"} {
 		if !strings.HasSuffix(lines[i], want) {
 			t.Errorf("list line %d: %q, want it to end %q", i, lines[i], want)
+		}
+	}
+}
+
+// mairc-5hs: `mairc token list` shows each machine token's last use as the daemon recorded it, and a use recorded
+// for an earlier token of the same machine as never.
+func TestTokenListLastUse(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"MAIRC_HOME": home}
+	for _, name := range []string{"pc2", "pc3", "pc4", "pc5"} {
+		if code, out, errOut := runWith([]string{"token", "add", name}, env, nil); code != 0 {
+			t.Fatalf("add %s: %d %q %q", name, code, out, errOut)
+		}
+	}
+	token := filepath.Join(home, "token")
+	listed, err := config.LoadMachines(config.MachinesPath(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ago := func(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339) }
+	err = config.SaveUsed(config.UsedPath(token), map[string]config.Use{
+		"pc2": {SHA256: listed["pc2"].SHA256, At: ago(3*time.Minute + 10*time.Second)},
+		"pc3": {SHA256: listed["pc3"].SHA256, At: ago(5*time.Hour + time.Minute)},
+		"pc4": {SHA256: listed["pc4"].SHA256, At: ago(50 * time.Hour)},
+		"pc5": {SHA256: strings.Repeat("0", 64), At: ago(time.Minute)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := runWith([]string{"token", "list"}, env, nil)
+	lines := strings.Split(strings.TrimSuffix(list, "\n"), "\n")
+	want := []string{"  last used 3m ago", "  last used 5h ago", "  last used 2d ago", "  never used"}
+	if len(lines) != len(want) {
+		t.Fatalf("list:\n%s", list)
+	}
+	for i := range want {
+		if !strings.HasSuffix(lines[i], "mode: full"+want[i]) {
+			t.Errorf("list line %d: %q, want it to end %q", i, lines[i], "mode: full"+want[i])
 		}
 	}
 }

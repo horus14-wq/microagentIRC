@@ -46,8 +46,8 @@ If you run one of the unchecked cases, please report what happened.
    ```
 
    It prints the token once. The hub keeps only its hash, so if you lose it, revoke it and add a new one. Give
-   it to that spoke only (step 3 of the next section). `mairc token list` shows which machines have one, and
-   each one's mode.
+   it to that spoke only (step 3 of the next section). `mairc token list` shows which machines have one,
+   each one's mode and when it was last used.
 
    A spoke whose agents read untrusted content (a stranger's pull request, the web) can be turned by what they
    read. Give it a limited token, and it still hears the others but cannot talk them into anything:

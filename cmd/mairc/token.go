@@ -26,7 +26,7 @@ const previousTokenGrace = 24 * time.Hour
 //	add <machine>     make a token for one other machine and print it once (the hub keeps only its hash);
 //	                  --read-only: its agents may not send; --send-to a,b: only private messages to a and b
 //	mode <machine>    change what that machine's agents may send: full, read or send-to <names>
-//	list              the machines that have a token, since when, and their mode
+//	list              the machines that have a token, since when, their mode and when it was last used
 //	revoke <machine>  that machine's token stops working at once
 //
 // Every change is put in force by asking the running daemon to reload; with no daemon running it takes effect when
@@ -129,12 +129,17 @@ func runToken(args []string, getenv func(string) string, stdout, stderr io.Write
 			names = append(names, name)
 		}
 		sort.Strings(names)
+		// Last use is the daemon's record; one it cannot read is shown as never rather than failing the list.
+		used, _ := config.LoadUsed(config.UsedPath(p.Token))
+		now := time.Now()
 		for _, name := range names {
-			if until := listed[name].Until; until != "" {
-				_, _ = fmt.Fprintf(stdout, "%s  since %s  (the previous hub token, until %s)\n", name, listed[name].Created, until)
+			m := listed[name]
+			last := lastUsed(used[name], m.SHA256, now)
+			if m.Until != "" {
+				_, _ = fmt.Fprintf(stdout, "%s  since %s  (the previous hub token, until %s)  %s\n", name, m.Created, m.Until, last)
 				continue
 			}
-			_, _ = fmt.Fprintf(stdout, "%s  since %s  mode: %s\n", name, listed[name].Created, modeText(listed[name].Mode))
+			_, _ = fmt.Fprintf(stdout, "%s  since %s  mode: %s  %s\n", name, m.Created, modeText(m.Mode), last)
 		}
 		return 0
 	case len(args) == 2 && args[0] == "revoke":
@@ -164,6 +169,24 @@ func addMode(flags []string) (mode string, known bool) {
 		return config.ModePM + flags[1], true
 	}
 	return "", false
+}
+
+// lastUsed shows when a machine token was last used, as the daemon recorded it: "never used", or its age in
+// whole minutes under an hour, whole hours under two days, else whole days. A use recorded for another token of
+// the same machine (one revoked and made again) is not this token's.
+func lastUsed(use config.Use, hash string, now time.Time) string {
+	at, err := time.Parse(time.RFC3339, use.At)
+	if use.SHA256 != hash || err != nil {
+		return "never used"
+	}
+	age := max(now.Sub(at), 0)
+	switch {
+	case age < time.Hour:
+		return fmt.Sprintf("last used %dm ago", int(age/time.Minute))
+	case age < 48*time.Hour:
+		return fmt.Sprintf("last used %dh ago", int(age/time.Hour))
+	}
+	return fmt.Sprintf("last used %dd ago", int(age/(24*time.Hour)))
 }
 
 // modeText shows a stored mode as `mairc token mode` takes it: full, read or send-to <names>.

@@ -146,6 +146,36 @@ func TestMachineModes(t *testing.T) {
 	}
 }
 
+// mairc-5hs: the daemon's record of machine tokens' last use sits beside machines.json, private, and reads back.
+func TestUsedRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := UsedPath(filepath.Join(dir, "token"))
+	if path != filepath.Join(dir, "machines-used.json") {
+		t.Fatalf("UsedPath = %q", path)
+	}
+	if got, err := LoadUsed(path); err != nil || len(got) != 0 {
+		t.Fatalf("no file yet: %v %v", got, err)
+	}
+	want := map[string]Use{"pc2": {SHA256: HashToken("a"), At: "2026-12-08T09:00:00Z"}}
+	if err := SaveUsed(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadUsed(path); err != nil || len(got) != 1 || got["pc2"] != want["pc2"] {
+		t.Fatalf("read back: %+v %v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode %v, want 0600", info.Mode().Perm())
+		}
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadUsed(path); err == nil {
+		t.Fatal("a broken file was read")
+	}
+}
+
 func TestWriteTokenReplacesTheFileAndKeepsItPrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
 	first, err := NewToken()

@@ -146,6 +146,8 @@ type server struct {
 	// session id or by its irc_name result) reached its process (noteReach). An irc_name call resets it.
 	reach    map[string]int
 	bindings core.Bindings // nil: bindings live in memory only
+	// audit is what the audit lines and the machine tokens' last use are made from (audit.go).
+	audit audit
 }
 
 // Handler returns the HTTP handler alone, for tests (httptest) and for the end-to-end test.
@@ -176,6 +178,7 @@ func newServer(chat core.Chat, mcpServer *mcp.Server, token, version string, rel
 		nameHost: make(map[string]string),
 		reach:    make(map[string]int),
 		stopping: make(chan struct{}),
+		audit:    audit{from: clock.Now(), used: make(map[string]int)},
 		timer: func(d time.Duration) (<-chan time.Time, func() bool) {
 			t := time.NewTimer(d)
 			return t.C, t.Stop
@@ -238,8 +241,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	machine, ok := s.authorize(r.Header.Get("Authorization"))
 	if !ok {
-		w.WriteHeader(http.StatusUnauthorized)
+		s.unauthorized(w, r)
 		return
+	}
+	if machine != "" {
+		s.noteUse(machine)
 	}
 	switch r.URL.Path {
 	case "/mcp":
@@ -250,7 +256,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/reload":
 		if machine != "" {
-			w.WriteHeader(http.StatusForbidden) // settings and tokens are the hub's to change
+			s.forbid(w, r, machine) // settings and tokens are the hub's to change
 			return
 		}
 		if method(w, r, http.MethodPost) {
@@ -258,7 +264,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/release":
 		if machine != "" {
-			w.WriteHeader(http.StatusForbidden) // names are the hub's to free
+			s.forbid(w, r, machine) // names are the hub's to free
 			return
 		}
 		if method(w, r, http.MethodPost) {
@@ -274,7 +280,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/v1/tail":
 		if machine != "" {
-			w.WriteHeader(http.StatusForbidden) // watching the room is the hub owner's
+			s.forbid(w, r, machine) // watching the room is the hub owner's
 			return
 		}
 		if method(w, r, http.MethodGet) {
@@ -405,7 +411,7 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 	}
 	if r.Header.Get("Origin") != "" {
 		// No browser may drive the daemon: a web page could otherwise post to loopback with the user's token.
-		w.WriteHeader(http.StatusForbidden)
+		s.forbid(w, r, machine)
 		return
 	}
 	body, ok := readBody(w, r)
@@ -426,7 +432,7 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 	case !req.Modern && isInitialize(body):
 		// A machine token opens sessions only for seats on its own machine.
 		if !machineSeat(machine, r.Header.Get(headerSeat)) {
-			w.WriteHeader(http.StatusForbidden)
+			s.forbid(w, r, machine)
 			return
 		}
 		var err error
@@ -462,7 +468,7 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		// initialize, and is forgotten after the reply. irc_name binds the name to the seat, so the next request
 		// from that seat has it.
 		if !machineSeat(machine, r.Header.Get(headerSeat)) {
-			w.WriteHeader(http.StatusForbidden)
+			s.forbid(w, r, machine)
 			return
 		}
 		var err error
@@ -1188,7 +1194,7 @@ func (s *server) serveHook(w http.ResponseWriter, r *http.Request, machine strin
 	// outright (`name` is how an HTTP client on the hub says who it is; from another machine it would be a way to
 	// read anyone's messages).
 	if machine != "" && (req.Name != "" || !machineSeat(machine, req.Seat)) {
-		w.WriteHeader(http.StatusForbidden)
+		s.forbid(w, r, machine)
 		return
 	}
 	name, err := s.resolve(r.Context(), req)

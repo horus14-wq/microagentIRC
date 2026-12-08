@@ -138,6 +138,7 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 		return err
 	}
 	srv.setTokens(loaded)
+	srv.recordUse(config.UsedPath(o.Paths.Token))
 	// Which name each agent CLI session's hook runs for survives a restart: it is in the same database.
 	if err := srv.useBindings(ctx, st); err != nil {
 		_ = ln.Close()
@@ -181,6 +182,7 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 			if t, err := srv.loadTokens(); err == nil {
 				srv.setTokens(t)
 			}
+			srv.flushAudit(now, false)
 		case err := <-served:
 			return err
 		case <-ctx.Done():
@@ -194,6 +196,7 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 			if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logf("error: serve: %v", err)
 			}
+			srv.flushAudit(o.Clock.Now(), true)
 			logf("stop")
 			return nil
 		}

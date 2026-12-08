@@ -36,6 +36,15 @@ matched per machine.
   nothing. A shim that is answered `401` reads its token file again and retries once.
   A shim that initializes again sends the id of the session it had; the daemon retires that session when it is in
   the same seat, so the agent keeps its seat and its name.
+- **Audit.** Every `401` and `403` writes `audit refused <endpoint> <status> token=<kind>` to the daemon log.
+  The endpoint is the request's path when it is one of the daemon's, else `other`; the kind is `none` (no
+  bearer token), `unknown` (a token not accepted), `hub` or `machine:<name>`. At most 60 such lines an hour;
+  the rest are counted, and the count is logged as `audit refused <n> more requests, not logged one by one`.
+  Once an hour, and when the daemon stops, `audit used machine:<name> <n> requests` for each machine token used
+  in that hour, in name order; the hub token's requests are not counted. Each machine token's last use is kept
+  in `machines-used.json` beside `machines.json`, `{"<machine>":{"sha256":"<hash>","at":"<RFC 3339>"}}`,
+  written by the daemon at most once an hour per token; `mairc token list` reads it, and a use recorded under
+  another hash is not the current token's. No token, and no message text, is ever logged.
 - **Bodies.** A request body larger than 64 KiB answers `413`.
 - **Methods.** A known path with another method answers `405` with an `Allow` header. An unknown path answers
   `404` (after auth).

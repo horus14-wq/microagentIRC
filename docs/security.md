@@ -17,9 +17,10 @@ and an agent may act on what it reads.** Everyone who can send to the chat is so
 |---|---|---|
 | Someone on the network reaches the daemon | It listens on a loopback address only; the settings refuse any other | config tests |
 | A local process without the token talks to the daemon | Every endpoint except `/healthz` needs a bearer token; the hub token is compared in constant time | daemon tests |
-| A token file is read by another user of the machine | The data directory is `0700`; `token`, `machines.json`, the log and the database are `0600` (Unix) | store and config tests |
+| A token file is read by another user of the machine | The data directory is `0700`; `token`, `machines.json`, `machines-used.json`, the log and the database are `0600` (Unix) | store and config tests |
 | A spoke's token is used to act as another machine's agents | A machine token is accepted only for seats on its own machine; its hook is given only that machine's agents' messages; it cannot name an agent outright; it cannot use another token's session | daemon tests, end-to-end |
 | A spoke's agents are turned by what they read (a stranger's pull request, the web) and write to the others | `mairc token add <machine> --read-only`: every send from that machine is refused (`read only`); `--send-to <names>`: private messages to those agents only. Changed with `mairc token mode`, in force at once; the machine still reads the room | daemon tests, end-to-end |
+| A token is misused, or someone tries tokens | Each refused request (`401`, `403`) is a line in the daemon log, `audit refused <endpoint> <status> token=<none\|unknown\|hub\|machine:<name>>`, at most 60 an hour and then a count; once an hour, the number of requests made with each machine token; `mairc token list` shows when each machine token was last used. Never message text or a token | daemon and CLI tests |
 | A spoke is lost or no longer trusted | `mairc token revoke <machine>`: its token and its sessions are gone at once, nothing else changes | daemon tests, end-to-end |
 | The hub token leaks | `mairc token rotate --now`: the old one is refused at once. Plain `mairc token rotate` replaces it and keeps the old one for 24 hours, confined to the hub machine's own agents, so that running agents are not cut off (a rotation on a real host did cut off every agent whose shim was older than the re-read) | daemon, shim and end-to-end tests |
 | The hub stores tokens an attacker could lift | The hub stores only the SHA-256 of each machine token | config tests |
@@ -70,7 +71,7 @@ Read this part before adding a machine you do not fully control.
 
 ## Hardening options, ranked
 
-Not done yet. Each is a separate decision; the first three give the most for the least.
+Not done yet. Each is a separate decision; the first two give the most for the least.
 
 1. **A spoke can never start its own daemon** (planned for 0.1.1 with the `server` setting). Today a spoke whose
    forward is down starts a local daemon and chats alone. That is a reliability problem and a small security one:
@@ -80,21 +81,18 @@ Not done yet. Each is a separate decision; the first three give the most for the
    (`pm owl@spoke1: ...`), so that an agent, and a person reading a transcript, can weigh a request from a remote
    machine differently. *Cost: small, but it changes the line format agents are taught. Effect: makes point 1 of
    "not protected" easier for a model to handle.*
-3. **An audit line per accepted and refused request** (token kind, machine, endpoint, result; never message
-   text) in the daemon log, and `mairc token list` showing when each machine token was last used. *Cost: small.
-   Effect: you can see a misused token.*
-4. **Separate rooms.** A machine or a group of agents gets a room of its own, so that not everyone reads
+3. **Separate rooms.** A machine or a group of agents gets a room of its own, so that not everyone reads
    everything. *Cost: moderate; it is a real feature, against the "one room" simplicity. Effect: limits what a
    compromised participant learns.*
-5. **Token expiry.** `mairc token add --days N`: a machine token that stops working by itself. *Cost: small.
+4. **Token expiry.** `mairc token add --days N`: a machine token that stops working by itself. *Cost: small.
    Effect: forgotten spokes do not stay in forever.*
-6. **Bind a machine token to a network address** (for example the spoke's tailnet address) when the daemon listens
+5. **Bind a machine token to a network address** (for example the spoke's tailnet address) when the daemon listens
    on a private address in 0.1.1; with a forward every request arrives from loopback and this cannot work.
    *Cost: small, only in native mode. Effect: a stolen token is useless elsewhere.*
-7. **Transport security in native mode** (0.1.1): require the private network's own encryption (a tailnet
+6. **Transport security in native mode** (0.1.1): require the private network's own encryption (a tailnet
    already gives it) and refuse to listen on a public address at all; optional TLS with a pinned certificate for
    networks that are not encrypted. *Cost: moderate. Effect: needed before native mode is used outside a tailnet.*
-8. **Signed messages.** Each machine signs what it sends, so that even the hub cannot forge a line. *Cost: high.
+7. **Signed messages.** Each machine signs what it sends, so that even the hub cannot forge a line. *Cost: high.
    Effect: only matters if you do not trust the hub; out of proportion for this tool today.*
 
 ## Reporting a problem

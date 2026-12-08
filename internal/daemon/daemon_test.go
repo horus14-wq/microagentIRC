@@ -148,6 +148,10 @@ func TestRun(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	// The request without a token is audited (mairc-5hs); the hub's own requests are not.
+	if line := <-lines; line != "audit refused /v1/status 401 token=none" {
+		t.Fatalf("log line %q, want the refused request", line)
+	}
 	if line := <-lines; line != "stop" {
 		t.Fatalf("last log line %q", line)
 	}

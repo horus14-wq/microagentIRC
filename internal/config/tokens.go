@@ -31,6 +31,48 @@ func MachinesPath(tokenPath string) string {
 	return filepath.Join(filepath.Dir(tokenPath), machinesFile)
 }
 
+// usedFile is the file beside the token where the daemon records when each machine token was last used. It is
+// apart from machines.json so that the daemon never writes the file `mairc token` changes: a write from each could
+// lose the other's, and a lost revoke would put a token back in force.
+const usedFile = "machines-used.json"
+
+// UsedPath returns where the daemon of the installation with this token file records machine tokens' last use.
+func UsedPath(tokenPath string) string {
+	return filepath.Join(filepath.Dir(tokenPath), usedFile)
+}
+
+// Use is when a machine token was last used, as the daemon records it: at most once an hour per token, so it may
+// be up to an hour older than the true last use.
+type Use struct {
+	SHA256 string `json:"sha256"` // of the token used, so that a token made again for the machine starts unused
+	At     string `json:"at"`     // RFC 3339, UTC
+}
+
+// LoadUsed reads the recorded last uses, by machine name. A missing file is none.
+func LoadUsed(path string) (map[string]Use, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- machines-used.json in mairc's own data directory
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]Use{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Use{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, errors.New(path + ": " + err.Error())
+	}
+	return out, nil
+}
+
+// SaveUsed writes the recorded last uses, mode 0600, through a file beside it. Only the daemon calls it.
+func SaveUsed(path string, used map[string]Use) error {
+	raw, err := json.Marshal(used) // map keys are written in order
+	if err != nil {
+		return err
+	}
+	return writePrivate(path, append(raw, '\n'))
+}
+
 // Machine is one machine token as the hub stores it.
 type Machine struct {
 	SHA256  string `json:"sha256"`  // of the token, hex
