@@ -131,12 +131,30 @@ SELECT COALESCE(MAX(id), 0) FROM message WHERE kind = 'room' AND room = ?;
 DELETE FROM message WHERE at_ms < ?;
 
 -- name: PruneByCount
-DELETE FROM message WHERE id IN (
-  SELECT id FROM (
-    SELECT m.id, ROW_NUMBER() OVER (PARTITION BY m.room ORDER BY m.id DESC) AS newer FROM message m
-    WHERE NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = m.id AND d.delivered_ms IS NULL)
-  ) WHERE newer > ?
-);
+-- cut holds, for each room and for the private messages (room ''), the id of the ?1-th newest settled message;
+-- older settled ones go. Numbering every message with ROW_NUMBER() instead sorted them all on every send
+-- (mairc-zou: 4.8 ms with 1000 kept). A room line has no delivery rows, so it is always settled and its cut is a
+-- walk down the covering index message_in_room; `kind = 'room'` is spelled out so that SQLite may use that partial
+-- index. The bound on MAX(id) lets the delete visit only the rows below the newest cut, not every kept one.
+WITH cut AS MATERIALIZED (
+  SELECT r.room AS room, (
+    SELECT x.id FROM message x
+    WHERE x.kind = 'room' AND x.room = r.room
+    ORDER BY x.id DESC LIMIT 1 OFFSET ?1 - 1
+  ) AS id
+  FROM (SELECT DISTINCT room FROM message WHERE kind = 'room') r
+  UNION ALL
+  SELECT '', (
+    SELECT x.id FROM message x
+    WHERE x.kind = 'pm'
+      AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = x.id AND d.delivered_ms IS NULL)
+    ORDER BY x.id DESC LIMIT 1 OFFSET ?1 - 1
+  )
+)
+DELETE FROM message
+WHERE id < (SELECT MAX(id) FROM cut)
+  AND id < (SELECT c.id FROM cut c WHERE c.room = message.room)
+  AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.message_id = message.id AND d.delivered_ms IS NULL);
 
 -- name: UnreadOverflow
 SELECT recipient, COUNT(*) - ? FROM delivery WHERE delivered_ms IS NULL GROUP BY recipient HAVING COUNT(*) > ?;

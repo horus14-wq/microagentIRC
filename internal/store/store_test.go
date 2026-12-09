@@ -1623,6 +1623,34 @@ func BenchmarkInsertRoom(b *testing.B) {
 	}
 }
 
+// BenchmarkSendAndPrune stores one room line and prunes to 1000 kept, as every irc_send does once the room is full.
+func BenchmarkSendAndPrune(b *testing.B) {
+	ctx := context.Background()
+	t0 := start()
+	s, err := Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.UpsertAgent(ctx, "fox", "", t0); err != nil {
+		b.Fatal(err)
+	}
+	send := func() {
+		if _, err := s.InsertRoom(ctx, core.AllRoom, "fox", "a typical line of chat, about fifty characters long", t0); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := s.Prune(ctx, t0, 24, 1000); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for range 1100 {
+		send()
+	}
+	for b.Loop() {
+		send()
+	}
+}
+
 func BenchmarkHasUnreadPM(b *testing.B) {
 	ctx := context.Background()
 	t0 := start()
