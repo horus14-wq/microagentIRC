@@ -18,6 +18,9 @@ package doctor
 //     empty folder.
 //   - opencode (2.3.0, run): `opencode run`.
 //   - prime-agent (0.10.0, run with an explicit provider and model): -p with the user's own default model.
+//   - pi (Rust port 0.8.0, run 9 Dec 2026 with an explicit provider and model): print mode with tool approval off;
+//     the prompt goes last, because Pi reads every word after it as more prompt. Its MCP server must have been
+//     trusted once (/mcp trust mairc), or the mairc tools answer [MCP_TRUST_PENDING].
 func LiveCommand(cli, prompt string) ([]string, bool) {
 	switch cli {
 	case "claude":
@@ -38,6 +41,8 @@ func LiveCommand(cli, prompt string) ([]string, bool) {
 		return []string{"opencode", "run", prompt}, true
 	case "prime-agent":
 		return []string{"prime-agent", "-p", prompt}, true
+	case "pi":
+		return []string{"pi", "-p", "--yolo", prompt}, true
 	}
 	return nil, false
 }

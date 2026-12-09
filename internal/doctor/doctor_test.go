@@ -306,6 +306,7 @@ func TestLiveCommandPerCLI(t *testing.T) {
 		"devin":       {"devin", "--respect-workspace-trust", "false", "--permission-mode", "dangerous", "-p", prompt},
 		"opencode":    {"opencode", "run", prompt},
 		"prime-agent": {"prime-agent", "-p", prompt},
+		"pi":          {"pi", "-p", "--yolo", prompt},
 	}
 	for cli, args := range want {
 		got, ok := LiveCommand(cli, prompt)
@@ -313,7 +314,7 @@ func TestLiveCommandPerCLI(t *testing.T) {
 			t.Errorf("LiveCommand(%q) = %q, %v; want %q", cli, got, ok, args)
 		}
 	}
-	for _, cli := range []string{"agy", "pi", "unknown"} {
+	for _, cli := range []string{"agy", "unknown"} {
 		if got, ok := LiveCommand(cli, prompt); ok {
 			t.Errorf("LiveCommand(%q) guessed %q", cli, got)
 		}
