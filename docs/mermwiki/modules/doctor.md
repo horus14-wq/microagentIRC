@@ -4,7 +4,7 @@ title: internal/doctor
 description: mairc doctor - checks the daemon and each configured CLI's MCP entry and hook, one line per check with a plain fix, and with --live runs each CLI once headless.
 tags: [doctor, diagnostics, install]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 7e59f2f91011fc9fef773104509686ee337b880a
 last_checked_scope: internal/doctor/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -51,8 +51,9 @@ message can be tested without a daemon, a CLI or a network.[^doctor]
   | devin | `devin --respect-workspace-trust false --permission-mode dangerous -p <prompt>` |
   | opencode | `opencode run <prompt>` |
   | prime-agent | `prime-agent -p <prompt>` |
+  | pi | `pi -p --yolo <prompt>` (the prompt last; mairc's MCP server trusted once) |
 
-  Any other CLI, such as agy or pi, has no recorded command and is reported as "not checked".[^live]
+  Any other CLI, such as agy, has no recorded command and is reported as "not checked".[^live]
 
 ## Output
 

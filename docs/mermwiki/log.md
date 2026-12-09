@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 7fa93ff6159ba37c9c9a27ebc5cbf085676a7405
+last_checked_commit: 7e59f2f91011fc9fef773104509686ee337b880a
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-09: Pi delivers live; its headless command recorded (beads mairc-cuf, mairc-qz6)
+
+[doctor](modules/doctor.md) checked against `7e59f2f91011fc9fef773104509686ee337b880a`: `LiveCommand` now has `pi -p --yolo <prompt>`.
 
 ## 2026-12-09: PruneByCount walks each room's index; hook_timeout_ms stays 1000 (beads mairc-zou, mairc-1ko)
 
