@@ -4,7 +4,7 @@ title: internal/store
 description: The SQLite implementation of core.Store and core.Bindings - one connection, 6 tables, 54 named queries, rooms, pruning with a per-recipient unread ceiling of 500.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 7fa93ff6159ba37c9c9a27ebc5cbf085676a7405
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -117,8 +117,10 @@ flowchart TD
   2. `dropOverflow` deletes the oldest unread private messages above the 500 ceiling. It adds their number to
      each recipient's `pm_dropped` and removes private messages left with no delivery.
   3. `PruneByCount` keeps the newest `keepMessages` settled messages of each room, and as many private
-     messages, numbering them with `ROW_NUMBER() OVER (PARTITION BY room)`. A message is settled when it has no
-     undelivered delivery row. A message someone has not yet read is never deleted by count.[^queries]
+     messages. It finds each room's cut by walking the index `message_in_room` from the newest line down (a room
+     line has no delivery rows), the private messages' cut by offset, and deletes the settled messages below
+     them; numbering every message with `ROW_NUMBER()` cost 4.8 ms a send (`mairc-zou`). A message is
+     settled when it has no undelivered delivery row. A message someone has not yet read is never deleted by count.[^queries]
   4. `PruneTopics` deletes the topic of a room, never `#all`, that has no member and no line left.[^queries]
 
 Other details:

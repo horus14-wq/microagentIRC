@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 809eb2af740b6e1f74f9f85cab5365151525ddbc
+last_checked_commit: 7fa93ff6159ba37c9c9a27ebc5cbf085676a7405
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,11 @@ sources:
 
 Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-09: PruneByCount walks each room's index; hook_timeout_ms stays 1000 (beads mairc-zou, mairc-1ko)
+
+[store](modules/store.md) and [40-build-test-deploy](40-build-test-deploy.md) checked against `7fa93ff6159ba37c9c9a27ebc5cbf085676a7405`: how `PruneByCount` finds
+each cut, `irc_send` re-measured after the fix, and the owner keeping `hook_timeout_ms` at 1000.
 
 ## 2026-12-08: performance re-measured on a quiet host (bead mairc-perf-901)
 
