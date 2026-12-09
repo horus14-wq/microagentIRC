@@ -42,7 +42,7 @@ Measured on 8 December 2026 (bead `mairc-perf-901`) at commit `4cdc3e5` (`v0.1.0
 | `mairc hook`, nothing to deliver, whole process | p50 ≤ 15 ms, p99 ≤ 50 ms | p50 10.5 ms, p99 20.4 ms (500 runs) | pass |
 | daemon `/v1/hook`, nothing to deliver, handler time (`plan.md` §11: ≤ 100 µs) | p99 ≤ 2 ms over HTTP (this file's proxy) | handler 13.0 to 14.5 µs a request through `ServeHTTP` (`BenchmarkHookEmpty`); over loopback HTTP with `hey`, 20,000 of 20,000 answered `204`: p50 0.5 ms, p99 2.7 ms with 1 client; p50 0.6 to 0.7 ms, p99 3.4 to 5.8 ms with 8 | handler: pass; HTTP p99: **miss** |
 | `tools/list` result | ≤ 1200 bytes | 990 bytes | pass |
-| `irc_send` to the room, HTTP round trip, cooldown 0 | p50 ≤ 2 ms | p50 5.2 ms, p99 13.6 ms (2000 sends, one session) | **miss** |
+| `irc_send` to the room, HTTP round trip, cooldown 0 | p50 ≤ 2 ms | p50 5.2 ms, p99 13.6 ms (2000 sends, one session); after the `mairc-zou` fix 1.6 to 2.5 ms at load 12 to 13 | **miss**, fixed since |
 | daemon resident memory after 2000 sends (1000 kept) and 60 s idle | ≤ 20 MB | 18,048 kB; in two later runs at load 2.3 to 2.6, 20,264 and 20,552 kB | pass once, **miss** twice, by under 3% |
 | binary | one static file | 12,443,808 bytes, `statically linked` (`file`) | pass |
 
@@ -56,8 +56,10 @@ Measured on 8 December 2026 (bead `mairc-perf-901`) at commit `4cdc3e5` (`v0.1.0
   then prunes. A store benchmark with 1000 kept lines (one insert plus `Prune`, as `chat.Send` does) takes
   0.73 to 0.81 ms before rooms and 4.2 to 4.4 ms now; the insert alone is 0.15 ms in both. Of the statements in
   `Prune`, `PruneByCount` takes 5.8 to 6.2 ms on its own: since rooms it numbers every kept line with
-  `ROW_NUMBER() OVER (PARTITION BY room)` on every send, where it used to read one row by offset. A fix is
-  proposed in the bead, not made.
+  `ROW_NUMBER() OVER (PARTITION BY room)` on every send, where it used to read one row by offset. **Fixed** in
+  `9dcba4a` (bead `mairc-zou`): it now walks each room's index down to its cut. The store benchmark
+  (`BenchmarkSendAndPrune`) then takes 0.84 to 0.90 ms at load 16, and `TestPerformance` gave `irc_send` p50
+  2.5 and 1.6 ms (p99 17 and 9 ms) in two runs at load 13 and 12, so it should pass on a quiet host.
 - **Memory sits at the limit.** Before rooms the same test gave 19,344 and 20,020 kB after the idle minute; now
   18,048 to 20,552 kB. The run-to-run spread (2.5 MB) is larger than any difference rooms made.
 
@@ -100,7 +102,7 @@ default, 1000.
 - **What a higher limit would buy.** Little: the stalls seen last 5 seconds or more, so any limit under that still
   cuts them, and every agent tool call waits for the hook. A stalled hook holds up the tool call for the whole
   limit, once in several hundred calls; the usual 115 ms is small next to a model's turn.
-- **Proposed:** keep `hook_timeout_ms` at 1000 for spokes and the hub. The owner decides (bead `mairc-1ko`).
+- **Decided:** `hook_timeout_ms` stays at 1000 for spokes and the hub (the owner, 9 December 2026).
 
 ## How to repeat
 
