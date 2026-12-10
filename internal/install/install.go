@@ -1,7 +1,8 @@
 // Package install implements `mairc install`: it registers mairc's MCP server, and its hook, plugin or extension
 // where the CLI has one, with each supported agent CLI detected on the machine (or named with --only; the list is
-// clis.go), merging into the user's or the project's files without overwriting anything else. --uninstall removes
-// what it added; --print changes nothing and prints the snippets instead.
+// clis.go), merging into the user's or the project's files without overwriting anything else; at user scope it also
+// writes mairc's skill into the CLI's skills folder. --uninstall removes what it added; --print changes nothing and
+// prints the snippets instead.
 //
 // Claude Code's file locations and JSON shapes were checked against the Claude Code documentation on 17 Nov 2026
 // (https://code.claude.com/docs/en/mcp and https://code.claude.com/docs/en/hooks; docs.claude.com redirects there):
@@ -13,6 +14,7 @@
 package install
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -217,6 +219,11 @@ func (r *cliRun) store(out io.Writer, uninstall bool) (*target, error) {
 		}
 	}
 	if uninstall {
+		for _, f := range r.changed {
+			if f.remove {
+				f.pruneMade()
+			}
+		}
 		for _, f := range r.files {
 			f.dropBackup()
 		}
@@ -420,8 +427,29 @@ func (t *target) apply(binary string, uninstall bool) (edited bool, problem stri
 		}
 		t.out = out
 		return edited, ""
+	case "file":
+		t.out = t.wholeFile(uninstall)
+		return t.existed != (t.out != nil) || !bytes.Equal(t.raw, t.out), ""
 	}
 	return false, fmt.Sprintf("cannot parse %s: unknown format %s", t.path, t.spec.format)
+}
+
+// wholeFile is what a file mairc owns whole should hold after the run; nil means no file. Install writes mairc's
+// content over whatever is there: the file sits in a folder named for mairc, and an original that was there before
+// is backed up once (store). Uninstall removes a file mairc created, puts back the backed-up original of one it
+// replaced, and leaves one it never changed (it already held mairc's content) as it is.
+func (t *target) wholeFile(uninstall bool) []byte {
+	switch {
+	case !uninstall:
+		return []byte(t.spec.content)
+	case !t.existed || t.created():
+		return nil
+	case t.backups != "":
+		if original, err := os.ReadFile(backupFile(t.backups, t.path)); err == nil { // #nosec G304 -- inside mairc's backup directory
+			return original
+		}
+	}
+	return t.raw
 }
 
 // store writes atomically: a temporary file in the same directory, the original mode (0600 for a new file), and a
@@ -505,14 +533,21 @@ func (t *target) empty() bool {
 
 // removeStub deletes a file mairc created, and the directories mairc made for it once they are empty.
 func (t *target) removeStub() error {
-	made, _ := os.ReadFile(backupFile(t.backups, t.path) + createdSuffix) // #nosec G304 -- inside mairc's backup directory
 	if err := os.Remove(t.destination()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	t.pruneMade()
+	return nil
+}
+
+// pruneMade removes the directories mairc made for a file it created, from the file's own up to the first one it
+// made, while they are empty. A directory made for one file can hold another's (~/.claude for settings.json, then
+// ~/.claude/skills for the skill), so the store step runs it again once all of a CLI's files are gone.
+func (t *target) pruneMade() {
+	made, _ := os.ReadFile(backupFile(t.backups, t.path) + createdSuffix) // #nosec G304 -- inside mairc's backup directory
 	if len(made) > 0 {
 		pruneDirs(filepath.Dir(t.path), string(made))
 	}
-	return nil
 }
 
 // writeBackup writes content once at the backup of name; an existing backup is never overwritten.

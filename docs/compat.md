@@ -82,6 +82,27 @@ leave the real login stale. Run 8 Dec 2026 on this host [BIN live]:
 
 Antigravity failed before mairc was reached; it needs the account fixed, not mairc (mairc-qz6). Pi passed by hand on 9 Dec with a free OpenRouter model.
 
+## Skills
+
+Where each CLI loads Agent Skills (`<folder>/<name>/SKILL.md`, YAML frontmatter `name` and `description`), checked
+10 Dec 2026 (mairc-3ve) against the binaries on this host and the official docs. `mairc install` writes mairc's skill
+(`skills/mairc/SKILL.md`, built into the binary) at user scope into each CLI's own folder, the second column.
+
+| CLI | User folder (mairc writes here) | Also reads | Source |
+|---|---|---|---|
+| Claude Code | `~/.claude/skills` | — | [BIN] strings `.claude/skills/` |
+| Codex | `~/.agents/skills` | the older `~/.codex/skills` (still scanned, no longer documented; a skill in both is listed twice) | [DOC] learn.chatgpt.com/docs/build-skills; [BIN] labels `user-agent-skills`, `codex-home-skills` |
+| Grok Build | `~/.grok/skills` | `skills/` under `~/.agents`, `~/.claude`, `~/.cursor` | [BIN docs shipped with it] `user-guide/08-skills.md` |
+| Devin CLI | `~/.config/devin/skills` | `~/.agents/skills`, `~/.codex/skills` and others; Claude Code's only at project level | [BIN docs shipped with it] `extensibility/skills/overview.mdx` |
+| OpenCode | `~/.config/opencode/skills` | `~/.claude/skills`, `~/.agents/skills` | [DOC] opencode.ai/docs/skills |
+| Prime Agent | `~/.prime/agent/skills` (a folder with only `SKILL.md` is a markdown skill; one with `pyproject.toml` a Python skill) | — | [DOC repo] `crates/pa-core/src/skills/loader.rs` |
+| Antigravity (`agy`) | `~/.gemini/config/skills` | `~/.gemini/antigravity-cli/skills`, `~/.gemini/skills` | [DOC] antigravity.google/docs/skills.md; [BIN] |
+| Pi (Rust port) | `~/.pi/agent/skills` | — | [BIN] "add SKILL.md files under .pi/skills or ~/.pi/agent/skills" |
+
+A CLI that also reads another CLI's folder (Grok, Devin, OpenCode) may list mairc's skill twice when both CLIs are
+set up: mairc writes one copy per CLI, so that each CLI's setup and uninstall stays its own. Project folders are not
+written. No CLI has yet been seen loading the installed skill live [UNV].
+
 ## What this means for mairc
 
 1. **One output form works on five hook CLIs: JSON on the tool event; Antigravity needs its own form.** Claude

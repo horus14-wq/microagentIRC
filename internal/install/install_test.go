@@ -6,9 +6,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/horus14-wq/microagentIRC/skills"
 )
 
 const testBinary = "/opt/mairc/bin/mairc"
+
+// claudeSkill is where install writes mairc's skill for Claude Code at user scope.
+func claudeSkill(home string) string {
+	return filepath.Join(home, ".claude", "skills", "mairc", "SKILL.md")
+}
 
 func golden(t *testing.T, name string) []byte {
 	t.Helper()
@@ -82,8 +89,15 @@ func TestFreshInstallMatchesGoldenFilesForBothScopes(t *testing.T) {
 			home, project := t.TempDir(), t.TempDir()
 			code, out := run(sc.opts(home, project))
 			mcp, set := sc.mcpPath(home, project), sc.setPath(home, project)
-			if code != 0 || out != "updated "+mcp+"\nupdated "+set+"\n" {
+			want := "updated " + mcp + "\nupdated " + set + "\n"
+			if sc.scope == "user" { // the skill is installed at user scope only
+				want += "updated " + claudeSkill(home) + "\n"
+			}
+			if code != 0 || out != want {
 				t.Fatalf("Run = %d, out %q", code, out)
+			}
+			if got, err := os.ReadFile(claudeSkill(home)); sc.scope == "user" && (err != nil || string(got) != skills.Mairc()) {
+				t.Fatalf("%s = %q, %v; want skills/mairc/SKILL.md", claudeSkill(home), got, err)
 			}
 			if got := read(t, mcp); !bytes.Equal(got, golden(t, sc.mcpGold)) {
 				t.Fatalf("%s:\n%s", mcp, got)
@@ -192,7 +206,7 @@ func TestMergeKeepsOtherContentInOrderAndUninstallRestoresIt(t *testing.T) {
 	}
 
 	code, out := run(Options{Binary: testBinary, Home: home, Uninstall: true})
-	if code != 0 || out != "updated "+mcp+"\nupdated "+set+"\n" {
+	if code != 0 || out != "updated "+mcp+"\nupdated "+set+"\nremoved "+claudeSkill(home)+"\n" {
 		t.Fatalf("uninstall = %d, out %q", code, out)
 	}
 	if got := string(read(t, mcp)); got != otherMCP {
@@ -238,7 +252,7 @@ func TestUninstallOfFilesWeCreatedRemovesThem(t *testing.T) {
 	run(Options{Binary: testBinary, Home: home})
 	mcp, set := filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude", "settings.json")
 	code, out := run(Options{Binary: testBinary, Home: home, Uninstall: true})
-	if code != 0 || out != "removed "+mcp+"\nremoved "+set+"\n" {
+	if code != 0 || out != "removed "+mcp+"\nremoved "+set+"\nremoved "+claudeSkill(home)+"\n" {
 		t.Fatalf("uninstall = %d, %q", code, out)
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
@@ -390,6 +404,7 @@ func TestOneBadFileSkipsOnlyItsCLI(t *testing.T) {
 	want := "codex: skipped, " + codexTOML + " already defines [mcp_servers.mairc] outside mairc's block: remove it or use --print\n" +
 		"updated " + filepath.Join(other, ".claude.json") + "\n" +
 		"updated " + filepath.Join(other, ".claude", "settings.json") + "\n" +
+		"updated " + claudeSkill(other) + "\n" +
 		"summary: set up claude; skipped codex\n"
 	if code != 1 || out != want || string(read(t, codexTOML)) != handWritten {
 		t.Fatalf("codex: Run = %d, out:\n%s", code, out)

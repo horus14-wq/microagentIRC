@@ -58,6 +58,13 @@ needed to build it, so nobody has to read this file to do one.
   server from the repository. The plugin needs `mairc` on `PATH` (the spec asks a conforming plugin not to; the
   owner accepted this) and has no hooks, which the 1.0 spec does not define.
 
+**Added by the owner (10 Dec 2026):**
+
+- **`mairc install` installs the skill** (bead `mairc-3ve`): at user scope it writes `skills/mairc/SKILL.md`,
+  built into the binary (package `skills`), as `mairc/SKILL.md` in each set-up CLI's own user skills folder
+  (`docs/compat.md`, "Skills"). The file is mairc's whole: install replaces a different one after backing it up
+  once, and uninstall removes one it created or puts the original back. No project scope.
+
 **Added by the owner (8 Dec 2026, fourth batch):**
 
 - **`mairc tail`** (bead `mairc-un9`): a read-only live view of the room for the owner in a terminal, over
@@ -380,6 +387,7 @@ internal/shim/           mairc stdio
 internal/hook/           mairc hook
 internal/install/        mairc install (Claude Code)
 skills/mairc/SKILL.md    the skill agents load (fallback.md beside it: the no-hook snippets)
+skills/skills.go         package skills: SKILL.md built into the binary, for mairc install
 plugin.json  mcp.json    the Agent Plugins 1.0 manifests (skill and MCP server; no hook)
 README.md  plan.md  AGENTS.md  docs/protocol.md  testdata/vectors/
 sdk/typescript/          client SDK (TypeScript, no runtime dependencies)

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/horus14-wq/microagentIRC/skills"
 )
 
 // lookPathOf finds exactly the named binaries.
@@ -130,7 +132,7 @@ func TestDecliningTheConfirmationWritesNothing(t *testing.T) {
 	if code != 1 || out != "nothing changed\n" {
 		t.Fatalf("Run = %d, out %q", code, out)
 	}
-	want := []string{filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude", "settings.json")}
+	want := []string{filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude", "settings.json"), claudeSkill(home)}
 	if strings.Join(asked, "|") != strings.Join(want, "|") {
 		t.Fatalf("asked about %v, want %v", asked, want)
 	}
@@ -197,9 +199,11 @@ func TestJSONWriterNestedEntry(t *testing.T) {
 // uninstall restores the original bytes.
 func TestEveryRowMergesIdempotentlyAndUninstallsExactly(t *testing.T) {
 	// One fixture per format, and the prefix the merged file must still start with.
+	// A whole file (a skill) keeps nothing of the user's: install replaces it, and uninstall puts the original back.
 	fixtures := map[string]struct{ content, keptPrefix string }{
 		"json":  {"{\n  \"keep\": {\n    \"a\": 1\n  }\n}\n", "{\n  \"keep\": {\n    \"a\": 1\n  },\n"},
 		"block": {"model = \"o4\"\n\n[mcp_servers.other]\ncommand = \"other\"\n", "model = \"o4\"\n\n[mcp_servers.other]\ncommand = \"other\"\n\n"},
+		"file":  {"---\nname: mairc\ndescription: an old hand copy\n---\n", "---\nname: mairc\n"},
 	}
 	for _, c := range clis() {
 		for _, scope := range []string{"user", "project"} {
@@ -218,9 +222,12 @@ func TestEveryRowMergesIdempotentlyAndUninstallsExactly(t *testing.T) {
 				}
 				for _, f := range files {
 					got := string(read(t, f.path))
-					mark := jbin() // block files: their marker is the evidence (below)
-					if f.block != nil {
+					mark := jbin() // block files: their marker is the evidence; a whole file: its content
+					switch {
+					case f.block != nil:
 						mark = f.block.begin
+					case f.format == "file":
+						mark = f.content
 					}
 					if !strings.HasPrefix(got, fixtures[f.format].keptPrefix) || !strings.Contains(got, mark) {
 						t.Fatalf("%s lost the fixture or lacks mairc:\n%s", f.path, got)
@@ -367,6 +374,95 @@ func TestFallbackSnippetsMatchSkill(t *testing.T) {
 		if !strings.Contains(skill, "```markdown\n"+snippet+"```") {
 			t.Fatalf("the %s snippet is not in skills/mairc/fallback.md verbatim:\n%s", name, snippet)
 		}
+	}
+}
+
+// mairc-3ve: every CLI gets the skill at user scope in its own skills folder, and none at project scope.
+func TestEveryRowInstallsTheSkillInItsOwnFolder(t *testing.T) {
+	want := map[string]string{
+		"claude":      filepath.Join(".claude", "skills"),
+		"codex":       filepath.Join(".agents", "skills"),
+		"grok":        filepath.Join(".grok", "skills"),
+		"devin":       filepath.Join(".config", "devin", "skills"),
+		"opencode":    filepath.Join(".config", "opencode", "skills"),
+		"prime-agent": filepath.Join(".prime", "agent", "skills"),
+		"agy":         filepath.Join(".gemini", "config", "skills"),
+		"pi":          filepath.Join(".pi", "agent", "skills"),
+	}
+	for _, c := range clis() {
+		t.Run(c.name, func(t *testing.T) {
+			o := Options{Binary: testBinary, Home: "/h", Project: "/p"}
+			var got []string
+			for _, scope := range []string{"user", "project"} {
+				for _, f := range c.files(scope, o) {
+					if f.format == "file" {
+						got = append(got, scope+" "+f.path)
+						if f.content != skills.Mairc() {
+							t.Fatalf("%s holds other content than skills/mairc/SKILL.md", f.path)
+						}
+					}
+				}
+			}
+			if len(got) != 1 || got[0] != "user "+filepath.Join("/h", want[c.name], "mairc", "SKILL.md") {
+				t.Fatalf("skill files = %v, want user %s", got, want[c.name])
+			}
+		})
+	}
+}
+
+// A skill file is mairc's whole: install writes it over what is there (backing an original up once), a later mairc
+// replaces its own without a backup, and uninstall removes what it created, puts back an original it replaced, and
+// leaves a file it never changed.
+func TestSkillFileInstallReplaceAndUninstall(t *testing.T) {
+	cases := []struct {
+		name          string
+		before        string // "" for no file
+		laterVersion  bool   // the installed skill is then changed, as an older mairc's would differ
+		wantInstalled bool   // install reports the skill file
+		wantAfter     string // the file after uninstall; "" for gone
+	}{
+		{"no file", "", false, true, ""},
+		{"an old hand copy", "---\nname: mairc\ndescription: old\n---\n", false, true, "---\nname: mairc\ndescription: old\n---\n"},
+		{"already current", skills.Mairc(), false, false, skills.Mairc()},
+		{"an older mairc's own", "", true, true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := claudeSkill(home)
+			if tc.before != "" {
+				write(t, path, tc.before, 0o600)
+			}
+			o := Options{Binary: testBinary, Home: home, Only: []string{"claude"}}
+			_, out := runRaw(o)
+			if strings.Contains(out, "updated "+path+"\n") != tc.wantInstalled {
+				t.Fatalf("install out %q, want the skill reported %v", out, tc.wantInstalled)
+			}
+			if got := string(read(t, path)); got != skills.Mairc() {
+				t.Fatalf("installed skill:\n%s", got)
+			}
+			if tc.laterVersion {
+				write(t, path, "---\nname: mairc\ndescription: an older version\n---\n", 0o600)
+				if _, out := runRaw(o); !strings.Contains(out, "updated "+path+"\n") || string(read(t, path)) != skills.Mairc() {
+					t.Fatalf("reinstall out %q", out)
+				}
+			}
+			o.Uninstall = true
+			if code, out := runRaw(o); code != 0 {
+				t.Fatalf("uninstall = %d, %q", code, out)
+			}
+			got, err := os.ReadFile(path) // #nosec G304 -- inside the test's temporary directory
+			switch {
+			case tc.wantAfter == "" && err == nil:
+				t.Fatalf("uninstall left %s", path)
+			case tc.wantAfter == "":
+				if _, err := os.Stat(filepath.Join(home, ".claude", "skills")); err == nil {
+					t.Fatal("uninstall left the skills folder it made")
+				}
+			case string(got) != tc.wantAfter:
+				t.Fatalf("after uninstall %s = %q, %v; want %q", path, got, err, tc.wantAfter)
+			}
+		})
 	}
 }
 

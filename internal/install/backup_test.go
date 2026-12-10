@@ -91,9 +91,10 @@ func TestUninstallKeepsACreatedFileTheUserFilledIn(t *testing.T) {
 	root.get("mcpServers").set("mine", object("command", str("/bin/mine")))
 	write(t, path, string(root.render()), 0o600)
 	o.Uninstall = true
-	// The hooks file (mairc-2b3) was created by install and nothing else was added to it, so it goes.
+	// The hooks file (mairc-2b3) and the skill were created by install and nothing else was added to them, so they go.
 	hooks := filepath.Join(home, ".gemini", "config", "hooks.json")
-	if code, out := runRaw(o); code != 0 || out != "updated "+path+"\nremoved "+hooks+"\n" {
+	skill := filepath.Join(home, ".gemini", "config", "skills", "mairc", "SKILL.md")
+	if code, out := runRaw(o); code != 0 || out != "updated "+path+"\nremoved "+hooks+"\nremoved "+skill+"\n" {
 		t.Fatalf("uninstall = %d, %q", code, out)
 	}
 	want := "{\n  \"mcpServers\": {\n    \"mine\": {\n      \"command\": \"/bin/mine\"\n    }\n  }\n}\n"

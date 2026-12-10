@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/horus14-wq/microagentIRC/skills"
 )
 
 // A cliSpec is one supported coding CLI: how to tell it is on this machine and which of its configuration files
@@ -22,9 +24,12 @@ type cliSpec struct {
 
 // A fileSpec is one configuration file and what mairc owns in it.
 type fileSpec struct {
-	path   string
-	format string     // "json" (writer_json.go) or "block" (writer_block.go: TOML and instruction files)
-	server *entrySpec // JSON: the MCP server entry, or nil
+	path string
+	// format is "json" (writer_json.go), "block" (writer_block.go: TOML and instruction files) or "file" (the whole
+	// file is mairc's, content: a skill, whose YAML frontmatter must be its first line, so it cannot carry markers).
+	format  string
+	content string     // file: the file's bytes
+	server  *entrySpec // JSON: the MCP server entry, or nil
 	// namedHook says the entry in server is not an MCP server but the CLI's hook: a named object whose event keys
 	// hold bare handler lists (Antigravity). The JSON writer treats it as any entry; status reports it as the hook.
 	namedHook bool
@@ -99,6 +104,7 @@ func pi() cliSpec {
 				// Agents: the Rust port mirrors the TypeScript extension API.
 				{path: filepath.Join(o.Home, ".pi", "agent", "extensions", "mairc.js"), format: "block", block: piExtension()},
 				instructionFile(filepath.Join(o.Home, ".pi", "agent", "AGENTS.md"), relyFallback),
+				skillFile(filepath.Join(o.Home, ".pi", "agent", "skills")),
 			}
 		},
 	}
@@ -168,6 +174,7 @@ func antigravity() cliSpec {
 					path: filepath.Join(o.Home, ".gemini", "config", "hooks.json"), format: "json",
 					server: &entrySpec{name: "mairc", value: agyHooks}, namedHook: true,
 				},
+				skillFile(filepath.Join(o.Home, ".gemini", "config", "skills")),
 			}
 		},
 	}
@@ -207,7 +214,10 @@ func codex() cliSpec {
 				},
 			}
 			if scope == "user" {
-				files = append(files, instructionFile(filepath.Join(o.Home, ".codex", "AGENTS.md"), relyFallback))
+				// Codex's documented user skills folder is ~/.agents/skills; it still reads the older ~/.codex/skills,
+				// and a skill in both is listed twice, so only the documented one is written.
+				files = append(files, instructionFile(filepath.Join(o.Home, ".codex", "AGENTS.md"), relyFallback),
+					skillFile(filepath.Join(o.Home, ".agents", "skills")))
 			}
 			return files
 		},
@@ -233,7 +243,7 @@ func grok() cliSpec {
 			if scope == "project" {
 				base = o.Project
 			}
-			return []fileSpec{
+			files := []fileSpec{
 				{path: filepath.Join(base, ".grok", "config.toml"), format: "block", block: tomlServerBlock()},
 				{
 					path: filepath.Join(base, ".grok", "hooks", "mairc.json"), format: "json",
@@ -243,6 +253,10 @@ func grok() cliSpec {
 					notice: "grok: hooks run only in folders Grok trusts (/hooks-trust, or start it with --trust)",
 				},
 			}
+			if scope == "user" {
+				files = append(files, skillFile(filepath.Join(o.Home, ".grok", "skills")))
+			}
+			return files
 		},
 	}
 }
@@ -271,7 +285,7 @@ func devin() cliSpec {
 				dir = filepath.Join(o.Project, ".devin")
 				hooksPath, hooksKey = filepath.Join(dir, "hooks.v1.json"), nil // the file is the hooks object
 			}
-			return []fileSpec{
+			files := []fileSpec{
 				{path: filepath.Join(dir, "mcp_config.json"), format: "json", server: &entrySpec{
 					keyPath: []string{"mcpServers"}, name: "mairc", value: stdioServer,
 				}},
@@ -279,6 +293,11 @@ func devin() cliSpec {
 					keyPath: hooksKey, events: hookEvents(), handler: hookHandler, ours: isOurHook,
 				}},
 			}
+			if scope == "user" {
+				// The user skills folder sits beside config.json (on Windows taken to, as config.json is).
+				files = append(files, skillFile(filepath.Join(dir, "skills")))
+			}
+			return files
 		},
 	}
 }
@@ -306,8 +325,9 @@ func primeAgent() cliSpec {
 				}},
 			}}
 			if scope == "user" {
+				// A folder holding only SKILL.md is a markdown skill to Prime Agent (a Python one has a pyproject.toml).
 				files = append(files, instructionFile(filepath.Join(o.Home, ".prime", "agent", "AGENTS.md"),
-					primeAgentFallback))
+					primeAgentFallback), skillFile(filepath.Join(o.Home, ".prime", "agent", "skills")))
 			}
 			return files
 		},
@@ -351,7 +371,7 @@ func openCode() cliSpec {
 			}
 			if scope == "user" {
 				files = append(files, instructionFile(filepath.Join(o.Home, ".config", "opencode", "AGENTS.md"),
-					relyFallback))
+					relyFallback), skillFile(filepath.Join(o.Home, ".config", "opencode", "skills")))
 			}
 			return files
 		},
@@ -406,6 +426,15 @@ func jsBlock(source string) *blockSpec {
 	}
 }
 
+// skillFile is mairc's skill (skills/mairc/SKILL.md, embedded) as <dir>/mairc/SKILL.md, dir being a CLI's user
+// skills folder. Every row names its own documented folder, even where the CLI also reads another CLI's (OpenCode,
+// Grok and Devin read ~/.agents/skills or ~/.claude/skills too), so that each CLI's setup and uninstall stays its
+// own; such a CLI may then list the skill twice. Folders checked 10 Dec 2026 against each CLI's binary on this host
+// and its documentation (docs/compat.md, "Skills").
+func skillFile(dir string) fileSpec {
+	return fileSpec{path: filepath.Join(dir, "mairc", "SKILL.md"), format: "file", content: skills.Mairc()}
+}
+
 // instructionFile is a marked markdown block in an agent's instruction file.
 func instructionFile(path, snippet string) fileSpec {
 	return fileSpec{path: path, format: "block", block: &blockSpec{
@@ -430,7 +459,7 @@ func claudeCode() cliSpec {
 				mcp = filepath.Join(o.Project, ".mcp.json")
 				settings = filepath.Join(o.Project, ".claude", "settings.json")
 			}
-			return []fileSpec{
+			files := []fileSpec{
 				{path: mcp, format: "json", server: &entrySpec{
 					keyPath: []string{"mcpServers"}, name: "mairc", value: stdioServer,
 				}},
@@ -438,6 +467,10 @@ func claudeCode() cliSpec {
 					keyPath: []string{"hooks"}, events: hookEvents(), handler: hookHandler, ours: isOurHook,
 				}},
 			}
+			if scope == "user" {
+				files = append(files, skillFile(filepath.Join(o.Home, ".claude", "skills")))
+			}
+			return files
 		},
 	}
 }
