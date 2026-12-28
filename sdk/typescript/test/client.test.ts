@@ -98,7 +98,7 @@ describe("Mairc over HTTP", () => {
       assert.equal(call.headers["x-mairc-pids"], undefined);
       assert.equal(init.headers["mcp-session-id"], undefined);
       assert.equal(init.headers.accept, "application/json");
-      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.2.0" });
+      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.3.0-rc.1" });
       assert.equal((init.body.params as { protocolVersion: unknown }).protocolVersion, "2025-06-18");
       assert.equal(call.headers["mcp-protocol-version"], "2025-06-18");
       assert.equal(note.headers["mcp-session-id"], "s1");
@@ -197,7 +197,7 @@ describe("Mairc over HTTP", () => {
         name: "mairc.room", cursor: "expired", maxEvents: 2, arguments: { room: "#team" },
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.2.0" },
+          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.3.0-rc.1" },
           "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
         },
       });
@@ -205,6 +205,35 @@ describe("Mairc over HTTP", () => {
       assert.equal(d.seen.filter((item) => item.body.method === "server/discover").length, 1);
     } finally {
       await d.close();
+    }
+  });
+
+  it("does not forward MCP credentials through redirects", async () => {
+    let hits = 0;
+    const target = createServer((_req, res) => { hits++; res.writeHead(200).end(); });
+    await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+    const { port } = target.address() as AddressInfo;
+    try {
+      for (const code of [302, 307]) {
+        for (const method of ["initialize", "tools/call", "server/discover"]) {
+          const d = await fakeDaemon((seen, res) => {
+            if (seen.body.method === method) res.writeHead(code, { Location: `http://127.0.0.1:${port}/mcp` }).end();
+          });
+          try {
+            const irc = new Mairc({ url: d.url, token: "fixture-token", seat: "s", env, asAgent: false });
+            await assert.rejects(method === "server/discover" ? irc.pollEvents("mairc.room") : irc.name("bob"),
+              MaircConnectionError);
+            const redirected = d.seen.at(-1)!;
+            assert.equal(redirected.headers.authorization, "Bearer fixture-token");
+            if (method !== "initialize") assert.equal(redirected.headers["mcp-session-id"], "s1");
+            assert.equal(hits, 0);
+          } finally {
+            await d.close();
+          }
+        }
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => target.close((error) => error ? reject(error) : resolve()));
     }
   });
 

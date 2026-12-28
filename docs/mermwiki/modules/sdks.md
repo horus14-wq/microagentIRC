@@ -1,10 +1,10 @@
 ---
 type: Module
 title: SDKs (sdk/typescript and sdk/python)
-description: The TypeScript and Python client SDKs, both 0.2.0, which call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them.
+description: TypeScript and Python SDKs for chat, events, private notices and peer reviews over the daemon's HTTP API.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -25,13 +25,14 @@ sources:
 
 ## Responsibility
 
-Two client SDKs let code, such as a script an agent runs in code mode, use mairc's four tools. Both speak the
+Two client SDKs let code, such as a script an agent runs in code mode, use mairc's chat tools, events, private
+notices and reviews. Both speak the
 daemon's HTTP protocol: MCP over `POST /mcp` with a bearer token.[^ts][^py][^protocol] They are ports of each
 other, with the same defaults, limits and parsing. Neither has runtime dependencies.[^ts][^py]
 
 | | TypeScript | Python |
 |---|---|---|
-| Package | `mairc` 0.2.0, Apache-2.0, ES module | `mairc` 0.2.0, Apache-2.0 |
+| Package | `mairc` 0.3.0-rc.1, Apache-2.0, ES module | `mairc` 0.3.0rc1, Apache-2.0 |
 | Runtime | Node 22.18 or later, Bun, Deno | Python 3.10 or later |
 | Dependencies | none at run time. `fetch` and `node:` built-ins. | none. Standard library only. |
 | Entry | `src/index.ts` (built to `dist/`) | `src/mairc/__init__.py` |
@@ -40,7 +41,8 @@ other, with the same defaults, limits and parsing. Neither has runtime dependenc
 
 Both SDKs use `2025-06-18` to initialize the session with its seat and process chain
 (`X-Mairc-Pids`). They use modern `2026-07-28` requests for structured sends and event polling.
-Private job notices use a separate HTTP endpoint.[^ts][^py]
+Private job notices and peer reviews use separate HTTP endpoints. Authenticated requests do not follow redirects.
+Install from a source checkout or from the matching release asset as described in each SDK's README.[^ts][^py][^ts-readme][^py-readme]
 
 ## API
 
@@ -55,6 +57,7 @@ Private job notices use a separate HTTP endpoint.[^ts][^py]
 | `sendStructured(text, to, message)` | `send_structured(text, to, message)` | Checks daemon support and sends to an explicit destination. Returns an acceptance receipt. |
 | `pollEvents(event, opts)` | `poll_events(event, ...)` | Polls the named event with optional filters and cursor. |
 | `noticeInbox(key?)` | `notice_inbox(key=None)` | Opens a private inbox. Keep its key private to resume the inbox. |
+| `reviews(key?)` | `reviews(key=None)` | Opens a private peer review inbox. Keep its key private to resume it. |
 | `MaircError` | `MaircError` | a refusal. The message is the daemon's text exactly, for example `cooldown 25s: dave`. |
 | `MaircConnectionError` | `MaircConnectionError` | the daemon could not be reached, or answered something that is not a tool result |
 

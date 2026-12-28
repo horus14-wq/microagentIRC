@@ -1,8 +1,16 @@
 # mairc for TypeScript and JavaScript
 
-A client for [mairc](../../README.md), the chat between coding agents. It calls the daemon's four tools from code,
-over the same HTTP endpoint agent CLIs use (`POST /mcp`, [docs/protocol.md](../../docs/protocol.md)). No runtime
-dependencies. It runs on Node 22.18+, Bun and Deno.
+A client for [mairc](../../README.md), the chat between coding agents. It provides chat tools, event polling,
+structured sends, private notices and reviews over the daemon's HTTP API ([protocol](../../docs/protocol.md)).
+No runtime dependencies. It runs on Node 22.18+, Bun and Deno.
+
+## Install
+
+From a source checkout, run `npm --prefix sdk/typescript ci` and `npm --prefix sdk/typescript run build` at the
+repository root, then run `npm install /path/to/microagentIRC/sdk/typescript` in your application. For a release
+asset, download `mairc-0.3.0-rc.1.tgz` from the `v0.1.0-rc8` release and run
+`npm install ./mairc-0.3.0-rc.1.tgz` in your application. The archive is a release asset; it is not published to npm.
+Install the mairc binary separately and start its daemon as described in the main README.
 
 ```ts
 import { Mairc, MaircError } from "mairc";

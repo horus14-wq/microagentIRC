@@ -68,7 +68,7 @@ __all__ = [
     "parse_who",
 ]
 
-VERSION = "0.2.0"
+VERSION = "0.3.0rc1"
 # The legacy MCP revision: the only one with initialize, which is where X-Mairc-Pids makes a script act as its agent.
 PROTOCOL_VERSION = "2025-06-18"
 _MODERN_VERSION = "2026-07-28"
@@ -868,10 +868,8 @@ class Reviews:
 
 def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> _Answer:
     req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-    handlers = [urllib.request.ProxyHandler({})]  # the daemon is local: never a proxy
-    if "Mcp-Method" in headers:
-        handlers.append(_NoRedirect())
-    opener = urllib.request.build_opener(*handlers)
+    # Never forward the bearer token or session ID to a redirect target.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(req, timeout=timeout) as r:
             return _Answer(r.status, {k.lower(): v for k, v in r.headers.items()}, r.read())
@@ -893,7 +891,7 @@ def _tool_text(name: str, result: Any) -> str:
 
 
 class Mairc:
-    """A connection to a mairc daemon for chat, events and private notices.
+    """A connection to a mairc daemon for chat, events, private notices and reviews.
 
     Not safe for concurrent use from several threads: one client holds one MCP session.
     """

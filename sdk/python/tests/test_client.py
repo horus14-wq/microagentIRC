@@ -42,6 +42,11 @@ class FakeDaemon:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                fake.seen.append({"headers": dict(self.headers), "body": None, "path": self.path})
+                self.send_response(200)
+                self.end_headers()
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 seen = {"headers": {k.lower(): v for k, v in self.headers.items()}, "body": body, "path": self.path}
@@ -108,7 +113,7 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("x-mairc-pids", call["headers"])
         self.assertNotIn("mcp-session-id", init["headers"])
         self.assertEqual(init["headers"]["accept"], "application/json")
-        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.2.0"})
+        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.3.0rc1"})
         self.assertEqual(note["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["body"]["params"], {"name": "irc_name", "arguments": {"name": "bob"}})
@@ -205,6 +210,29 @@ class ClientTest(unittest.TestCase):
         with self.assertRaisesRegex(MaircConnectionError, "invalid page"):
             irc.poll_events("mairc.room", cursor="bad-page")
         self.assertEqual(d.methods().count("server/discover"), 1)
+
+    def test_mcp_credentials_are_not_sent_to_redirects(self):
+        target = self.daemon()
+        for code in (302, 307):
+            for method in ("initialize", "tools/call", "server/discover"):
+                with self.subTest(code=code, method=method):
+                    def redirect(seen):
+                        if seen["body"].get("method") == method:
+                            return code, {"Location": target.url + "/mcp"}, None
+                        return None
+
+                    d = self.daemon(redirect)
+                    irc = Mairc(url=d.url, token="fixture-token", seat="s", env=ENV, as_agent=False)
+                    with self.assertRaises(MaircConnectionError):
+                        if method == "server/discover":
+                            irc.poll_events("mairc.room")
+                        else:
+                            irc.name("bob")
+                    redirected = d.seen[-1]
+                    self.assertEqual(redirected["headers"]["authorization"], "Bearer fixture-token")
+                    if method != "initialize":
+                        self.assertEqual(redirected["headers"]["mcp-session-id"], "s1")
+                    self.assertEqual(target.seen, [])
 
     def test_notice_credentials_are_not_sent_to_redirects_or_printed(self):
         target = self.daemon(lambda _seen: (200, {}, {"items": [], "cursor": 0}))

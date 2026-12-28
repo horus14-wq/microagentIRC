@@ -15,7 +15,7 @@ import { homedir, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 
 /** This SDK's version. */
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0-rc.1";
 /**
  * The MCP protocol version the client sends on initialize: the daemon's session-based revision.
  *
@@ -1375,7 +1375,7 @@ export class Mairc {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        redirect: o.modern ? "manual" : "follow",
+        redirect: "manual",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {

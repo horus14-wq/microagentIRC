@@ -4,7 +4,7 @@ title: Modules
 description: Every module page of the wiki - the mairc binary, each Go package under internal, the end-to-end tests and the two client SDKs - with what each one does and the import graph between them.
 tags: [modules, packages, index]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: docs/mermwiki/modules/*.md, go list ./... (imports)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -66,7 +66,7 @@ in `e2e`. The SDKs live under `sdk`.[^gomod][^cmd][^internal][^e2e][^sdk]
 | Page | What it covers |
 |---|---|
 | [e2e](e2e.md) | End-to-end tests that build the real mairc binary and run a daemon, stdio shims as agents and hook runs, with nothing faked. Also an opt-in performance run and an opt-in smoke test of each installed CLI. |
-| [SDKs](sdks.md) | The TypeScript and Python client SDKs, both 0.2.0. They call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them. |
+| [SDKs](sdks.md) | TypeScript and Python clients for chat, filtered events, private job notices and reviews. A child script can act as the agent that started it. |
 
 ## Import graph
 
