@@ -105,6 +105,49 @@ func TestNoticeReplayAndOwnership(t *testing.T) {
 	}
 }
 
+func TestNoticeResumeBeforeRename(t *testing.T) {
+	f := boundFixture(t)
+	owner, producer := setupRoute(t, f)
+	const resume = `{"action":"resume"}`
+	proof := owner["X-Mairc-Inbox"]
+	sendNotice(t, f, map[string]string{"X-Mairc-Inbox": proof}, resume, 403)
+	other := join(t, f, "other", "second", 21, "")
+	sendNotice(t, f, map[string]string{headerSession: other, "X-Mairc-Inbox": proof}, resume, 404)
+	reconnected := join(t, f, "builder", "desk", 22, "")
+	sendNotice(t, f, map[string]string{headerSession: reconnected, "X-Mairc-Inbox": strings.Repeat("4", 64)}, resume, 404)
+	owner[headerSession] = reconnected
+	sendNotice(t, f, owner, resume, 200)
+	sendNotice(t, f, owner, resume, 200)
+	if got := call(t, f.srv, reconnected, "irc_name", `{"name":"fresh"}`); got != "you are fresh" {
+		t.Fatal(got)
+	}
+	if rec := do(f.srv, http.MethodPost, "/v1/release", nil, `{"name":"builder"}`); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	sendNotice(t, f, producer, completion, 200)
+	if page := sendNotice(t, f, owner, `{"action":"poll"}`, 200); len(page.Items) != 1 {
+		t.Fatal("lost reattached completion")
+	}
+}
+
+func TestNoticeFollowsOnlyRegisteringSessionRename(t *testing.T) {
+	f := boundFixture(t)
+	owner, producer := setupRoute(t, f)
+	if got := call(t, f.srv, owner[headerSession], "irc_name", `{"name":"renamed"}`); got != "you are renamed" {
+		t.Fatal(got)
+	}
+	join(t, f, "builder", "elsewhere", 20, "")
+	if rec := do(f.srv, http.MethodPost, "/v1/release", nil, `{"name":"builder"}`); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	sendNotice(t, f, producer, completion, 200)
+	sendNotice(t, f, owner, `{"action":"register","job":"another","ttl":60,"grant":"`+strings.Repeat("3", 64)+`"}`, 200)
+	if rec := do(f.srv, http.MethodPost, "/v1/release", nil, `{"name":"renamed"}`); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	sendNotice(t, f, producer, completion, 404)
+}
+
 func TestNoticesSurviveReverseSeatReconnect(t *testing.T) {
 	f := boundFixture(t)
 	const seat = "@pc/cwd:/work"

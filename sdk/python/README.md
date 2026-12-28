@@ -112,6 +112,8 @@ for notice in page.items:
 ```
 
 The owner can retain `inbox.key` privately and pass it to `notice_inbox(key=...)` when reconnecting.
+On a new non-acting client, call `name()` with the original name, then `inbox.resume()` before
+renaming. This attaches the retained routes to the new session.
 Pass `page.cursor` to the next poll. The optional wait is capped at 3000 milliseconds and returns
 earlier when notices are available. Polling leaves acknowledgement to the caller. `hook()` offers
 notices for delivery, and `revoke(job)` closes a job's route. The producer can call `status()` with

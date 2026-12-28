@@ -1036,6 +1036,7 @@ func (s *server) rename(ctx context.Context, id, name string) {
 		return
 	}
 	old := sess.Name
+	notices, _ := s.bindings.(core.NoticeStore)
 	s.index(sess, -1)
 	sess.Name = name
 	s.index(sess, 1)
@@ -1062,6 +1063,16 @@ func (s *server) rename(ctx context.Context, id, name string) {
 	s.mu.Unlock()
 	if name == "" {
 		return
+	}
+	if old != "" && notices != nil {
+		// Naming has committed even if the client lost its reply. Only the
+		// registering session may move a job to its newly chosen name.
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+		defer cancel()
+		_, err := notices.ApplyNotice(save, core.NoticeCommand{Action: "rename", Origin: noticeDigest("notice:" + id), Name: name, Now: now.UnixMilli()})
+		if err != nil {
+			s.logf("error: move private notices: %v", err)
+		}
 	}
 	for _, hookSession := range moved {
 		s.bind(ctx, hookSession, name, now)

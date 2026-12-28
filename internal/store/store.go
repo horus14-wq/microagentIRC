@@ -128,6 +128,10 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply notice schema: %w", err)
 	}
+	if err := addColumn(ctx, db, "notice_route", "origin", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("add notice origin: %w", err)
+	}
 	queries, err := parseQueries(queriesSQL)
 	if err != nil {
 		_ = db.Close()

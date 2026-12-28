@@ -14,6 +14,8 @@ var (
 
 // NoticeCommand describes a single authorised operation. Credentials are digests, never bearer values.
 type NoticeCommand struct {
+	// Origin is a digest of the registering session ID. A new occupant of its seat cannot move these routes.
+	Origin                                   string
 	Action, Owner, Grant, Issuer, Name, Seat string
 	Job, Update, State, Summary              string
 	Now, Deadline, Cursor                    int64

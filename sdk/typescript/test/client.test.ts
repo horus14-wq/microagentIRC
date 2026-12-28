@@ -238,6 +238,36 @@ describe("Mairc over HTTP", () => {
     }
   });
 
+  it("resumes an inbox with its key and the live session", async () => {
+    const daemon = await fakeDaemon((seen, res) => {
+      if ("action" in seen.body && seen.body.action === "resume") {
+        if (seen.headers["x-mairc-inbox"] === "a".repeat(64)) {
+          res.writeHead(200, { "Content-Type": "application/json" }).end('{"items":[],"cursor":0}');
+        } else {
+          res.writeHead(404).end();
+        }
+      }
+    });
+    try {
+      const client = new Mairc({ url: daemon.url, token: "fixture-token", seat: "s", env, asAgent: false });
+      const inbox = client.noticeInbox("a".repeat(64));
+      await assert.rejects(inbox.resume(), /call name before resuming/);
+      assert.equal(daemon.seen.length, 0);
+      await client.name("bob");
+      assert.deepEqual((await inbox.resume()).items, []);
+      const request = daemon.seen[3];
+      assert.deepEqual(request.body, { action: "resume" });
+      assert.equal(request.headers.authorization, "Bearer fixture-token");
+      assert.equal(request.headers["mcp-session-id"], "s1");
+      assert.equal(request.headers["x-mairc-inbox"], "a".repeat(64));
+      await assert.rejects(client.noticeInbox("b".repeat(64)).resume(),
+        (error: unknown) => error instanceof MaircNoticeError && error.status === 404);
+      assert.equal(daemon.seen.length, 5);
+    } finally {
+      await daemon.close();
+    }
+  });
+
   it("sends no process chain with asAgent false, and its own chain by default", async () => {
     const d = await fakeDaemon();
     try {

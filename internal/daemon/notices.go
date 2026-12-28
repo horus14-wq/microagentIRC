@@ -70,7 +70,7 @@ func (in noticeInput) valid() bool {
 		return in.Cursor > 0
 	case "poll":
 		return in.Cursor >= 0 && in.Wait >= 0 && in.Wait <= 3000
-	case "hook", "status", "check":
+	case "hook", "status", "check", "resume":
 		return in.Cursor == 0
 	case "report":
 		switch in.State {
@@ -172,7 +172,7 @@ func (s *server) serveNotices(w http.ResponseWriter, r *http.Request, machine st
 			refuse()
 			return
 		}
-		if input.Action == "register" {
+		if input.Action == "register" || input.Action == "resume" {
 			token := strings.TrimPrefix(auth, "Bearer ")
 			if proof == input.Grant || proof == token || input.Grant == token {
 				refuse()
@@ -191,6 +191,7 @@ func (s *server) serveNotices(w http.ResponseWriter, r *http.Request, machine st
 				return
 			}
 			cmd.Grant = noticeDigest(input.Grant)
+			cmd.Origin = noticeDigest("notice:" + r.Header.Get(headerSession))
 			cmd.Deadline = now + input.TTL*time.Second.Milliseconds()
 		}
 	}

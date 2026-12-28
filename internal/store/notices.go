@@ -15,6 +15,7 @@ import (
 const noticeSchema = `
 CREATE TABLE IF NOT EXISTS notice_route (
  grant_hash TEXT PRIMARY KEY, owner_hash TEXT NOT NULL, issuer TEXT NOT NULL,
+ origin TEXT NOT NULL DEFAULT '',
  name TEXT COLLATE NOCASE NOT NULL, job TEXT NOT NULL, deadline INTEGER NOT NULL,
  retain_until INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, UNIQUE(owner_hash,job)
 ) WITHOUT ROWID;
@@ -65,7 +66,14 @@ func (s *Store) ApplyNotice(ctx context.Context, c core.NoticeCommand) (core.Not
 		return p, err
 	}
 	switch c.Action {
-	case "register":
+	case "rename":
+		// Internal lifecycle operation. An upgraded route without a known
+		// origin stays put until its owner proves control on registration.
+		if c.Origin == "" || c.Name == "" {
+			return p, core.ErrNoRoute
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE notice_route SET name=? WHERE origin=?", c.Name, c.Origin)
+	case "register", "resume":
 		err = registerNotice(ctx, tx, c, &p)
 	case "report", "status":
 		err = reportNotice(ctx, tx, c, &p)
@@ -104,6 +112,26 @@ func registerNotice(ctx context.Context, tx *sql.Tx, c core.NoticeCommand, p *co
 	if !matches {
 		return core.ErrNoRoute
 	}
+	if c.Origin != "" {
+		// Reattach on authenticated registration or resume. A plain seat lookup
+		// or a passive inbox read must never change the binding.
+		result, err := tx.ExecContext(ctx, `UPDATE notice_route SET origin=? WHERE owner_hash=? AND issuer=? AND name=?`, c.Origin, c.Owner, c.Issuer, c.Name)
+		if err != nil {
+			return err
+		}
+		if c.Action == "resume" {
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return core.ErrNoRoute
+			}
+			return nil
+		}
+	} else if c.Action == "resume" {
+		return core.ErrNoRoute
+	}
 	var same bool
 	err := tx.QueryRowContext(ctx, `SELECT grant_hash=? AND issuer=? AND name=? AND ttl_ms=?,deadline FROM notice_route
  WHERE owner_hash=? AND job=?`, c.Grant, c.Issuer, c.Name, c.Deadline-c.Now, c.Owner, c.Job).Scan(&same, &p.Deadline)
@@ -132,8 +160,8 @@ func registerNotice(ctx context.Context, tx *sql.Tx, c core.NoticeCommand, p *co
 		return core.ErrQuota
 	}
 	p.Deadline = c.Deadline
-	_, err = tx.ExecContext(ctx, `INSERT INTO notice_route(grant_hash,owner_hash,issuer,name,job,deadline,retain_until,ttl_ms) VALUES(?,?,?,?,?,?,?,?)`,
-		c.Grant, c.Owner, c.Issuer, c.Name, c.Job, c.Deadline, c.Deadline+replayMS, c.Deadline-c.Now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO notice_route(grant_hash,owner_hash,issuer,name,job,deadline,retain_until,ttl_ms,origin) VALUES(?,?,?,?,?,?,?,?,?)`,
+		c.Grant, c.Owner, c.Issuer, c.Name, c.Job, c.Deadline, c.Deadline+replayMS, c.Deadline-c.Now, c.Origin)
 	return err
 }
 

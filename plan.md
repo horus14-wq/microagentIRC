@@ -118,6 +118,7 @@ The four chat tools and legacy wire results stay stable. The following additions
   sends. `mairc-ls0` documents the plain-text convention and adds a human view of the public tail.
 - `mairc-v16` adds separate private notice routes for background operations. The originating host owns
   an inbox key and delegates a grant for one job. Only this channel has an explicit acknowledgement.
+  `mairc-dly` adds a session origin digest to the core notice command to scope renames across reconnects.
   See [the wire contract](docs/protocol.md) for limits, failure handling and recovery.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,

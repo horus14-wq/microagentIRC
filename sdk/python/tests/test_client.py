@@ -232,6 +232,32 @@ class ClientTest(unittest.TestCase):
             inbox.poll(wait_ms=3001)
         self.assertEqual(len(d.seen), 3)
 
+    def test_resume_notices_uses_the_live_session_and_inbox_key(self):
+        def reply(seen):
+            if seen["body"].get("action") == "resume":
+                if seen["headers"]["x-mairc-inbox"] == "a" * 64:
+                    return 200, {}, {"items": [], "cursor": 0}
+                return 404, {}, None
+            return None
+
+        daemon = self.daemon(reply)
+        client = Mairc(url=daemon.url, token="fixture-token", seat="s", env=ENV, as_agent=False)
+        inbox = client.notice_inbox("a" * 64)
+        with self.assertRaisesRegex(MaircConnectionError, "call name before resuming"):
+            inbox.resume()
+        self.assertEqual(daemon.seen, [])
+        client.name("bob")
+        self.assertEqual(inbox.resume().items, [])
+        request = daemon.seen[-1]
+        self.assertEqual(request["body"], {"action": "resume"})
+        self.assertEqual(request["headers"]["authorization"], "Bearer fixture-token")
+        self.assertEqual(request["headers"]["mcp-session-id"], "s1")
+        self.assertEqual(request["headers"]["x-mairc-inbox"], "a" * 64)
+        with self.assertRaises(MaircNoticeError) as denied:
+            client.notice_inbox("b" * 64).resume()
+        self.assertEqual(denied.exception.status, 404)
+        self.assertEqual(len(daemon.seen), 5)
+
     def test_send_arguments(self):
         d = self.daemon()
         irc = Mairc(url=d.url, token="t", seat="s", env=ENV)

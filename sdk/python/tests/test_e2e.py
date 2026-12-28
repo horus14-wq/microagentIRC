@@ -242,7 +242,15 @@ subprocess.run([binary, "notify", "--status", "completed", "--update", "complete
         for index, summary in ((1, "West completed"), (0, "East completed")):
             opts, key, start, _ = owners[index]
             resumed = Mairc(**opts)
-            page = resumed.notice_inbox(key).poll(start)
+            resumed.name(hosts[index])
+            inbox = resumed.notice_inbox(key)
+            self.assertEqual(inbox.resume().items, [])
+            updated = hosts[index] + "-new"
+            self.assertEqual(resumed.name(updated), updated)
+            renamed = Mairc(**opts)
+            renamed.name(updated)
+            self.assertEqual(renamed.notice_inbox(key).resume().items, [])
+            page = inbox.poll(start)
             self.assertEqual([(n.job, n.update, n.summary) for n in page.items],
                              [("shared-job", "complete", summary)])
             other_key = owners[1 - index][1]

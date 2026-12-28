@@ -663,6 +663,16 @@ class NoticeInbox:
                    session=self._client._session)
         return producer
 
+    def resume(self) -> NoticePage:
+        """Attach retained routes to a live non-acting session named like the original.
+
+        Call name with the original name before resuming, and resume before renaming.
+        A daemon refusal raises MaircNoticeError, with status 404 if no routes match.
+        """
+        if not self._client._session:
+            raise MaircConnectionError("notices: call name before resuming")
+        return self._post({"action": "resume"}, session=self._client._session)
+
     def poll(self, cursor: int = 0, *, wait_ms: int = 0) -> NoticePage:
         """Read one page after the cursor, optionally waiting up to 3000 milliseconds."""
         if type(wait_ms) is not int or not 0 <= wait_ms <= 3000:

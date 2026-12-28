@@ -423,6 +423,18 @@ export class NoticeInbox {
     return new NoticeProducer(access.url, grant, { timeoutMs: access.timeoutMs, fetch: access.fetch });
   }
 
+  /**
+   * Attach retained routes to a live non-acting session named like the original.
+   *
+   * Call name with the original name before resuming, and resume before renaming.
+   * A daemon refusal throws MaircNoticeError, with status 404 if no routes match.
+   */
+  async resume(): Promise<NoticePage> {
+    const access = this.#access();
+    if (!access.sessionId) throw new MaircConnectionError("notices: call name before resuming");
+    return this.#post(access, { action: "resume" }, access.sessionId);
+  }
+
   /** Read one page after the cursor, optionally waiting up to 3000 milliseconds. */
   poll(cursor = 0, opts: { waitMs?: number } = {}): Promise<NoticePage> {
     const wait = opts.waitMs ?? 0;
