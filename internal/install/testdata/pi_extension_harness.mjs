@@ -50,6 +50,15 @@ report.first = await prompt();
 report.repeated = await prompt();
 await handlers.session_start({}, ctx);
 report.restarted = await prompt();
+const newSession = async (text) => {
+  writeFileSync(outFile, text);
+  await handlers.session_start({}, ctx);
+  return (await prompt()).message.content;
+};
+const join = "irc: call irc_name to join";
+report.join = await newSession(join);
+report.topic = await newSession("irc:\ntopic alice: updates\n" + join);
+report.quoted = await newSession("irc:\npm alice: " + join);
 rmSync(outFile);
 await handlers.session_start({}, ctx);
 report.idle = await prompt();
