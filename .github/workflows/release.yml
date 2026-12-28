@@ -34,16 +34,21 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           TAG: ${{ github.ref_name }}
-        run: go build -trimpath -ldflags "-s -w -X main.version=${TAG#v}" -o stage/mairc${{ matrix.suffix }} ./cmd/mairc
-      - name: Archive with LICENSE and NOTICE
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]
+          test "$(jq -r .version plugin.json)" = "${TAG#v}"
+          go build -trimpath -ldflags "-s -w" -o stage/mairc${{ matrix.suffix }} ./cmd/mairc
+      - name: Archive with the matching skill and notices
         shell: bash
         run: |
           cp LICENSE NOTICE stage/
+          mkdir -p stage/skills/mairc
+          cp skills/mairc/SKILL.md stage/skills/mairc/
           mkdir -p dist
           cd stage
           name="mairc_${{ matrix.goos }}_${{ matrix.goarch }}"
           if [ "${{ matrix.archive }}" = "zip" ]; then
-            zip -q "../dist/${name}.zip" *
+            zip -qr "../dist/${name}.zip" *
           else
             tar -czf "../dist/${name}.tar.gz" *
           fi
@@ -56,35 +61,42 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    name: publish release
-    needs: build
+  sdk:
+    name: package and install both SDKs
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
-      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
         with:
-          pattern: dist-*
-          path: dist
-          merge-multiple: true
-      - name: Publish release with archives and SHA256SUMS
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          node-version: '24'
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - name: Pack and import from an empty directory
         run: |
-          mkdir rel
-          mv dist/mairc_* rel/
-          cat dist/SHA256SUMS.* > rel/SHA256SUMS
-          ls -la rel
-          gh release create "$GITHUB_REF_NAME" rel/* \
-            --title "$GITHUB_REF_NAME" \
-            --notes "Prebuilt mairc binaries. Verify with \`shasum -a 256 -c SHA256SUMS\`."
+          mkdir dist
+          python -m pip wheel --no-deps ./sdk/python -w dist
+          npm --prefix sdk/typescript ci --ignore-scripts --no-audit --no-fund
+          npm --prefix sdk/typescript run build
+          npm pack ./sdk/typescript --pack-destination dist --ignore-scripts
+          cd dist
+          sha256sum *.whl *.tgz > SHA256SUMS.sdk
+          cd "$RUNNER_TEMP"
+          python -m pip install --no-index --no-deps "$GITHUB_WORKSPACE"/dist/*.whl
+          python -I -c 'from mairc import Mairc, MaircError'
+          npm install --offline --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/*.tgz
+          node --input-type=module -e 'import { Mairc, MaircError } from "mairc"'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dist-sdk
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
 
   verify:
     name: verify (${{ matrix.os }})
-    needs: publish
+    needs: build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -92,33 +104,60 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-latest, goos: linux, goarch: amd64, archive: tar.gz, suffix: ''}
-          - {os: macos-latest, goos: darwin, goarch: arm64, archive: tar.gz, suffix: ''}
+          - {os: macos-15, goos: darwin, goarch: arm64, archive: tar.gz, suffix: ''}
+          - {os: macos-26-intel, goos: darwin, goarch: amd64, archive: tar.gz, suffix: ''}
+          - {os: ubuntu-24.04-arm, goos: linux, goarch: arm64, archive: tar.gz, suffix: ''}
           - {os: windows-latest, goos: windows, goarch: amd64, archive: zip, suffix: '.exe'}
     steps:
-      - name: Download this platform's archive
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dl
+      - name: Test this platform's archive before publishing
         shell: bash
         run: |
           name="mairc_${{ matrix.goos }}_${{ matrix.goarch }}"
-          gh release download "$GITHUB_REF_NAME" --repo "${{ github.repository }}" --pattern "${name}.${{ matrix.archive }}" --pattern SHA256SUMS --dir dl
           cd dl
-          grep "${name}" SHA256SUMS > expected.txt
           if command -v shasum >/dev/null 2>&1; then
-            shasum -a 256 -c expected.txt
+            shasum -a 256 -c "SHA256SUMS.${name}"
           else
-            sha256sum -c expected.txt
+            sha256sum -c "SHA256SUMS.${name}"
           fi
           if [ "${{ matrix.archive }}" = "zip" ]; then
             unzip -q "${name}.zip" -d pkg
           else
             mkdir pkg && tar -xzf "${name}.tar.gz" -C pkg
           fi
-          chmod +x "pkg/mairc${{ matrix.suffix }}" 2>/dev/null || true
-          got="$("pkg/mairc${{ matrix.suffix }}" version | tr -d '\r')"
-          if [ "$got" != "${GITHUB_REF_NAME#v}" ]; then
-            echo "mairc version says $got, the tag is $GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-          "pkg/mairc${{ matrix.suffix }}" install --dry-run --yes || true
-          "pkg/mairc${{ matrix.suffix }}" doctor || true
+          python ../scripts/verify-release.py "pkg/mairc${{ matrix.suffix }}" "${GITHUB_REF_NAME#v}"
+
+  publish:
+    name: publish verified assets
+    needs: [verify, sdk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Publish binaries, SDKs and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          cat SHA256SUMS.* | sort -k2 > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" = 8
+          sha256sum --check --strict SHA256SUMS
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" mairc_* *.whl *.tgz SHA256SUMS \
+            --verify-tag "${flags[@]}" --title "$GITHUB_REF_NAME" \
+            --notes 'Choose a binary for your OS and processor. Python and TypeScript SDKs are optional. Download SHA256SUMS alongside the files you chose and run `sha256sum --ignore-missing -c SHA256SUMS` on Linux. Run `mairc install` again to refresh agent hooks and skills.'
