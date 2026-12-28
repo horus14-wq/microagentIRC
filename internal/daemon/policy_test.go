@@ -208,6 +208,8 @@ func TestRoleNoticeAndHook(t *testing.T) {
 	grant := strings.Repeat("3", 64)
 	owner := map[string]string{"Authorization": "Bearer " + token, headerSession: id, "X-Mairc-Inbox": strings.Repeat("4", 64)}
 	producer := map[string]string{"Authorization": "Notice " + grant}
+	probe := map[string]string{"Authorization": "Bearer " + token}
+	sendNotice(t, f, probe, `{"action":"check"}`, 200)
 	sendNotice(t, f, owner, fmt.Sprintf(`{"action":"register","job":"test","grant":"%s","ttl":60}`, grant), 200)
 	sendNotice(t, f, producer, completion, 200)
 	writer := join(t, f, "writer", "desk", 20, "")
@@ -218,6 +220,7 @@ func TestRoleNoticeAndHook(t *testing.T) {
 	changed.Rooms = []string{"docs"}
 	changed.Notices = false
 	f.srv.setTokens(policyTokens(token, &changed))
+	sendNotice(t, f, probe, `{"action":"check"}`, 403)
 	sendNotice(t, f, producer, `{"action":"status"}`, 404)
 	sendNotice(t, f, owner, `{"action":"poll"}`, 403)
 	for _, seat := range []string{"@pc2/tmux:%1", "@pc2/tmux:%3"} {
@@ -231,5 +234,11 @@ func TestRoleNoticeAndHook(t *testing.T) {
 	}
 	if rec := as(f.srv, token, http.MethodGet, "/v1/status?who=1", nil, ""); rec.Code != 403 {
 		t.Fatal("status")
+	}
+	for _, mode := range []core.SendLimit{{ReadOnly: true}, {To: []string{"reader"}}} {
+		restricted := policyTokens(token, role)
+		restricted.limits = map[string]core.SendLimit{"pc2": mode}
+		f.srv.setTokens(restricted)
+		sendNotice(t, f, probe, `{"action":"check"}`, 403)
 	}
 }

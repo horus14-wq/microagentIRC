@@ -135,6 +135,10 @@ func checkNotices(getenv func(string) string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	p, err := requestNotice(ctx, getenv, "", false, map[string]any{"action": "check"})
+	if errors.Is(err, noticeFailure(http.StatusForbidden)) {
+		_, _ = fmt.Fprintln(stderr, "private notices disabled for this token")
+		return 1
+	}
 	if err != nil || p.Version != 1 {
 		_, _ = fmt.Fprintln(stderr, "private notices unavailable")
 		return 1

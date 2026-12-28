@@ -137,12 +137,6 @@ func (s *server) serveNotices(w http.ResponseWriter, r *http.Request, machine st
 	now := s.clock.Now().UnixMilli()
 	cmd := core.NoticeCommand{Action: input.Action, Job: input.Job, Update: input.Update, State: input.State, Summary: input.Summary, Cursor: input.Cursor, Now: now}
 	auth := r.Header.Get("Authorization")
-	if input.Action == "check" && !producer {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"items":[],"cursor":0,"notices":1}`)
-		return
-	}
 	if producer {
 		grant := strings.TrimPrefix(auth, "Notice ")
 		if !noticeKey(grant) || (input.Action != "report" && input.Action != "status") {
@@ -161,17 +155,23 @@ func (s *server) serveNotices(w http.ResponseWriter, r *http.Request, machine st
 		}
 		cmd.Issuer = issuer
 	} else {
+		cmd.Issuer = noticeDigest(strings.TrimPrefix(auth, "Bearer ")) + ":" + machine
+		if !s.noticeIssuerAllowed(cmd.Issuer) {
+			refuse()
+			return
+		}
+		if input.Action == "check" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"items":[],"cursor":0,"notices":1}`)
+			return
+		}
 		proof := r.Header.Get("X-Mairc-Inbox")
 		if !noticeKey(proof) || input.Action == "report" || input.Action == "status" {
 			refuse()
 			return
 		}
 		cmd.Owner = noticeDigest(proof)
-		cmd.Issuer = noticeDigest(strings.TrimPrefix(auth, "Bearer ")) + ":" + machine
-		if !s.noticeIssuerAllowed(cmd.Issuer) {
-			refuse()
-			return
-		}
 		if input.Action == "register" || input.Action == "resume" {
 			token := strings.TrimPrefix(auth, "Bearer ")
 			if proof == input.Grant || proof == token || input.Grant == token {

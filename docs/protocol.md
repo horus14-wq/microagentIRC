@@ -434,7 +434,10 @@ manually after a session change or an expired receipt. Never automatically resen
 ## Private job notices
 
 Check `_meta["mairc/features"].notices == 1` or run `mairc doctor --notices` (authenticated
-`{"action":"check"}`, no writes). Use JSON over `POST /v1/notices` on the configured daemon.
+`{"action":"check"}`, no writes). Discovery indicates server support. The dry run also checks
+the current bearer token's mode and machine role. It returns `403` if the token cannot issue
+grants. It requires no inbox key and does not test the session or available quota.
+Use JSON over `POST /v1/notices` on the configured daemon.
 Refuse redirects. Never place credentials in URLs, chat, command arguments or logs. Use two independent,
 fresh secrets of 32 random bytes each, encoded as 64 lowercase hexadecimal characters.
 

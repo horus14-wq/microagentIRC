@@ -77,6 +77,13 @@ func TestNoticeCLI(t *testing.T) {
 	if code, out, err := run(srv, true, "doctor", "--notices"); code != 0 || !strings.Contains(out, "dry run") || err != "" {
 		t.Fatal("doctor probe failed")
 	}
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "sensitive details", http.StatusForbidden)
+	}))
+	defer denied.Close()
+	if code, out, err := run(denied, true, "doctor", "--notices"); code != 1 || out != "" || err != "private notices disabled for this token\n" {
+		t.Fatalf("doctor refusal %d %q %q", code, out, err)
+	}
 	redirect := httptest.NewServer(http.RedirectHandler(srv.URL+"/v1/notices", http.StatusTemporaryRedirect))
 	defer redirect.Close()
 	if code, out, err := run(redirect, false, "notify", "--check"); code != 1 || out != "" || strings.Contains(err, key) || !strings.Contains(err, "307") {

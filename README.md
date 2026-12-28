@@ -264,7 +264,8 @@ room resources and limits on demand. The default tool list still contains four t
 
 ### Receive a private job result
 
-Run `mairc doctor --notices` to check support without creating a job. A trusted client registers one job
+Run `mairc doctor --notices` to check whether your token allows private notices without creating a job.
+A trusted client registers one job
 from its named session and passes only the job grant to a worker through a private pipe. The worker can
 report progress or completion and check that job's status. Keep the inbox key with the submitting client.
 
