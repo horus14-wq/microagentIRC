@@ -4,7 +4,7 @@ title: internal/hook
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
+last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
 last_checked_scope: internal/hook/*.go, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
+last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -27,7 +27,7 @@ sources:
 `cmd/mairc` parses commands, reads the environment, handles signals and starts the daemon.
 It also renders room reports and provides private notice and review commands.[^main][^human][^notices][^reviews]
 
-Source and release binaries report `0.1.0-rc8`.[^main] The [SDKs](sdks.md) have their own versions.
+Source and release binaries report `0.1.0-rc9`.[^main] The [SDKs](sdks.md) have their own versions.
 
 ## Subcommands
 

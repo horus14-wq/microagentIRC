@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
+last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
 last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -139,7 +139,7 @@ The Python code is linted with ruff, including the docstring rules `D1`.[^pyproj
 `.github/workflows/ci.yml` runs on every push to `main` and on pull requests:[^ci]
 
 - **check** on Ubuntu, macOS and Windows: `task vet` and `task test` everywhere; `task fmt:check`, `task lint`
-  and `task vuln` on Linux only.
+  and `task vuln` on Linux only. Windows CI extracts a ZIP with Python and tests its binary and hooks.
 - **build** compiles static binaries for Linux, macOS and Windows on amd64 and arm64.
 - **sdk**: builds `bin/mairc`, then the TypeScript SDK on Node 24 and the Python SDK on Python 3.10.
 
@@ -170,7 +170,7 @@ flowchart LR
 ## Install on each OS
 
 The binary comes from a release archive or from source with
-`CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc8`. Then `mairc install` sets up
+`CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc9`. Then `mairc install` sets up
 each detected agent CLI.[^readme] The repository is also an Agent Plugins 1.0 plugin, which needs `mairc` on the
 `PATH`.[^plugin][^readme]
 

@@ -4,7 +4,7 @@ title: internal/install
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
+last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
 last_checked_scope: internal/install/*.go, internal/install/*.js, internal/install/testdata, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

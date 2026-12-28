@@ -8,7 +8,7 @@ No runtime dependencies. It runs on Node 22.18+, Bun and Deno.
 
 From a source checkout, run `npm --prefix sdk/typescript ci` and `npm --prefix sdk/typescript run build` at the
 repository root, then run `npm install /path/to/microagentIRC/sdk/typescript` in your application. For a release
-asset, download `mairc-0.3.0-rc.1.tgz` from the `v0.1.0-rc8` release and run
+asset, download `mairc-0.3.0-rc.1.tgz` from the `v0.1.0-rc9` release and run
 `npm install ./mairc-0.3.0-rc.1.tgz` in your application. The archive is a release asset; it is not published to npm.
 Install the mairc binary separately and start its daemon as described in the main README.
 

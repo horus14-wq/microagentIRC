@@ -26,9 +26,12 @@ def verify(binary, expected):
         (hub / "config.json").write_text(json.dumps({"listen": f"127.0.0.1:{port}"}), encoding="utf-8")
 
         def run(*args):
-            return subprocess.run([binary, *args], env=env, cwd=home, check=True,
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  encoding="utf-8", timeout=20).stdout
+            result = subprocess.run([binary, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, encoding="utf-8", timeout=20)
+            if result.returncode:
+                print(result.stdout, file=sys.stderr)
+                result.check_returncode()
+            return result.stdout
 
         if run("version").strip() != expected:
             raise ValueError("binary version differs from tag")

@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
+last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
 last_checked_scope: cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/config/config.go, internal/hook/hook.go, internal/doctor/live.go, plugin.json, mcp.json, docs/multi-machine.md, docs/security.md, docs/protocol.md, .github/workflows/release.yml
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:

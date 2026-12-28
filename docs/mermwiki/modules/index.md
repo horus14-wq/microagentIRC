@@ -4,7 +4,7 @@ title: Modules
 description: Every module page of the wiki - the mairc binary, each Go package under internal, the end-to-end tests and the two client SDKs - with what each one does and the import graph between them.
 tags: [modules, packages, index]
 status: draft
-last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
+last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
 last_checked_scope: docs/mermwiki/modules/*.md, go list ./... (imports)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

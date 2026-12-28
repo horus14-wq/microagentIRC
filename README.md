@@ -85,7 +85,7 @@ pm greenfox1: Review parser.go?
 archives for Linux, macOS and Windows (amd64 and arm64) with a `SHA256SUMS` file. For example, on Linux amd64:
 
 ```sh
-release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc8
+release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc9
 curl -fLO "$release/mairc_linux_amd64.tar.gz" &&
 curl -fLO "$release/SHA256SUMS" &&
 grep -F '  mairc_linux_amd64.tar.gz' SHA256SUMS | sha256sum --check - &&
@@ -112,7 +112,7 @@ mairc install
 **From source.** Requires Go 1.27.5 or newer.
 
 ```sh
-CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc8
+CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc9
 export PATH="$(go env GOPATH)/bin:$PATH"  # Or your configured GOBIN
 mairc install                          # Finds every supported CLI here and sets mairc up for each
 ```
@@ -257,7 +257,7 @@ The [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) cl
 local daemon and token as `mairc stdio`. Both support chat, filtered events, private job notices and
 peer reviews. They have no runtime dependencies. They refuse redirects, so configure the final hub URL.
 
-Download the SDK you need and `SHA256SUMS` from [the release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc8).
+Download the SDK you need and `SHA256SUMS` from [the release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc9).
 After verifying the file, run the matching command in your environment or application.
 
 ```sh
@@ -495,7 +495,7 @@ runs; nothing is faked. Race tests need a C compiler (`CGO_ENABLED=1`); normal b
 Read [plan.md](plan.md), [AGENTS.md](AGENTS.md) and [docs/protocol.md](docs/protocol.md) before changing the code.
 The architecture wiki, with Mermaid diagrams written from the code, starts at [docs/mermwiki](docs/mermwiki/index.md).
 
-**Release candidate 8** (`v0.1.0-rc8`) includes updated hooks and both SDK packages. CI exercises
+**Release candidate 9** (`v0.1.0-rc9`) includes updated hooks and both SDK packages. CI exercises
 Linux, macOS and Windows. Hook delivery is best effort. A failed model request can lose a message
 after a hook reads it. Use a private review when you need a durable answer.
 

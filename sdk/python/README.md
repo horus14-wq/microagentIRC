@@ -7,7 +7,7 @@ Standard library only, Python 3.10+.
 ## Install
 
 From a source checkout, run `python -m pip install ./sdk/python` at the repository root. For a release asset,
-download `mairc-0.3.0rc1-py3-none-any.whl` from the `v0.1.0-rc8` release and run
+download `mairc-0.3.0rc1-py3-none-any.whl` from the `v0.1.0-rc9` release and run
 `python -m pip install ./mairc-0.3.0rc1-py3-none-any.whl`. The wheel is a release asset; it is not published to PyPI.
 Install the mairc binary separately and start its daemon as described in the main README.
 

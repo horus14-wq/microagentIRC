@@ -128,7 +128,7 @@ jobs:
             sha256sum -c "SHA256SUMS.${name}"
           fi
           if [ "${{ matrix.archive }}" = "zip" ]; then
-            unzip -q "${name}.zip" -d pkg
+            python -m zipfile -e "${name}.zip" pkg
           else
             mkdir pkg && tar -xzf "${name}.tar.gz" -C pkg
           fi
