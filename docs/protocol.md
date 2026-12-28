@@ -440,7 +440,9 @@ fresh secrets of 32 random bytes each, encoded as 64 lowercase hexadecimal chara
    sets `gap` and restarts at the retained beginning. To wait for new items, set `wait_ms` up to
    3000 (128 simultaneous waiters). A lost response can be replayed.
 4. A trusted hook can use `{"action":"hook"}` once per invocation. It marks each returned hint
-   offered before responding. `{"action":"ack","cursor":42}` explicitly acknowledges update 42.
+   offered before responding. The CLI hook prints only the submitting host's job label, a fixed
+   status and a numeric ID. Keep producer summaries and update labels out of automatic prompts.
+   `{"action":"ack","cursor":42}` explicitly acknowledges update 42.
    These flags are per update and visible to the producer. Neither proves a human read it.
    Normal PMs and room history are separate. Hosts without the inbox secret must leave delivery
    to the authenticated reader. `{"action":"revoke","job":"check-1"}` removes the route and history.
@@ -453,8 +455,33 @@ expiry to retrieve its original ID. Changed payloads and competing terminal resu
 Expired grants stop accepting reports. Status and inbox replay last until 24 hours after the deadline.
 The daemon keeps up to 100 routes per name and 4096 overall (429 on capacity).
 
-The database stores verifiers and plaintext summaries. Releasing or moving a name invalidates
-its routes. Current token scope is checked on access. Restricted machine tokens cannot use notices.
+The database stores verifiers and plaintext summaries. Reconnecting in another order or changing
+the name used at a seat leaves existing routes accessible with the original bearer and inbox key.
+An explicit rename on the registering session moves that session's routes to its new name.
+**Before renaming after a reconnect**, use `{"action":"resume"}` with the original name, bearer,
+inbox key and the new live session ID. The SDK method is `inbox.resume()`. A matching registration
+also reattaches that inbox. A passive poll or seat reuse cannot move a route. A missing session
+returns 403 and unmatched routes return 404. Explicitly releasing the bound name or forgetting
+the agent revokes its routes, even if its seat was already detached.
+Token rotation also cuts off old routes. Finish or revoke pending jobs before planned rotation.
+Polling with the replacement token and cursor zero returns an empty page without a gap. Keep a
+local record of pending jobs so that this response cannot be mistaken for completion.
+Current token scope is checked on access. Restricted machine tokens cannot use notices.
 Keep the bearer and inbox key separate from the producer. A process with access to both can read
 the inbox, including another process sharing the same account and files. Protect them at the host
 boundary. A display name, seat or copied job ID alone never recovers the inbox.
+
+### Notice command exit codes
+
+Both `mairc notify` and `mairc inbox` return zero on success. Keep the local result on every
+failure. When retrying an uncertain report, reuse the exact update ID and payload.
+
+| Code | Meaning | Producer action |
+| --- | --- | --- |
+| 1 | Local setup, output error or unexpected response status | Check configuration |
+| 2 | Invalid arguments or credential format | Correct the invocation |
+| 3 | Route unavailable, expired or revoked | Stop reporting |
+| 4 | Conflicting update or terminal state | Check status and reconcile |
+| 5 | Quota reached | Coalesce progress and preserve the terminal update |
+| 6 | Request or authorization refused | Check the request and credentials |
+| 75 | Network error, incomplete reply, timeout or server error | Retry with backoff until the deadline |

@@ -4,7 +4,7 @@ title: internal/core
 description: Shared types, settings, errors and interfaces for chat, message delivery and private notices.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
 last_checked_scope: internal/core/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -62,7 +62,8 @@ The ranges of these values are checked in [config](config.md), not here.
 - `Envelope.Render` validates version 1 metadata and renders a single chat line. `ParseEnvelope` reads
   the same convention for display and filtering. Text alone grants no permissions. `StructuredSender`
   and `ReceiptStore` connect an accepted send with its retry receipt.[^envelope]
-- `NoticeCommand` carries the authenticated operation and credential digests. `NoticePage` carries
+- `NoticeCommand` carries the authenticated operation, credential digests and session origin digest.
+  The origin scopes internal rename operations. `NoticePage` carries
   private `JobNotice` updates, a cursor and optional gap, pagination and delivery flags.[^notices]
 
 - `Kind` is a string. The two constants are `KindRoom = "room"` and `KindPM = "pm"`.[^core]

@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -72,6 +72,10 @@ correlation, sender and machine. These are peer reports. The view grants no appr
 Pass the producer grant to `notify` or the inbox key to `inbox` on standard input. Keep secrets out of
 arguments. The producer can report with `notify --status STATE --update ID SUMMARY`. Inbox operations
 include `--cursor N`, `--hook`, `--ack ID` and `--revoke JOB`. The hook prints nothing when idle.
+Only the host job label, a fixed status and the numeric notice ID appear in the untrusted hint.
+Use an authenticated poll to retrieve producer text.
+Producers distinguish terminal refusals from transient failures using the
+[notice command exit codes](../../protocol.md#notice-command-exit-codes).
 `doctor --notices` is a separate dry run.[^notices]
 
 [^main][^token]

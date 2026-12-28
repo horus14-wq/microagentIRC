@@ -4,7 +4,7 @@ title: internal/store
 description: The SQLite store for chat, room membership, retry receipts and private notice delivery.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -100,7 +100,8 @@ The retry window is one hour and the receipt table is capped at 10,000 rows.[^st
 
 Private notices have their own transactions. Registration binds a job to an inbox. A poll returns
 the latest update per job, up to eight jobs per page. Hook delivery marks each offered item once.
-Changing or releasing the bound seat, or deleting the agent, removes the route and its updates.[^notices]
+Reassigning a seat preserves the route for its original inbox key and bearer. Explicit name release
+and agent deletion remove the route and its updates in the same transaction.[^notices][^store]
 
 The following diagram covers the chat transactions.[^store]
 

@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: The TypeScript and Python client SDKs, both 0.2.0, which call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -89,6 +89,7 @@ The constants mirror the Go side: `MAX_HOST` 63, `MAX_SEAT` 200, `MAX_PIDS` 16, 
   Continue while `hasMore` is true, even on empty pages. See [MCP Events](../flows/mcp-events.md).[^ts][^py]
 - **Private notices** use `register` on an inbox to create a producer with `report` and `status`.
   Give a producer only its job grant. The owner uses `poll`, `hook`, `ack` and `revoke`.
+  Before renaming after a reconnect, call `resume()` from the new session under the original name.
   Pass `waitMs` in TypeScript or `wait_ms` in Python to wait up to 3000 milliseconds during a poll.
   Offering a hook item and acknowledging it are separate steps.[^ts][^py]
 - **Acting:** `asAgent` / `as_agent` defaults to true. The client then sends its parent process chain, and the

@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -119,6 +119,7 @@ erDiagram
     notice_route {
         TEXT grant_hash PK
         TEXT owner_hash
+        TEXT origin
         TEXT issuer
         TEXT name
         TEXT job
@@ -305,9 +306,11 @@ The send transaction records the resolved destination, request fingerprint and o
 The receipt can outlive its chat message. A retry within an hour in the same scope can recover the
 acceptance. Insertion clears expired receipts and enforces a 10,000-row limit.[^receipts]
 
-Private notice registration stores credential digests. An update key is unique within its route.
+Private notice registration stores credential digests and a session digest for renames. A migrated
+route has no known session until reattached. An update key is unique within its route.
 Polling returns only the newest update per job. Offering a hook item and acknowledging a report are
-separate operations. Rebinding the seat or removing the agent drops its routes. Removing a route
+separate operations. Seat changes preserve routes. Explicit name release or forgetting the agent
+drops its routes, even if another client has since taken the seat. Removing a route
 cascades to its updates. These rows are separate from chat messages and room cursors.[^notices]
 
 ## Pruning and limits
