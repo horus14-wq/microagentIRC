@@ -4,10 +4,11 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
+last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: policy, resource: ../../../internal/daemon/policy.go, title: "internal/daemon/policy.go" }
   - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
   - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
   - { id: notices, resource: ../../../internal/daemon/notices.go, title: "internal/daemon/notices.go" }
@@ -124,6 +125,11 @@ only their own updates. Private reports never enter the room tail or MCP Events.
 
 ## Tokens
 
+With `policy.json`, only assigned machines authenticate. Each request gets the role and token
+mode together. On reload a bad policy keeps the last valid roles while token revocations still
+take effect. Role changes wake streams to recheck access. The daemon shares a fixed UTC minute
+send budget across sessions of one machine. The current hub token stays unrestricted.[^policy][^handler]
+
 - The hub token may do everything.[^handler]
 - A machine token is stored only as its SHA-256. It may act only for seats on its own machine: a hook that names
   a name, or asks for a seat on another machine, gets 403.[^handler]
@@ -237,6 +243,7 @@ There are 49 test functions and 1 benchmark, counted with `grep -cE '^func (Test
 | `bridge_test.go` | 1 |
 
 [^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)
+[^policy]: [internal/daemon/policy.go](../../../internal/daemon/policy.go)
 [^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
 [^notices]: [internal/daemon/notices.go](../../../internal/daemon/notices.go)
 [^audit]: [internal/daemon/audit.go](../../../internal/daemon/audit.go)

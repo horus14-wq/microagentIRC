@@ -96,6 +96,55 @@ token.
 | A spoke with a copy of the hub token (not recommended) | yes | as the hub | as the hub | yes |
 | No token | no | no | no | no |
 
+## Optional machine roles
+
+The table above describes a hub with no policy file. To restrict a machine further, put
+`policy.json` beside the **hub** token, normally in `$MAIRC_HOME`. Only the hub administrator
+should be able to edit this file. Prepare a complete assignment before enabling it.
+
+```json
+{
+  "version": 1,
+  "roles": {
+    "review": {
+      "rooms": ["#all", "#docs"],
+      "send": "both",
+      "recipients": ["builder"],
+      "max_recipients": 2,
+      "sends_per_minute": 10,
+      "notices": false
+    },
+    "watch": {"rooms": ["#docs"], "send": "none"}
+  },
+  "machines": {"pc2": "review", "pc3": "watch"}
+}
+```
+
+In this example `pc2` can post in two rooms and message `builder`. Agents on `pc3` can join
+`#docs` and read it. **Every other machine token is refused**, including a previous hub token
+kept temporarily as a machine token. The current hub token retains full access. A role cannot
+expand a token's existing permissions or turn on a disabled hub feature.
+
+- Each role needs `rooms` and `send`. Include `#all` explicitly if needed. An empty list gives no
+  room access. Agents still join rooms with `irc_name` or an allowed send. The role filters the
+  rooms they can see, including topics, rosters, hooks and Events. Names, agent status and incoming
+  private messages follow the usual rules. Anyone with unrestricted access can still read rooms.
+- Choose `none`, `private`, `rooms` or `both` for `send`. The optional `recipients` list limits outgoing
+  private messages to the named agents. Omit it to allow any recipient the token permits.
+  `max_recipients` limits distinct recipients per message from 1 to 16 and defaults to 16.
+- `sends_per_minute` caps new sends across all sessions of one machine per UTC minute. It includes
+  topic changes. Failed attempts and successful retries of the same structured send cost nothing
+  extra. Zero or omission leaves the usual cooldowns in force without a machine cap. Counts survive
+  reloads and reset on daemon restart.
+- `notices` defaults to false. Enable it for a machine that needs private job grants and inbox access.
+  A read-only or send-to token still cannot issue grants. Keep the grant on the trusted host.
+
+The daemon checks the file every minute and on a hub-authenticated `POST /v1/reload`. Use a regular
+UTF-8 JSON file up to 64 KiB. Unknown fields, duplicate keys, nulls and unknown roles are errors.
+An invalid file prevents startup. A failed policy reload keeps the last valid policy while valid
+credential changes still apply. Removing an active file also keeps its restrictions until restart.
+To disable roles, start the daemon without the file. See [the protocol](protocol.md#post-v1reload).
+
 ## Hardening options, ranked
 
 Not done yet. Each is a separate decision; the first two give the most for the least. Done since this list was

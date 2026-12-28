@@ -1,18 +1,20 @@
 ---
 type: Module
 title: internal/config
-description: Where mairc keeps its files, the settings file with its ranges, the mairc config command, and the hub and machine tokens behind mairc token.
-tags: [config, settings, paths, tokens]
+description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
+tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
 last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: config, resource: ../../../internal/config/config.go, title: "internal/config/config.go" }
   - { id: osdata, resource: ../../../internal/config/osdata.go, title: "internal/config/osdata.go" }
   - { id: tokens, resource: ../../../internal/config/tokens.go, title: "internal/config/tokens.go" }
+  - { id: policy, resource: ../../../internal/config/policy.go, title: "internal/config/policy.go" }
   - { id: config-test, resource: ../../../internal/config/config_test.go, title: "internal/config/config_test.go" }
   - { id: tokens-test, resource: ../../../internal/config/tokens_test.go, title: "internal/config/tokens_test.go" }
+  - { id: policy-test, resource: ../../../internal/config/policy_test.go, title: "internal/config/policy_test.go" }
   - { id: default-json, resource: ../../../testdata/vectors/config.default.json, title: "testdata/vectors/config.default.json" }
   - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
   - { id: token-cmd, resource: ../../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
@@ -22,12 +24,13 @@ sources:
 
 ## Responsibility
 
-`internal/config` covers three things:[^config][^osdata][^tokens]
+`internal/config` covers these files and settings.[^config][^osdata][^tokens][^policy]
 
 - where mairc keeps its files;
 - the `config.json` settings, with their validation and the `mairc config` command;
-- the token files: the hub token, the `machines.json` list of other machines' token hashes, and
-  `machines-used.json`, when the daemon last saw each.
+- the hub token, the `machines.json` list of other machines' token hashes, and `machines-used.json`,
+  which records when the daemon last saw each machine;
+- the optional `policy.json` file that assigns permissions to machines.
 
 ## Paths
 
@@ -111,6 +114,45 @@ made for. The hub keeps only its SHA-256, in `machines.json` beside the token fi
   missing file means no use yet.[^tokens]
   [cmd/mairc](cmd-mairc.md) uses 24 h.[^token-cmd]
 
+## Machine policy
+
+Put the optional `policy.json` beside the hub's `token` file. The hub administrator controls this file.
+Without it, the existing token modes govern access. When it exists, machines must have a role assignment.
+An empty `machines` object denies machine access. Hub authentication continues to use the hub token.[^policy]
+
+```json
+{
+  "version": 1,
+  "roles": {
+    "review": {
+      "rooms": ["#all", "#docs"],
+      "send": "both",
+      "recipients": ["builder"],
+      "max_recipients": 2,
+      "sends_per_minute": 10,
+      "notices": false
+    }
+  },
+  "machines": {"review-pc": "review"}
+}
+```
+
+| Role field | Accepted values and defaults |
+|---|---|
+| `rooms` | Required list of unique room names with `#`. An empty list grants no room access. |
+| `send` | Required. `none`, `private`, `rooms` or `both`. |
+| `recipients` | Optional nonempty list of unique agent names for private sends. Omit it to allow any recipient permitted by the machine's token mode. |
+| `max_recipients` | Optional integer from 1 to 16. Defaults to 16. |
+| `sends_per_minute` | Optional nonnegative integer. Defaults to 0, which leaves the existing cooldowns in force. |
+| `notices` | Optional Boolean. Defaults to `false`. |
+
+The policy must be a regular file containing valid UTF-8 JSON of at most 64 KiB. It requires
+`version`, `roles` and `machines`.
+Role names begin with a lowercase ASCII letter, may contain lowercase letters, digits, `_` and `-`,
+and have at most 32 characters. Machine names follow the machine-token rules and refer to defined roles.
+Room and recipient names are compared case-insensitively. Fields are case-sensitive. Unknown fields, duplicate
+keys, null values and wildcards are rejected.[^policy][^tokens]
+
 ## Who calls it, what it calls
 
 - Imports: [core](core.md).[^config]
@@ -118,15 +160,17 @@ made for. The hub keeps only its SHA-256, in `machines.json` beside the token fi
 
 ## Tests
 
-There are 19 test functions (`grep -c '^func Test'`): 16 in `config_test.go` and 3 in
-`tokens_test.go`.[^config-test][^tokens-test] `config_test.go` checks the default settings against
-`testdata/vectors/config.default.json`.[^default-json]
+`config_test.go` checks the default settings against `testdata/vectors/config.default.json`.
+Token tests cover the token file operations. Policy tests distinguish missing and empty files,
+verify defaults and normalized names, and reject malformed policies.[^config-test][^tokens-test][^policy-test][^default-json]
 
 [^config]: [internal/config/config.go](../../../internal/config/config.go)
 [^osdata]: [internal/config/osdata.go](../../../internal/config/osdata.go)
 [^tokens]: [internal/config/tokens.go](../../../internal/config/tokens.go)
+[^policy]: [internal/config/policy.go](../../../internal/config/policy.go)
 [^config-test]: [internal/config/config_test.go](../../../internal/config/config_test.go)
 [^tokens-test]: [internal/config/tokens_test.go](../../../internal/config/tokens_test.go)
+[^policy-test]: [internal/config/policy_test.go](../../../internal/config/policy_test.go)
 [^default-json]: [testdata/vectors/config.default.json](../../../testdata/vectors/config.default.json)
 [^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
 [^token-cmd]: [cmd/mairc/token.go](../../../cmd/mairc/token.go)

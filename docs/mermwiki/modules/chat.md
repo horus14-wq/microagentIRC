@@ -4,13 +4,14 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
-last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
+last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
+last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go, internal/core/policy.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: chat, resource: ../../../internal/chat/chat.go, title: "internal/chat/chat.go" }
   - { id: chat-test, resource: ../../../internal/chat/chat_test.go, title: "internal/chat/chat_test.go" }
   - { id: core, resource: ../../../internal/core/core.go, title: "internal/core/core.go" }
+  - { id: policy, resource: ../../../internal/core/policy.go, title: "internal/core/policy.go" }
   - { id: names, resource: ../../../internal/names/names.go, title: "internal/names/names.go" }
   - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
 ---
@@ -56,6 +57,28 @@ from here.
 | `mentionScan` | 500 | how many skipped room lines a hook scans for the reader's name |
 
 [^chat]
+
+## Machine roles
+
+The daemon passes the caller's role in the request context. An unrestricted request retains the
+usual room access. A role sees only its listed room keys. An empty list grants no rooms, even
+`#all`. Ordinary name searches still list contacts for private messages.[^policy][^chat]
+
+- `SetName` refuses a denied room with `room not allowed` before binding. The same check applies
+  to an empty list requesting a reset to `#all`. A replacement changes only visible memberships.
+  Hidden memberships retain their delivery cursors and count toward the per-agent limit.
+- `Read` and `HookEvent` select permitted rooms before merging lines or recording topic delivery.
+  A restricted read leaves hidden rooms available when access returns. Private delivery continues.
+- `Who("#")` filters before counting remaining rooms. An inaccessible room yields an empty roster
+  or topic. This also applies to the default topic in a contact lookup.
+- Both event feeds filter before the page limit. Their replay cursor tracks scanned message IDs.
+  It never updates room delivery cursors.
+- `Send` checks the destination before retry lookup. A fresh send reserves one budget slot after
+  validation and cooldown checks, before joining a room or recording urgency. An accepted message
+  spends that slot. An earlier receipt costs nothing, and a failed insertion releases the reservation.
+  A topic update uses its room line's reservation. Clearing a topic reserves one slot separately.
+
+These checks run on each request, including requests sharing cached state for one name.[^chat][^policy]
 
 ## The operations
 
@@ -159,7 +182,7 @@ flowchart TD
   B -- yes --> Z["return nothing"]
   B -- no --> C["lock mu, read agentState if absent"]
   C --> D["privateEvents++ and roomEvents++"]
-  D --> T{"for each room: a topic, and start or not shown it yet?"}
+  D --> T{"for each permitted room, a topic due now?"}
   T -- yes --> U["topic lines first, #all first, remember their times"]
   T -- no --> E
   U --> E{"privateEvents reached CheckPrivateEvery?"}
@@ -195,5 +218,6 @@ real store, so the package depends only on the core contract.[^chat-test]
 [^chat]: [internal/chat/chat.go](../../../internal/chat/chat.go)
 [^chat-test]: [internal/chat/chat_test.go](../../../internal/chat/chat_test.go)
 [^core]: [internal/core/core.go](../../../internal/core/core.go)
+[^policy]: [internal/core/policy.go](../../../internal/core/policy.go)
 [^names]: [internal/names/names.go](../../../internal/names/names.go)
 [^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)

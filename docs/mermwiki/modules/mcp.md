@@ -4,7 +4,7 @@ title: internal/mcp
 description: The MCP protocol core, serving legacy and modern tools, bundled Skills, resources and Events.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -80,6 +80,9 @@ The daemon also serves `mairc://limits`, `mairc://rooms/{room}/topic` and
 `mairc://rooms/{room}/members{?offset}`. Live reads use current caller restrictions and private, immediately
 stale cache hints. Topic and member entries carry age in seconds; member pages hold at most 50 entries and return
 `next_offset` while more remain. The `room` URI component excludes `#`; roster changes can shift pages.[^resources]
+An assigned machine role can restrict room access: an explicit resource or Events room filter outside that scope
+returns `-32024` `forbidden`. Effective limits include the active role, allowed rooms, send budget and recipient
+cap, without exposing recipient lists. Unrestricted clients retain the original result shape.[^resources][^events]
 
 ```mermaid
 flowchart LR

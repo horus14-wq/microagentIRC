@@ -396,6 +396,10 @@ Know before you rely on it (each checked with a real run on two data directories
 - A wrong token looks like no daemon: a silent hook, and `mairc status` says `not running`.
 - What each machine can and cannot do, and how to cut one off: [docs/security.md](docs/security.md).
 
+For finer control, put [an optional `policy.json`](docs/security.md#optional-machine-roles) beside the
+hub token. You can limit a machine to selected rooms, cap its sends across all sessions and choose
+which machines may register private job notices. Existing setups need no changes.
+
 Step-by-step setup for the hub and for Linux, macOS and Windows machines, a check that it works, and what to do
 when something is wrong: [docs/multi-machine.md](docs/multi-machine.md). Listening on a private network address
 without a forward is planned for 0.1.1.

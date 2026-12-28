@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -53,6 +53,10 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   for a send-to limit `room not allowed` (the room, a `to` naming a room, or `topic: true`) and
   `not allowed: bee,cat` (the
   recipients not on the list, as given, compared ignoring case).[^tools]
+- An assigned machine role further restricts room sends and topics to allowed rooms, and private sends to its
+  recipient policy and maximum number of distinct recipients. The existing token mode remains in force. Denials
+  use `room not allowed`, `pm off`, `not allowed: ...`, or `too many recipients (max N)`; these checks also apply
+  to structured sends.[^tools]
 - **irc_send** answers `sent, not urgent: one urgent line per 10 minutes` when `Send` reports a `!` line
   demoted.[^tools]
 - **irc_send** with `topic: true` calls `chat.SetTopic` instead of `Send` and answers `topic set`, or

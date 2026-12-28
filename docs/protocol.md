@@ -28,7 +28,16 @@ matched per machine.
     - `irc_send` follows the machine's mode, the `mode` of its entry in `machines.json`, taken on every request:
       none (everything allowed), `read` (every send is the error result `read only`) or `pm:alice,bob` (private
       messages to those names only; the room and `topic: true` are `room not allowed`, other recipients
-      `not allowed: <names>`). Nothing refused is stored. Reading is never limited.
+      `not allowed: <names>`). Token modes alone leave reads unrestricted.
+    - A hub with [machine roles](security.md#optional-machine-roles) also requires an assignment in
+      `policy.json`. Unassigned tokens get `401`. The role narrows the token mode on each request.
+      Room joins and sends outside scope return `room not allowed`. Reads omit hidden rooms. Explicit
+      resource and Events requests for a hidden room fail with `-32024` regardless of its existence.
+      A role change closes existing event streams for that machine. Reconnect to use the new scope.
+      A limited machine's `mairc://limits` includes its `role`, `allowed_rooms` (bare room keys),
+      `max_recipients` and `sends_per_minute`. At capacity a new send returns `send budget exhausted`.
+      The daemon audits policy refusals as `403` and budget refusals as `429` even when an MCP
+      result travels over HTTP 200.
   Tokens are read again on `POST /v1/reload` (`mairc token rotate|add|mode|revoke` ask for it) and once a minute. A
   revoked machine's token and sessions are gone at once. A rotated hub token is replaced at once as the hub token;
   the old one is then kept for 24 hours as a machine token of the hub's own machine (an entry in `machines.json`
@@ -327,7 +336,9 @@ Re-reads and validates `$MAIRC_HOME/config.json` and puts it in force. `204` on 
 `400`, `Content-Type: text/plain; charset=utf-8`, with the error text as the body (for example
 `max_public_len: must be between 1 and 999`); the settings in force stay. A changed `listen` takes effect at the
 next start. It also reads the hub token and `machines.json` again; if they cannot be read it answers `400` and
-the tokens in force stay.
+the tokens in force stay. The daemon then checks the optional `policy.json`. An invalid policy or a
+missing previously active policy returns `400` and preserves the last valid roles. Successfully read
+credentials still take effect, including revocations.
 
 ### `POST /v1/release`
 
