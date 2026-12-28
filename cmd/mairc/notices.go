@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,6 +19,32 @@ import (
 )
 
 const noticeUsage = "usage: mairc notify --status STATE --update ID SUMMARY | mairc notify --check | mairc inbox [--cursor N | --hook | --ack ID | --revoke JOB] (credential on stdin)"
+
+type noticeFailure int
+
+func (f noticeFailure) Error() string {
+	if f == 0 {
+		return "notice connection failed or response incomplete"
+	}
+	return fmt.Sprintf("notice request refused (%d)", f)
+}
+
+func (f noticeFailure) exitCode() int {
+	switch {
+	case f == http.StatusNotFound:
+		return 3
+	case f == http.StatusConflict:
+		return 4
+	case f == http.StatusTooManyRequests:
+		return 5
+	case f == 0 || f == http.StatusRequestTimeout || f >= 500:
+		return 75
+	case f >= 400:
+		return 6
+	default:
+		return 1
+	}
+}
 
 func noticeArgs(args []string) (map[string]any, bool) {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -74,11 +101,21 @@ func runNotice(args []string, getenv func(string) string, stdin io.Reader, stdou
 	page, err := requestNotice(ctx, getenv, key, args[0] == "notify", input)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
+		if failure, ok := errors.AsType[noticeFailure](err); ok {
+			return failure.exitCode()
+		}
 		return 1
 	}
 	if input["action"] == "hook" {
 		for _, item := range page.Items {
-			line := fmt.Sprintf("irc: notice %s %s %s %d | %s", item.Job, item.State, item.Update, item.ID, item.Summary)
+			// An automatic hook must not inject free text or a producer-chosen
+			// update label into the recipient's context.
+			switch item.State {
+			case "progress", "completed", "failed", "cancelled":
+			default:
+				continue
+			}
+			line := fmt.Sprintf("irc: notice (untrusted) job=%s state=%s id=%d", item.Job, item.State, item.ID)
 			_, _ = fmt.Fprintln(stdout, strings.Map(func(r rune) rune {
 				if !unicode.IsPrint(r) {
 					return ' '
@@ -140,12 +177,15 @@ func requestNotice(ctx context.Context, getenv func(string) string, key string, 
 	client := http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req) // #nosec G704 -- validated local config, fixed path, no redirects or proxies
 	if err != nil {
-		return result, err
+		return result, noticeFailure(0)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("notice request refused (%d)", resp.StatusCode)
+		return result, noticeFailure(resp.StatusCode)
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result)
-	return result, err
+	if err != nil || result.Items == nil {
+		return result, noticeFailure(0)
+	}
+	return result, nil
 }
