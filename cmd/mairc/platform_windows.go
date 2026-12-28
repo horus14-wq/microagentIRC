@@ -3,12 +3,31 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
 	"unsafe"
 )
+
+// openReviewKey rejects reparse points and nonregular files; Windows ACLs are managed by the user.
+func openReviewKey(path string) (*os.File, error) {
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() {
+		return nil, errors.New("invalid review key file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("invalid review key file")
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) {
+		_ = f.Close()
+		return nil, errors.New("invalid review key file")
+	}
+	return f, nil
+}
 
 // Windows process-creation flags (Win32 "Process Creation Flags"). The syscall package exports only some of them.
 const (

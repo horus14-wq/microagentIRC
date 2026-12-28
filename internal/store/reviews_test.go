@@ -21,10 +21,22 @@ func applyReview(t *testing.T, s *Store, c core.ReviewCommand) []core.Review {
 	t.Helper()
 	p, err := s.ApplyReview(t.Context(), c)
 	must(t, err)
-	if p.Items == nil || (c.Action != "inbox" && c.Action != "bind" && len(p.Items) != 1) {
-		t.Fatalf("%s: %+v", c.Action, p)
+	switch c.Action {
+	case "inbox":
+		if p.Items != nil {
+			return p.Items
+		}
+	case "bind", "bound":
+		if p.Items != nil && len(p.Items) == 0 {
+			return p.Items
+		}
+	default:
+		if len(p.Items) == 1 {
+			return p.Items
+		}
 	}
-	return p.Items
+	t.Fatalf("%s: %+v", c.Action, p)
+	return nil
 }
 
 func refuseReview(t *testing.T, s *Store, c core.ReviewCommand, want error) {
@@ -101,7 +113,7 @@ func TestReviewDurableReplay(t *testing.T) {
 	if r := applyReview(t, s, status)[0]; r != stopped {
 		t.Fatalf("status: %+v", r)
 	}
-	status.Now = stopped.UpdatedMS + replayMS
+	status.Now = stopped.UpdatedMS + core.ReviewRetentionMS
 	refuseReview(t, s, status, core.ErrNoRoute)
 	must(t, s.PruneCoordination(ctx, time.UnixMilli(status.Now)))
 	var count int
@@ -146,6 +158,20 @@ func TestReviewTransitions(t *testing.T) {
 			cancel := reviewCommand("fox", "cancel")
 			cancel.ID, cancel.Op, cancel.Revision, cancel.Now = result.ID, "late", result.Revision, c.Now
 			refuseReview(t, s, cancel, core.ErrConflict)
+			for _, action := range []string{"task_status", "task_cancel"} {
+				task := reviewCommand("fox", action)
+				task.ID, task.Now = result.ID, c.Now+1
+				if got := applyReview(t, s, task)[0]; got != result {
+					t.Fatalf("%s returned %+v, want unchanged %+v", action, got, result)
+				}
+			}
+			if terminal == "expired" {
+				var state string
+				must(t, s.db.QueryRowContext(t.Context(), "SELECT state FROM review_request WHERE id=?", result.ID).Scan(&state))
+				if state != "accepted" {
+					t.Fatalf("task action persisted projected expiry as %q", state)
+				}
+			}
 		})
 	}
 }
@@ -282,6 +308,158 @@ func TestReviewBudgetAndRace(t *testing.T) {
 	wonOnce := a == nil && errors.Is(b, core.ErrConflict) || b == nil && errors.Is(a, core.ErrConflict)
 	if !wonOnce {
 		t.Fatalf("race: %v %v", a, b)
+	}
+}
+
+func TestReviewTaskBindingAndAuthorization(t *testing.T) {
+	ctx := t.Context()
+	s := memory(ctx, t)
+	req := invite(t, s)
+	first := applyReview(t, s, req)[0]
+	bound := reviewCommand("fox", "bound")
+	bound.Allow = nil
+	applyReview(t, s, bound)
+	wrongIssuer := bound
+	wrongIssuer.Issuer = "replacement"
+	refuseReview(t, s, wrongIssuer, core.ErrNoRoute)
+	unknown := bound
+	unknown.Owner = "unknown"
+	refuseReview(t, s, unknown, core.ErrNoRoute)
+
+	for _, action := range []string{"task_status", "task_cancel"} {
+		c := reviewCommand("fox", action)
+		c.ID = first.ID
+		for _, owner := range []string{"owl", "cat"} {
+			other := reviewCommand(owner, action)
+			other.ID = first.ID
+			other.Allow = nil
+			refuseReview(t, s, other, core.ErrNoRoute)
+		}
+		c.Issuer = "replacement"
+		refuseReview(t, s, c, core.ErrNoRoute)
+		c.Issuer = bound.Issuer
+		c.Allow = nil
+		refuseReview(t, s, c, core.ErrReviewDenied)
+		c.Allow = func(string, string) bool { return false }
+		refuseReview(t, s, c, core.ErrReviewDenied)
+		c.Allow = func(issuer, peer string) bool { return issuer == "issuer:fox" && peer == "owl" }
+		if action == "task_cancel" {
+			refuseReview(t, s, c, core.ErrReviewDenied)
+		} else if got := applyReview(t, s, c)[0]; got != first {
+			t.Fatalf("task status = %+v, want %+v", got, first)
+		}
+	}
+
+	must(t, s.ReleaseName(ctx, "fox"))
+	refuseReview(t, s, bound, core.ErrNoRoute)
+	for _, action := range []string{"task_status", "task_cancel"} {
+		c := reviewCommand("fox", action)
+		c.ID = first.ID
+		refuseReview(t, s, c, core.ErrNoRoute)
+	}
+}
+
+func TestReviewTaskCancelIsIdempotentWithoutBudgetOrReceipt(t *testing.T) {
+	for _, state := range []string{"pending", "accepted"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			s := memory(ctx, t)
+			current := applyReview(t, s, invite(t, s))[0]
+			wantReceipts := 1
+			if state == "accepted" {
+				reply := reviewCommand("owl", "respond")
+				reply.ID, reply.Op, reply.State, reply.Revision, reply.Text =
+					current.ID, "accept", "accepted", current.Revision, "I will review this"
+				current = applyReview(t, s, reply)[0]
+				wantReceipts++
+			}
+			var reservations int
+			denied := core.WithSendReservation(ctx, func() (func(bool), error) {
+				reservations++
+				return nil, core.ErrSendBudget
+			})
+			status := reviewCommand("fox", "task_status")
+			status.ID = current.ID
+			page, err := s.ApplyReview(denied, status)
+			must(t, err)
+			if len(page.Items) != 1 || page.Items[0] != current {
+				t.Fatalf("task status = %+v, want %+v", page, current)
+			}
+			cancel := reviewCommand("fox", "task_cancel")
+			cancel.ID, cancel.Now = current.ID, current.UpdatedMS+1000
+			want := current
+			want.State, want.Revision, want.UpdatedMS = "cancelled", want.Revision+1, cancel.Now
+			for range 2 {
+				page, err = s.ApplyReview(denied, cancel)
+				must(t, err)
+				if len(page.Items) != 1 || page.Items[0] != want {
+					t.Fatalf("task cancel = %+v, want %+v", page, want)
+				}
+				cancel.Now++
+			}
+			var receipts int
+			must(t, s.db.QueryRowContext(ctx, "SELECT count(*) FROM review_operation WHERE review_id=?", current.ID).
+				Scan(&receipts))
+			if receipts != wantReceipts || reservations != 0 {
+				t.Fatalf("receipts = %d, want %d, budget reservations = %d", receipts, wantReceipts, reservations)
+			}
+			status.Now = want.UpdatedMS + core.ReviewRetentionMS
+			refuseReview(t, s, status, core.ErrNoRoute)
+		})
+	}
+}
+
+func TestReviewTaskCancelRacesWithCompletion(t *testing.T) {
+	ctx := t.Context()
+	s := memory(ctx, t)
+	first := applyReview(t, s, invite(t, s))[0]
+	reply := reviewCommand("owl", "respond")
+	reply.ID, reply.Revision, reply.Op, reply.State = first.ID, 1, "accept", "accepted"
+	accepted := applyReview(t, s, reply)[0]
+	reply.Revision, reply.Op, reply.State = accepted.Revision, "done", "completed"
+	cancel := reviewCommand("fox", "task_cancel")
+	cancel.ID = first.ID
+
+	type actionResult struct {
+		page core.ReviewPage
+		err  error
+	}
+	startRace := make(chan struct{})
+	cancellations := make(chan actionResult, 2)
+	completions := make(chan actionResult, 1)
+	run := func(c core.ReviewCommand, results chan<- actionResult) {
+		<-startRace
+		page, err := s.ApplyReview(ctx, c)
+		results <- actionResult{page, err}
+	}
+	go run(cancel, cancellations)
+	go run(reply, completions)
+	go run(cancel, cancellations)
+	close(startRace)
+
+	status := reviewCommand("fox", "task_status")
+	status.ID = first.ID
+	stopped, replay, completed := <-cancellations, <-cancellations, <-completions
+	current := applyReview(t, s, status)[0]
+	for _, result := range []actionResult{stopped, replay} {
+		if result.err != nil || len(result.page.Items) != 1 || result.page.Items[0] != current {
+			t.Fatalf("cancel = %+v, want %+v", result, current)
+		}
+	}
+	if current.Revision != accepted.Revision+1 {
+		t.Fatalf("both transitions advanced the review: %+v", current)
+	}
+	switch current.State {
+	case "completed":
+		if completed.err != nil || len(completed.page.Items) != 1 || completed.page.Items[0] != current {
+			t.Fatalf("completion = %+v, want %+v", completed, current)
+		}
+	case "cancelled":
+		if !errors.Is(completed.err, core.ErrConflict) || len(completed.page.Items) != 0 {
+			t.Fatalf("completion after cancellation = %+v", completed)
+		}
+	default:
+		t.Fatalf("review stayed active: %+v", current)
 	}
 }
 

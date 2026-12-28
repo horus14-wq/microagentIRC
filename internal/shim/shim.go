@@ -23,6 +23,7 @@ import (
 type Options struct {
 	BaseURL     string       // e.g. "http://127.0.0.1:4747"
 	Token       string       // Authorization: Bearer <token>
+	ReviewKey   string       // optional bound review credential, scoped to modern review calls
 	Seat        string       // X-Mairc-Seat on initialize
 	AgentPID    int          // X-Mairc-Pid on initialize: the parent agent CLI
 	Session     string       // X-Mairc-Session on initialize: the CLI session id, when the environment has one
@@ -338,6 +339,32 @@ type modernRequest struct {
 	version, method, name string
 }
 
+func validReviewKey(key string) bool {
+	if len(key) != 64 {
+		return false
+	}
+	for _, c := range key {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func reviewRequest(m *modernRequest) bool {
+	if m == nil || m.version != "2026-07-28" {
+		return false
+	}
+	switch m.method {
+	case "server/discover", "tools/list", "tasks/get", "tasks/cancel", "tasks/update":
+		return true
+	case "tools/call":
+		return m.name == "irc_review"
+	default:
+		return false
+	}
+}
+
 // modernHeaders reads a modern request's version, method and params.name; nil for a legacy message.
 func modernHeaders(line []byte, method string) *modernRequest {
 	var m struct {
@@ -365,6 +392,11 @@ func (s *shim) post(ctx context.Context, body []byte, isInit bool, m *modernRequ
 	req, err := s.request(ctx, body, isInit, m)
 	if err != nil {
 		return nil, err
+	}
+	if req.Header.Get("X-Mairc-Review") != "" {
+		client := *s.client
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return client.Do(req)
 	}
 	return s.client.Do(req)
 }
@@ -396,6 +428,9 @@ func (s *shim) request(ctx context.Context, body []byte, isInit bool, m *modernR
 		if m.name != "" {
 			req.Header.Set("Mcp-Name", m.name)
 		}
+	}
+	if !isInit && s.o.ReviewKey != s.o.Token && validReviewKey(s.o.ReviewKey) && reviewRequest(m) {
+		req.Header.Set("X-Mairc-Review", s.o.ReviewKey)
 	}
 	return req, nil
 }

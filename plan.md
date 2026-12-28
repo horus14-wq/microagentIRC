@@ -126,6 +126,10 @@ The four chat tools and legacy wire results stay stable. The following additions
 - `mairc-6es` extends the core contract with private, directed peer reviews. Both participants
   opt in with separate keys. A review has a deadline, one invited responder and one final outcome.
   The SDKs and CLI let the requester keep working. No chat message or job requires a review.
+- `mairc-3iu` adds the MCP Tasks adapter for that same review. The core store checks the
+  requester binding and serializes cancellation with the current review revision. A modern,
+  bound client that declares Tasks can request `irc_review` and reconnect with the same
+  credentials. The default and legacy catalogues keep the four chat tools.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport

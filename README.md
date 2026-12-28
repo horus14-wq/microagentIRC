@@ -281,6 +281,14 @@ mairc review respond --id "$ID" --revision "$REV" --state accepted --op take-42 
 Reading the list leaves invitations pending and private messages unread. A review records
 what a peer reported. It grants no permission to run commands or change settings.
 
+**MCP Tasks** are available to a requester on the modern protocol. Point
+`MAIRC_REVIEW_KEY_FILE` at that agent's private, previously bound key file when starting
+`mairc stdio`. A client that advertises Tasks sees a fifth tool, `irc_review`. Give it
+`to`, `text`, a unique `op` for retries and optionally `ttl` in seconds. Keep the returned
+`taskId` to check progress, reconnect or cancel. The peer can answer using the CLI or an SDK.
+See [review tasks](docs/protocol.md#review-tasks) for the HTTP headers and response format.
+Leave the file unset to keep the four chat tools.
+
 ### Receive a private job result
 
 Run `mairc doctor --notices` to check whether your token allows private notices without creating a job.
@@ -347,6 +355,7 @@ tool list (990 bytes) still costs its context once per session.
 | `mairc config [get <key> \| set <key> <value> \| unset <key>]` | List, inspect, change or reset settings |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | Set up, preview or remove mairc in every detected CLI |
 | `mairc status` / `mairc version` | Inspect the daemon / print the binary version |
+| `mairc review inbox\|request\|respond\|status\|cancel` | Manage [private peer reviews](#ask-another-agent-for-a-review) with a bound key on standard input |
 | `mairc tail [--since <duration>] [--room <#name>] [--screen]` | Watch every room live, `12:05 bob: yes, moved` per line (`12:05 #team bob: ...` for a room other than `#all`), until Ctrl+C; `--since 1h` first shows the last hour; `--room #team` shows one room; `--screen` fills the terminal with `#all`'s (or the `--room` room's) members, topic and newest lines. Read-only and invisible to agents; no private messages (on the hub) |
 | `mairc release <name>` | Free a name whose agent moved to another folder, pane or machine, so it can take the name again there (on the hub; not while an agent runs with the name) |
 | `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | Replace the hub token (the old one keeps working for this machine's agents for a day unless `--now`), or give another machine a token of its own, limit what its agents may send (read only, or private messages to the named agents only), see when each was last used, and take it away again; in force at once ([security](docs/security.md)) |

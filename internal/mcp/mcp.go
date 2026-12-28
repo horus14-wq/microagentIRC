@@ -35,8 +35,7 @@ const (
 	metaVersion      = "io.modelcontextprotocol/protocolVersion"
 	metaCapabilities = "io.modelcontextprotocol/clientCapabilities"
 	metaServerInfo   = "io.modelcontextprotocol/serverInfo"
-	// cacheTTL is how long a modern client may keep discover and tools/list results: the tools change only with a
-	// new mairc.
+	// cacheTTL applies to the fixed catalogue. Bound review hosts have a live catalogue.
 	cacheTTL = `"ttlMs":3600000,"cacheScope":"private"`
 )
 
@@ -142,7 +141,7 @@ func (s *Server) WithResources(chat core.Chat, settings func() core.Settings, no
 func (s *Server) WithEvents(feed core.Feed) *Server {
 	c := *s
 	c.feed = feed
-	c.discover = discoverResult(s.name, s.version, feed != nil)
+	c.discover = discoverResult(s.name, s.version, feed != nil, false, cacheTTL)
 	return &c
 }
 
@@ -155,7 +154,7 @@ func New(name, version string, tools []core.Tool) *Server {
 	modernList = append(modernList[:len(modernList)-1], ","+cacheTTL+"}"...)
 	return &Server{
 		name: name, version: version, tools: copied, list: list, modernList: modernList,
-		discover: discoverResult(name, version, false),
+		discover: discoverResult(name, version, false, false, cacheTTL),
 	}
 }
 
@@ -171,15 +170,18 @@ func complete(result []byte) []byte {
 
 // discoverResult builds the server/discover result: the revision served, the capabilities, the instructions and
 // the server's name and version.
-func discoverResult(name, version string, events bool) []byte {
+func discoverResult(name, version string, events, tasks bool, ttl string) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"resultType":"complete","supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{}`)
 	if events {
 		b.WriteString(`,"` + eventsExtension + `":{}`)
 	}
+	if tasks {
+		b.WriteString(`,"` + tasksExtension + `":{}`)
+	}
 	b.WriteString(`}},"instructions":`)
 	writeString(&b, Instructions)
-	b.WriteString(`,` + cacheTTL + `,"_meta":{"` + metaServerInfo + `":{"name":`)
+	b.WriteString(`,` + ttl + `,"_meta":{"` + metaServerInfo + `":{"name":`)
 	writeString(&b, name)
 	b.WriteString(`,"version":`)
 	writeString(&b, version)
@@ -273,7 +275,7 @@ func (s *Server) Handle(ctx context.Context, sess *core.Session, msg []byte) Rep
 	}
 	// Check the original bytes before a duplicate params or _meta can hide a
 	// structured send and silently turn it into an ordinary one.
-	if method == "tools/call" && !jsontext.Value(trimmed).IsValid() {
+	if (method == "tools/call" || modern && isTaskMethod(method)) && !jsontext.Value(trimmed).IsValid() {
 		return Reply{Modern: modern, Status: statusOK, Body: failure(id, true, codeInvalidParams, "invalid params")}
 	}
 	if modern {
@@ -299,7 +301,7 @@ func legacy(body []byte) Reply {
 }
 
 // handleModern answers a 2026-07-28 request: its _meta must name this revision and carry the client's
-// capabilities; there is no initialize, no ping, and every result says it is complete.
+// capabilities. Only a negotiated review can return a task.
 func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.RawMessage, method string,
 	params json.RawMessage,
 ) Reply {
@@ -309,8 +311,14 @@ func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.R
 	}
 	switch method {
 	case "server/discover":
+		if supplied, bound := reviewAccess(ctx); supplied {
+			return modern(response(id, true, discoverResult(s.name, s.version, s.feed != nil, bound, reviewCache)))
+		}
 		return modern(response(id, true, json.RawMessage(s.discover)))
 	case "tools/list":
+		if supplied, bound := reviewAccess(ctx); supplied {
+			return modern(response(id, true, s.reviewList(bound && tasksEnabled(params))))
+		}
 		return modern(response(id, true, json.RawMessage(s.modernList)))
 	case "tools/call":
 		return modern(s.call(ctx, sess, id, params, true))
@@ -324,6 +332,9 @@ func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.R
 		return modern(skillRequest(id, method, params))
 	case "skills/list", "skills/get":
 		return modern(skillRequest(id, method, params))
+	}
+	if isTaskMethod(method) {
+		return modern(reviewTask(ctx, id, method, params))
 	}
 	if s.feed != nil {
 		switch method {
@@ -393,6 +404,9 @@ func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.R
 	name, nameOK := readString(fields["name"])
 	if !nameOK || name == "" {
 		return failure(id, true, codeInvalidParams, "invalid params")
+	}
+	if modern && name == "irc_review" {
+		return reviewTask(ctx, id, "tools/call", params)
 	}
 	tool, found := s.tool(name)
 	if !found {

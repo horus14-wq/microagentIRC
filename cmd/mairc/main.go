@@ -212,6 +212,7 @@ func runStdio(getenv func(string) string, stdin io.Reader, stdout io.Writer) int
 	_ = shim.Run(ctx, shim.Options{
 		BaseURL:     config.BaseURL(settings),
 		Token:       token,
+		ReviewKey:   readReviewKey(getenv("MAIRC_REVIEW_KEY_FILE")),
 		Seat:        identity.HostSeat(identity.Seat(getenv, identity.ControllingTTY, os.Getwd), os.Hostname),
 		AgentPID:    os.Getppid(),
 		Session:     shimSession(getenv),
@@ -221,6 +222,32 @@ func runStdio(getenv func(string) string, stdin io.Reader, stdout io.Writer) int
 		ReadToken:   func() (string, error) { return config.ReadToken(p.Token) },
 	})
 	return 0
+}
+
+// readReviewKey returns a validated, bounded snapshot, or no credential on any error.
+func readReviewKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	f, err := openReviewKey(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, 67))
+	if err != nil {
+		return ""
+	}
+	if bytes.HasSuffix(b, []byte("\r\n")) {
+		b = b[:len(b)-2]
+	} else if bytes.HasSuffix(b, []byte("\n")) {
+		b = b[:len(b)-1]
+	}
+	key := string(b)
+	if !reviewHex(key, 64) {
+		return ""
+	}
+	return key
 }
 
 // waitForToken polls for the token file for up to 3 s (the shim's own wait for /healthz) and returns "" if it

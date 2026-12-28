@@ -508,6 +508,10 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 	}
 	before := sess.Name
 	sess.HeldByOther = func(name string) bool { return s.heldByOther(id, name) }
+	if req.Modern && len(r.Header.Values(reviewKeyHeader)) != 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		r = r.WithContext(s.reviewTaskContext(r.Context(), r, machine))
+	}
 	reply := s.mcp.Handle(r.Context(), &sess, body)
 	if stored && sess.Name != before {
 		s.rename(r.Context(), id, sess.Name)

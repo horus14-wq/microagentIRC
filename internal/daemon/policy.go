@@ -65,7 +65,7 @@ func sameRole(a, b *core.MachinePolicy) bool {
 		return a == b
 	}
 	return a.Role == b.Role && a.Send == b.Send && a.MaxRecipients == b.MaxRecipients &&
-		a.SendsPerMinute == b.SendsPerMinute && a.Notices == b.Notices &&
+		a.SendsPerMinute == b.SendsPerMinute && a.Notices == b.Notices && a.Reviews == b.Reviews &&
 		slices.Equal(a.Rooms, b.Rooms) && slices.Equal(a.Recipients, b.Recipients)
 }
 

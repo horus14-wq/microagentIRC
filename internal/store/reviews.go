@@ -60,7 +60,7 @@ func pruneReviews(ctx context.Context, tx *sql.Tx, now int64) error {
 }
 
 // ApplyReview performs a validated private operation in one transaction.
-// Only committed invitations and responses spend send budget. Inbox and status are passive.
+// Only committed invitations and responses spend send budget. Binding checks, inbox and status are passive.
 // The caller supplies a live permission check that must not reenter the store.
 func (s *Store) ApplyReview(ctx context.Context, c core.ReviewCommand) (core.ReviewPage, error) {
 	page := core.ReviewPage{Items: []core.Review{}}
@@ -69,19 +69,28 @@ func (s *Store) ApplyReview(ctx context.Context, c core.ReviewCommand) (core.Rev
 	}
 	var finish func(bool)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if c.Action == "bind" {
+		switch c.Action {
+		case "bind":
 			return bindReview(ctx, tx, c)
+		case "bound":
+			return requireReviewBinding(ctx, tx, c)
 		}
-		if c.Allow == nil {
+		if c.Allow == nil && c.Action != "task_status" && c.Action != "task_cancel" {
 			return core.ErrReviewDenied
 		}
 		switch c.Action {
 		case "inbox":
 			return reviewInbox(ctx, tx, c, &page)
-		case "status":
+		case "status", "task_status", "task_cancel":
 			item, err := readReview(ctx, tx, c, c.ID)
 			if err != nil {
 				return err
+			}
+			if c.Action == "task_cancel" && reviewActive(item.State) {
+				item.State = "cancelled"
+				if err := updateReview(ctx, tx, c, &item.Review); err != nil {
+					return err
+				}
 			}
 			page.Items = append(page.Items, item.Review)
 			return nil
@@ -154,15 +163,20 @@ func (r *reviewRow) scan(row scanner) error {
 
 func readReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, id string) (reviewRow, error) {
 	var r reviewRow
-	err := r.scan(tx.QueryRowContext(ctx, reviewSelect+`WHERE r.id=? AND r.retain_until>?
- AND ((a.owner=? AND a.issuer=?) OR (b.owner=? AND b.issuer=?))`, id, c.Now, c.Owner, c.Issuer, c.Owner, c.Issuer))
+	requesterOnly := c.Action == "task_status" || c.Action == "task_cancel"
+	err := r.scan(tx.QueryRowContext(ctx, reviewSelect+`WHERE r.id=?1 AND r.retain_until>?2
+ AND ((a.owner=?3 AND a.issuer=?4) OR (?5 AND b.owner=?3 AND b.issuer=?4))`,
+		id, c.Now, c.Owner, c.Issuer, !requesterOnly))
 	if errors.Is(err, sql.ErrNoRows) {
 		return reviewRow{}, core.ErrNoRoute
 	}
 	if err != nil {
 		return reviewRow{}, err
 	}
-	if c.Action == "status" {
+	if c.Allow == nil {
+		return reviewRow{}, core.ErrReviewDenied
+	}
+	if c.Action == "status" || c.Action == "task_status" {
 		peer := r.From
 		if r.requester == c.Owner {
 			peer = r.To
@@ -173,14 +187,14 @@ func readReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, id string
 	} else if !c.Allow(r.fromIssuer, r.To) || !c.Allow(r.toIssuer, r.From) {
 		return reviewRow{}, core.ErrReviewDenied
 	}
-	if c.Now >= r.DeadlineMS && (r.State == "pending" || r.State == "accepted") {
+	if c.Now >= r.DeadlineMS && reviewActive(r.State) {
 		r.State, r.UpdatedMS = "expired", r.DeadlineMS
 		r.Revision++
 	}
 	return r, nil
 }
 
-func reviewInbox(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, page *core.ReviewPage) error {
+func requireReviewBinding(ctx context.Context, tx *sql.Tx, c core.ReviewCommand) error {
 	var bound bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM review_binding WHERE owner=? AND issuer=?)",
 		c.Owner, c.Issuer).Scan(&bound); err != nil {
@@ -188,6 +202,13 @@ func reviewInbox(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, page *co
 	}
 	if !bound {
 		return core.ErrNoRoute
+	}
+	return nil
+}
+
+func reviewInbox(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, page *core.ReviewPage) error {
+	if err := requireReviewBinding(ctx, tx, c); err != nil {
+		return err
 	}
 	rows, err := tx.QueryContext(ctx, reviewSelect+`WHERE b.owner=? AND b.issuer=? AND r.state IN ('pending','accepted')
  AND r.deadline_ms>? ORDER BY r.created_ms,r.id LIMIT ?`, c.Owner, c.Issuer, c.Now, maxActiveReviews)
@@ -298,8 +319,13 @@ func inviteReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, finish 
 	r.Text, r.State, r.Revision = c.Text, "pending", 1
 	r.CreatedMS, r.UpdatedMS, r.DeadlineMS = c.Now, c.Now, c.Now+c.TTL*time.Second.Milliseconds()
 	_, err = tx.ExecContext(ctx, `INSERT INTO review_request(id,requester,reviewer,text,reply,state,revision,created_ms,updated_ms,deadline_ms,retain_until)
- VALUES(?,?,?,?,'','pending',1,?,?,?,?)`, r.ID, c.Owner, peer, r.Text, c.Now, c.Now, r.DeadlineMS, r.DeadlineMS+replayMS)
+ VALUES(?,?,?,?,'','pending',1,?,?,?,?)`, r.ID, c.Owner, peer, r.Text, c.Now, c.Now, r.DeadlineMS,
+		r.DeadlineMS+core.ReviewRetentionMS)
 	return r, err
+}
+
+func reviewActive(state string) bool {
+	return state == "pending" || state == "accepted"
 }
 
 func changeReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, finish *func(bool)) (core.Review, error) {
@@ -311,7 +337,7 @@ func changeReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, finish 
 	if (cancel && r.requester != c.Owner) || (!cancel && r.reviewer != c.Owner) {
 		return core.Review{}, core.ErrReviewDenied
 	}
-	if r.Revision != c.Revision || (r.State != "pending" && r.State != "accepted") {
+	if r.Revision != c.Revision || !reviewActive(r.State) {
 		return core.Review{}, core.ErrConflict
 	}
 	switch {
@@ -335,13 +361,18 @@ func changeReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, finish 
 		}
 		r.Reply = c.Text
 	}
+	err = updateReview(ctx, tx, c, &r.Review)
+	return r.Review, err
+}
+
+func updateReview(ctx context.Context, tx *sql.Tx, c core.ReviewCommand, r *core.Review) error {
 	r.UpdatedMS = c.Now
 	r.Revision++
-	retain := c.Now + replayMS
+	retain := c.Now + core.ReviewRetentionMS
 	if r.State == "accepted" {
-		retain = r.DeadlineMS + replayMS
+		retain = r.DeadlineMS + core.ReviewRetentionMS
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE review_request SET reply=?,state=?,revision=?,updated_ms=?,retain_until=? WHERE id=?`,
+	_, err := tx.ExecContext(ctx, `UPDATE review_request SET reply=?,state=?,revision=?,updated_ms=?,retain_until=? WHERE id=?`,
 		r.Reply, r.State, r.Revision, r.UpdatedMS, retain, r.ID)
-	return r.Review, err
+	return err
 }

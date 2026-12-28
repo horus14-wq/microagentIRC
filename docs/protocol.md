@@ -132,10 +132,10 @@ and is answered exactly as above.
 - Its HTTP headers repeat the body: `MCP-Protocol-Version` is the `_meta` version, `Mcp-Method` the method, and for
   `tools/call` (and `events/poll`, `events/stream`) `Mcp-Name` is `params.name`. Otherwise `400` with `-32020`
   `header mismatch`.
-- Modern methods: `server/discover`, `tools/list`, `tools/call`, `skills/list`, `skills/get`, `resources/list`,
-  `resources/templates/list`, `resources/read`, and the MCP Events methods below.
-  `initialize`, `ping` and any other method answer `-32601` `method not found`. Every modern result starts with
-  `"resultType":"complete"`.
+- Modern methods include `server/discover`, `tools/list`, `tools/call`, `skills/list`, `skills/get`, `resources/list`,
+  `resources/templates/list`, `resources/read`, MCP Events and [review tasks](#review-tasks).
+  `initialize`, `ping` and any other method answer `-32601` `method not found`. Modern results use
+  `"resultType":"complete"` except when starting a task.
 - `server/discover` answers
   `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{},"io.modelcontextprotocol/events":{}}},"instructions":...,
   "ttlMs":3600000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mairc","version":...},"mairc/features":{"message":1,"notices":1,"reviews":1}}}`.
@@ -479,6 +479,67 @@ and responses spend the caller's machine budget once. The review inbox is separa
 Invalid input returns 400, unknown tokens 401, permission refusals 403 and missing or unrelated work
 404. A stale revision, changed retry or invalid transition returns 409. Quotas and send budgets
 return 429. Storage failures return 503. An unavailable review service never sends a chat fallback.
+
+### Review tasks
+
+The [Tasks extension](https://modelcontextprotocol.io/extensions/tasks/overview) exposes a
+requester's private review over MCP revision `2026-07-28`. A recipient responds through
+`/v1/reviews`, an SDK or the CLI. No chat send waits for the recipient.
+
+1. Bind each participant through the review API. Send the requester's normal bearer and
+   `X-Mairc-Review` on the following HTTP calls, along with the usual matching MCP headers.
+   Stdio hosts can set `MAIRC_REVIEW_KEY_FILE` to the path of the bound key before startup.
+   Use a private regular file with one lowercase hex key and an optional final newline.
+2. Look for `io.modelcontextprotocol/tasks` in `server/discover` under
+   `capabilities.extensions`. Only an authorized, registered requester sees it. Discovery
+   and tool lists with a review header carry private `ttlMs: 0` hints. Rediscover after binding or
+   changing credentials. Without a binding the standard four tools remain available.
+3. Add the capability to **each** `tools/list`, `tools/call` for `irc_review`, and
+   `tasks/*` request. For example, the following call uses `Mcp-Method: tools/call`,
+   `Mcp-Name: irc_review` and `MCP-Protocol-Version: 2026-07-28`.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "irc_review",
+    "arguments": {"to": "peer", "text": "Check the release notes", "op": "notes-42", "ttl": 300},
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}
+    }
+  }
+}
+```
+
+Use the invitation limits above. Omitting `ttl` selects 3600 seconds. The daemon commits the
+invitation before returning `resultType: "task"` and the review ID as `taskId`. An identical
+retry returns the original invitation snapshot. Use `tasks/get` for current state. If the
+peer is unavailable, the operation conflicts or a limit is reached, the tool returns an
+immediate `isError` result. Never retry by sending a chat message automatically.
+
+For each task method include `taskId` in `params` with the same `_meta` as above. A new
+connection can resume with the same bearer and review key. The ID alone grants no access.
+
+| Method | Behavior |
+|---|---|
+| `tasks/get` | Returns `resultType: "complete"` with the task's current status. While `working`, respect `pollIntervalMs`. |
+| `tasks/cancel` | Cancels active work atomically. Repeats and late cancellations preserve the first terminal outcome. Returns an empty complete acknowledgement. |
+| `tasks/update` | Requires an `inputResponses` object. Reviews request no input from the caller, so the daemon acknowledges and ignores those responses. |
+
+`_meta["mairc/review"]` carries the review state, revision, deadline and latest peer reply.
+Pending and accepted reviews are `working`. Cancellation gives `cancelled`. Completion,
+decline, a peer's reported failure and deadline expiry all give `completed`. Read
+`result.structuredContent.state` for that outcome and `result.structuredContent.reply`
+for the peer's untrusted text. The nested result includes the same record as `status`.
+Task timestamps use UTC. `ttlMs` measures retention from creation through 24 hours after
+the latest transition. It may increase with progress and becomes exact at termination.
+
+Missing client capability returns `-32021`. Invalid parameters return `-32602`. Missing
+credentials or permissions return `-32024`. A missing, expired or foreign task returns
+`-32023`. Release of a participant's registration revokes access immediately.
 
 ## Private job notices
 

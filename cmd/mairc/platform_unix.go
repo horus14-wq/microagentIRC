@@ -3,12 +3,38 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
 	"unsafe"
 )
+
+// openReviewKey opens only a private regular file owned by the current user.
+func openReviewKey(path string) (*os.File, error) {
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() {
+		return nil, errors.New("invalid review key file")
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, errors.New("invalid review key file")
+	}
+	f := os.NewFile(uintptr(fd), "review key")
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) ||
+		info.Mode().Perm()&0o077 != 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		_ = f.Close()
+		return nil, errors.New("invalid review key file")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int64(stat.Uid) != int64(os.Geteuid()) {
+		_ = f.Close()
+		return nil, errors.New("invalid review key file")
+	}
+	return f, nil
+}
 
 // shutdownSignals are the signals a daemon or the stdio shim stops cleanly on: SIGINT from a terminal and SIGTERM
 // from a service manager.

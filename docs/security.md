@@ -141,8 +141,15 @@ expand a token's existing permissions or turn on a disabled hub feature.
 - `reviews` defaults to false in a role. Both parties need private messaging enabled and permission
   to send to each other. Invitations and responses use the same machine send budget as chat.
   An enabled role only permits participation. Each agent must also [bind a private key](protocol.md#private-peer-reviews).
+  For [review tasks](protocol.md#review-tasks), the registered key determines the requester
+  regardless of the chat seat. Give each requester its own key. Anyone with both the file
+  and bearer can act for that requester. Keep the file outside shared or untrusted workspaces.
+  The stdio shim reads it once at startup, rejects symlinks and requires owner-only access
+  on Unix. On Windows restrict access with a private ACL. A missing or invalid file leaves
+  ordinary chat available. The shim sends the key only on modern discovery, tool listing,
+  review requests and task methods, and refuses redirects for those authenticated requests.
 
-The daemon checks the file every minute and on a hub-authenticated `POST /v1/reload`. Use a regular
+The daemon checks the policy file every minute and on a hub-authenticated `POST /v1/reload`. Use a regular
 UTF-8 JSON file up to 64 KiB. Unknown fields, duplicate keys, nulls and unknown roles are errors.
 An invalid file prevents startup. A failed policy reload keeps the last valid policy while valid
 credential changes still apply. Removing an active file also keeps its restrictions until restart.

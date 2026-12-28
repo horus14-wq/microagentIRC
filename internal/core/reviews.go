@@ -3,7 +3,14 @@ package core
 import (
 	"context"
 	"errors"
+	"time"
 )
+
+// ReviewRetentionMS is the lifetime of a terminal review, measured from its final transition.
+const ReviewRetentionMS = int64(24 * time.Hour / time.Millisecond)
+
+// ErrReviewInput indicates an invalid invitation or one above the live private text limit.
+var ErrReviewInput = errors.New("invalid review request")
 
 // ErrReviewDenied means the current token or its peer cannot perform this operation.
 var ErrReviewDenied = errors.New("review not allowed")
@@ -11,6 +18,9 @@ var ErrReviewDenied = errors.New("review not allowed")
 // ReviewCommand describes one authenticated review operation with a caller-held key digest.
 // Name and Seat are taken from the live session at bind time. Now is Unix milliseconds.
 // TTL is in seconds. Allow checks a token verifier against current peer permissions.
+// The internal bound action checks the registration. Only the requester may use
+// task_status or task_cancel. The latter serializes against the current revision
+// and preserves an existing terminal result.
 type ReviewCommand struct {
 	Action, Owner, Issuer, Name, Seat string
 	ID, To, Text, Op, State           string

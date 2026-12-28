@@ -16,6 +16,89 @@ import (
 	"time"
 )
 
+func TestReviewCredentialScope(t *testing.T) {
+	key := strings.Repeat("a", 64)
+	s := &shim{o: Options{BaseURL: "http://example.test", ReviewKey: key}}
+	for _, tc := range []struct {
+		version, method, name string
+		init, want            bool
+	}{
+		{"2026-07-28", "server/discover", "", false, true},
+		{"2026-07-28", "tools/list", "", false, true},
+		{"2026-07-28", "tools/call", "irc_review", false, true},
+		{"2026-07-28", "tasks/get", "", false, true},
+		{"2026-07-28", "tasks/cancel", "", false, true},
+		{"2026-07-28", "tasks/update", "", false, true},
+		{"2026-07-28", "tools/call", "irc_send", false, false},
+		{"2026-07-28", "events/stream", "", false, false},
+		{"2026-07-28", "initialize", "", false, false},
+		{"2026-07-28", "tools/list", "", true, false},
+		{"2025-06-18", "tools/list", "", false, false},
+	} {
+		req, err := s.request(context.Background(), nil, tc.init, &modernRequest{version: tc.version, method: tc.method, name: tc.name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (req.Header.Get("X-Mairc-Review") == key) != tc.want {
+			t.Fatalf("incorrect scope for %s %s", tc.method, tc.name)
+		}
+	}
+	req, err := s.request(context.Background(), nil, false, nil)
+	if err != nil || req.Header.Get("X-Mairc-Review") != "" {
+		t.Fatal("credential on legacy request")
+	}
+	s.o.ReviewKey = "invalid"
+	req, err = s.request(context.Background(), nil, false, &modernRequest{version: "2026-07-28", method: "tools/list"})
+	if err != nil || req.Header.Get("X-Mairc-Review") != "" {
+		t.Fatal("invalid credential forwarded")
+	}
+	s.o.ReviewKey, s.o.Token = key, key
+	req, err = s.request(context.Background(), nil, false, &modernRequest{version: "2026-07-28", method: "tools/list"})
+	if err != nil || req.Header.Get("X-Mairc-Review") != "" {
+		t.Fatal("bearer token forwarded as review credential")
+	}
+}
+
+func TestReviewCredentialDoesNotFollowRedirect(t *testing.T) {
+	var reached atomic.Bool
+	dest := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Store(true) }))
+	defer dest.Close()
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dest.URL, http.StatusTemporaryRedirect)
+	}))
+	defer src.Close()
+	s := &shim{o: Options{BaseURL: src.URL, ReviewKey: strings.Repeat("a", 64)}, client: src.Client()}
+	resp, err := s.post(context.Background(), nil, false, &modernRequest{version: "2026-07-28", method: "tools/list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusTemporaryRedirect || reached.Load() {
+		t.Fatal("credentialed redirect followed")
+	}
+}
+
+func TestReviewCredentialForwardedByStdio(t *testing.T) {
+	key := strings.Repeat("a", 64)
+	var headers []string
+	_, srv := newFakeDaemon(t, func(_ reqSeen, r *http.Request) (int, string, http.Header) {
+		headers = append(headers, r.Header.Get("X-Mairc-Review"))
+		h := http.Header{}
+		h.Set("Mcp-Session-Id", "session")
+		return http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{}}`, h
+	})
+	modern := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}`
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{` + modern + `,"name":"irc_review"}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{` + modern + `,"name":"irc_send"}}` + "\n"
+	var output bytes.Buffer
+	if err := runShim(Options{BaseURL: srv.URL, ReviewKey: key, In: strings.NewReader(input), Out: &output}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(headers, []string{"", key, ""}) {
+		t.Fatal("review credential was not scoped to the modern review call")
+	}
+}
+
 // reqSeen records what the fake daemon observed on POST /mcp.
 type reqSeen struct {
 	auth      string

@@ -219,11 +219,23 @@ type agent struct {
 }
 
 // newAgent starts a shim for the seat and performs the MCP handshake.
-func (w *world) newAgent(seat string) *agent {
+func (w *world) newAgent(seat string, extra ...string) *agent {
+	w.t.Helper()
+	a := w.stdio(seat, extra...)
+	a.request("initialize", map[string]any{
+		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "e2e", "version": "0"},
+	})
+	a.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+	return a
+}
+
+// stdio starts a shim before the client chooses a protocol.
+func (w *world) stdio(seat string, extra ...string) *agent {
 	w.t.Helper()
 	a := &agent{w: w, seat: seat, lines: make(chan []byte, 16)}
 	a.cmd = exec.CommandContext(context.Background(), binary, "stdio")
-	a.cmd.Env = w.env("MAIRC_SEAT=" + seat)
+	a.cmd.Env = w.env(append([]string{"MAIRC_SEAT=" + seat}, extra...)...)
 	var err error
 	if a.in, err = a.cmd.StdinPipe(); err != nil {
 		w.t.Fatal(err)
@@ -249,11 +261,6 @@ func (w *world) newAgent(seat string) *agent {
 		}
 	}()
 	w.t.Cleanup(a.close)
-	a.request("initialize", map[string]any{
-		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
-		"clientInfo": map[string]any{"name": "e2e", "version": "0"},
-	})
-	a.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
 	return a
 }
 
