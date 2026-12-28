@@ -4,13 +4,14 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 import urllib.request
 from pathlib import Path
 
-from mairc import Doing, Mairc, MaircError, Message, Who
+from mairc import Doing, Mairc, MaircError, MaircNoticeError, Message, MessageEnvelope, NoticeProducer, Who
 
 BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "bin" / "mairc")
 
@@ -108,6 +109,39 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(room(n=2, skip=1), [("Pagea", "line from Pagea"), ("pageb", "line from pageb")])
         self.assertEqual(room(n=1, skip=-5), [("pagec", "line from pagec")])  # negative counts as 0
 
+    def test_poll_pages_messages_without_consuming_unread(self):
+        env = {"MAIRC_HOME": self.home}
+        reader = Mairc(env=env, seat="@e2e/env:pollreader", as_agent=False)
+        one = Mairc(env=env, seat="@e2e/env:pollsender", as_agent=False)
+        two = Mairc(env=env, seat="@e2e/env:pollother", as_agent=False)
+        reader.name("PollReader", rooms=["#pollroom", "#pollother"])
+        one.name("PollSender")
+        two.name("PollOther")
+        private = reader.poll_events("mairc.pm")
+        room = reader.poll_events("mairc.room")
+        self.assertEqual(private.events, [])
+        self.assertEqual(room.events, [])
+
+        one.send("first private", "PollReader")
+        two.send("second private", "PollReader")
+        one.send("chosen room", "#pollroom")
+        two.send("other room", "#pollother")
+
+        first = reader.poll_events("mairc.pm", cursor=private.cursor, max_events=1)
+        self.assertTrue(first.has_more)
+        self.assertEqual([e.data["text"] for e in first.events], ["first private"])
+        second = reader.poll_events("mairc.pm", cursor=first.cursor, max_events=1)
+        self.assertFalse(second.has_more)
+        self.assertEqual([e.data["text"] for e in second.events], ["second private"])
+        self.assertEqual(reader.poll_events("mairc.pm", cursor=second.cursor).events, [])
+        filtered = reader.poll_events("mairc.room", cursor=room.cursor, arguments={"room": "#POLLROOM"})
+        self.assertEqual([(e.data["room"], e.data["text"]) for e in filtered.events], [
+            ("pollroom", "chosen room"),
+        ])
+        self.assertTrue(reader.poll_events("mairc.room", cursor="expired-cursor").truncated)
+        self.assertIn("PollReader", reader.who("PollReader").names)
+        self.assertEqual([m.text for m in reader.read() if m.kind == "pm"], ["first private", "second private"])
+
     def test_who_prefix_and_more(self):
         env = {"MAIRC_HOME": self.home}
         for i in range(52):
@@ -122,6 +156,97 @@ class DaemonTest(unittest.TestCase):
         tens = everyone.who("Many0")
         self.assertEqual((sorted(tens.names), tens.more), ([f"Many0{i}" for i in range(10)], 0))
         self.assertEqual(everyone.who("nosuchprefix"), Who([], 0))
+
+    def test_structured_handoff_returns_a_receipt_and_delivers_once(self):
+        env = {"MAIRC_HOME": self.home}
+        sender = Mairc(env=env, seat="@e2e/env:handoff", as_agent=False)
+        reader = Mairc(env=env, seat="@e2e/env:review", as_agent=False)
+        sender.name("Handoff")
+        reader.name("Review")
+        message = MessageEnvelope("handoff", "item-3", "queue-3", ref="notes.md")
+        receipt = sender.send_structured("review the notes", "Review", message)
+        self.assertEqual(receipt.message, message)
+        self.assertGreater(receipt.message_id, 0)
+        self.assertGreater(receipt.accepted_at_ms, 0)
+        self.assertEqual(sender.send_structured("review the notes", "Review", message), receipt)
+        self.assertEqual([m.text for m in reader.read() if m.kind == "pm"],
+                         ["v=1 kind=handoff id=item-3 corr=queue-3 ref=notes.md | review the notes"])
+
+    def test_private_notice_producer_has_only_its_grant(self):
+        owner = Mairc(env={"MAIRC_HOME": self.home}, seat="@e2e/env:notice-owner", as_agent=False)
+        owner.name("NoticeOwner")
+        inbox = owner.notice_inbox()
+        route = inbox.register("job-fixture")
+        producer = NoticeProducer(owner.url, route.grant)
+        self.assertEqual(producer.status().items, [])
+
+        first = producer.report("step-1", "completed", "Fixture completed")
+        self.assertEqual(producer.report("step-1", "completed", "Fixture completed").cursor, first.cursor)
+        self.assertEqual([n.summary for n in inbox.poll().items], ["Fixture completed"])
+        self.assertEqual(inbox.poll(first.cursor, wait_ms=10).items, [])
+        self.assertEqual(owner.notice_inbox().poll().items, [])
+        self.assertEqual([m for m in owner.read() if m.kind == "pm"], [])
+        self.assertEqual(inbox.hook().items, first.items)
+        self.assertTrue(producer.status().offered)
+        self.assertEqual(inbox.hook().items, [])
+        self.assertTrue(inbox.ack(first.cursor).acknowledged)
+        self.assertTrue(producer.status().acknowledged)
+        inbox.revoke("job-fixture")
+        with self.assertRaises(MaircNoticeError) as denied:
+            producer.status()
+        self.assertEqual(denied.exception.status, 404)
+
+    def test_two_hosts_resume_isolated_job_notices_in_reverse_order(self):
+        hosts = ("notice-east", "notice-west")
+        owners = []
+        for host in hosts:
+            issued = subprocess.run(
+                [BIN, "token", "add", host], env={**os.environ, "MAIRC_HOME": self.home},
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(issued.returncode, 0, issued.stderr)
+            token = issued.stdout.splitlines()[1]
+            self.assertEqual(len(token), 64)
+            opts = {"url": self.url, "token": token, "seat": f"@{host}/env:owner", "as_agent": False}
+            owner = Mairc(**opts)
+            owner.name(host)
+            inbox = owner.notice_inbox()
+            start = inbox.poll().cursor
+            producer = inbox.register("shared-job")
+            owners.append((opts, inbox.key, start, producer.grant))
+
+        worker = """
+import json
+import subprocess
+import sys
+from mairc import NoticeProducer
+
+binary, url = sys.argv[1:]
+east, west = json.load(sys.stdin)
+NoticeProducer(url, east).report("complete", "completed", "East completed")
+subprocess.run([binary, "notify", "--status", "completed", "--update", "complete", "West completed"],
+               input=west + "\\n", text=True, stdout=subprocess.DEVNULL, check=True, timeout=5)
+"""
+        with tempfile.TemporaryDirectory(prefix="mairc-sdk-worker-") as worker_home:
+            listen = self.url.removeprefix("http://")
+            Path(worker_home, "config.json").write_text(json.dumps({"listen": listen}))
+            completed = subprocess.run(
+                [sys.executable, "-B", "-c", worker, BIN, self.url],
+                input=json.dumps([owner[3] for owner in owners]), text=True, capture_output=True, timeout=10,
+                env={**os.environ, "MAIRC_HOME": worker_home,
+                     "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertFalse(Path(worker_home, "token").exists())
+
+        for index, summary in ((1, "West completed"), (0, "East completed")):
+            opts, key, start, _ = owners[index]
+            resumed = Mairc(**opts)
+            page = resumed.notice_inbox(key).poll(start)
+            self.assertEqual([(n.job, n.update, n.summary) for n in page.items],
+                             [("shared-job", "complete", summary)])
+            other_key = owners[1 - index][1]
+            self.assertEqual(resumed.notice_inbox(other_key).poll().items, [])
 
     def test_topic_heads_who_and_read(self):
         env = {"MAIRC_HOME": self.home}

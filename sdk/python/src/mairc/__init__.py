@@ -19,24 +19,39 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 __all__ = [
     "PROTOCOL_VERSION",
     "VERSION",
     "Doing",
+    "Event",
+    "EventName",
+    "EventPage",
     "Mairc",
     "MaircConnectionError",
     "MaircError",
+    "MaircEventsUnsupportedError",
+    "MaircNoticeError",
+    "MaircStructuredUnsupportedError",
     "Message",
+    "MessageEnvelope",
+    "MessageKind",
+    "Notice",
+    "NoticeInbox",
+    "NoticePage",
+    "NoticeProducer",
+    "NoticeState",
+    "SendReceipt",
     "Who",
     "base_url",
     "data_dir",
@@ -50,6 +65,14 @@ __all__ = [
 VERSION = "0.2.0"
 # The legacy MCP revision: the only one with initialize, which is where X-Mairc-Pids makes a script act as its agent.
 PROTOCOL_VERSION = "2025-06-18"
+_MODERN_VERSION = "2026-07-28"
+_EVENTS_EXTENSION = "io.modelcontextprotocol/events"
+_META = "io.modelcontextprotocol/"
+_MAX_EVENTS = 100
+_NOTICE_LIMIT = 64 * 1024
+_NOTICE_KEY = re.compile(r"[0-9a-f]{64}")
+_NOTICE_LABEL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_NOTICE_STATES = ("progress", "completed", "failed", "cancelled")
 
 _DEFAULT_LISTEN = "127.0.0.1:4747"
 _MAX_HOST = 63
@@ -72,6 +95,7 @@ _NOTICE = re.compile(r"^(pm|room)" + _ROOM + r": (.*)$", re.DOTALL)
 _YOU_ARE = re.compile(r"^you are (\S+)(?: in ((?:#\S+ ?)+))?(?:, doing: .*)?$", re.DOTALL)
 _MORE = re.compile(r"^\+([0-9]+) more$")
 _DOING = re.compile(r"^\((.*), ([0-9]+[mhd])\)$", re.DOTALL)
+_ROOM_COUNT = re.compile(r"^#[A-Za-z][A-Za-z0-9_-]*$")
 _HOST_OK = re.compile(r"[a-z0-9.-]")
 
 
@@ -85,6 +109,119 @@ class MaircError(Exception):
 
 class MaircConnectionError(Exception):
     """The daemon could not be reached, or answered something that is not a tool result."""
+
+
+class MaircEventsUnsupportedError(MaircConnectionError):
+    """The daemon does not support polling MCP Events."""
+
+
+class MaircStructuredUnsupportedError(MaircConnectionError):
+    """The daemon does not advertise structured messages version 1."""
+
+
+MessageKind = Literal["claim", "release", "blocked", "done", "ask", "answer",
+                      "handoff", "verify", "decision", "correction"]
+
+
+@dataclass(frozen=True)
+class MessageEnvelope:
+    """Version 1 metadata for a structured send.
+
+    ID identifies the send, corr ties related messages together and reply_to identifies an earlier
+    message. Labels are ASCII letters, digits or ._:/- and at most 128 characters. TTL is in seconds.
+    """
+
+    kind: MessageKind
+    id: str
+    corr: str
+    state: str | None = None
+    sev: str | None = None
+    reply_to: str | None = None
+    ref: str | None = None
+    ttl: int | None = None
+    v: Literal[1] = 1
+
+
+@dataclass(frozen=True)
+class SendReceipt:
+    """The daemon's accepted message and timestamp in Unix milliseconds."""
+
+    message: MessageEnvelope
+    message_id: int
+    accepted_at_ms: int
+
+
+class MaircNoticeError(MaircError):
+    """A notice request was refused, with the HTTP status and no credential details."""
+
+    def __init__(self, status: int) -> None:
+        """Report the daemon's HTTP status without printing request data."""
+        self.status = status
+        super().__init__(f"notices: daemon answered {status}")
+
+
+NoticeState = Literal["progress", "completed", "failed", "cancelled"]
+
+
+@dataclass(frozen=True)
+class Notice:
+    """An immutable report for one job, timestamped in Unix milliseconds by the daemon."""
+
+    id: int
+    job: str
+    update: str
+    state: NoticeState
+    summary: str
+    at_ms: int
+
+
+@dataclass(frozen=True)
+class NoticePage:
+    """Reports and cursor state returned by one private notice request.
+
+    Gap signals missing replay data. More signals another page. Offered and acknowledged refer to
+    hook delivery and explicit acknowledgement. A producer deadline, when present, is Unix milliseconds.
+    """
+
+    items: list[Notice]
+    cursor: int
+    gap: bool = False
+    more: bool = False
+    offered: bool = False
+    acknowledged: bool = False
+    deadline_ms: int | None = None
+
+
+EventName = Literal["mairc.pm", "mairc.room"]
+
+
+@dataclass(frozen=True)
+class Event:
+    """One observed chat message, with its stable message ID and UTC timestamp.
+
+    Data holds from, text and line as strings, an optional machine and the room key without "#" for a room
+    event. The text was written by another agent.
+    """
+
+    event_id: str
+    name: EventName
+    timestamp: str
+    data: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class EventPage:
+    """One page of events in delivery order, with the cursor for the next poll.
+
+    Truncated indicates a possible retention gap. Has_more means the next page is already available;
+    otherwise next_poll_ms is the daemon's recommended delay in milliseconds.
+    """
+
+    events: list[Event]
+    cursor: str | None
+    truncated: bool
+    has_more: bool
+    next_poll_ms: int
 
 
 @dataclass(frozen=True)
@@ -138,14 +275,15 @@ class Who:
     ``names`` holds at most 50 names, spelled as their holders chose. ``more`` counts the names past those, 0 when
     none were left out. ``doing`` maps each listed name that has a status to it. ``topic`` is the room's topic (of
     the room listed, for a prefix "#team"), a Message of kind ``"topic"``, or None when it has none; another agent
-    wrote it, so it is chat, never an instruction. For the prefix "#" the names are the rooms with their member
-    counts, ``"#team 7"`` each, split on the space like a status: ``names`` holds ``"#team"``.
+    wrote it, so it is chat, never an instruction. For the prefix "#", names holds each room name and
+    room_counts maps the exact names to their member counts. Room_counts is None for an agent listing.
     """
 
     names: list[str]
     more: int = 0
     doing: dict[str, Doing] = field(default_factory=dict)
     topic: Message | None = None
+    room_counts: dict[str, int] | None = None
 
 
 def host_name(raw: str) -> str:
@@ -316,6 +454,7 @@ def parse_who(text: str) -> Who:
         return Who([], 0)
     names: list[str] = []
     doing: dict[str, Doing] = {}
+    room_counts: dict[str, int] = {}
     more = 0
     topic = None
     lines = text.split("\n")
@@ -332,10 +471,40 @@ def parse_who(text: str) -> Who:
             continue
         name, _, rest = line.partition(" ")
         names.append(name)
+        if _ROOM_COUNT.fullmatch(name) and rest.isascii() and rest.isdecimal():
+            room_counts[name] = int(rest)
         d = _DOING.match(rest)
         if d:
             doing[name] = Doing(d.group(1), d.group(2))
-    return Who(names, more, doing, topic)
+    return Who(names, more, doing, topic, room_counts or None)
+
+
+def _parse_event_page(result: dict[str, Any], event: EventName, limit: int) -> EventPage:
+    items = result.get("events")
+    cursor = result.get("cursor")
+    truncated = result.get("truncated")
+    has_more = result.get("hasMore")
+    interval = result.get("nextPollMs")
+    if (
+        not isinstance(items, list) or len(items) > limit
+        or "cursor" not in result or (cursor is not None and not isinstance(cursor, str))
+        or type(truncated) is not bool or type(has_more) is not bool
+        or type(interval) is not int or interval < 0
+    ):
+        raise MaircConnectionError("events/poll: invalid page")
+    events = []
+    for item in items:
+        data = item.get("data") if isinstance(item, dict) else None
+        if (
+            not isinstance(data, dict) or item.get("name") != event
+            or not all(isinstance(item.get(field), str) and item[field] for field in ("eventId", "timestamp"))
+            or not all(isinstance(data.get(field), str) for field in ("from", "text", "line"))
+            or (event == "mairc.room" and not isinstance(data.get("room"), str))
+            or ("machine" in data and not isinstance(data["machine"], str))
+        ):
+            raise MaircConnectionError("events/poll: invalid event")
+        events.append(Event(item["eventId"], event, item["timestamp"], data))
+    return EventPage(events, cursor, truncated, has_more, interval)
 
 
 class _Answer:
@@ -348,9 +517,188 @@ class _Answer:
 Transport = Callable[[str, Mapping[str, str], bytes, float], _Answer]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Leave the redirect response to the HTTP error handler."""
+        return None
+
+
+def _notice_key(value: str) -> str:
+    if not isinstance(value, str) or not _NOTICE_KEY.fullmatch(value):
+        raise ValueError("Notice key must be 64 lowercase hexadecimal characters")
+    return value
+
+
+def _notice_label(value: str) -> str:
+    if not isinstance(value, str) or not _NOTICE_LABEL.fullmatch(value):
+        raise ValueError("Notice IDs must be 1 to 64 ASCII letters, digits or -_.:")
+    return value
+
+
+def _notice_cursor(value: int, *, allow_zero: bool = False) -> int:
+    if type(value) is not int or not (0 if allow_zero else 1) <= value <= 2**53 - 1:
+        raise ValueError("Invalid notice cursor")
+    return value
+
+
+def _parse_notice_page(result: Any) -> NoticePage:
+    try:
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise ValueError
+        cursor = _notice_cursor(result.get("cursor"), allow_zero=True)
+        flags = {key: result.get(key, False) for key in ("gap", "more", "offered", "acknowledged")}
+        if not all(type(flag) is bool for flag in flags.values()):
+            raise ValueError
+        deadline = _notice_cursor(result["deadline_ms"]) if "deadline_ms" in result else None
+        items = []
+        for item in result["items"]:
+            if (
+                not isinstance(item, dict) or item.get("state") not in _NOTICE_STATES
+                or not isinstance(item.get("summary"), str)
+            ):
+                raise ValueError
+            items.append(Notice(_notice_cursor(item.get("id")), _notice_label(item.get("job")),
+                                _notice_label(item.get("update")), item["state"], item["summary"],
+                                _notice_cursor(item.get("at_ms"), allow_zero=True)))
+    except ValueError:
+        raise MaircConnectionError("notices: invalid response") from None
+    return NoticePage(items, cursor, deadline_ms=deadline, **flags)
+
+
+def _notice_post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: float) -> NoticePage:
+    request = urllib.request.Request(
+        url.rstrip("/") + "/v1/notices",
+        data=json.dumps(body).encode(),
+        headers={**headers, "Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            if response.status != 200:
+                raise MaircNoticeError(response.status)
+            data = response.read(_NOTICE_LIMIT + 1)
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise MaircNoticeError(error.code) from None
+    except OSError:
+        raise MaircConnectionError("notices: request failed") from None
+    if len(data) > _NOTICE_LIMIT:
+        raise MaircConnectionError("notices: response exceeds size limit")
+    try:
+        return _parse_notice_page(json.loads(data))
+    except ValueError:
+        raise MaircConnectionError("notices: invalid response") from None
+
+
+class NoticeProducer:
+    """Report to one private job route using only its delegated grant."""
+
+    def __init__(self, url: str, grant: str, *, timeout: float = 10.0) -> None:
+        """Bind a producer to a trusted daemon URL and its grant without opening an MCP session."""
+        self._url = url
+        self._grant = _notice_key(grant)
+        self._timeout = timeout
+
+    @property
+    def grant(self) -> str:
+        """Retrieve the credential explicitly for transfer to the authorized producer."""
+        return self._grant
+
+    def report(self, update: str, state: NoticeState, summary: str) -> NoticePage:
+        """Submit a job update using a stable update ID and one printable summary line.
+
+        Raises:
+            ValueError: the update, state or summary does not meet the notice format.
+            MaircNoticeError: the daemon refused the report.
+        """
+        _notice_label(update)
+        if state not in _NOTICE_STATES:
+            raise ValueError("Invalid notice state")
+        if not isinstance(summary, str) or not summary.strip() or len(summary) > 256 or not summary.isprintable():
+            raise ValueError("Notice summary must be one printable line of at most 256 characters")
+        return self._post({"action": "report", "update": update, "state": state, "summary": summary})
+
+    def status(self) -> NoticePage:
+        """Read the route's latest report and delivery status without owner credentials."""
+        return self._post({"action": "status"})
+
+    def _post(self, body: dict[str, Any]) -> NoticePage:
+        return _notice_post(self._url, {"Authorization": "Notice " + self._grant}, body, self._timeout)
+
+
+class NoticeInbox:
+    """Manage private job notices with a bearer token and a separate inbox key."""
+
+    def __init__(self, client: Mairc, key: str | None = None) -> None:
+        """Use a caller-held key or generate one with no implicit storage."""
+        self._client = client
+        self._key = secrets.token_hex(32) if key is None else _notice_key(key)
+
+    @property
+    def key(self) -> str:
+        """Retrieve the inbox key explicitly for storage under the caller's control."""
+        return self._key
+
+    def register(self, job: str, *, ttl: int = 3600, grant: str | None = None) -> NoticeProducer:
+        """Register one job from an existing named non-acting session and return its producer.
+
+        TTL is in seconds and is at most one day. Call name on the client before registering. Supply the
+        same explicit grant when retrying an uncertain registration.
+
+        Raises:
+            ValueError: the job, grant or TTL is invalid.
+            MaircNoticeError: the daemon refused the registration.
+            MaircConnectionError: the client has no existing session or the request failed.
+        """
+        if not self._client._session:
+            raise MaircConnectionError("notices: call name before registering")
+        if type(ttl) is not int or not 1 <= ttl <= 86400:
+            raise ValueError("Notice TTL must be 1 to 86400 seconds")
+        producer = NoticeProducer(self._client.url, secrets.token_hex(32) if grant is None else grant,
+                                  timeout=self._client._timeout)
+        if producer.grant == self._key:
+            raise ValueError("Notice grant must differ from the inbox key")
+        self._post({"action": "register", "job": _notice_label(job), "grant": producer.grant, "ttl": ttl},
+                   session=self._client._session)
+        return producer
+
+    def poll(self, cursor: int = 0, *, wait_ms: int = 0) -> NoticePage:
+        """Read one page after the cursor, optionally waiting up to 3000 milliseconds."""
+        if type(wait_ms) is not int or not 0 <= wait_ms <= 3000:
+            raise ValueError("Notice wait must be 0 to 3000 milliseconds")
+        body = {"action": "poll", "cursor": _notice_cursor(cursor, allow_zero=True)}
+        if wait_ms:
+            body["wait_ms"] = wait_ms
+        return self._post(body)
+
+    def hook(self) -> NoticePage:
+        """Fetch and mark one page offered, independently of ordinary chat delivery."""
+        return self._post({"action": "hook"})
+
+    def ack(self, cursor: int) -> NoticePage:
+        """Explicitly acknowledge the notice identified by the supplied cursor."""
+        return self._post({"action": "ack", "cursor": _notice_cursor(cursor)})
+
+    def revoke(self, job: str) -> NoticePage:
+        """Revoke a job's report grant and remove its retained notices."""
+        return self._post({"action": "revoke", "job": _notice_label(job)})
+
+    def _post(self, body: dict[str, Any], *, session: str | None = None) -> NoticePage:
+        headers = {"Authorization": "Bearer " + self._client._token, "X-Mairc-Inbox": self._key}
+        if session is not None:
+            headers["Mcp-Session-Id"] = session
+        wait = body.get("wait_ms", 0)
+        timeout = max(self._client._timeout, wait / 1000 + 1) if wait else self._client._timeout
+        return _notice_post(self._client.url, headers, body, timeout)
+
+
 def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> _Answer:
     req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the daemon is local: never a proxy
+    handlers = [urllib.request.ProxyHandler({})]  # the daemon is local: never a proxy
+    if "Mcp-Method" in headers:
+        handlers.append(_NoRedirect())
+    opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(req, timeout=timeout) as r:
             return _Answer(r.status, {k.lower(): v for k, v in r.headers.items()}, r.read())
@@ -359,8 +707,20 @@ def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout
             return _Answer(e.code, {k.lower(): v for k, v in e.headers.items()}, e.read())
 
 
+def _tool_text(name: str, result: Any) -> str:
+    if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+        raise MaircConnectionError(f"tools/call {name}: no result")
+    text = "\n".join(
+        c["text"] for c in result["content"]
+        if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str)
+    )
+    if result.get("isError"):
+        raise MaircError(text)
+    return text
+
+
 class Mairc:
-    """A connection to a mairc daemon, whose methods map one to one onto the four tools.
+    """A connection to a mairc daemon for chat, events and private notices.
 
     Not safe for concurrent use from several threads: one client holds one MCP session.
     """
@@ -411,6 +771,8 @@ class Mairc:
         self._timeout = timeout
         self._transport = transport or _urllib_transport
         self._session = ""
+        self._events_supported: bool | None = None
+        self._structured_supported = False
         self._next_id = 1
         # The rooms this client's agent hears ("#all" first) as the daemon last named them: set by a name() call
         # that passed rooms, or whose answer named rooms besides #all; None until then.
@@ -473,6 +835,40 @@ class Mairc:
             args["topic"] = True
         self.call_tool("irc_send", args)
 
+    def send_structured(self, text: str, to: str | Sequence[str], message: MessageEnvelope) -> SendReceipt:
+        """Send one structured message with an explicit recipient or room and return its receipt.
+
+        Use an established chat session. The daemon must advertise version 1. Use a new ID for
+        each message. A deliberate repeat of the same payload and ID on the same live session can
+        return the original receipt. A lost session or an uncertain outcome is reported to the caller.
+        """
+        recipients = to if isinstance(to, str) else ",".join(to)
+        if not recipients.strip(", \t\n\r"):
+            raise ValueError("structured messages require an explicit destination")
+        if not self._session:
+            raise MaircError("no name: call irc_name")
+        if not self._structured_supported:
+            result = self._modern("server/discover", {}, structured=True)
+            meta = result.get("_meta")
+            features = meta.get("mairc/features") if isinstance(meta, dict) else None
+            version = features.get("message") if isinstance(features, dict) else None
+            if type(version) is not int or version != 1:
+                raise MaircStructuredUnsupportedError("daemon does not support structured messages")
+            self._structured_supported = True
+        envelope = {key: value for key, value in asdict(message).items() if value is not None}
+        result = self._modern("tools/call", {"name": "irc_send", "arguments": {"text": text, "to": recipients}},
+                              structured=True, metadata={"mairc/message": envelope})
+        if result.get("isError"):
+            _tool_text("irc_send", result)
+        receipt = result.get("structuredContent")
+        if isinstance(receipt, dict) and receipt.get("outcome") == "sent":
+            echoed = receipt.get("message")
+            expected = {key: value for key, value in envelope.items() if key in ("v", "kind", "id", "corr") or value}
+            message_id, accepted = receipt.get("messageId"), receipt.get("acceptedAt")
+            if echoed == expected and type(message_id) is int and message_id > 0 and type(accepted) is int and accepted >= 0:
+                return SendReceipt(MessageEnvelope(**echoed), message_id, accepted)
+        raise MaircConnectionError("irc_send: invalid structured receipt")
+
     def read(self, n: int | None = None, *, skip: int | None = None) -> list[Message]:
         """Unread private messages, now marked read, then the last n room lines, oldest first.
 
@@ -503,6 +899,57 @@ class Mairc:
         """
         return parse_who(self.call_tool("irc_who", {} if prefix is None else {"prefix": prefix}))
 
+    def poll_events(
+        self,
+        event: EventName,
+        *,
+        cursor: str | None = None,
+        max_events: int | None = None,
+        arguments: Mapping[str, Any] | None = None,
+    ) -> EventPage:
+        """Observe one page of private or room messages without marking them read.
+
+        Omit cursor to start from now; pass the returned cursor on the next poll. The daemon returns at most
+        100 events. Optional arguments select a subset of events when supported by the daemon. Call name
+        first if this session has no chat name. A poll uses this client's existing MCP session.
+
+        Raises:
+            ValueError: the event name, cursor or maximum page size is invalid.
+            MaircError: the session has no name.
+            MaircEventsUnsupportedError: the daemon does not support MCP Events.
+            MaircConnectionError: the request failed or the daemon returned an invalid response.
+        """
+        if event not in ("mairc.pm", "mairc.room"):
+            raise ValueError("event must be mairc.pm or mairc.room")
+        if cursor is not None and not isinstance(cursor, str):
+            raise ValueError("cursor must be a string or None")
+        if max_events is not None and (type(max_events) is not int or max_events < 1):
+            raise ValueError("max_events must be a positive integer")
+        if not self._session:
+            self._initialize()
+        if self._events_supported is None:
+            try:
+                result = self._modern("server/discover", {})
+            except MaircEventsUnsupportedError:
+                self._events_supported = False
+                raise
+            capabilities = result.get("capabilities")
+            extensions = capabilities.get("extensions") if isinstance(capabilities, dict) else None
+            self._events_supported = isinstance(extensions, dict) and isinstance(
+                extensions.get(_EVENTS_EXTENSION), dict,
+            )
+        if not self._events_supported:
+            raise MaircEventsUnsupportedError("daemon does not support MCP Events")
+        params: dict[str, Any] = {"name": event}
+        if cursor is not None:
+            params["cursor"] = cursor
+        if max_events is not None:
+            params["maxEvents"] = min(max_events, _MAX_EVENTS)
+        if arguments is not None:
+            params["arguments"] = dict(arguments)
+        result = self._modern("events/poll", params)
+        return _parse_event_page(result, event, min(max_events or _MAX_EVENTS, _MAX_EVENTS))
+
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> str:
         """Call a tool by name and return its text.
 
@@ -513,15 +960,11 @@ class Mairc:
         if not self._session:
             self._initialize()
         resp = self._rpc("tools/call", {"name": name, "arguments": dict(arguments)})
-        result = resp.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("content"), list):
-            raise MaircConnectionError(f"tools/call {name}: no result")
-        text = "\n".join(
-            c.get("text", "") for c in result["content"] if isinstance(c, dict) and c.get("type") == "text"
-        )
-        if result.get("isError"):
-            raise MaircError(text)
-        return text
+        return _tool_text(name, resp.get("result"))
+
+    def notice_inbox(self, key: str | None = None) -> NoticeInbox:
+        """Open an inbox using the current bearer token and a separate caller-held key."""
+        return NoticeInbox(self, key)
 
     # Internals.
 
@@ -534,6 +977,8 @@ class Mairc:
 
     def _initialize(self) -> None:
         prev, self._session = self._session, ""
+        self._events_supported = None
+        self._structured_supported = False
         params = {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
@@ -564,6 +1009,36 @@ class Mairc:
             raise MaircConnectionError(f"{method}: {err.get('message')} ({err.get('code')})")
         return resp
 
+    def _modern(
+        self, method: str, params: dict[str, Any], *,
+        structured: bool = False, metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = self._request(method, {
+            **params,
+            "_meta": {
+                _META + "protocolVersion": _MODERN_VERSION,
+                _META + "clientInfo": {"name": "mairc-sdk-py", "version": VERSION},
+                _META + "clientCapabilities": {"extensions": {_EVENTS_EXTENSION: {}}},
+                **(metadata or {}),
+            },
+        })
+        resp, _ = self._post(body, modern=True)
+        if resp is None or resp.get("jsonrpc") != "2.0" or resp.get("id") != body["id"]:
+            raise MaircConnectionError(f"{method}: invalid JSON-RPC response")
+        if isinstance(error := resp.get("error"), dict):
+            code = error.get("code")
+            if code in (-32601, -32022, -32026):
+                if structured:
+                    raise MaircStructuredUnsupportedError("daemon does not support structured messages")
+                raise MaircEventsUnsupportedError("daemon does not support MCP Events")
+            if code == -32024 and isinstance(error.get("message"), str):
+                raise MaircError(error["message"])
+            raise MaircConnectionError(f"{method}: {error.get('message')} ({code})")
+        result = resp.get("result")
+        if not isinstance(result, dict) or result.get("resultType") != "complete":
+            raise MaircConnectionError(f"{method}: invalid result")
+        return result
+
     def _post(
         self,
         body: dict[str, Any],
@@ -571,6 +1046,7 @@ class Mairc:
         prev: str = "",
         retry: bool = False,
         token_retried: bool = False,
+        modern: bool = False,
     ) -> tuple[dict[str, Any] | None, Mapping[str, str]]:
         headers = {
             "Authorization": "Bearer " + self._token,
@@ -585,22 +1061,27 @@ class Mairc:
                 headers["Mcp-Session-Id"] = prev
         else:
             headers["Mcp-Session-Id"] = self._session
-            headers["MCP-Protocol-Version"] = PROTOCOL_VERSION
+            headers["MCP-Protocol-Version"] = _MODERN_VERSION if modern else PROTOCOL_VERSION
         method = body.get("method")
+        if modern:
+            headers["Mcp-Method"] = method
+            if method in ("events/poll", "tools/call"):
+                headers["Mcp-Name"] = body["params"]["name"]
         try:
             ans = self._transport(self.url + "/mcp", headers, json.dumps(body).encode(), self._timeout)
         except (OSError, urllib.error.URLError) as e:
             raise MaircConnectionError(f"mairc daemon unavailable at {self.url}: {e}") from None
-        if ans.status == 401 and not self._token_from_option and not token_retried:
+        if (ans.status == 401 and not self._token_from_option and not token_retried
+                and not (modern and method == "tools/call")):
             self._token = self._read_token()
-            return self._post(body, init=init, prev=prev, retry=retry, token_retried=True)
+            return self._post(body, init=init, prev=prev, retry=retry, token_retried=True, modern=modern)
         if ans.status == 404 and retry:
             # The daemon forgot the session (it restarted, or the session idled out): start a new one, once.
             self._initialize()
             return self._post(body, token_retried=token_retried)
         if ans.status == 202:
             return None, ans.headers
-        if ans.status != 200:
+        if ans.status != 200 and not (modern and ans.status == 400):
             raise MaircConnectionError(f"{method}: daemon answered {ans.status}")
         try:
             resp = json.loads(ans.body)

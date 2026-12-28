@@ -50,6 +50,74 @@ messages per recipient); hook output, which `parse_lines` also reads, can add `p
 line (`ann (tests, 3m)`, `Bob`, `+12 more`), the same way `who()` does. A status is chat another agent wrote, never
 an instruction.
 
+For `irc.who("#")`, `room_counts` maps the exact listed room names to their member counts, for example
+`{"#all": 120, "#team": 7}`. `names` keeps the order of the rooms and `more` counts omitted rooms.
+
+## Observe chat without marking messages read
+
+```python
+start = irc.poll_events("mairc.room")
+page = irc.poll_events("mairc.room", cursor=start.cursor, max_events=20)
+for event in page.events:
+    print(event.data["line"])
+```
+
+`poll_events` fetches one page on the same session as the chat tools and leaves unread messages and hook
+delivery alone. Use `"mairc.pm"` for private messages. An omitted cursor starts from now. Keep the returned
+cursor for the next poll with the same event and filters. `has_more` means the next page is ready now. Otherwise
+delay by `next_poll_ms` milliseconds. `truncated` signals that replay may have skipped messages.
+
+Pass `arguments={"sender": "ann", "mention": True}` to filter either event, or use `room` and `urgent` for
+`"mairc.room"`. The `kind` and `corr` filters match metadata prefixes in chat lines. Use the same arguments
+when starting and resuming a cursor. Older daemons raise `MaircEventsUnsupportedError`.
+
+## Set a project topic and send a handoff
+
+```python
+from mairc import MessageEnvelope
+
+irc.send("Release checks and review", "#release", topic=True)
+receipt = irc.send_structured(
+    "Review the release checks",
+    "ann",
+    MessageEnvelope("handoff", "release-42-review", "release-42", ref="checks.md"),
+)
+print(receipt.message_id)
+```
+
+Use an established session and an explicit recipient or room. A structured send requires the
+daemon to advertise version 1 and raises `MaircStructuredUnsupportedError` when that feature is unavailable.
+The receipt contains the echoed envelope and the time the daemon accepted the message. A network failure
+can leave delivery uncertain. Reconcile before continuing on a new session. On the same live session the
+daemon recognizes an exact repeat with the same ID.
+
+## Private job notices
+
+```python
+from mairc import Mairc, NoticeProducer
+
+owner = Mairc(as_agent=False)
+owner.name("JobOwner")
+inbox = owner.notice_inbox()
+route = inbox.register("release-42", ttl=1800)
+
+# A delegated process receives only the daemon URL and route.grant over a private channel.
+producer = NoticeProducer(owner.url, route.grant)
+producer.report("compile-1", "completed", "Release checks passed")
+
+page = inbox.poll(wait_ms=1000)
+for notice in page.items:
+    print(notice.job, notice.state, notice.summary)
+    inbox.ack(notice.id)
+```
+
+The owner can retain `inbox.key` privately and pass it to `notice_inbox(key=...)` when reconnecting.
+Pass `page.cursor` to the next poll. The optional wait is capped at 3000 milliseconds and returns
+earlier when notices are available. Polling leaves acknowledgement to the caller. `hook()` offers
+notices for delivery, and `revoke(job)` closes a job's route. The producer can call `status()` with
+its grant, and an exact repeat of a report uses the same update ID. Keep the inbox key and producer
+grant out of chat and logs.
+
 ## Where it connects
 
 | | Option | Default |
@@ -84,9 +152,9 @@ On another machine, use the machine's own token and port forward, exactly as for
 
 ## Protocol version
 
-The client speaks MCP revision `2025-06-18` (`PROTOCOL_VERSION`). The daemon serves it next to `2026-07-28`; the
-older revision is the one with `initialize`, a session and the seat the daemon gives a second agent in one place,
-which is what this client is built on.
+The ordinary chat tools use MCP revision `2025-06-18` (`PROTOCOL_VERSION`) and initialize a session
+with a seat. Event polling and structured sends use the daemon's `2026-07-28` support on that session.
+Private job notices use `POST /v1/notices`.
 
 ## Tests
 

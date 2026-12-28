@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 
-import { Mairc, MaircError } from "../src/index.ts";
+import { Mairc, MaircError, MaircNoticeError, type MessageEnvelope, NoticeProducer } from "../src/index.ts";
 
 const bin = process.env.MAIRC_BIN || resolve(import.meta.dirname, "..", "..", "..", "bin", "mairc");
 const skip = existsSync(bin) ? false : `no mairc binary at ${bin} (run: task build, or set MAIRC_BIN)`;
@@ -124,6 +124,78 @@ describe("against mairc daemon", { skip }, () => {
     assert.equal(pg.more, 0);
     assert.deepEqual(await reader.who({ prefix: "pgb" }), { names: ["pgB"], doing: {}, more: 0 });
     assert.deepEqual(await reader.who({ prefix: "zz" }), { names: [], doing: {}, more: 0 });
+  });
+
+  it("polls private pages and a filtered room without consuming unread chat", async () => {
+    const client = (name: string) => new Mairc({ env: { MAIRC_HOME: home }, seat: "@e2e/env:" + name, asAgent: false });
+    const reader = client("pollreader");
+    const one = client("pollsender");
+    const two = client("pollother");
+    await reader.name("PollReader", { rooms: ["#pollroom", "#pollother"] });
+    await one.name("PollSender");
+    await two.name("PollOther");
+    const pm = await reader.pollEvents("mairc.pm");
+    const room = await reader.pollEvents("mairc.room");
+    assert.deepEqual(pm.events, []);
+    assert.deepEqual(room.events, []);
+
+    await one.send("first private", "PollReader");
+    await two.send("second private", "PollReader");
+    await one.send("chosen room", "#pollroom");
+    await two.send("other room", "#pollother");
+
+    const first = await reader.pollEvents("mairc.pm", { cursor: pm.cursor, maxEvents: 1 });
+    assert.equal(first.hasMore, true);
+    assert.deepEqual(first.events.map((event) => event.data.text), ["first private"]);
+    const second = await reader.pollEvents("mairc.pm", { cursor: first.cursor, maxEvents: 1 });
+    assert.equal(second.hasMore, false);
+    assert.deepEqual(second.events.map((event) => event.data.text), ["second private"]);
+    assert.deepEqual((await reader.pollEvents("mairc.pm", { cursor: second.cursor })).events, []);
+    const filtered = await reader.pollEvents("mairc.room", { cursor: room.cursor, arguments: { room: "#POLLROOM" } });
+    assert.deepEqual(filtered.events.map((event) => [event.data.room, event.data.text]), [["pollroom", "chosen room"]]);
+    assert.equal((await reader.pollEvents("mairc.room", { cursor: "expired-cursor" })).truncated, true);
+    assert.deepEqual((await reader.who({ prefix: "PollReader" })).names, ["PollReader"]);
+    assert.deepEqual((await reader.read()).filter((message) => message.kind === "pm").map((message) => message.text),
+      ["first private", "second private"]);
+  });
+
+  it("returns a structured handoff receipt and delivers once", async () => {
+    const env = { MAIRC_HOME: home };
+    const sender = new Mairc({ env, seat: "@e2e/env:handoff", asAgent: false });
+    const reader = new Mairc({ env, seat: "@e2e/env:review", asAgent: false });
+    await sender.name("Handoff");
+    await reader.name("Review");
+    const message: MessageEnvelope = { kind: "handoff", id: "item-3", corr: "queue-3", ref: "notes.md" };
+    const receipt = await sender.sendStructured("review the notes", "Review", message);
+    assert.deepEqual(receipt.message, { ...message, v: 1 });
+    assert.ok(receipt.messageId > 0);
+    assert.ok(receipt.acceptedAtMs > 0);
+    assert.deepEqual(await sender.sendStructured("review the notes", "Review", message), receipt);
+    assert.deepEqual((await reader.read()).filter((m) => m.kind === "pm").map((m) => m.text), [
+      "v=1 kind=handoff id=item-3 corr=queue-3 ref=notes.md | review the notes",
+    ]);
+  });
+
+  it("isolates a private notice producer to its job grant", async () => {
+    const owner = new Mairc({ env: { MAIRC_HOME: home }, seat: "@e2e/env:notice-owner", asAgent: false });
+    await owner.name("NoticeOwner");
+    const inbox = owner.noticeInbox();
+    const route = await inbox.register("job-fixture");
+    const producer = new NoticeProducer(owner.url, route.grant);
+    assert.deepEqual((await producer.status()).items, []);
+    const first = await producer.report("step-1", "completed", "Fixture completed");
+    assert.equal((await producer.report("step-1", "completed", "Fixture completed")).cursor, first.cursor);
+    assert.deepEqual((await inbox.poll()).items.map((notice) => notice.summary), ["Fixture completed"]);
+    assert.deepEqual((await inbox.poll(first.cursor, { waitMs: 10 })).items, []);
+    assert.deepEqual((await owner.noticeInbox().poll()).items, []);
+    assert.deepEqual((await owner.read()).filter((message) => message.kind === "pm"), []);
+    assert.deepEqual((await inbox.hook()).items, first.items);
+    assert.equal((await producer.status()).offered, true);
+    assert.deepEqual((await inbox.hook()).items, []);
+    assert.equal((await inbox.ack(first.cursor)).acknowledged, true);
+    assert.equal((await producer.status()).acknowledged, true);
+    await inbox.revoke("job-fixture");
+    await assert.rejects(producer.status(), (error: unknown) => error instanceof MaircNoticeError && error.status === 404);
   });
 
   it("a script started by an agent acts as that agent", async () => {

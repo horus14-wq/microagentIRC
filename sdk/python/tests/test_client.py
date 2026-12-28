@@ -12,7 +12,12 @@ from mairc import (
     Mairc,
     MaircConnectionError,
     MaircError,
+    MaircEventsUnsupportedError,
+    MaircNoticeError,
+    MaircStructuredUnsupportedError,
     Message,
+    MessageEnvelope,
+    NoticeProducer,
     Who,
     base_url,
     data_dir,
@@ -114,6 +119,118 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("x-mairc-pids", inits[0]["headers"])
         if sys.platform != "win32":
             self.assertEqual(inits[1]["headers"]["x-mairc-pids"].split(",")[0], str(os.getppid()))
+
+    def test_poll_does_not_fall_back_when_events_are_unsupported(self):
+        def reply(seen):
+            body = seen["body"]
+            if body["method"] == "server/discover":
+                return 400, {}, {"jsonrpc": "2.0", "id": body["id"],
+                                 "error": {"code": -32601, "message": "method not found"}}
+            return None
+
+        d = self.daemon(reply)
+        irc = Mairc(url=d.url, token="t", seat="s", env=ENV, as_agent=False)
+        with self.assertRaisesRegex(MaircEventsUnsupportedError, "does not support MCP Events"):
+            irc.poll_events("mairc.pm")
+        self.assertEqual(d.methods(), ["initialize", "notifications/initialized", "server/discover"])
+        self.assertEqual(d.seen[-1]["headers"]["mcp-method"], "server/discover")
+        self.assertEqual(d.seen[-1]["headers"]["mcp-session-id"], "s1")
+
+    def test_structured_send_checks_discovery_and_never_replays_after_session_loss(self):
+        message = MessageEnvelope("handoff", "job-3", "queue-3", ref="notes.md")
+
+        for version in (None, True, 1):
+            with self.subTest(version=version):
+                def reply(seen):
+                    body = seen["body"]
+                    if body["method"] == "server/discover":
+                        result = {"resultType": "complete", "_meta": {"mairc/features": {"message": version}}}
+                        return 200, {}, {"jsonrpc": "2.0", "id": body["id"], "result": result}
+                    if body.get("params", {}).get("name") == "irc_send":
+                        return 404, {}, None
+                    return None
+
+                daemon = self.daemon(reply)
+                irc = Mairc(url=daemon.url, token="t", seat="s", env=ENV, as_agent=False)
+                irc.name("bob")
+                if type(version) is int:
+                    with self.assertRaisesRegex(MaircConnectionError, "answered 404"):
+                        irc.send_structured("take this", "ann", message)
+                    self.assertEqual(daemon.methods(), [
+                        "initialize", "notifications/initialized", "tools/call", "server/discover", "tools/call",
+                    ])
+                    sent = daemon.seen[-1]
+                    self.assertEqual(sent["headers"]["mcp-protocol-version"], "2026-07-28")
+                    self.assertEqual(sent["headers"]["mcp-name"], "irc_send")
+                    self.assertEqual(sent["headers"]["mcp-session-id"], "s1")
+                    self.assertEqual(sent["body"]["params"]["_meta"]["mairc/message"],
+                                     {"v": 1, "kind": "handoff", "id": "job-3", "corr": "queue-3", "ref": "notes.md"})
+                else:
+                    with self.assertRaises(MaircStructuredUnsupportedError):
+                        irc.send_structured("take this", "ann", message)
+                    self.assertEqual(len(daemon.seen), 4)
+
+    def test_poll_sets_modern_headers_and_rejects_a_malformed_page(self):
+        def reply(seen):
+            body = seen["body"]
+            if body["method"] == "server/discover":
+                result = {"resultType": "complete",
+                          "capabilities": {"extensions": {"io.modelcontextprotocol/events": {}}}}
+            elif body["method"] == "events/poll":
+                result = {"resultType": "complete", "events": [], "cursor": "7",
+                          "truncated": True, "hasMore": False, "nextPollMs": 2000}
+                if body["params"].get("cursor") == "bad-page":
+                    result["truncated"] = 1
+            else:
+                return None
+            return 200, {}, {"jsonrpc": "2.0", "id": body["id"], "result": result}
+
+        d = self.daemon(reply)
+        irc = Mairc(url=d.url, token="t", seat="s", env=ENV, as_agent=False)
+        page = irc.poll_events("mairc.room", cursor="expired", max_events=2, arguments={"room": "#team"})
+        self.assertTrue(page.truncated)
+        self.assertEqual(page.cursor, "7")
+        poll = d.seen[-1]
+        self.assertEqual(poll["headers"]["mcp-method"], "events/poll")
+        self.assertEqual(poll["headers"]["mcp-name"], "mairc.room")
+        self.assertEqual(poll["headers"]["mcp-protocol-version"], "2026-07-28")
+        self.assertEqual(poll["headers"]["mcp-session-id"], "s1")
+        params = poll["body"]["params"]
+        self.assertEqual(params["arguments"], {"room": "#team"})
+        self.assertEqual(params["maxEvents"], 2)
+        self.assertEqual(params["_meta"]["io.modelcontextprotocol/clientCapabilities"],
+                         {"extensions": {"io.modelcontextprotocol/events": {}}})
+        with self.assertRaisesRegex(MaircConnectionError, "invalid page"):
+            irc.poll_events("mairc.room", cursor="bad-page")
+        self.assertEqual(d.methods().count("server/discover"), 1)
+
+    def test_notice_credentials_are_not_sent_to_redirects_or_printed(self):
+        target = self.daemon(lambda _seen: (200, {}, {"items": [], "cursor": 0}))
+        d = self.daemon(lambda _seen: (307, {"Location": target.url + "/v1/notices"}, None))
+        client = Mairc(url=d.url, token="fixture-token", seat="s", env=ENV, as_agent=False)
+        inbox = client.notice_inbox("a" * 64)
+        producer = NoticeProducer(d.url, "b" * 64)
+        for invoke in (inbox.poll, producer.status):
+            with self.assertRaises(MaircNoticeError) as caught:
+                invoke()
+            self.assertEqual(caught.exception.status, 307)
+            for secret in ("a" * 64, "b" * 64, "fixture-token"):
+                self.assertNotIn(secret, str(caught.exception))
+        self.assertEqual(target.seen, [])
+        self.assertEqual(d.seen[0]["headers"]["authorization"], "Bearer fixture-token")
+        self.assertEqual(d.seen[0]["headers"]["x-mairc-inbox"], "a" * 64)
+        self.assertEqual(d.seen[1]["headers"]["authorization"], "Notice " + "b" * 64)
+        self.assertNotIn("x-mairc-inbox", d.seen[1]["headers"])
+        self.assertNotIn("mcp-session-id", d.seen[1]["headers"])
+        self.assertNotIn("a" * 64, repr(inbox))
+        self.assertNotIn("b" * 64, repr(producer))
+        self.assertEqual(d.seen[0]["body"], {"action": "poll", "cursor": 0})
+        with self.assertRaises(MaircNoticeError):
+            inbox.poll(12, wait_ms=3000)
+        self.assertEqual(d.seen[2]["body"], {"action": "poll", "cursor": 12, "wait_ms": 3000})
+        with self.assertRaises(ValueError):
+            inbox.poll(wait_ms=3001)
+        self.assertEqual(len(d.seen), 3)
 
     def test_send_arguments(self):
         d = self.daemon()
@@ -431,7 +548,7 @@ class PureTest(unittest.TestCase):
                     Message("topic", "ann", "parser", "topic #team ann: parser", room="team"),
                 ),
             ),
-            ("#all 120\n#team 7", Who(["#all", "#team"], 0)),
+            ("#all 120\n#team 7\n+2 more", Who(["#all", "#team"], 2, room_counts={"#all": 120, "#team": 7})),
             # An agent named "topic", with or without a status, is a name.
             ("topic (store: x, 3m)\ntopic", Who(["topic", "topic"], 0, {"topic": Doing("store: x", "3m")})),
         ]

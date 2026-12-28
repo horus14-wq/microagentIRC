@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { inspect } from "node:util";
 
 import {
   baseURL,
@@ -14,6 +15,11 @@ import {
   Mairc,
   MaircConnectionError,
   MaircError,
+  MaircEventsUnsupportedError,
+  MaircNoticeError,
+  MaircStructuredUnsupportedError,
+  type MessageEnvelope,
+  NoticeProducer,
   parentChain,
   parseLines,
   parseWho,
@@ -22,7 +28,7 @@ import {
 interface Seen {
   method: string;
   headers: IncomingMessage["headers"];
-  body: { id?: number; method: string; params?: { name?: string; arguments?: unknown } };
+  body: { id?: number; method: string; params?: { name?: string; arguments?: unknown; _meta?: Record<string, unknown> } };
 }
 
 type Reply = (seen: Seen, res: ServerResponse) => void;
@@ -97,6 +103,138 @@ describe("Mairc over HTTP", () => {
       assert.deepEqual(call.body.params, { name: "irc_name", arguments: { name: "bob" } });
     } finally {
       await d.close();
+    }
+  });
+
+  it("reports an older daemon without falling back to a read", async () => {
+    const d = await fakeDaemon((seen, res) => {
+      if (seen.body.method === "server/discover") {
+        res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: seen.body.id, error: { code: -32601, message: "method not found" },
+        }));
+      }
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env, asAgent: false });
+      await assert.rejects(irc.pollEvents("mairc.pm"), MaircEventsUnsupportedError);
+      assert.deepEqual(d.seen.map((item) => item.body.method), [
+        "initialize", "notifications/initialized", "server/discover",
+      ]);
+      assert.equal(d.seen[2].headers["mcp-method"], "server/discover");
+      assert.equal(d.seen[2].headers["mcp-session-id"], "s1");
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("checks structured send discovery and never replays a send after session loss", async () => {
+    const message: MessageEnvelope = { kind: "handoff", id: "job-3", corr: "queue-3", ref: "notes.md" };
+    for (const version of [undefined, true, 1]) {
+      const d = await fakeDaemon((seen, res) => {
+        if (seen.body.method === "server/discover") {
+          res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: seen.body.id,
+            result: { resultType: "complete", _meta: { "mairc/features": { message: version } } },
+          }));
+        } else if (seen.body.params?.name === "irc_send") {
+          res.writeHead(404).end();
+        }
+      });
+      try {
+        const irc = new Mairc({ url: d.url, token: "t", seat: "s", env, asAgent: false });
+        await irc.name("bob");
+        if (version === 1) {
+          await assert.rejects(irc.sendStructured("take this", "ann", message), /answered 404/);
+          assert.deepEqual(d.seen.map((item) => item.body.method), [
+            "initialize", "notifications/initialized", "tools/call", "server/discover", "tools/call",
+          ]);
+          const sent = d.seen[4];
+          assert.equal(sent.headers["mcp-protocol-version"], "2026-07-28");
+          assert.equal(sent.headers["mcp-name"], "irc_send");
+          assert.equal(sent.headers["mcp-session-id"], "s1");
+          assert.deepEqual(sent.body.params?._meta?.["mairc/message"], { ...message, v: 1 });
+        } else {
+          await assert.rejects(irc.sendStructured("take this", "ann", message), MaircStructuredUnsupportedError);
+          assert.equal(d.seen.length, 4);
+        }
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it("polls one page with modern session headers and rejects a malformed page", async () => {
+    const d = await fakeDaemon((seen, res) => {
+      let result: Record<string, unknown>;
+      if (seen.body.method === "server/discover") {
+        result = { capabilities: { extensions: { "io.modelcontextprotocol/events": {} } } };
+      } else if (seen.body.method === "events/poll") {
+        const params = seen.body.params as { cursor: string };
+        result = { events: [], cursor: "7", truncated: params.cursor === "bad-page" ? 1 : true,
+          hasMore: false, nextPollMs: 2000 };
+      } else {
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+        jsonrpc: "2.0", id: seen.body.id, result: { resultType: "complete", ...result },
+      }));
+    });
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env, asAgent: false });
+      const page = await irc.pollEvents("mairc.room", {
+        cursor: "expired", arguments: { room: "#team" }, maxEvents: 2,
+      });
+      assert.deepEqual(page, { events: [], cursor: "7", truncated: true, hasMore: false, nextPollMs: 2000 });
+      const poll = d.seen[3];
+      assert.equal(poll.headers["mcp-method"], "events/poll");
+      assert.equal(poll.headers["mcp-name"], "mairc.room");
+      assert.equal(poll.headers["mcp-session-id"], "s1");
+      assert.equal(poll.headers["mcp-protocol-version"], "2026-07-28");
+      assert.deepEqual(poll.body.params, {
+        name: "mairc.room", cursor: "expired", maxEvents: 2, arguments: { room: "#team" },
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.2.0" },
+          "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
+        },
+      });
+      await assert.rejects(irc.pollEvents("mairc.room", { cursor: "bad-page" }), /invalid page/);
+      assert.equal(d.seen.filter((item) => item.body.method === "server/discover").length, 1);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("keeps notice credentials out of redirects and object display", async () => {
+    const target = await fakeDaemon((_seen, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" }).end('{"items":[],"cursor":0}');
+    });
+    const d = await fakeDaemon((_seen, res) => {
+      res.writeHead(307, { Location: target.url + "/v1/notices" }).end();
+    });
+    try {
+      const client = new Mairc({ url: d.url, token: "fixture-token", seat: "s", env, asAgent: false });
+      const inbox = client.noticeInbox("a".repeat(64));
+      const producer = new NoticeProducer(d.url, "b".repeat(64));
+      const refused = (error: unknown) => error instanceof MaircNoticeError && error.status === 307;
+      await assert.rejects(inbox.poll(), refused);
+      await assert.rejects(producer.status(), refused);
+      assert.deepEqual(target.seen, []);
+      assert.equal(d.seen[0].headers.authorization, "Bearer fixture-token");
+      assert.equal(d.seen[0].headers["x-mairc-inbox"], "a".repeat(64));
+      assert.equal(d.seen[1].headers.authorization, "Notice " + "b".repeat(64));
+      assert.equal(d.seen[1].headers["x-mairc-inbox"], undefined);
+      assert.equal(d.seen[1].headers["mcp-session-id"], undefined);
+      assert.doesNotMatch(inspect(inbox, { showHidden: true }), /a{64}|fixture-token/);
+      assert.doesNotMatch(inspect(producer, { showHidden: true }), /b{64}|fixture-token/);
+      assert.deepEqual(d.seen[0].body, { action: "poll", cursor: 0 });
+      await assert.rejects(inbox.poll(12, { waitMs: 3000 }), refused);
+      assert.deepEqual(d.seen[2].body, { action: "poll", cursor: 12, wait_ms: 3000 });
+      assert.throws(() => inbox.poll(0, { waitMs: 3001 }), TypeError);
+      assert.equal(d.seen.length, 3);
+    } finally {
+      await d.close();
+      await target.close();
     }
   });
 
@@ -441,7 +579,8 @@ describe("parseWho", () => {
         topic: { kind: "topic", sender: "ann", text: "parser", line: "topic #team ann: parser", room: "team" },
       },
     ],
-    ["#all 120\n#team 7", { names: ["#all", "#team"], doing: {}, more: 0 }],
+    ["#all 120\n#team 7\n+2 more", { names: ["#all", "#team"], doing: {}, more: 2,
+      roomCounts: { "#all": 120, "#team": 7 } }],
     // An agent named "topic", with or without a status, is a name.
     ["topic (store: x, 3m)\ntopic", { names: ["topic", "topic"], doing: { topic: { text: "store: x", age: "3m" } }, more: 0 }],
   ];

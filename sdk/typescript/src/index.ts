@@ -9,7 +9,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
 import { join } from "node:path";
@@ -19,11 +19,18 @@ export const VERSION = "0.2.0";
 /**
  * The MCP protocol version the client sends on initialize: the daemon's session-based revision.
  *
- * The daemon also serves 2026-07-28, which has no initialize and no sessions; this client keeps one session per
- * client, sends its seat and process chain on initialize, and initializes again after a 404, so it speaks 2025-06-18.
+ * Ordinary chat tools use this revision, including initialization and session recovery. Events and
+ * structured sends use the daemon's 2026-07-28 support on the existing session.
  */
 export const PROTOCOL_VERSION = "2025-06-18";
 
+const MODERN_VERSION = "2026-07-28";
+const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
+const MAX_EVENTS = 100;
+const NOTICE_LIMIT = 64 * 1024;
+const NOTICE_KEY = /^[0-9a-f]{64}(?![\s\S])/;
+const NOTICE_LABEL = /^[A-Za-z0-9_.:-]{1,64}(?![\s\S])/;
+const NOTICE_STATES = ["progress", "completed", "failed", "cancelled"] as const;
 const DEFAULT_LISTEN = "127.0.0.1:4747";
 const MAX_HOST = 63;
 const MAX_SEAT = 200;
@@ -42,6 +49,7 @@ const YOU_ARE = /^you are (\S+)(?: in ((?:#\S+ ?)+))?(?:, doing: .*)?$/s;
 const ALL = "all";
 const MORE = /^\+(\d+) more$/;
 const DOING = /^\((.*), (\d+[mhd])\)$/s;
+const ROOM_COUNT = /^(#[A-Za-z][A-Za-z0-9_-]*) (\d+)$/;
 
 /**
  * A refusal from the daemon, such as a cooldown or a taken name. `message` is the daemon's text, exactly
@@ -61,6 +69,391 @@ export class MaircConnectionError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "MaircConnectionError";
+  }
+}
+
+/** The daemon does not support polling MCP Events. */
+export class MaircEventsUnsupportedError extends MaircConnectionError {
+  /** Report that this daemon cannot serve the Events extension. */
+  constructor() {
+    super("daemon does not support MCP Events");
+    this.name = "MaircEventsUnsupportedError";
+  }
+}
+
+/** The daemon does not advertise structured messages version 1. */
+export class MaircStructuredUnsupportedError extends MaircConnectionError {
+  /** Report that structured messaging is unavailable. */
+  constructor() {
+    super("daemon does not support structured messages");
+    this.name = "MaircStructuredUnsupportedError";
+  }
+}
+
+/** The kinds of structured messages available in version 1. */
+export type MessageKind =
+  | "claim" | "release" | "blocked" | "done" | "ask" | "answer"
+  | "handoff" | "verify" | "decision" | "correction";
+
+/** Version 1 metadata for an explicit send. Labels use ASCII letters, digits or ._:/- up to 128 characters. */
+export interface MessageEnvelope {
+  /** Protocol version, defaults to 1. */
+  v?: 1;
+  /** The purpose of the message. */
+  kind: MessageKind;
+  /** Identifier for this send. */
+  id: string;
+  /** Correlation shared by related messages. */
+  corr: string;
+  /** Optional workflow state. */
+  state?: string;
+  /** Optional severity. */
+  sev?: string;
+  /** ID of an earlier message. Required for corrections. */
+  reply_to?: string;
+  /** Optional opaque reference. */
+  ref?: string;
+  /** Optional lifetime in seconds. */
+  ttl?: number;
+}
+
+/** The daemon's receipt for an accepted structured message. */
+export interface SendReceipt {
+  /** Accepted metadata. */
+  message: MessageEnvelope & { v: 1 };
+  /** Accepted message ID. */
+  messageId: number;
+  /** Accepted time in Unix milliseconds. */
+  acceptedAtMs: number;
+}
+
+/** The two message streams a named mairc session can observe. */
+export type EventName = "mairc.pm" | "mairc.room";
+
+/** Filters the daemon applies before paging events. All supplied filters must match. */
+export interface EventArguments {
+  /** Match a structured message kind in the chat line's metadata prefix. */
+  kind?: MessageKind;
+  /** Match the correlation label in the chat line's metadata prefix. */
+  corr?: string;
+  /** Match the sender name, ignoring case. */
+  sender?: string;
+  /** Match messages that mention the caller's whole name, or do not when false. */
+  mention?: boolean;
+  /** Filter a room event by room key or name, such as "team" or "#team". */
+  room?: string;
+  /** Match room messages marked urgent, or unmarked ones when false. */
+  urgent?: boolean;
+}
+
+/** Parameters for fetching one page without marking chat read. */
+export interface PollEventsOptions {
+  /** Opaque cursor from a previous poll. Omit it, or pass null, to start from now. */
+  cursor?: string | null;
+  /** Positive page size, capped by the daemon at 100 events. */
+  maxEvents?: number;
+  /** Optional server-side filters for daemons that support them. */
+  arguments?: EventArguments;
+}
+
+/** One observed event. Its message was written by another agent. */
+export interface Event {
+  /** Stable message identifier supplied by the daemon. */
+  eventId: string;
+  /** Private message or room event. */
+  name: EventName;
+  /** UTC timestamp as sent by the daemon. */
+  timestamp: string;
+  /** Message content suitable for displaying as chat. */
+  data: {
+    /** Sender's chat name. */
+    from: string;
+    /** Sender's machine when it differs from the reader's. */
+    machine?: string;
+    /** Room key without '#' on a room event. */
+    room?: string;
+    /** Text supplied by the sender. */
+    text: string;
+    /** The whole chat line as served by the daemon. */
+    line: string;
+  };
+}
+
+/** A page in delivery order, with the position and timing of the next poll. */
+export interface EventPage {
+  /** Messages observed on this page, oldest first. */
+  events: Event[];
+  /** Cursor to send on the next poll of the same event and filter. */
+  cursor: string | null;
+  /** The requested cursor could not be replayed fully. */
+  truncated: boolean;
+  /** Another page is already waiting. */
+  hasMore: boolean;
+  /** Recommended delay in milliseconds when there is no waiting page. */
+  nextPollMs: number;
+}
+
+/** A refusal for a private notice request, with the status and no credential details. */
+export class MaircNoticeError extends MaircError {
+  /** HTTP status returned by the daemon. */
+  readonly status: number;
+  /** Report the daemon's HTTP status without including request data. */
+  constructor(status: number) {
+    super("notices: daemon answered " + status);
+    this.status = status;
+    this.name = "MaircNoticeError";
+  }
+}
+
+/** The state of a progress update or terminal job outcome. */
+export type NoticeState = (typeof NOTICE_STATES)[number];
+
+/** An immutable report for one job, timestamped by the daemon. */
+export interface Notice {
+  /** Unique notice identifier, usable as an acknowledgement cursor. */
+  id: number;
+  /** Job identifier supplied when the route was registered. */
+  job: string;
+  /** Stable update key supplied by the producer. */
+  update: string;
+  /** Status the producer reported. */
+  state: NoticeState;
+  /** One printable line supplied by the producer. */
+  summary: string;
+  /** Accepted time in Unix milliseconds. */
+  atMs: number;
+}
+
+/** Reports and cursor state returned by one private notice request. */
+export interface NoticePage {
+  /** Reports contained in this page. */
+  items: Notice[];
+  /** Replay position for the next poll. */
+  cursor: number;
+  /** Whether replay could have skipped earlier notices. */
+  gap: boolean;
+  /** Whether another page is ready. */
+  more: boolean;
+  /** Whether the notice was offered to hook delivery. */
+  offered: boolean;
+  /** Whether the notice was explicitly acknowledged. */
+  acknowledged: boolean;
+  /** Producer deadline in Unix milliseconds, when returned. */
+  deadlineMs?: number;
+}
+
+/** Connection options for a standalone notice producer. */
+export interface NoticeProducerOptions {
+  /** Milliseconds before a request is abandoned. Default 10000. */
+  timeoutMs?: number;
+  /** fetch to use instead of globalThis.fetch (tests). */
+  fetch?: typeof fetch;
+}
+
+type NoticeRequest = Record<string, number | string>;
+type NoticeAccess = { url: string; token: string; sessionId: string; timeoutMs: number; fetch: typeof fetch };
+
+function noticeKey(value: string): string {
+  if (typeof value !== "string" || !NOTICE_KEY.test(value)) {
+    throw new TypeError("Notice key must be 64 lowercase hexadecimal characters");
+  }
+  return value;
+}
+
+function noticeLabel(value: string): string {
+  if (typeof value !== "string" || !NOTICE_LABEL.test(value)) {
+    throw new TypeError("Notice IDs must be 1 to 64 ASCII letters, digits or -_.:");
+  }
+  return value;
+}
+
+function noticeCursor(value: unknown, allowZero = false): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (allowZero ? 0 : 1)) {
+    throw new TypeError("Invalid notice cursor");
+  }
+  return value;
+}
+
+function noticeState(value: unknown): value is NoticeState {
+  return NOTICE_STATES.some((state) => state === value);
+}
+
+function parseNoticePage(value: unknown): NoticePage {
+  if (!record(value) || !Array.isArray(value.items)) throw new TypeError("Invalid notice page");
+  const page = value;
+  const items: Notice[] = value.items.map((item: unknown) => {
+    if (!record(item) || typeof item.job !== "string" || typeof item.update !== "string" ||
+        !noticeState(item.state) || typeof item.summary !== "string") throw new TypeError("Invalid notice item");
+    return {
+      id: noticeCursor(item.id), job: noticeLabel(item.job), update: noticeLabel(item.update),
+      state: item.state, summary: item.summary, atMs: noticeCursor(item.at_ms, true),
+    };
+  });
+  function flag(key: string): boolean {
+    const found = page[key];
+    if (found === undefined) return false;
+    if (typeof found !== "boolean") throw new TypeError("Invalid notice page");
+    return found;
+  }
+  return {
+    items, cursor: noticeCursor(value.cursor, true), gap: flag("gap"), more: flag("more"),
+    offered: flag("offered"), acknowledged: flag("acknowledged"),
+    ...(value.deadline_ms === undefined ? {} : { deadlineMs: noticeCursor(value.deadline_ms) }),
+  };
+}
+
+async function postNotice(
+  url: string, headers: Record<string, string>, body: NoticeRequest, timeoutMs: number, doFetch: typeof fetch,
+): Promise<NoticePage> {
+  let response: Response;
+  try {
+    response = await doFetch(url.replace(/\/+$/, "") + "/v1/notices", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new MaircConnectionError("notices: request failed");
+  }
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    throw new MaircNoticeError(response.status);
+  }
+  try {
+    const reader = response.body?.getReader();
+    if (!reader) throw new TypeError("Invalid notice response");
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let size = 0;
+    let text = "";
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.length;
+      if (size > NOTICE_LIMIT) {
+        await reader.cancel();
+        throw new TypeError("Notice response exceeds size limit");
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    return parseNoticePage(JSON.parse(text + decoder.decode()));
+  } catch {
+    throw new MaircConnectionError("notices: invalid response");
+  }
+}
+
+/** Report to one private job route using only its delegated grant. */
+export class NoticeProducer {
+  #url: string;
+  #grant: string;
+  #timeoutMs: number;
+  #fetch: typeof fetch;
+
+  /** Bind to a trusted daemon URL and its grant without opening an MCP session. */
+  constructor(url: string, grant: string, opts: NoticeProducerOptions = {}) {
+    this.#url = url;
+    this.#grant = noticeKey(grant);
+    this.#timeoutMs = opts.timeoutMs ?? 10_000;
+    this.#fetch = opts.fetch ?? globalThis.fetch;
+  }
+
+  /** Retrieve the credential explicitly for transfer to the authorized producer. */
+  get grant(): string {
+    return this.#grant;
+  }
+
+  /**
+   * Submit one printable summary line with a stable update key and a job state.
+   *
+   * Throws TypeError for invalid input and MaircNoticeError when the daemon refuses the report.
+   */
+  report(update: string, state: NoticeState, summary: string): Promise<NoticePage> {
+    noticeLabel(update);
+    if (!noticeState(state)) throw new TypeError("Invalid notice state");
+    if (typeof summary !== "string" || !summary.trim() || [...summary].length > 256 ||
+        /[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(summary)) {
+      throw new TypeError("Notice summary must be one printable line of at most 256 characters");
+    }
+    return this.#post({ action: "report", update, state, summary });
+  }
+
+  /** Read the route's latest report and delivery status without owner credentials. */
+  status(): Promise<NoticePage> {
+    return this.#post({ action: "status" });
+  }
+
+  #post(body: NoticeRequest): Promise<NoticePage> {
+    return postNotice(this.#url, { Authorization: "Notice " + this.#grant }, body, this.#timeoutMs, this.#fetch);
+  }
+}
+
+/** Manage private job notices with a bearer token and a separate inbox key. */
+export class NoticeInbox {
+  #access: () => NoticeAccess;
+  #key: string;
+
+  /** Use Mairc.noticeInbox to create an inbox with a caller-held or generated key. */
+  constructor(access: () => NoticeAccess, key?: string) {
+    this.#access = access;
+    this.#key = noticeKey(key ?? randomBytes(32).toString("hex"));
+  }
+
+  /** Retrieve the inbox key explicitly for storage under the caller's control. */
+  get key(): string {
+    return this.#key;
+  }
+
+  /**
+   * Register a job from a named non-acting session and return a producer for that job.
+   *
+   * TTL is in seconds and is at most one day. Call name before registering. Use the same explicit grant
+   * when retrying an uncertain registration. Throws MaircNoticeError if the daemon refuses it.
+   */
+  async register(job: string, opts: { ttl?: number; grant?: string } = {}): Promise<NoticeProducer> {
+    const access = this.#access();
+    if (!access.sessionId) throw new MaircConnectionError("notices: call name before registering");
+    const ttl = opts.ttl ?? 3600;
+    if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > 86400) {
+      throw new TypeError("Notice TTL must be 1 to 86400 seconds");
+    }
+    const grant = noticeKey(opts.grant ?? randomBytes(32).toString("hex"));
+    if (grant === this.#key) throw new TypeError("Notice grant must differ from the inbox key");
+    await this.#post(access, { action: "register", job: noticeLabel(job), grant, ttl }, access.sessionId);
+    return new NoticeProducer(access.url, grant, { timeoutMs: access.timeoutMs, fetch: access.fetch });
+  }
+
+  /** Read one page after the cursor, optionally waiting up to 3000 milliseconds. */
+  poll(cursor = 0, opts: { waitMs?: number } = {}): Promise<NoticePage> {
+    const wait = opts.waitMs ?? 0;
+    if (!Number.isInteger(wait) || wait < 0 || wait > 3000) {
+      throw new TypeError("Notice wait must be 0 to 3000 milliseconds");
+    }
+    return this.#post(this.#access(), { action: "poll", cursor: noticeCursor(cursor, true),
+      ...(wait ? { wait_ms: wait } : {}) });
+  }
+
+  /** Fetch and mark one page offered, independently of ordinary chat delivery. */
+  hook(): Promise<NoticePage> {
+    return this.#post(this.#access(), { action: "hook" });
+  }
+
+  /** Explicitly acknowledge the notice identified by the supplied cursor. */
+  ack(cursor: number): Promise<NoticePage> {
+    return this.#post(this.#access(), { action: "ack", cursor: noticeCursor(cursor) });
+  }
+
+  /** Revoke a job's report grant and remove its retained notices. */
+  revoke(job: string): Promise<NoticePage> {
+    return this.#post(this.#access(), { action: "revoke", job: noticeLabel(job) });
+  }
+
+  #post(access: NoticeAccess, body: NoticeRequest, session?: string): Promise<NoticePage> {
+    const headers = { Authorization: "Bearer " + access.token, "X-Mairc-Inbox": this.#key,
+      ...(session === undefined ? {} : { "Mcp-Session-Id": session }) };
+    const wait = typeof body.wait_ms === "number" ? body.wait_ms : 0;
+    return postNotice(access.url, headers, body, wait ? Math.max(access.timeoutMs, wait + 1000) : access.timeoutMs,
+      access.fetch);
   }
 }
 
@@ -145,6 +538,8 @@ export interface Doing {
 export interface WhoResult {
   /** Names seen recently, most recent first, each in the case it was given. */
   names: string[];
+  /** The member count of each listed room, keyed by its exact name. Omitted for agent listings. */
+  roomCounts?: Record<string, number>;
   /** The status of each listed agent that has one, by name as listed. */
   doing: Record<string, Doing>;
   /** How many more names match beyond `names`, which the daemon leaves out; 0 when it lists them all. */
@@ -386,6 +781,10 @@ export function parseWho(text: string): WhoResult {
     const space = line.indexOf(" ");
     const name = space < 0 ? line : line.slice(0, space);
     out.names.push(name);
+    const room = ROOM_COUNT.exec(line);
+    if (room && Number.isSafeInteger(Number(room[2]))) {
+      (out.roomCounts ??= {})[room[1]] = Number(room[2]);
+    }
     const d = space < 0 ? null : DOING.exec(line.slice(space + 1));
     if (d) out.doing[name] = { text: d[1], age: d[2] };
   }
@@ -393,12 +792,49 @@ export function parseWho(text: string): WhoResult {
 }
 
 interface RPCResponse {
-  result?: { content?: { type: string; text?: string }[]; isError?: boolean };
+  jsonrpc?: string;
+  id?: unknown;
+  result?: { content?: { type: string; text?: string }[]; isError?: boolean; [key: string]: unknown };
   error?: { code: number; message: string };
 }
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toolText(name: string, result: unknown): string {
+  if (!record(result) || !Array.isArray(result.content)) {
+    throw new MaircConnectionError(`tools/call ${name}: no result`);
+  }
+  const text = result.content
+    .filter((c) => record(c) && c.type === "text" && typeof c.text === "string")
+    .map((c) => c.text)
+    .join("\n");
+  if (result.isError) throw new MaircError(text);
+  return text;
+}
+
+function parseEventPage(result: Record<string, unknown>, event: EventName, limit: number): EventPage {
+  const { events, cursor, truncated, hasMore, nextPollMs } = result;
+  if (!Array.isArray(events) || events.length > limit || (cursor !== null && typeof cursor !== "string") ||
+      typeof truncated !== "boolean" || typeof hasMore !== "boolean" ||
+      typeof nextPollMs !== "number" || !Number.isSafeInteger(nextPollMs) || nextPollMs < 0) {
+    throw new MaircConnectionError("events/poll: invalid page");
+  }
+  for (const item of events) {
+    if (!record(item) || item.name !== event || typeof item.eventId !== "string" || !item.eventId ||
+        typeof item.timestamp !== "string" || !item.timestamp || !record(item.data) ||
+        typeof item.data.from !== "string" || typeof item.data.text !== "string" ||
+        typeof item.data.line !== "string" || (event === "mairc.room" && typeof item.data.room !== "string") ||
+        ("machine" in item.data && typeof item.data.machine !== "string")) {
+      throw new MaircConnectionError("events/poll: invalid event");
+    }
+  }
+  return { events: events as Event[], cursor, truncated, hasMore, nextPollMs };
+}
+
 /**
- * A connection to a mairc daemon, whose methods map one to one onto the four tools.
+ * A connection to a mairc daemon for the four chat tools and polling events.
  *
  * One client holds one MCP session; do not run its calls concurrently.
  *
@@ -427,6 +863,8 @@ export class Mairc {
   private readonly timeoutMs: number;
   private readonly doFetch: typeof fetch;
   private sessionId = "";
+  private eventsSupported?: boolean;
+  private structuredSupported = false;
   private nextId = 1;
 
   /**
@@ -500,6 +938,48 @@ export class Mairc {
   }
 
   /**
+   * Send a structured message with an explicit recipient or room and return its receipt.
+   *
+   * Use an established chat session. The daemon must advertise version 1. Use a new ID for each
+   * message. A deliberate repeat of the same payload and ID on the same live session can return
+   * the original receipt. A lost session or an uncertain outcome is reported to the caller.
+   */
+  async sendStructured(text: string, to: string | string[], message: MessageEnvelope): Promise<SendReceipt> {
+    const recipients = Array.isArray(to) ? to.join(",") : to;
+    if (typeof recipients !== "string" || !/[^, \t\n\r]/.test(recipients)) {
+      throw new TypeError("structured messages require an explicit destination");
+    }
+    const session = this.sessionId;
+    if (!session) throw new MaircError("no name: call irc_name");
+    const envelope: MessageEnvelope & { v: 1 } = { ...message, v: message.v ?? 1 };
+    if (!this.structuredSupported) {
+      const result = await this.modern("server/discover", {}, { structured: true });
+      if (session !== this.sessionId) throw new MaircConnectionError("irc_send: session changed");
+      const features = record(result._meta) ? result._meta["mairc/features"] : undefined;
+      if (!record(features) || features.message !== 1) throw new MaircStructuredUnsupportedError();
+      this.structuredSupported = true;
+    }
+    const result = await this.modern(
+      "tools/call", { name: "irc_send", arguments: { text, to: recipients } },
+      { structured: true, metadata: { "mairc/message": envelope } },
+    );
+    if (result.isError) toolText("irc_send", result);
+    const receipt = result.structuredContent;
+    if (record(receipt) && receipt.outcome === "sent") {
+      const { messageId, acceptedAt, message: echoed } = receipt;
+      const expected = Object.entries(envelope).filter(([k, value]) =>
+        ["v", "kind", "id", "corr"].includes(k) || value);
+      if (record(echoed) && Object.keys(echoed).length === expected.length &&
+        expected.every(([k, value]) => echoed[k] === value) &&
+        typeof messageId === "number" && Number.isSafeInteger(messageId) && messageId > 0 &&
+        typeof acceptedAt === "number" && Number.isSafeInteger(acceptedAt) && acceptedAt >= 0) {
+        return { message: echoed as unknown as SendReceipt["message"], messageId, acceptedAtMs: acceptedAt };
+      }
+    }
+    throw new MaircConnectionError("irc_send: invalid structured receipt");
+  }
+
+  /**
    * Unread private messages (now read), then the last n room lines, oldest first, with any notices among them.
    *
    * n is a whole number; left out, 0 or above the daemon's `max_room_lines` it means that maximum. With
@@ -527,6 +1007,41 @@ export class Mairc {
   }
 
   /**
+   * Observe one page of private or room messages without marking them read.
+   *
+   * Omit cursor to start from now. Use the returned cursor on the next poll of the same event and filters.
+   * Call name first if the session has no chat name. Polling uses this client's existing MCP session.
+   * Throws TypeError for invalid options, MaircError if there is no name, MaircEventsUnsupportedError
+   * for an older daemon, or MaircConnectionError for a failed request or invalid response.
+   */
+  async pollEvents(event: EventName, opts: PollEventsOptions = {}): Promise<EventPage> {
+    if (event !== "mairc.pm" && event !== "mairc.room") throw new TypeError("event must be mairc.pm or mairc.room");
+    if (opts.cursor != null && typeof opts.cursor !== "string") throw new TypeError("cursor must be a string or null");
+    if (opts.maxEvents !== undefined && (!Number.isSafeInteger(opts.maxEvents) || opts.maxEvents < 1)) {
+      throw new TypeError("maxEvents must be a positive integer");
+    }
+    if (this.sessionId === "") await this.initialize();
+    if (this.eventsSupported === undefined) {
+      try {
+        const result = await this.modern("server/discover", {});
+        const capabilities = result.capabilities;
+        const extensions = record(capabilities) ? capabilities.extensions : undefined;
+        this.eventsSupported = record(extensions) && record(extensions[EVENTS_EXTENSION]);
+      } catch (error) {
+        if (error instanceof MaircEventsUnsupportedError) this.eventsSupported = false;
+        throw error;
+      }
+    }
+    if (!this.eventsSupported) throw new MaircEventsUnsupportedError();
+    const maxEvents = Math.min(opts.maxEvents ?? MAX_EVENTS, MAX_EVENTS);
+    const params: Record<string, unknown> = { name: event };
+    if (opts.cursor != null) params.cursor = opts.cursor;
+    if (opts.maxEvents !== undefined) params.maxEvents = maxEvents;
+    if (opts.arguments !== undefined) params.arguments = opts.arguments;
+    return parseEventPage(await this.modern("events/poll", params), event, maxEvents);
+  }
+
+  /**
    * Call a tool by name and return its text.
    *
    * Throws `MaircError` when the daemon refuses the call (its text is the daemon's), `MaircConnectionError` when the
@@ -535,16 +1050,14 @@ export class Mairc {
   async callTool(name: string, args: Record<string, unknown>): Promise<string> {
     if (this.sessionId === "") await this.initialize();
     const resp = await this.rpc("tools/call", { name, arguments: args }, true);
-    const result = resp.result;
-    if (!result || !Array.isArray(result.content)) {
-      throw new MaircConnectionError(`tools/call ${name}: no result`);
-    }
-    const text = result.content
-      .filter((c) => c.type === "text")
-      .map((c) => c.text ?? "")
-      .join("\n");
-    if (result.isError) throw new MaircError(text);
-    return text;
+    return toolText(name, resp.result);
+  }
+
+  /** Open an inbox using the current bearer token and a separate caller-held key. */
+  noticeInbox(key?: string): NoticeInbox {
+    return new NoticeInbox(() => ({
+      url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
+    }), key);
   }
 
   private readToken(): string {
@@ -564,6 +1077,8 @@ export class Mairc {
     };
     const prev = this.sessionId;
     this.sessionId = "";
+    this.eventsSupported = undefined;
+    this.structuredSupported = false;
     const { resp, headers } = await this.post({ jsonrpc: "2.0", id: this.nextId++, method: "initialize", params }, {
       init: true,
       prev,
@@ -584,9 +1099,44 @@ export class Mairc {
     return resp;
   }
 
+  private async modern(
+    method: string, params: Record<string, unknown>,
+    opts: { structured?: boolean; metadata?: Record<string, unknown> } = {},
+  ): Promise<Record<string, unknown>> {
+    const id = this.nextId++;
+    const { resp } = await this.post({
+      jsonrpc: "2.0", id, method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
+          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: VERSION },
+          "io.modelcontextprotocol/clientCapabilities": { extensions: { [EVENTS_EXTENSION]: {} } },
+          ...opts.metadata,
+        },
+      },
+    }, { modern: true });
+    if (!resp || resp.jsonrpc !== "2.0" || resp.id !== id) {
+      throw new MaircConnectionError(method + ": invalid JSON-RPC response");
+    }
+    if (resp.error) {
+      const { code, message } = resp.error;
+      if (code === -32601 || code === -32022 || code === -32026) {
+        if (opts.structured) throw new MaircStructuredUnsupportedError();
+        throw new MaircEventsUnsupportedError();
+      }
+      if (code === -32024 && typeof message === "string") throw new MaircError(message);
+      throw new MaircConnectionError(method + ": " + message + " (" + code + ")");
+    }
+    if (!record(resp.result) || resp.result.resultType !== "complete") {
+      throw new MaircConnectionError(method + ": invalid result");
+    }
+    return resp.result;
+  }
+
   private async post(
     body: Record<string, unknown>,
-    o: { init?: boolean; prev?: string; retry?: boolean; tokenRetried?: boolean },
+    o: { init?: boolean; prev?: string; retry?: boolean; tokenRetried?: boolean; modern?: boolean },
   ): Promise<{ resp: RPCResponse | null; headers: Headers }> {
     const headers: Record<string, string> = {
       Authorization: "Bearer " + this.token,
@@ -599,7 +1149,13 @@ export class Mairc {
       if (o.prev) headers["Mcp-Session-Id"] = o.prev;
     } else {
       headers["Mcp-Session-Id"] = this.sessionId;
-      headers["MCP-Protocol-Version"] = PROTOCOL_VERSION;
+      headers["MCP-Protocol-Version"] = o.modern ? MODERN_VERSION : PROTOCOL_VERSION;
+    }
+    if (o.modern) {
+      headers["Mcp-Method"] = String(body.method);
+      if ((body.method === "events/poll" || body.method === "tools/call") && record(body.params)) {
+        headers["Mcp-Name"] = String(body.params.name);
+      }
     }
     let r: Response;
     try {
@@ -607,12 +1163,13 @@ export class Mairc {
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        redirect: o.modern ? "manual" : "follow",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {
       throw new MaircConnectionError(`mairc daemon unavailable at ${this.url}: ${(e as Error).message}`);
     }
-    if (r.status === 401 && !this.tokenFromOption && !o.tokenRetried) {
+    if (r.status === 401 && !this.tokenFromOption && !o.tokenRetried && !(o.modern && body.method === "tools/call")) {
       await r.body?.cancel();
       this.token = this.readToken();
       return this.post(body, { ...o, tokenRetried: true });
@@ -627,7 +1184,7 @@ export class Mairc {
       await r.body?.cancel();
       return { resp: null, headers: r.headers };
     }
-    if (r.status !== 200) {
+    if (r.status !== 200 && !(o.modern && r.status === 400)) {
       await r.body?.cancel();
       throw new MaircConnectionError(`${String(body.method)}: daemon answered ${r.status}`);
     }
