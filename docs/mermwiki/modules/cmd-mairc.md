@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
+last_checked_commit: 3d3b5f766ff32f3971b2cb21d880eda2942559b9
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

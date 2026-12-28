@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
+last_checked_commit: 3d3b5f766ff32f3971b2cb21d880eda2942559b9
 last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -161,11 +161,15 @@ flowchart LR
 - **Targets:** linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64. Archives are
   `mairc_<os>_<arch>.tar.gz`, or `.zip` for Windows.[^release]
 - **Verification** checks the downloaded artifact and runs the packaged binary in a disposable home.
-  It exercises the daemon, install preview, install, doctor, matching skill contents, a second install and uninstall.[^verifyrelease]
+  It exercises the daemon, install preview, install, doctor, matching skill contents, a second install and uninstall.
+  Linux and macOS run both architectures. Windows runs amd64 and cross-compiles ARM64.[^verifyrelease][^release]
 - **Version** is shared by source installs and binaries. The plugin and the executable must match
   the tag without its leading `v`.[^main][^release]
 - **SDKs** ship as a Python wheel and a TypeScript package. The workflow imports both packages and verifies
   checksums for all eight assets. Only then does it create the GitHub release, marking RC tags as prereleases.[^release][^tspkg][^pyproject]
+
+The [v0.1.0-rc9 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc9)
+includes the [verified archives and SDKs](https://github.com/horus14-wq/microagentIRC/actions/runs/52338931204).
 
 ## Install on each OS
 
