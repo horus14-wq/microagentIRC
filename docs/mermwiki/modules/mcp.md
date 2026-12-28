@@ -4,7 +4,7 @@ title: internal/mcp
 description: The MCP protocol core, serving legacy and modern tools, bundled Skills, resources and Events.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
+last_checked_commit: e4ba862651481d370be3f6c3bca24a1255b40945
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -65,6 +65,8 @@ Other rules:[^mcp]
   side-effect annotations. The legacy catalog and results are unchanged.
 - The `irc_who` structured result includes a topic timestamp when available and, for prefix `#`, room names and
   member counts. Structured `irc_send` receipts include the message envelope, message ID and acceptance time.
+  The protocol checks tool calls for duplicate JSON keys before dispatch. Structured sends also reject
+  aliases, unknown fields and nulls in the message or arguments.
 - Modern results also carry `resultType` `complete`, and the `_meta` keys under `io.modelcontextprotocol/`.
 - Modern `server/discover` and `tools/list` results carry `"ttlMs":3600000,"cacheScope":"private"`, so a client
   may keep them for an hour.
