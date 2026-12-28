@@ -1155,6 +1155,11 @@ func (s *Store) ReleaseName(ctx context.Context, name string) error {
 		} else if n == 0 {
 			return core.ErrUnknown
 		}
+		// A deliberate release revokes all routes, even if a reconnect has
+		// already detached this agent's seat. Never pass them to the next holder.
+		if _, err = tx.ExecContext(ctx, "DELETE FROM notice_route WHERE name=?", name); err != nil {
+			return err
+		}
 		_, err = s.exec(ctx, tx, "DropNameBindings", name)
 		return err
 	})

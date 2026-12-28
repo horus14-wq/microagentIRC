@@ -105,6 +105,45 @@ func TestNoticeReplayAndOwnership(t *testing.T) {
 	}
 }
 
+func TestNoticesSurviveReverseSeatReconnect(t *testing.T) {
+	f := boundFixture(t)
+	const seat = "@pc/cwd:/work"
+	names := []string{"xray", "yank"}
+	grants := []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	inboxes := []string{strings.Repeat("1", 64), strings.Repeat("2", 64)}
+	nameClient := func(i int) string {
+		t.Helper()
+		id, _ := attach(t, f, seat, 100+i)
+		if got := call(t, f.srv, id, "irc_name", `{"name":"`+names[i]+`"}`); got != "you are "+names[i] {
+			t.Fatal(got)
+		}
+		return id
+	}
+	for i := range names {
+		headers := map[string]string{headerSession: nameClient(i), "X-Mairc-Inbox": inboxes[i]}
+		sendNotice(t, f, headers, `{"action":"register","job":"same","ttl":120,"grant":"`+grants[i]+`"}`, 200)
+	}
+	// Both clients lose the daemon-assigned seat suffix. Their original shared seat
+	// is claimed by the second client when the old sessions stop counting as live.
+	f.clock.add(watchGrace + time.Second)
+	second := nameClient(1)
+	first := nameClient(0)
+	for i, session := range []string{first, second} {
+		headers := map[string]string{"Authorization": "Notice " + grants[i]}
+		sendNotice(t, f, headers, strings.Replace(completion, "all clear", names[i], 1), 200)
+		empty := sendNotice(t, f, map[string]string{headerSession: session, "X-Mairc-Inbox": strings.Repeat("3", 64)}, `{"action":"poll"}`, 200)
+		if len(empty.Items) > 0 {
+			t.Fatal("seat inherited an inbox")
+		}
+	}
+	for i := range names {
+		page := sendNotice(t, f, map[string]string{"X-Mairc-Inbox": inboxes[i]}, `{"action":"poll"}`, 200)
+		if len(page.Items) != 1 || page.Items[0].Summary != names[i] {
+			t.Fatalf("wrong inbox for %s", names[i])
+		}
+	}
+}
+
 func TestNoticeMachineRestrictions(t *testing.T) {
 	f, token := machineFixture(t)
 	_, id := attachAs(f, token, "@pc2/tmux:%1")

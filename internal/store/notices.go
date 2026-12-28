@@ -9,8 +9,9 @@ import (
 	"github.com/horus14-wq/microagentIRC/internal/core"
 )
 
-// Installed after the legacy agent-table rebuild. Releasing a name or changing
-// its seat invalidates all the associated grants in the same transaction.
+// Installed after the legacy agent-table rebuild. Remove the old seat trigger on
+// upgrade. An implicit seat move is routine when two clients reconnect in reverse.
+// Only ReleaseName and forgetting the agent revoke routes by name.
 const noticeSchema = `
 CREATE TABLE IF NOT EXISTS notice_route (
  grant_hash TEXT PRIMARY KEY, owner_hash TEXT NOT NULL, issuer TEXT NOT NULL,
@@ -25,9 +26,7 @@ CREATE TABLE IF NOT EXISTS notice_update (
  offered INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0,
  UNIQUE(route,update_key)
 );
-CREATE TRIGGER IF NOT EXISTS drop_notices_on_release
-AFTER UPDATE OF seat, name ON agent WHEN OLD.seat IS NOT NEW.seat OR OLD.name IS NOT NEW.name
-BEGIN DELETE FROM notice_route WHERE name = OLD.name; END;
+DROP TRIGGER IF EXISTS drop_notices_on_release;
 CREATE TRIGGER IF NOT EXISTS drop_notices_on_forget
 AFTER DELETE ON agent BEGIN DELETE FROM notice_route WHERE name = OLD.name; END;`
 

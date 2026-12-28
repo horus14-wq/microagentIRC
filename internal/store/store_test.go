@@ -291,6 +291,33 @@ func TestUpsertAgent(t *testing.T) {
 // mairc-agent-prune-ah5: PruneAgents forgets agents seen before the cutoff, unless one has an unread private
 // message or its name is kept (compared without case); a forgotten agent's bindings go with it.
 // ReleaseName unbinds the seat and the hook sessions of a name (any case) and keeps the agent and its unread mail.
+func TestNoticeUpgradePreservesDetachedOwner(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "notices.db")
+	s, err := Open(ctx, path)
+	must(t, err)
+	now := start()
+	must(t, s.UpsertAgent(ctx, "owner", "desk", now))
+	_, err = s.ApplyNotice(ctx, core.NoticeCommand{Action: "register", Owner: "owner-hash", Grant: "grant-hash", Issuer: "issuer", Name: "owner", Seat: "desk", Job: "check", Now: ms(now), Deadline: ms(now.Add(time.Hour))})
+	must(t, err)
+	_, err = s.db.ExecContext(ctx, `CREATE TRIGGER drop_notices_on_release AFTER UPDATE OF seat ON agent
+	BEGIN DELETE FROM notice_route WHERE name=OLD.name; END`)
+	must(t, err)
+	must(t, s.Close())
+
+	s, err = Open(ctx, path)
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	must(t, s.UpsertAgent(ctx, "other", "desk", now))
+	if issuer, err := s.NoticeIssuer(ctx, "grant-hash"); err != nil || issuer != "issuer" {
+		t.Fatalf("route lost during implicit seat change: %q %v", issuer, err)
+	}
+	must(t, s.ReleaseName(ctx, "OWNER"))
+	if _, err := s.NoticeIssuer(ctx, "grant-hash"); !errors.Is(err, core.ErrNoRoute) {
+		t.Fatal("explicit release did not revoke detached owner's route")
+	}
+}
+
 func TestReleaseName(t *testing.T) {
 	ctx := context.Background()
 	t0 := start()
