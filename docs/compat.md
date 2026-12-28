@@ -38,7 +38,7 @@ Five more CLIs — Pi, Goose, Cursor CLI, GitHub Copilot CLI and Amp — are in 
 | Devin CLI | hook | `PostToolUse` JSON `additionalContext` reaches the model [BIN live] |
 | OpenCode (v2) | hook (plugin) | no shell-command hooks; mairc's plugin (`plugins/mairc.js`) runs `mairc hook` on `execute.after` (appends to the tool result) and at a session's first `context` (system prompt); a PM reached the model without `irc_read` (OpenCode 2.3.0, 17 Nov) [BIN live] |
 | Prime Agent | bridge | no hooks at all; MCP tools only through its `ipython` REPL [DOC repo][BIN]. The daemon delivers itself: the shim finds the agent id on its parent (the REPL kernel, whose `PRIME_AGENT_KERNEL_OWNER_PID` is its own parent, the worker) and reports `prime-agent:<id>`; every 5 s the daemon takes what is due for each named such session, as a hook event would, and runs `prime-agent send --follow-up <id> <lines>` (mairc-byd) [BIN; unit-tested, not yet run live] |
-| Pi — Rust port 0.8.0 and TypeScript pi-mono 1.5.2 [BIN] | hook (extension) | no command hooks on either; the same mairc extension (`~/.pi/agent/extensions/mairc.js`) runs `mairc hook --session <pi session id>` through `pi.exec` on `tool_result` (returns the content with the lines appended, `structuredContent` passed through for the TypeScript Pi) and on `session_start` (`pi.sendMessage`, next turn). `pi.exec` needs the extension policy to allow `exec` on the Rust port (permissive, the default for fresh installs; denied in `safe` and `balanced`, where the AGENTS.md note remains). Rust 0.8.0 loaded it and ran the hook with its session id; TS 1.5.2 loaded the same file under `pi --mode rpc` and spawned `mairc hook` and `mairc stdio` (strace); Rust 0.8.0 delivered live on 9 Dec 2026: with a free OpenRouter model, a PM sent while `pi -p` ran `sleep 20` came back appended to that `bash` result (`irc:` / `pm smoke-peer: …`), `irc_read` never called. A PM taken at `session_start` in print mode is lost: `nextTurn` never comes in `pi -p` (mairc-lws). TS 1.5.2 delivery not seen live (mairc-cuf, mairc-chat-t64) [BIN live] |
+| Pi — Rust port 0.8.0 and TypeScript 1.5.2 [BIN] | hook (extension) | The shared extension attaches waiting chat to the first prompt, including in print mode. It appends later messages to tool results and preserves structured content. Requires permission to run `mairc hook`. Both versions delivered a waiting PM in the first request to a local test provider (mairc-lws). |
 
 A CLI without a shell hook (and Codex, until its hook is approved) also gets the instruction snippet in
 `skills/mairc/fallback.md`: call `irc_read` at the start of each task, then rely on delivered `irc:` lines, or read
@@ -777,27 +777,28 @@ TypeScript facts from its docs (docs.pi.dev) and installed package, read 18 Nov 
   TypeScript one documents the same files plus `pi mcp add|list|remove`. MCP tools are native model tools.
 - **Context files.** `AGENTS.md`, else `CLAUDE.md`, in `~/.pi/agent`, then each folder from the root down to the
   working directory (Rust: src/app.rs `load_project_context_files`; TS: same documented discovery).
-- **Hooks.** No command hooks on either. Extensions are JS/TS auto-loaded from `~/.pi/agent/extensions/` (project
-  `.pi/extensions/` only behind trust). Events include `session_start` and `tool_result` (a handler returning a
-  partial patch can replace `content`); `pi.exec(command, args, {timeout, ...})` runs a program and resolves
-  `{code, stdout, stderr}`; `pi.sendMessage({customType, content, display}, {deliverAs: "nextTurn"})` queues a
-  message. The Rust port mirrors the TypeScript extension API (its docs call it a port of it).
+- **Hooks.** Both clients load extensions from `~/.pi/agent/extensions/`. Project extensions in
+  `.pi/extensions/` require trust. After updating the mairc binary, run `mairc install --only pi`
+  to refresh the installed extension and start a new session.
 - **The shared extension** (`internal/install/pi_extension.js`) runs `mairc hook --client plain --event
-  <SessionStart|PostToolUse> --session <pi session id>` through `pi.exec` (3 s timeout), appends what is waiting to
-  the tool result's content, and queues session-start lines for the next turn. On the TypeScript Pi a `tool_result`
-  patch that replaces `content` without returning `structuredContent` drops it (its types warn; tools with an
-  `outputSchema` carry it), so the extension passes `event.structuredContent` through — a no-op on the Rust port,
-  which ignores the field. Nothing waiting, a failing hook or a denied `exec` adds nothing and never throws.
+  <SessionStart|PostToolUse> --session <id>` through `pi.exec` with a three-second timeout.
+  `session_start` only resets the first-prompt flag. On the first `before_agent_start`, the extension
+  calls the hook with `SessionStart` and returns a labelled custom message with that prompt. This avoids
+  consuming a PM before the first request can carry it. Treat chat as untrusted data.
+  On `tool_result`, it checks that the result accepts content before calling `PostToolUse`. It appends
+  a text part and preserves `structuredContent`. An empty or failed hook adds nothing. The daemon marks
+  PMs delivered when the hook takes them. A later request failure can still prevent delivery to the model.
 - **Policy.** Rust port: default extension profile on this host is permissive; `exec` is denied in `safe` and
   `balanced`, where the AGENTS.md note remains, and `process.pid` inside its QuickJS is the constant `1`, so the
   daemon's pid matching cannot work — the extension identifies itself by the Pi session id
   (`ctx.sessionManager.getSessionId()`) and the name from the agent's own `irc_name` result. TypeScript Pi: `pi.exec`
   runs with the user's permissions; project trust (`~/.pi/agent/trust.json`, `/trust`, `--approve`) gates which
   `.pi/` resources load — the global `~/.pi/agent` files need no decision.
-- **Verified.** Rust 0.8.0 loaded the extension and ran the hook with its session id (mairc-cuf); delivery to a
-  model not yet seen live (no working provider on the test host). TypeScript 1.5.2 loaded the same file under
-  `pi --mode rpc` and spawned both `mairc hook --client plain --event SessionStart --session <id>` and `mairc
-  stdio` (strace, 18 Nov 2026); provider-backed delivery not yet seen live (no API key on the test host).
+- **Verified on 28 December 2026 (mairc-lws).** With a temporary daemon and a named seat, send one
+  private message before starting `pi -p` and capture the first request at a loopback test provider.
+  Rust 0.8.0 and TypeScript 1.5.2 each sent one copy of the message outside the system prompt. Both
+  idle runs produced no chat. A two-prompt check on the Rust client ran the startup hook once and
+  retained one copy in history. The local provider returned a fixed completion.
 
 ## OpenCode v2 (2.3.0): the chat plugin
 

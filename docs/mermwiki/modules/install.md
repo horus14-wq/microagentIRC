@@ -4,7 +4,7 @@ title: internal/install
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 1ff29b5a4100268462062d79605eb3abedac8a43
+last_checked_commit: 95166947a3b6d634e06e4470963bee3b3dd68e71
 last_checked_scope: internal/install/*.go, internal/install/*.js, internal/install/testdata, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -89,6 +89,8 @@ its configuration directories exists under home.[^clis]
 Notes on the table:[^clis]
 
 - Fallback instruction files and the skill are written only in user scope.
+- The shared extension reads waiting chat with the first prompt in each session. A single-turn
+  request carries the message immediately. Later tool results keep their structured content.[^pi-js]
 - Each CLI gets the skill in its own folder, even where it also reads another CLI's (Grok, Devin and OpenCode
   read `~/.agents/skills` or `~/.claude/skills` too), so each CLI's setup and uninstall stays its own; such a CLI
   may list the skill twice. The folders and their sources are in `docs/compat.md`, "Skills".[^compat]

@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
+last_checked_commit: 95166947a3b6d634e06e4470963bee3b3dd68e71
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -263,7 +263,7 @@ Delivered text is `irc:` followed by the lines. The join line is printed as it i
 | Devin | same command, from config.json or hooks.v1.json; detected by `DEVIN_PROJECT_DIR` | `SessionStart`, `UserPromptSubmit`, `PostToolUse` | the JSON form on every event |
 | Antigravity (`agy`) | `<bin> hook --client agy --event <E>` from hooks.json | `SessionStart`, `PreInvocation` | `{"injectSteps":[{"ephemeralMessage":"irc:\n..."}]}` |
 | OpenCode | the plugin runs `<bin> hook --client plain --event <E>` with `{hook_event_name, session_id, tool_name, tool_response}` on stdin | `PostToolUse` after a tool, `SessionStart` at the first model request of a session | plain text; the plugin appends it to the tool result or the system prompt |
-| Pi | the extension runs `<bin> hook --client plain --event <E> [--session <id>]` | `PostToolUse` on `tool_result`, `SessionStart` on `session_start` | plain text; appended to the tool result, or sent as a next-turn message |
+| Pi | the extension runs `<bin> hook --client plain --event <E> [--session <id>]` | `SessionStart` on the first `before_agent_start`, `PostToolUse` on a usable `tool_result` | labelled custom message with the first prompt, appended text for tool results |
 | Prime Agent | no hook. The daemon's bridge takes what a hook event would deliver, every 5 s, for each named session reported as `prime-agent:<id>` | n/a | `prime-agent send <id> -- "irc:\n..."` |
 
 Sources: hook, install, plugin and extension files, and the bridge.[^hook][^install][^clis][^ocplugin][^piext][^bridge]
