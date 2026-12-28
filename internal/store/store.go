@@ -1,5 +1,5 @@
-// Package store is the SQLite database of mairc. It implements core.Store and nothing else: it stores what it is
-// given. Rules (cooldowns, limits, names) live in internal/chat.
+// Package store implements SQLite persistence for chat, private notices and peer reviews.
+// The chat rules (cooldowns, limits, names) live in internal/chat.
 //
 // All access goes through one connection, so every method is serialized. That is fast enough for a chat of a few
 // dozen agents and keeps a later port simple: one connection behind a mutex.
@@ -131,6 +131,10 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 	if err := addColumn(ctx, db, "notice_route", "origin", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("add notice origin: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, reviewSchema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply review schema: %w", err)
 	}
 	queries, err := parseQueries(queriesSQL)
 	if err != nil {
@@ -1162,6 +1166,9 @@ func (s *Store) ReleaseName(ctx context.Context, name string) error {
 		// A deliberate release revokes all routes, even if a reconnect has
 		// already detached this agent's seat. Never pass them to the next holder.
 		if _, err = tx.ExecContext(ctx, "DELETE FROM notice_route WHERE name=?", name); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM review_binding WHERE name=?", name); err != nil {
 			return err
 		}
 		_, err = s.exec(ctx, tx, "DropNameBindings", name)

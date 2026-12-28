@@ -1003,7 +1003,8 @@ INSERT INTO hook_session VALUES ('sess', 'dog', 1);`)
 		must(t, s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM agent), (SELECT COUNT(*) FROM message),
 			(SELECT COUNT(*) FROM delivery), (SELECT group_concat(name, ',' ORDER BY name) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL)`).
 			Scan(&agentsN, &messages, &deliveries, &indexes))
-		const wantIndexes = "agent_room_room,delivery_unread,message_at,message_in_room,notice_expiry,send_expiry"
+		const wantIndexes = "agent_room_room,delivery_unread,message_at,message_in_room,notice_expiry," +
+			"review_expiry,review_from,review_history,review_to,send_expiry"
 		if agentsN != 2 || messages != 3 || deliveries != 2 || indexes != wantIndexes {
 			t.Fatalf("open %d: %d agents, %d messages, %d deliveries, indexes %s", open, agentsN, messages, deliveries, indexes)
 		}

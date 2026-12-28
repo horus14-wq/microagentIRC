@@ -125,7 +125,7 @@ func (s *server) noteRefused(path string, status int, kind string) {
 // what it likes into the log through the path.
 func endpoint(path string) string {
 	switch path {
-	case "/mcp", "/v1/hook", "/v1/reload", "/v1/release", "/v1/status", "/v1/watch", "/v1/tail", "/v1/notices":
+	case "/mcp", "/v1/hook", "/v1/reload", "/v1/release", "/v1/status", "/v1/watch", "/v1/tail", "/v1/notices", "/v1/reviews":
 		return path
 	}
 	return "other"

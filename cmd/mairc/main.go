@@ -37,7 +37,7 @@ import (
 // version is the release; release builds set it with -ldflags "-X main.version=..." to the tag without its "v".
 var version = "0.1.0"
 
-const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|version"
+const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version"
 
 // controlTimeout bounds `mairc status` and the reload `mairc config set` asks for.
 const controlTimeout = time.Second
@@ -58,6 +58,8 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		return runHook(args[1:], getenv, stdin, stdout)
 	case "notify", "inbox":
 		return runNotice(args, getenv, stdin, stdout, stderr)
+	case "review":
+		return runReview(args[1:], getenv, stdin, stdout, stderr)
 	case "version":
 		if !noArgs("version", args[1:], stderr) {
 			return 2

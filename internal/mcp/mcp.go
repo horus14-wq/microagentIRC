@@ -183,7 +183,7 @@ func discoverResult(name, version string, events bool) []byte {
 	writeString(&b, name)
 	b.WriteString(`,"version":`)
 	writeString(&b, version)
-	b.WriteString(`},"mairc/features":{"message":1,"notices":1}}}`)
+	b.WriteString(`},"mairc/features":{"message":1,"notices":1,"reviews":1}}}`)
 	return b.Bytes()
 }
 

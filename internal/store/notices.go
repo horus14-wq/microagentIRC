@@ -33,10 +33,13 @@ AFTER DELETE ON agent BEGIN DELETE FROM notice_route WHERE name = OLD.name; END;
 
 const replayMS = int64(24 * time.Hour / time.Millisecond)
 
-// PruneCoordination removes expired notice routes and send receipts even when all clients are idle.
+// PruneCoordination removes expired notices, receipts and reviews even when all clients are idle.
 func (s *Store) PruneCoordination(ctx context.Context, now time.Time) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM notice_route WHERE retain_until<=?", ms(now)); err != nil {
+			return err
+		}
+		if err := pruneReviews(ctx, tx, ms(now)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM send_receipt WHERE accepted_ms<=?", ms(now.Add(-retryWindow)))

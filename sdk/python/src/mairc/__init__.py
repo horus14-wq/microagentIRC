@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Literal
 
@@ -42,6 +43,7 @@ __all__ = [
     "MaircError",
     "MaircEventsUnsupportedError",
     "MaircNoticeError",
+    "MaircReviewError",
     "MaircStructuredUnsupportedError",
     "Message",
     "MessageEnvelope",
@@ -51,6 +53,10 @@ __all__ = [
     "NoticePage",
     "NoticeProducer",
     "NoticeState",
+    "Review",
+    "ReviewResponseState",
+    "ReviewState",
+    "Reviews",
     "SendReceipt",
     "Who",
     "base_url",
@@ -70,9 +76,14 @@ _EVENTS_EXTENSION = "io.modelcontextprotocol/events"
 _META = "io.modelcontextprotocol/"
 _MAX_EVENTS = 100
 _NOTICE_LIMIT = 64 * 1024
-_NOTICE_KEY = re.compile(r"[0-9a-f]{64}")
-_NOTICE_LABEL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_REVIEW_LIMIT = 512 * 1024
+_PRIVATE_KEY = re.compile(r"[0-9a-f]{64}")
+_ASCII_LABEL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 _NOTICE_STATES = ("progress", "completed", "failed", "cancelled")
+_REVIEW_ID = re.compile(r"[0-9a-f]{32}")
+_REVIEW_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,23}")
+_REVIEW_STATES = ("pending", "accepted", "declined", "completed", "failed", "expired", "cancelled")
+_REVIEW_RESPONSES = ("accepted", "declined", "progress", "completed", "failed")
 
 _DEFAULT_LISTEN = "127.0.0.1:4747"
 _MAX_HOST = 63
@@ -158,6 +169,40 @@ class MaircNoticeError(MaircError):
         """Report the daemon's HTTP status without printing request data."""
         self.status = status
         super().__init__(f"notices: daemon answered {status}")
+
+
+class MaircReviewError(MaircError):
+    """A peer review request was refused, with its HTTP status and no credential details."""
+
+    def __init__(self, status: int) -> None:
+        """Report the daemon's HTTP status without printing request data."""
+        self.status = status
+        reason = {
+            400: "invalid request", 401: "authentication required", 403: "review not allowed",
+            404: "review not found", 409: "review conflict", 429: "review limit exceeded",
+            503: "reviews unavailable",
+        }.get(status)
+        super().__init__(f"reviews: {reason} ({status})" if reason else f"reviews: daemon answered {status}")
+
+
+ReviewState = Literal["pending", "accepted", "declined", "completed", "failed", "expired", "cancelled"]
+ReviewResponseState = Literal["accepted", "declined", "progress", "completed", "failed"]
+
+
+@dataclass(frozen=True)
+class Review:
+    """A review request and its latest state, with timestamps in Unix milliseconds."""
+
+    id: str
+    from_: str
+    to: str
+    text: str
+    state: ReviewState
+    reply: str
+    revision: int
+    created_ms: int
+    updated_ms: int
+    deadline_ms: int
 
 
 NoticeState = Literal["progress", "completed", "failed", "cancelled"]
@@ -523,14 +568,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _notice_key(value: str) -> str:
-    if not isinstance(value, str) or not _NOTICE_KEY.fullmatch(value):
-        raise ValueError("Notice key must be 64 lowercase hexadecimal characters")
+def _private_key(value: str, purpose: str) -> str:
+    if not isinstance(value, str) or not _PRIVATE_KEY.fullmatch(value):
+        raise ValueError(f"{purpose} key must be 64 lowercase hexadecimal characters")
     return value
 
 
 def _notice_label(value: str) -> str:
-    if not isinstance(value, str) or not _NOTICE_LABEL.fullmatch(value):
+    if not isinstance(value, str) or not _ASCII_LABEL.fullmatch(value):
         raise ValueError("Notice IDs must be 1 to 64 ASCII letters, digits or -_.:")
     return value
 
@@ -565,9 +610,13 @@ def _parse_notice_page(result: Any) -> NoticePage:
     return NoticePage(items, cursor, deadline_ms=deadline, **flags)
 
 
-def _notice_post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: float) -> NoticePage:
+def _private_post(
+    service: Literal["notices", "reviews"], url: str, headers: dict[str, str], body: dict[str, Any], timeout: float,
+) -> Any:
+    refused = MaircNoticeError if service == "notices" else MaircReviewError
+    limit = _NOTICE_LIMIT if service == "notices" else _REVIEW_LIMIT
     request = urllib.request.Request(
-        url.rstrip("/") + "/v1/notices",
+        url.rstrip("/") + "/v1/" + service,
         data=json.dumps(body).encode(),
         headers={**headers, "Content-Type": "application/json", "Accept": "application/json"},
         method="POST",
@@ -576,19 +625,23 @@ def _notice_post(url: str, headers: dict[str, str], body: dict[str, Any], timeou
     try:
         with opener.open(request, timeout=timeout) as response:
             if response.status != 200:
-                raise MaircNoticeError(response.status)
-            data = response.read(_NOTICE_LIMIT + 1)
+                raise refused(response.status)
+            data = response.read(limit + 1)
     except urllib.error.HTTPError as error:
         error.close()
-        raise MaircNoticeError(error.code) from None
-    except OSError:
-        raise MaircConnectionError("notices: request failed") from None
-    if len(data) > _NOTICE_LIMIT:
-        raise MaircConnectionError("notices: response exceeds size limit")
+        raise refused(error.code) from None
+    except (OSError, HTTPException):
+        raise MaircConnectionError(f"{service}: request failed") from None
+    if len(data) > limit:
+        raise MaircConnectionError(f"{service}: response exceeds size limit")
     try:
-        return _parse_notice_page(json.loads(data))
+        return json.loads(data)
     except ValueError:
-        raise MaircConnectionError("notices: invalid response") from None
+        raise MaircConnectionError(f"{service}: invalid response") from None
+
+
+def _notice_post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: float) -> NoticePage:
+    return _parse_notice_page(_private_post("notices", url, headers, body, timeout))
 
 
 class NoticeProducer:
@@ -597,7 +650,7 @@ class NoticeProducer:
     def __init__(self, url: str, grant: str, *, timeout: float = 10.0) -> None:
         """Bind a producer to a trusted daemon URL and its grant without opening an MCP session."""
         self._url = url
-        self._grant = _notice_key(grant)
+        self._grant = _private_key(grant, "Notice")
         self._timeout = timeout
 
     @property
@@ -633,7 +686,7 @@ class NoticeInbox:
     def __init__(self, client: Mairc, key: str | None = None) -> None:
         """Use a caller-held key or generate one with no implicit storage."""
         self._client = client
-        self._key = secrets.token_hex(32) if key is None else _notice_key(key)
+        self._key = secrets.token_hex(32) if key is None else _private_key(key, "Notice")
 
     @property
     def key(self) -> str:
@@ -701,6 +754,116 @@ class NoticeInbox:
         wait = body.get("wait_ms", 0)
         timeout = max(self._client._timeout, wait / 1000 + 1) if wait else self._client._timeout
         return _notice_post(self._client.url, headers, body, timeout)
+
+
+def _review_id(value: str) -> str:
+    if not isinstance(value, str) or not _REVIEW_ID.fullmatch(value):
+        raise ValueError("Review ID must be 32 lowercase hexadecimal characters")
+    return value
+
+
+def _review_op(value: str) -> str:
+    if not isinstance(value, str) or not _ASCII_LABEL.fullmatch(value):
+        raise ValueError("Review operation ID must be 1 to 64 ASCII letters, digits or -_.:")
+    return value
+
+
+def _review_revision(value: int) -> int:
+    if type(value) is not int or not 1 <= value <= 2**53 - 1:
+        raise ValueError("Review revision must be a positive integer")
+    return value
+
+
+def _review_text(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 256 or not value.isprintable():
+        raise ValueError("Review text must be one printable line of at most 256 characters")
+    return value
+
+
+def _parse_reviews(result: Any) -> list[Review]:
+    try:
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise ValueError
+        items = []
+        for item in result["items"]:
+            if (
+                not isinstance(item, dict) or item.get("state") not in _REVIEW_STATES
+                or not all(isinstance(item.get(k), str) for k in ("from", "to", "text", "reply"))
+            ):
+                raise ValueError
+            times = [item.get(k) for k in ("created_ms", "updated_ms", "deadline_ms")]
+            if not all(type(t) is int and 0 <= t <= 2**53 - 1 for t in times):
+                raise ValueError
+            items.append(Review(_review_id(item.get("id")), item["from"], item["to"], item["text"], item["state"],
+                                item["reply"], _review_revision(item.get("revision")), *times))
+        return items
+    except ValueError:
+        raise MaircConnectionError("reviews: invalid response") from None
+
+
+class Reviews:
+    """Manage directed peer reviews with the client's bearer token and a separate review key."""
+
+    def __init__(self, client: Mairc, key: str | None = None) -> None:
+        """Use a caller-held key or generate one without storing it on disk."""
+        self._client = client
+        self._key = secrets.token_hex(32) if key is None else _private_key(key, "Review")
+
+    @property
+    def key(self) -> str:
+        """Retrieve this party's key for private storage under the caller's control."""
+        return self._key
+
+    def bind(self) -> None:
+        """Bind this key to the name on the client's existing non-acting session."""
+        session = self._client._session
+        if not session:
+            raise MaircConnectionError("reviews: call name before binding")
+        if self._post({"action": "bind"}, session=session):
+            raise MaircConnectionError("reviews: invalid bind response")
+
+    def request(self, to: str, text: str, op: str, *, ttl: int = 3600) -> Review:
+        """Request a named peer's review using a stable operation ID and a TTL in seconds."""
+        if not isinstance(to, str) or not _REVIEW_NAME.fullmatch(to) or to.lower() in ("all", "room", "system", "irc"):
+            raise ValueError("Review recipient must be a valid agent name")
+        if type(ttl) is not int or not 1 <= ttl <= 86400:
+            raise ValueError("Review TTL must be 1 to 86400 seconds")
+        return self._one({"action": "request", "to": to, "text": _review_text(text), "op": _review_op(op), "ttl": ttl})
+
+    def inbox(self) -> list[Review]:
+        """List reviews the daemon has for this reviewer without changing their state."""
+        return self._post({"action": "inbox"})
+
+    def status(self, id: str) -> Review:
+        """Read the current state of a review in which this key represents a party."""
+        return self._one({"action": "status", "id": _review_id(id)})
+
+    def respond(self, id: str, revision: int, state: ReviewResponseState, op: str, text: str | None = None) -> Review:
+        """Respond as the reviewer to the given revision with optional one-line text."""
+        if state not in _REVIEW_RESPONSES:
+            raise ValueError("Invalid review response state")
+        body = {"action": "respond", "id": _review_id(id), "revision": _review_revision(revision),
+                "state": state, "op": _review_op(op)}
+        if text is not None:
+            body["text"] = "" if text == "" else _review_text(text)
+        return self._one(body)
+
+    def cancel(self, id: str, revision: int, op: str) -> Review:
+        """Cancel the given revision of this party's review request."""
+        return self._one({"action": "cancel", "id": _review_id(id), "revision": _review_revision(revision),
+                          "op": _review_op(op)})
+
+    def _one(self, body: dict[str, Any]) -> Review:
+        items = self._post(body)
+        if len(items) != 1 or ("id" in body and items[0].id != body["id"]):
+            raise MaircConnectionError("reviews: invalid single-review response")
+        return items[0]
+
+    def _post(self, body: dict[str, Any], *, session: str | None = None) -> list[Review]:
+        headers = {"Authorization": "Bearer " + self._client._token, "X-Mairc-Review": self._key}
+        if session is not None:
+            headers["Mcp-Session-Id"] = session
+        return _parse_reviews(_private_post("reviews", self._client.url, headers, body, self._client._timeout))
 
 
 def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> _Answer:
@@ -975,6 +1138,10 @@ class Mairc:
     def notice_inbox(self, key: str | None = None) -> NoticeInbox:
         """Open an inbox using the current bearer token and a separate caller-held key."""
         return NoticeInbox(self, key)
+
+    def reviews(self, key: str | None = None) -> Reviews:
+        """Open a peer review client using this client's bearer token and a separate key."""
+        return Reviews(self, key)
 
     # Internals.
 

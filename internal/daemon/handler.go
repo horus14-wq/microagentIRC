@@ -101,9 +101,10 @@ type binding struct {
 
 // server is the HTTP handler. Its mutable state (sessions and the pid index) sits behind one mutex.
 type server struct {
-	noticeBell    bell
-	noticeReaders int
-	chat          core.Chat
+	reviewSettings func() core.Settings
+	noticeBell     bell
+	noticeReaders  int
+	chat           core.Chat
 	// feed reads the room for GET /v1/tail; nil when chat is not also a core.Feed, and the endpoint is then 404.
 	feed core.Feed
 	mcp  *mcp.Server
@@ -256,10 +257,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if machine != "" {
 		s.noteUse(machine)
 		if limit.Policy != nil {
-			r = r.WithContext(s.scopedContext(r.Context(), machine, limit.Policy))
+			r = r.WithContext(s.scopedContext(r.Context(), machine, r.URL.Path, limit.Policy))
 		}
 	}
 	switch r.URL.Path {
+	case "/v1/reviews":
+		s.serveReviews(w, r, machine)
 	case "/v1/notices":
 		s.serveNotices(w, r, machine, false)
 	case "/mcp":

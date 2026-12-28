@@ -15,6 +15,7 @@ type MachinePolicy struct {
 	MaxRecipients  int
 	SendsPerMinute int // Zero leaves only the existing cooldowns.
 	Notices        bool
+	Reviews        bool // Allow private peer reviews, subject to PM permissions.
 }
 
 // ErrRoomDenied is independent of whether a particular room exists.

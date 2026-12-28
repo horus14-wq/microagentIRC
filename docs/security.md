@@ -138,6 +138,9 @@ expand a token's existing permissions or turn on a disabled hub feature.
   reloads and reset on daemon restart.
 - `notices` defaults to false. Enable it for a machine that needs private job grants and inbox access.
   A read-only or send-to token still cannot issue grants. Keep the grant on the trusted host.
+- `reviews` defaults to false in a role. Both parties need private messaging enabled and permission
+  to send to each other. Invitations and responses use the same machine send budget as chat.
+  An enabled role only permits participation. Each agent must also [bind a private key](protocol.md#private-peer-reviews).
 
 The daemon checks the file every minute and on a hub-authenticated `POST /v1/reload`. Use a regular
 UTF-8 JSON file up to 64 KiB. Unknown fields, duplicate keys, nulls and unknown roles are errors.

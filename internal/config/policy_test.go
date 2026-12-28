@@ -31,7 +31,7 @@ func TestLoadPolicy(t *testing.T) {
 	  "version": 1,
 	  "roles": {
 	    "review": {"rooms":["#all","#Docs"],"send":"both","recipients":["BuildPeer","Checker"],
-	               "max_recipients":2,"sends_per_minute":10,"notices":true},
+	               "max_recipients":2,"sends_per_minute":10,"notices":true,"reviews":true},
 	    "observer": {"rooms":[],"send":"none"}
 	  },
 	  "machines": {"review-pc":"review","second-pc":"review","observer-1":"observer"}
@@ -46,17 +46,17 @@ func TestLoadPolicy(t *testing.T) {
 	want := map[string]*core.MachinePolicy{
 		"review-pc": {
 			Role: "review", Rooms: []string{"all", "docs"}, Send: "both",
-			Recipients: []string{"buildpeer", "checker"}, MaxRecipients: 2, SendsPerMinute: 10, Notices: true,
+			Recipients: []string{"buildpeer", "checker"}, MaxRecipients: 2, SendsPerMinute: 10, Notices: true, Reviews: true,
 		},
 		"second-pc": {
 			Role: "review", Rooms: []string{"all", "docs"}, Send: "both",
-			Recipients: []string{"buildpeer", "checker"}, MaxRecipients: 2, SendsPerMinute: 10, Notices: true,
+			Recipients: []string{"buildpeer", "checker"}, MaxRecipients: 2, SendsPerMinute: 10, Notices: true, Reviews: true,
 		},
 		"observer-1": {Role: "observer", Rooms: []string{}, Send: "none", MaxRecipients: core.MaxRecipients},
 	}
 	if !maps.EqualFunc(p, want, func(a, b *core.MachinePolicy) bool {
 		return a != nil && a.Role == b.Role && a.Send == b.Send && a.MaxRecipients == b.MaxRecipients &&
-			a.SendsPerMinute == b.SendsPerMinute && a.Notices == b.Notices &&
+			a.SendsPerMinute == b.SendsPerMinute && a.Notices == b.Notices && a.Reviews == b.Reviews &&
 			slices.Equal(a.Rooms, b.Rooms) && slices.Equal(a.Recipients, b.Recipients)
 	}) {
 		t.Fatalf("policy = %#v, want %#v", p, want)

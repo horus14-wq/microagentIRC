@@ -14,10 +14,12 @@ from mairc import (
     MaircError,
     MaircEventsUnsupportedError,
     MaircNoticeError,
+    MaircReviewError,
     MaircStructuredUnsupportedError,
     Message,
     MessageEnvelope,
     NoticeProducer,
+    Review,
     Who,
     base_url,
     data_dir,
@@ -42,7 +44,7 @@ class FakeDaemon:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                seen = {"headers": {k.lower(): v for k, v in self.headers.items()}, "body": body}
+                seen = {"headers": {k.lower(): v for k, v in self.headers.items()}, "body": body, "path": self.path}
                 fake.seen.append(seen)
                 answer = reply(seen) if reply else None
                 if answer is None:
@@ -257,6 +259,91 @@ class ClientTest(unittest.TestCase):
             client.notice_inbox("b" * 64).resume()
         self.assertEqual(denied.exception.status, 404)
         self.assertEqual(len(daemon.seen), 5)
+
+    def test_review_bind_and_typed_operations(self):
+        review_id = "c" * 32
+        item = {"id": review_id, "from": "Alice", "to": "Bob", "text": "Review this change", "reply": "",
+                "state": "pending", "revision": 1, "created_ms": 10, "updated_ms": 10, "deadline_ms": 100}
+
+        def reply(seen):
+            action = seen["body"].get("action")
+            if action is None:
+                return None
+            return 200, {}, {"items": [] if action == "bind" else [item]}
+
+        daemon = self.daemon(reply)
+        client = Mairc(url=daemon.url, token="fixture-token", seat="s", env=ENV, as_agent=False)
+        reviews = client.reviews("a" * 64)
+        with self.assertRaisesRegex(MaircConnectionError, "call name before binding"):
+            reviews.bind()
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            reviews.cancel(review_id, 0, "fixture:cancel")
+        with self.assertRaisesRegex(ValueError, "one printable line"):
+            reviews.request("Bob", "review\nnow", "fixture:request")
+        with self.assertRaisesRegex(ValueError, "operation ID"):
+            reviews.request("Bob", "Review this change", "")
+        self.assertEqual(daemon.seen, [])
+
+        client.name("bob")
+        self.assertIsNone(reviews.bind())
+        expected = Review(review_id, "Alice", "Bob", "Review this change", "pending", "", 1, 10, 10, 100)
+        self.assertEqual(reviews.request("Bob", expected.text, "fixture:request"), expected)
+        self.assertEqual(reviews.inbox(), [expected])
+        self.assertEqual(reviews.status(review_id), expected)
+        self.assertEqual(reviews.respond(review_id, 1, "accepted", "fixture:accept"), expected)
+        self.assertEqual(reviews.respond(review_id, 2, "progress", "fixture:progress", "Checking fixtures"), expected)
+        self.assertEqual(reviews.cancel(review_id, 3, "fixture:cancel"), expected)
+
+        calls = daemon.seen[3:]
+        self.assertEqual([call["body"] for call in calls], [
+            {"action": "bind"},
+            {"action": "request", "to": "Bob", "text": expected.text, "op": "fixture:request", "ttl": 3600},
+            {"action": "inbox"},
+            {"action": "status", "id": review_id},
+            {"action": "respond", "id": review_id, "revision": 1, "state": "accepted", "op": "fixture:accept"},
+            {"action": "respond", "id": review_id, "revision": 2, "state": "progress", "op": "fixture:progress",
+             "text": "Checking fixtures"},
+            {"action": "cancel", "id": review_id, "revision": 3, "op": "fixture:cancel"},
+        ])
+        for call in calls:
+            self.assertEqual(call["path"], "/v1/reviews")
+            self.assertEqual(call["headers"]["authorization"], "Bearer fixture-token")
+            self.assertEqual(call["headers"]["x-mairc-review"], reviews.key)
+            self.assertEqual(call["headers"].get("mcp-session-id"), "s1" if call is calls[0] else None)
+
+    def test_reviews_refuse_redirects_and_expose_conflict_without_replaying(self):
+        target = self.daemon(lambda _seen: (200, {}, {"items": []}))
+        answers = iter([
+            (307, {"Location": target.url + "/v1/reviews"}, None),
+            (409, {}, {"key": "a" * 64}),
+            (200, {}, {"items": [{"id": "not-a-review"}]}),
+        ])
+        daemon = self.daemon(lambda _seen: next(answers))
+        reviews = Mairc(url=daemon.url, token="fixture-token", env=ENV, as_agent=False).reviews("a" * 64)
+        for expected in (307, 409):
+            with self.assertRaises(MaircReviewError) as refused:
+                reviews.request("Bob", "Review this change", "fixture:request")
+            self.assertEqual(refused.exception.status, expected)
+            self.assertNotIn(reviews.key, str(refused.exception))
+        with self.assertRaisesRegex(MaircConnectionError, "reviews: invalid response"):
+            reviews.inbox()
+        self.assertNotIn(reviews.key, repr(reviews))
+        self.assertEqual(len(daemon.seen), 3)
+        self.assertEqual(target.seen, [])
+
+    def test_review_inbox_reads_a_large_page_with_a_bounded_response(self):
+        text = "𐍈" * 128
+        items = [
+            {"id": f"{i:032x}", "from": "Alice", "to": "Bob", "text": text, "reply": text,
+             "state": "accepted", "revision": 2, "created_ms": 10, "updated_ms": 12, "deadline_ms": 100}
+            for i in range(100)
+        ]
+        pages = iter([{"items": items}, {"items": [], "padding": "x" * (512 * 1024)}])
+        daemon = self.daemon(lambda _seen: (200, {}, next(pages)))
+        reviews = Mairc(url=daemon.url, token="fixture-token", env=ENV, as_agent=False).reviews("a" * 64)
+        self.assertEqual([item.text for item in reviews.inbox()], [text] * 100)
+        with self.assertRaisesRegex(MaircConnectionError, "response exceeds size limit"):
+            reviews.inbox()
 
     def test_send_arguments(self):
         d = self.daemon()

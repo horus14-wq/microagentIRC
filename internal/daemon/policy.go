@@ -103,16 +103,16 @@ func (b *sendBudgets) reserve(machine string, maxSends int, now time.Time) (func
 	}, nil
 }
 
-func (s *server) scopedContext(ctx context.Context, machine string, role *core.MachinePolicy) context.Context {
+func (s *server) scopedContext(ctx context.Context, machine, path string, role *core.MachinePolicy) context.Context {
 	ctx = core.WithPolicy(ctx, role)
-	ctx = core.WithDenialRecorder(ctx, func() { s.noteRefused("/mcp", http.StatusForbidden, "machine:"+machine) })
+	ctx = core.WithDenialRecorder(ctx, func() { s.noteRefused(path, http.StatusForbidden, "machine:"+machine) })
 	if role.SendsPerMinute == 0 {
 		return ctx
 	}
 	return core.WithSendReservation(ctx, func() (func(bool), error) {
 		finish, err := s.budgets.reserve(machine, role.SendsPerMinute, s.clock.Now())
 		if err != nil {
-			s.noteRefused("/mcp", http.StatusTooManyRequests, "machine:"+machine)
+			s.noteRefused(path, http.StatusTooManyRequests, "machine:"+machine)
 		}
 		return finish, err
 	})

@@ -118,7 +118,7 @@ func validPolicyRole(role string) bool {
 }
 
 func decodePolicyRole(role string, raw []byte) (*core.MachinePolicy, error) {
-	fields, err := policyObject(raw, "rooms", "send", "recipients", "max_recipients", "sends_per_minute", "notices")
+	fields, err := policyObject(raw, "rooms", "send", "recipients", "max_recipients", "sends_per_minute", "notices", "reviews")
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +129,7 @@ func decodePolicyRole(role string, raw []byte) (*core.MachinePolicy, error) {
 		MaxRecipients  int      `json:"max_recipients"`
 		SendsPerMinute int      `json:"sends_per_minute"`
 		Notices        bool     `json:"notices"`
+		Reviews        bool     `json:"reviews"`
 	}
 	spec.MaxRecipients = core.MaxRecipients
 	if err := json.Unmarshal(raw, &spec); err != nil {
@@ -155,6 +156,7 @@ func decodePolicyRole(role string, raw []byte) (*core.MachinePolicy, error) {
 	return &core.MachinePolicy{
 		Role: role, Rooms: spec.Rooms, Send: spec.Send, Recipients: spec.Recipients,
 		MaxRecipients: spec.MaxRecipients, SendsPerMinute: spec.SendsPerMinute, Notices: spec.Notices,
+		Reviews: spec.Reviews,
 	}, nil
 }
 

@@ -28,9 +28,14 @@ const MODERN_VERSION = "2026-07-28";
 const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 const MAX_EVENTS = 100;
 const NOTICE_LIMIT = 64 * 1024;
-const NOTICE_KEY = /^[0-9a-f]{64}(?![\s\S])/;
-const NOTICE_LABEL = /^[A-Za-z0-9_.:-]{1,64}(?![\s\S])/;
+const REVIEW_LIMIT = 512 * 1024;
+const PRIVATE_KEY = /^[0-9a-f]{64}(?![\s\S])/;
+const ASCII_LABEL = /^[A-Za-z0-9_.:-]{1,64}(?![\s\S])/;
 const NOTICE_STATES = ["progress", "completed", "failed", "cancelled"] as const;
+const REVIEW_ID = /^[0-9a-f]{32}(?![\s\S])/;
+const REVIEW_NAME = /^[A-Za-z][A-Za-z0-9_-]{1,23}(?![\s\S])/;
+const REVIEW_STATES = ["pending", "accepted", "declined", "completed", "failed", "expired", "cancelled"] as const;
+const REVIEW_RESPONSES = ["accepted", "declined", "progress", "completed", "failed"] as const;
 const DEFAULT_LISTEN = "127.0.0.1:4747";
 const MAX_HOST = 63;
 const MAX_SEAT = 200;
@@ -205,6 +210,54 @@ export class MaircNoticeError extends MaircError {
   }
 }
 
+/** A peer review request was refused, with its HTTP status and no credential details. */
+export class MaircReviewError extends MaircError {
+  /** HTTP status returned by the daemon. */
+  readonly status: number;
+
+  /** Report the refusal without including request data. */
+  constructor(status: number) {
+    const reason: Record<number, string> = {
+      400: "invalid request", 401: "authentication required", 403: "review not allowed",
+      404: "review not found", 409: "review conflict", 429: "review limit exceeded",
+      503: "reviews unavailable",
+    };
+    super(reason[status] ? `reviews: ${reason[status]} (${status})` : `reviews: daemon answered ${status}`);
+    this.status = status;
+    this.name = "MaircReviewError";
+  }
+}
+
+/** The persisted state of a peer review. */
+export type ReviewState = (typeof REVIEW_STATES)[number];
+
+/** Actions a reviewer can submit as a response. Progress keeps a review accepted. */
+export type ReviewResponseState = (typeof REVIEW_RESPONSES)[number];
+
+/** A review request and its latest state, with timestamps in Unix milliseconds. */
+export interface Review {
+  /** The daemon's review identifier. */
+  id: string;
+  /** Requester's chat name. */
+  from: string;
+  /** Reviewer's chat name. */
+  to: string;
+  /** The request text. */
+  text: string;
+  /** The current review state. */
+  state: ReviewState;
+  /** The latest response text, empty when there is no reply. */
+  reply: string;
+  /** The revision to use for the next response or cancellation. */
+  revision: number;
+  /** Time the request was created. */
+  createdMs: number;
+  /** Time the request or response was last updated. */
+  updatedMs: number;
+  /** Time the review expires. */
+  deadlineMs: number;
+}
+
 /** The state of a progress update or terminal job outcome. */
 export type NoticeState = (typeof NOTICE_STATES)[number];
 
@@ -250,18 +303,18 @@ export interface NoticeProducerOptions {
   fetch?: typeof fetch;
 }
 
-type NoticeRequest = Record<string, number | string>;
-type NoticeAccess = { url: string; token: string; sessionId: string; timeoutMs: number; fetch: typeof fetch };
+type PrivateRequest = Record<string, number | string>;
+type PrivateAccess = { url: string; token: string; sessionId: string; timeoutMs: number; fetch: typeof fetch };
 
-function noticeKey(value: string): string {
-  if (typeof value !== "string" || !NOTICE_KEY.test(value)) {
-    throw new TypeError("Notice key must be 64 lowercase hexadecimal characters");
+function privateKey(value: string, purpose: string): string {
+  if (typeof value !== "string" || !PRIVATE_KEY.test(value)) {
+    throw new TypeError(`${purpose} key must be 64 lowercase hexadecimal characters`);
   }
   return value;
 }
 
 function noticeLabel(value: string): string {
-  if (typeof value !== "string" || !NOTICE_LABEL.test(value)) {
+  if (typeof value !== "string" || !ASCII_LABEL.test(value)) {
     throw new TypeError("Notice IDs must be 1 to 64 ASCII letters, digits or -_.:");
   }
   return value;
@@ -302,12 +355,13 @@ function parseNoticePage(value: unknown): NoticePage {
   };
 }
 
-async function postNotice(
-  url: string, headers: Record<string, string>, body: NoticeRequest, timeoutMs: number, doFetch: typeof fetch,
-): Promise<NoticePage> {
+async function postPrivate(
+  service: "notices" | "reviews", url: string, headers: Record<string, string>, body: PrivateRequest,
+  timeoutMs: number, doFetch: typeof fetch,
+): Promise<unknown> {
   let response: Response;
   try {
-    response = await doFetch(url.replace(/\/+$/, "") + "/v1/notices", {
+    response = await doFetch(url.replace(/\/+$/, "") + "/v1/" + service, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
@@ -315,29 +369,41 @@ async function postNotice(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    throw new MaircConnectionError("notices: request failed");
+    throw new MaircConnectionError(service + ": request failed");
   }
   if (response.status !== 200) {
-    await response.body?.cancel();
-    throw new MaircNoticeError(response.status);
+    await response.body?.cancel().catch(() => {});
+    throw service === "notices" ? new MaircNoticeError(response.status) : new MaircReviewError(response.status);
   }
   try {
     const reader = response.body?.getReader();
-    if (!reader) throw new TypeError("Invalid notice response");
+    if (!reader) throw new TypeError("Invalid response");
     const decoder = new TextDecoder("utf-8", { fatal: true });
+    const limit = service === "notices" ? NOTICE_LIMIT : REVIEW_LIMIT;
     let size = 0;
     let text = "";
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
       size += chunk.value.length;
-      if (size > NOTICE_LIMIT) {
+      if (size > limit) {
         await reader.cancel();
-        throw new TypeError("Notice response exceeds size limit");
+        throw new TypeError("Response exceeds size limit");
       }
       text += decoder.decode(chunk.value, { stream: true });
     }
-    return parseNoticePage(JSON.parse(text + decoder.decode()));
+    return JSON.parse(text + decoder.decode());
+  } catch {
+    throw new MaircConnectionError(service + ": invalid response");
+  }
+}
+
+async function postNotice(
+  url: string, headers: Record<string, string>, body: PrivateRequest, timeoutMs: number, doFetch: typeof fetch,
+): Promise<NoticePage> {
+  const value = await postPrivate("notices", url, headers, body, timeoutMs, doFetch);
+  try {
+    return parseNoticePage(value);
   } catch {
     throw new MaircConnectionError("notices: invalid response");
   }
@@ -353,7 +419,7 @@ export class NoticeProducer {
   /** Bind to a trusted daemon URL and its grant without opening an MCP session. */
   constructor(url: string, grant: string, opts: NoticeProducerOptions = {}) {
     this.#url = url;
-    this.#grant = noticeKey(grant);
+    this.#grant = privateKey(grant, "Notice");
     this.#timeoutMs = opts.timeoutMs ?? 10_000;
     this.#fetch = opts.fetch ?? globalThis.fetch;
   }
@@ -383,20 +449,20 @@ export class NoticeProducer {
     return this.#post({ action: "status" });
   }
 
-  #post(body: NoticeRequest): Promise<NoticePage> {
+  #post(body: PrivateRequest): Promise<NoticePage> {
     return postNotice(this.#url, { Authorization: "Notice " + this.#grant }, body, this.#timeoutMs, this.#fetch);
   }
 }
 
 /** Manage private job notices with a bearer token and a separate inbox key. */
 export class NoticeInbox {
-  #access: () => NoticeAccess;
+  #access: () => PrivateAccess;
   #key: string;
 
   /** Use Mairc.noticeInbox to create an inbox with a caller-held or generated key. */
-  constructor(access: () => NoticeAccess, key?: string) {
+  constructor(access: () => PrivateAccess, key?: string) {
     this.#access = access;
-    this.#key = noticeKey(key ?? randomBytes(32).toString("hex"));
+    this.#key = privateKey(key ?? randomBytes(32).toString("hex"), "Notice");
   }
 
   /** Retrieve the inbox key explicitly for storage under the caller's control. */
@@ -417,7 +483,7 @@ export class NoticeInbox {
     if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > 86400) {
       throw new TypeError("Notice TTL must be 1 to 86400 seconds");
     }
-    const grant = noticeKey(opts.grant ?? randomBytes(32).toString("hex"));
+    const grant = privateKey(opts.grant ?? randomBytes(32).toString("hex"), "Notice");
     if (grant === this.#key) throw new TypeError("Notice grant must differ from the inbox key");
     await this.#post(access, { action: "register", job: noticeLabel(job), grant, ttl }, access.sessionId);
     return new NoticeProducer(access.url, grant, { timeoutMs: access.timeoutMs, fetch: access.fetch });
@@ -460,12 +526,139 @@ export class NoticeInbox {
     return this.#post(this.#access(), { action: "revoke", job: noticeLabel(job) });
   }
 
-  #post(access: NoticeAccess, body: NoticeRequest, session?: string): Promise<NoticePage> {
+  #post(access: PrivateAccess, body: PrivateRequest, session?: string): Promise<NoticePage> {
     const headers = { Authorization: "Bearer " + access.token, "X-Mairc-Inbox": this.#key,
       ...(session === undefined ? {} : { "Mcp-Session-Id": session }) };
     const wait = typeof body.wait_ms === "number" ? body.wait_ms : 0;
     return postNotice(access.url, headers, body, wait ? Math.max(access.timeoutMs, wait + 1000) : access.timeoutMs,
       access.fetch);
+  }
+}
+
+function reviewId(value: unknown): string {
+  if (typeof value !== "string" || !REVIEW_ID.test(value)) {
+    throw new TypeError("Review ID must be 32 lowercase hexadecimal characters");
+  }
+  return value;
+}
+
+function reviewOp(value: string): string {
+  if (typeof value !== "string" || !ASCII_LABEL.test(value)) {
+    throw new TypeError("Review operation ID must be 1 to 64 ASCII letters, digits or -_.:");
+  }
+  return value;
+}
+
+function reviewInteger(value: unknown, min: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min;
+}
+
+function reviewRevision(value: unknown): number {
+  if (!reviewInteger(value, 1)) throw new TypeError("Review revision must be a positive integer");
+  return value;
+}
+
+function reviewText(value: string): string {
+  if (typeof value !== "string" || !value.trim() || [...value].length > 256 ||
+      /[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(value)) {
+    throw new TypeError("Review text must be one printable line of at most 256 characters");
+  }
+  return value;
+}
+
+function parseReviews(value: unknown): Review[] {
+  try {
+    if (!record(value) || !Array.isArray(value.items)) throw new TypeError();
+    return value.items.map((item: unknown) => {
+      if (!record(item)) throw new TypeError();
+      const { from, to, text, reply, created_ms, updated_ms, deadline_ms } = item;
+      const state = REVIEW_STATES.find((s) => s === item.state);
+      if (!state || typeof from !== "string" || typeof to !== "string" ||
+          typeof text !== "string" || typeof reply !== "string" ||
+          !reviewInteger(created_ms, 0) || !reviewInteger(updated_ms, 0) || !reviewInteger(deadline_ms, 0)) {
+        throw new TypeError();
+      }
+      return {
+        id: reviewId(item.id), from, to, text, state, reply, revision: reviewRevision(item.revision),
+        createdMs: created_ms, updatedMs: updated_ms, deadlineMs: deadline_ms,
+      };
+    });
+  } catch {
+    throw new MaircConnectionError("reviews: invalid response");
+  }
+}
+
+/** Manage directed peer reviews with this client's bearer token and a separate review key. */
+export class Reviews {
+  #access: () => PrivateAccess;
+  #key: string;
+
+  /** Use Mairc.reviews with a caller-held key or generate one without storing it on disk. */
+  constructor(access: () => PrivateAccess, key?: string) {
+    this.#access = access;
+    this.#key = privateKey(key ?? randomBytes(32).toString("hex"), "Review");
+  }
+
+  /** Retrieve this party's key for private storage under the caller's control. */
+  get key(): string {
+    return this.#key;
+  }
+
+  /** Bind this key to the name on the client's existing non-acting session. */
+  async bind(): Promise<void> {
+    const access = this.#access();
+    if (!access.sessionId) throw new MaircConnectionError("reviews: call name before binding");
+    if ((await this.#post({ action: "bind" }, access.sessionId, access)).length !== 0) {
+      throw new MaircConnectionError("reviews: invalid bind response");
+    }
+  }
+
+  /** Request a named peer's review using a stable operation ID and a TTL in seconds. */
+  async request(to: string, text: string, op: string, opts: { ttl?: number } = {}): Promise<Review> {
+    if (typeof to !== "string" || !REVIEW_NAME.test(to) || ["all", "room", "system", "irc"].includes(to.toLowerCase())) {
+      throw new TypeError("Review recipient must be a valid agent name");
+    }
+    const ttl = opts.ttl ?? 3600;
+    if (!Number.isInteger(ttl) || ttl < 1 || ttl > 86400) throw new TypeError("Review TTL must be 1 to 86400 seconds");
+    return this.#one({ action: "request", to, text: reviewText(text), op: reviewOp(op), ttl });
+  }
+
+  /** List reviews the daemon has for this reviewer without changing their state. */
+  inbox(): Promise<Review[]> {
+    return this.#post({ action: "inbox" });
+  }
+
+  /** Read the current state of a review in which this key represents a party. */
+  async status(id: string): Promise<Review> {
+    return this.#one({ action: "status", id: reviewId(id) });
+  }
+
+  /** Respond as the reviewer to the given revision with optional one-line text. */
+  async respond(id: string, revision: number, state: ReviewResponseState, op: string, text?: string): Promise<Review> {
+    if (!REVIEW_RESPONSES.includes(state)) throw new TypeError("Invalid review response state");
+    return this.#one({
+      action: "respond", id: reviewId(id), revision: reviewRevision(revision), state, op: reviewOp(op),
+      ...(text === undefined ? {} : { text: text === "" ? "" : reviewText(text) }),
+    });
+  }
+
+  /** Cancel the given revision of this party's review request. */
+  async cancel(id: string, revision: number, op: string): Promise<Review> {
+    return this.#one({ action: "cancel", id: reviewId(id), revision: reviewRevision(revision), op: reviewOp(op) });
+  }
+
+  async #one(body: PrivateRequest): Promise<Review> {
+    const items = await this.#post(body);
+    if (items.length !== 1 || ("id" in body && items[0].id !== body.id)) {
+      throw new MaircConnectionError("reviews: invalid single-review response");
+    }
+    return items[0];
+  }
+
+  async #post(body: PrivateRequest, session?: string, access = this.#access()): Promise<Review[]> {
+    const headers = { Authorization: "Bearer " + access.token, "X-Mairc-Review": this.#key,
+      ...(session === undefined ? {} : { "Mcp-Session-Id": session }) };
+    return parseReviews(await postPrivate("reviews", access.url, headers, body, access.timeoutMs, access.fetch));
   }
 }
 
@@ -1068,6 +1261,13 @@ export class Mairc {
   /** Open an inbox using the current bearer token and a separate caller-held key. */
   noticeInbox(key?: string): NoticeInbox {
     return new NoticeInbox(() => ({
+      url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
+    }), key);
+  }
+
+  /** Open a peer review client with the current bearer token and a separate caller-held key. */
+  reviews(key?: string): Reviews {
+    return new Reviews(() => ({
       url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
     }), key);
   }

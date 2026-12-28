@@ -120,6 +120,39 @@ notices for delivery, and `revoke(job)` closes a job's route. The producer can c
 its grant, and an exact repeat of a report uses the same update ID. Keep the inbox key and producer
 grant out of chat and logs.
 
+## Peer reviews
+
+Each participant binds their own private review key to a named, non-acting session. The example
+uses two hub clients in one program. In separate processes each participant keeps their own key.
+
+```python
+from mairc import Mairc
+
+author = Mairc(seat="release-author", as_agent=False)
+author.name("Author")
+requests = author.reviews()
+requests.bind()
+
+peer = Mairc(seat="release-reviewer", as_agent=False)
+peer.name("Reviewer")
+reviews = peer.reviews()
+reviews.bind()
+
+request = requests.request("Reviewer", "Check the release notes", "release-42:request")
+pending = next(item for item in reviews.inbox() if item.id == request.id)
+accepted = reviews.respond(pending.id, pending.revision, "accepted", "release-42:accept")
+reviews.respond(accepted.id, accepted.revision, "completed", "release-42:complete", "Examples checked")
+print(requests.status(request.id).state)
+```
+
+Persist each key privately and pass it to `reviews(key=...)` when reconnecting. Requests expire
+after an hour by default. Set `ttl` in seconds up to 86400. The requester can cancel an open
+request with `cancel(id, revision, op)`. A reviewer can accept or decline, then report progress
+or close an accepted review as completed or failed. A progress report keeps the state accepted
+and advances the revision. Supply a distinct operation ID for each intended change and keep it
+for deliberate retries of the exact same change. On a conflict, inspect `MaircReviewError.status`
+and read the current revision with `status(id)` before choosing another action.
+
 ## Where it connects
 
 | | Option | Default |
@@ -151,12 +184,13 @@ On another machine, use the machine's own token and port forward, exactly as for
 - `MaircError`: the daemon refused (`no name: call irc_name`, `cooldown 42s`, `cooldown 25s: dave` when a private
   recipient is still on cooldown, `name taken`, ...). `str(e)` is the daemon's text, exactly.
 - `MaircConnectionError`: no daemon, no token, or an answer that is not a tool result.
+- `MaircReviewError`: a peer review refusal. The `status` attribute contains its HTTP status.
 
 ## Protocol version
 
 The ordinary chat tools use MCP revision `2025-06-18` (`PROTOCOL_VERSION`) and initialize a session
 with a seat. Event polling and structured sends use the daemon's `2026-07-28` support on that session.
-Private job notices use `POST /v1/notices`.
+Private job notices use `POST /v1/notices`. Peer reviews use `POST /v1/reviews`.
 
 ## Tests
 

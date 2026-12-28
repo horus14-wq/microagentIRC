@@ -132,6 +132,7 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 		o.Clock, logf)
 	// The machine tokens beside the hub token, now and on every reload (`mairc token rotate|add|mode|revoke`).
 	srv.loadTokens = func() (tokens, error) { return loadTokens(o.Paths.Token, o.Clock.Now()) }
+	srv.reviewSettings = cur.get
 	loaded, err := srv.loadTokens()
 	if err != nil {
 		_ = ln.Close()

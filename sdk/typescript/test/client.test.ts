@@ -17,9 +17,11 @@ import {
   MaircError,
   MaircEventsUnsupportedError,
   MaircNoticeError,
+  MaircReviewError,
   MaircStructuredUnsupportedError,
   type MessageEnvelope,
   NoticeProducer,
+  type Review,
   parentChain,
   parseLines,
   parseWho,
@@ -27,6 +29,7 @@ import {
 
 interface Seen {
   method: string;
+  path?: string;
   headers: IncomingMessage["headers"];
   body: { id?: number; method: string; params?: { name?: string; arguments?: unknown; _meta?: Record<string, unknown> } };
 }
@@ -41,7 +44,7 @@ async function fakeDaemon(reply?: Reply): Promise<{ url: string; seen: Seen[]; c
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
-      const s: Seen = { method: req.method ?? "", headers: req.headers, body: JSON.parse(raw) };
+      const s: Seen = { method: req.method ?? "", path: req.url, headers: req.headers, body: JSON.parse(raw) };
       seen.push(s);
       if (reply) {
         reply(s, res);
@@ -263,6 +266,106 @@ describe("Mairc over HTTP", () => {
       await assert.rejects(client.noticeInbox("b".repeat(64)).resume(),
         (error: unknown) => error instanceof MaircNoticeError && error.status === 404);
       assert.equal(daemon.seen.length, 5);
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("binds reviews and decodes the typed operations on the private endpoint", async () => {
+    const id = "c".repeat(32);
+    const item = {
+      id, from: "Alice", to: "Bob", text: "Review this change", reply: "",
+      state: "pending", revision: 1, created_ms: 10, updated_ms: 10, deadline_ms: 100,
+    };
+    const daemon = await fakeDaemon((seen, res) => {
+      if ("action" in seen.body) {
+        const items = seen.body.action === "bind" ? [] : [item];
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ items }));
+      }
+    });
+    try {
+      const client = new Mairc({ url: daemon.url, token: "fixture-token", seat: "s", env, asAgent: false });
+      const reviews = client.reviews("a".repeat(64));
+      await assert.rejects(reviews.bind(), /call name before binding/);
+      await assert.rejects(reviews.cancel(id, 0, "fixture:cancel"), /positive integer/);
+      await assert.rejects(reviews.request("Bob", "review\nnow", "fixture:request"), /one printable line/);
+      await assert.rejects(reviews.request("Bob", item.text, ""), /operation ID/);
+      assert.equal(daemon.seen.length, 0);
+      await client.name("bob");
+      assert.equal(await reviews.bind(), undefined);
+      const expected: Review = {
+        id, from: "Alice", to: "Bob", text: item.text, reply: "", state: "pending", revision: 1,
+        createdMs: 10, updatedMs: 10, deadlineMs: 100,
+      };
+      assert.deepEqual(await reviews.request("Bob", item.text, "fixture:request"), expected);
+      assert.deepEqual(await reviews.inbox(), [expected]);
+      assert.deepEqual(await reviews.status(id), expected);
+      assert.deepEqual(await reviews.respond(id, 1, "accepted", "fixture:accept"), expected);
+      assert.deepEqual(await reviews.respond(id, 2, "progress", "fixture:progress", "Checking fixtures"), expected);
+      assert.deepEqual(await reviews.cancel(id, 3, "fixture:cancel"), expected);
+      const calls = daemon.seen.slice(3);
+      assert.deepEqual(calls.map((call) => call.body), [
+        { action: "bind" },
+        { action: "request", to: "Bob", text: item.text, op: "fixture:request", ttl: 3600 },
+        { action: "inbox" },
+        { action: "status", id },
+        { action: "respond", id, revision: 1, state: "accepted", op: "fixture:accept" },
+        { action: "respond", id, revision: 2, state: "progress", op: "fixture:progress", text: "Checking fixtures" },
+        { action: "cancel", id, revision: 3, op: "fixture:cancel" },
+      ]);
+      for (const call of calls) {
+        assert.equal(call.path, "/v1/reviews");
+        assert.equal(call.headers.authorization, "Bearer fixture-token");
+        assert.equal(call.headers["x-mairc-review"], reviews.key);
+        assert.equal(call.headers["mcp-session-id"], call === calls[0] ? "s1" : undefined);
+      }
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("refuses review redirects and returns conflicts without replaying requests", async () => {
+    const target = await fakeDaemon((_seen, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" }).end('{"items":[]}');
+    });
+    const statuses = [307, 409, 200];
+    const daemon = await fakeDaemon((_seen, res) => {
+      const status = statuses.shift()!;
+      if (status === 307) res.writeHead(307, { Location: target.url + "/v1/reviews" }).end();
+      if (status === 409) res.writeHead(409).end(JSON.stringify({ key: "a".repeat(64) }));
+      if (status === 200) res.writeHead(200).end('{"items":[{"id":"not-a-review"}]}');
+    });
+    try {
+      const reviews = new Mairc({ url: daemon.url, token: "fixture-token", env, asAgent: false }).reviews("a".repeat(64));
+      for (const status of [307, 409]) {
+        await assert.rejects(reviews.request("Bob", "Review this change", "fixture:request"),
+          (error: unknown) => error instanceof MaircReviewError && error.status === status &&
+            !error.message.includes(reviews.key));
+      }
+      await assert.rejects(reviews.inbox(), /reviews: invalid response/);
+      assert.doesNotMatch(inspect(reviews, { showHidden: true }), /a{64}|fixture-token/);
+      assert.equal(daemon.seen.length, 3);
+      assert.equal(target.seen.length, 0);
+    } finally {
+      await daemon.close();
+      await target.close();
+    }
+  });
+
+  it("reads a large review inbox page with a bounded response", async () => {
+    const text = "𐍈".repeat(128);
+    const items = Array.from({ length: 100 }, (_, i) => ({
+      id: i.toString(16).padStart(32, "0"), from: "Alice", to: "Bob", text, reply: text,
+      state: "accepted", revision: 2, created_ms: 10, updated_ms: 12, deadline_ms: 100,
+    }));
+    const pages = [{ items }, { items: [], padding: "x".repeat(512 * 1024) }];
+    const daemon = await fakeDaemon((_seen, res) => {
+      res.writeHead(200).end(JSON.stringify(pages.shift()));
+    });
+    try {
+      const reviews = new Mairc({ url: daemon.url, token: "fixture-token", env, asAgent: false }).reviews("a".repeat(64));
+      assert.deepEqual((await reviews.inbox()).map((item) => item.text), Array(100).fill(text));
+      await assert.rejects(reviews.inbox(), /reviews: invalid response/);
     } finally {
       await daemon.close();
     }

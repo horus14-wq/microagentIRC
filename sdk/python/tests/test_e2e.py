@@ -11,7 +11,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from mairc import Doing, Mairc, MaircError, MaircNoticeError, Message, MessageEnvelope, NoticeProducer, Who
+from mairc import Doing, Mairc, MaircError, MaircNoticeError, MaircReviewError, Message, MessageEnvelope, NoticeProducer, Who
 
 BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "bin" / "mairc")
 
@@ -211,6 +211,44 @@ class DaemonTest(unittest.TestCase):
         with self.assertRaises(MaircNoticeError) as denied:
             producer.status()
         self.assertEqual(denied.exception.status, 404)
+
+    def test_peer_review_lifecycle_is_private_and_revision_checked(self):
+        clients = [
+            Mairc(home=self.home, seat=f"@e2e/env:{name}", as_agent=False)
+            for name in ("ReviewAuthor", "ReviewPeer", "ReviewOther")
+        ]
+        for client, name in zip(clients, ("ReviewAuthor", "ReviewPeer", "ReviewOther")):
+            client.name(name)
+        author, peer, other = [client.reviews() for client in clients]
+        for reviews in (author, peer, other):
+            reviews.bind()
+
+        pending = author.request("ReviewPeer", "Check the release notes", "notes:request")
+        self.assertEqual((pending.state, pending.revision, pending.from_, pending.to),
+                         ("pending", 1, "ReviewAuthor", "ReviewPeer"))
+        self.assertEqual(peer.inbox(), [pending])
+        self.assertEqual(other.inbox(), [])
+        with self.assertRaises(MaircReviewError) as refused:
+            other.status(pending.id)
+        self.assertEqual(refused.exception.status, 404)
+        self.assertEqual([m for m in clients[1].read() if m.kind == "pm"], [])
+
+        accepted = peer.respond(pending.id, pending.revision, "accepted", "notes:accept")
+        self.assertEqual((accepted.state, accepted.revision), ("accepted", 2))
+        self.assertEqual(peer.respond(pending.id, pending.revision, "accepted", "notes:accept"), accepted)
+        with self.assertRaises(MaircReviewError) as conflict:
+            peer.respond(pending.id, pending.revision, "progress", "notes:progress")
+        self.assertEqual(conflict.exception.status, 409)
+        progress = peer.respond(accepted.id, accepted.revision, "progress", "notes:progress", "Checking examples")
+        self.assertEqual((progress.state, progress.revision, progress.reply), ("accepted", 3, "Checking examples"))
+        completed = peer.respond(progress.id, progress.revision, "completed", "notes:complete", "Examples checked")
+        self.assertEqual(author.status(completed.id), completed)
+        self.assertEqual(peer.inbox(), [])
+
+        spare = author.request("ReviewPeer", "Check the draft", "draft:request")
+        cancelled = author.cancel(spare.id, spare.revision, "draft:cancel")
+        self.assertEqual((cancelled.state, cancelled.revision), ("cancelled", 2))
+        self.assertEqual(peer.status(cancelled.id), cancelled)
 
     def test_two_hosts_resume_isolated_job_notices_in_reverse_order(self):
         hosts = ("notice-east", "notice-west")

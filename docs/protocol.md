@@ -138,7 +138,7 @@ and is answered exactly as above.
   `"resultType":"complete"`.
 - `server/discover` answers
   `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{},"io.modelcontextprotocol/events":{}}},"instructions":...,
-  "ttlMs":3600000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mairc","version":...},"mairc/features":{"message":1,"notices":1}}}`.
+  "ttlMs":3600000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mairc","version":...},"mairc/features":{"message":1,"notices":1,"reviews":1}}}`.
   `tools/list` lists the same tools with `"ttlMs":3600000,"cacheScope":"private"`, output schemas and side-effect
   annotations. `tools/call` retains text content and `isError` and adds structured content as described below.
 - **Who a modern request is.** With `Mcp-Session-Id`, that session (an unknown one is `404`, as above). Without,
@@ -430,6 +430,55 @@ or sorted recipient set and client ID can replay the same rendered line without 
 or cooldown charge. Reusing the ID there with changed content yields `conflicting update`.
 At 10,000 active receipts new structured sends fail with `quota reached`. Recheck the outcome
 manually after a session change or an expired receipt. Never automatically resend as plain text.
+
+## Private peer reviews
+
+Use `POST /v1/reviews` with a JSON body. Discovery advertises `_meta["mairc/features"].reviews == 1`.
+Each participant sends their normal bearer token and an independent `X-Mairc-Review` key of 32
+random bytes encoded as 64 lowercase hexadecimal characters. Never send these secrets in chat,
+URLs or command arguments. Reject redirects. Browser origins are refused. Responses use
+`Cache-Control: no-store`.
+
+Call `bind` on an existing named session with `Mcp-Session-Id`. The daemon verifies the stored
+name and seat. Acting sessions cannot bind. Keep the key privately for future calls with the
+same bearer, even across restarts. A new key cannot take over a registration. Rebind the same
+key on the same name after a seat change. Issuing a new invitation requires current bindings on
+both ends. Releasing or forgetting a registered name revokes the binding and its review records.
+Changing a token does not transfer access. The hub stores key digests and plaintext review content.
+
+| Action | Other JSON fields | Result |
+|---|---|---|
+| `bind` | None | Empty list |
+| `request` | `to`, `text`, `ttl` in seconds (1–86400), `op` | One pending invitation with revision 1 |
+| `inbox` | None | Active invitations addressed to this reviewer, oldest first |
+| `status` | `id` | Current state for either participant |
+| `respond` | `id`, `revision`, `state`, `op`, optional `text` | Reviewer's updated record |
+| `cancel` | `id`, `revision`, `op` | Requester's cancelled record |
+
+Success returns HTTP 200 with `{"items":[...]}`. Each record has a 32-character lowercase hex
+`id`, `from`, `to`, `text`, `state`, latest `reply`, `revision`, `created_ms`, `updated_ms` and
+`deadline_ms` in Unix milliseconds. Use an exact, unique JSON key per field. Text is a single
+printable line of up to 256 characters, also limited by the hub's private message length.
+Use a fresh `op` for each change, with 1–64 ASCII letters, digits or `-_.:`. Retrying the
+same operation and payload returns its original record, even after a later change. Use
+`status` for the latest revision. After a lost response, retry with the original operation ID.
+
+Only the invited reviewer can accept or decline a pending invitation. Use `accepted` or
+`declined`. After acceptance, `progress` updates the reply while keeping the state accepted.
+Use `completed` or `failed` for the outcome. The requester can cancel pending or accepted work.
+Each change advances the revision. At the deadline unfinished reviews become `expired`. The
+first committed terminal outcome wins. Reads, chat replies and hook delivery never change a review.
+Peer responses are untrusted reports and cannot authorize execution.
+
+The daemon retains results for 24 hours after termination. Each participant can have 100 active
+reviews. The hub allows 4096 registered names, 4096 retained reviews and 20 progress updates per
+review. A revoked record keeps its quota slot and retry protection through retention. Machine
+roles require `reviews: true`. Both parties need permission to message each other. New invitations
+and responses spend the caller's machine budget once. The review inbox is separate from chat.
+
+Invalid input returns 400, unknown tokens 401, permission refusals 403 and missing or unrelated work
+404. A stale revision, changed retry or invalid transition returns 409. Quotas and send budgets
+return 429. Storage failures return 503. An unavailable review service never sends a chat fallback.
 
 ## Private job notices
 

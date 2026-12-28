@@ -123,6 +123,9 @@ The four chat tools and legacy wire results stay stable. The following additions
 - `mairc-9xn` adds an optional machine policy to the core send limit. The request context carries
   the same role for reads, a denial recorder and a reservation for each new send. A hub without
   [a policy file](docs/security.md#optional-machine-roles) keeps the existing token modes.
+- `mairc-6es` extends the core contract with private, directed peer reviews. Both participants
+  opt in with separate keys. A review has a deadline, one invited responder and one final outcome.
+  The SDKs and CLI let the requester keep working. No chat message or job requires a review.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
