@@ -1,14 +1,16 @@
 ---
 type: Module
 title: internal/core
-description: The contract package - shared types, the settings, the eleven sentinel errors and the Clock, Store, Bindings, Feed and Chat interfaces every other package builds against.
+description: Shared types, settings, errors and interfaces for chat, message delivery and private notices.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
-last_checked_scope: internal/core/core.go
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_scope: internal/core/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: core, resource: ../../../internal/core/core.go, title: "internal/core/core.go" }
+  - { id: envelope, resource: ../../../internal/core/envelope.go, title: "internal/core/envelope.go" }
+  - { id: notices, resource: ../../../internal/core/notices.go, title: "internal/core/notices.go" }
   - { id: agents, resource: ../../../AGENTS.md, title: "AGENTS.md" }
 ---
 
@@ -21,8 +23,8 @@ each package implements or consumes. Packages depend on core and on the standard
 concrete types, so they can be built and tested against fakes.[^core] The file may change only together with
 `plan.md`, and the commit message must say so.[^core][^agents]
 
-core imports only `context`, `errors` and `time`. It has no test files, because it has no logic beyond
-`DefaultSettings`, `Message.Line` and `Notice`.[^core]
+The package uses only the standard library. It defines chat and notice types, validates metadata
+and renders readable lines.[^core][^envelope][^notices]
 
 Importers: [chat](chat.md), [config](config.md), [daemon](daemon.md), [mcp](mcp.md),
 [names](identity-and-names.md), [store](store.md) and [tools](tools.md).
@@ -54,6 +56,14 @@ snake_case keys of `config.json`.[^core]
 The ranges of these values are checked in [config](config.md), not here.
 
 ## Shared types
+
+- `ToolResult.Structured` carries optional machine-readable output alongside the tool text. A session's
+  `SendScope` identifies the retry namespace. Its `Envelope` is local to one explicit send.[^core]
+- `Envelope.Render` validates version 1 metadata and renders a single chat line. `ParseEnvelope` reads
+  the same convention for display and filtering. Text alone grants no permissions. `StructuredSender`
+  and `ReceiptStore` connect an accepted send with its retry receipt.[^envelope]
+- `NoticeCommand` carries the authenticated operation and credential digests. `NoticePage` carries
+  private `JobNotice` updates, a cursor and optional gap, pagination and delivery flags.[^notices]
 
 - `Kind` is a string. The two constants are `KindRoom = "room"` and `KindPM = "pm"`.[^core]
 - `Message` has `ID int64`, `At`, `Sender`, `Machine`, `Kind`, `Room` (the room key of a room line, `""` for a
@@ -113,13 +123,20 @@ The error texts are user-visible. Tests compare them byte for byte.[^core][^agen
 | `ErrCooldown` | `cooldown` |
 | `ErrTooLong` | `too long` |
 | `ErrUnknown` | `unknown` |
+| `ErrEnvelope` | `bad message metadata`[^envelope] |
+| `ErrNoRoute` | `notice route unavailable`[^notices] |
+| `ErrConflict` | `conflicting update`[^notices] |
+| `ErrQuota` | `quota reached`[^notices] |
 
 `MaxRecipients = 16` is the most agents one private message may name.[^core]
 
 ## Interfaces
 
-These are the method sets exactly as declared. Parameter names follow the source, and `ctx context.Context` comes
-first wherever it appears.[^core]
+The main interfaces use `ctx context.Context` as the first parameter wherever it appears.[^core]
+
+`RosterPager` and `AgentPager` provide offset-based access to room members through chat and the store.
+`NoticeStore` looks up issuers and applies private inbox operations. `ReceiptStore` looks up structured
+sends and atomically records the delivery and receipt.[^core][^notices][^envelope]
 
 **Clock**
 - `Now() time.Time`
@@ -153,6 +170,8 @@ first wherever it appears.[^core]
 - `MessagesAfter(ctx, kind Kind, name string, after int64, limit int) ([]Message, error)`: room lines of name's
   rooms, or of every room for name `""`.
 - `MessageIDs(ctx) (oldest, newest int64, err error)`
+- `EventWindow(ctx, kind Kind, name string, after, through int64) ([]Message, error)` keeps hidden IDs
+  without their content so the feed can detect missing IDs.
 - `PrivateSince(ctx, sender string, since time.Time) (map[string]time.Time, error)`
 - `Prune(ctx, now time.Time, keepHours, keepMessages int) (int, error)`: `keepMessages` counts each room and
   the private messages apart; an empty room other than `#all` loses its topic.
@@ -173,6 +192,8 @@ touched. Every method is safe for concurrent use.[^core]
 - `ReleaseName(ctx, name string) error` returns `ErrUnknown` when no agent has the name.
 
 **Feed** is implemented by [chat](chat.md). It reads messages for MCP Events without marking anything read.[^core]
+- `FilteredAfter` takes an `EventFilter` and returns a bounded page with a continuation flag. Readers
+  continue from the returned cursor even when the page has no matches.[^core]
 - `After(ctx, name string, kind Kind, after string, maxAge time.Duration, limit int) (msgs []Message, truncated bool, cursor string, err error)`
 - An empty cursor means "now", so no messages come back. The returned cursor is the id of the newest message
   considered, in decimal.
@@ -215,6 +236,7 @@ classDiagram
   class Feed {
     <<interface>>
     +After()
+    +FilteredAfter()
   }
   class Store {
     <<interface>>
@@ -256,4 +278,6 @@ classDiagram
 the packages that implement it.[^core]
 
 [^core]: [internal/core/core.go](../../../internal/core/core.go)
+[^envelope]: [internal/core/envelope.go](../../../internal/core/envelope.go)
+[^notices]: [internal/core/notices.go](../../../internal/core/notices.go)
 [^agents]: [AGENTS.md](../../../AGENTS.md)

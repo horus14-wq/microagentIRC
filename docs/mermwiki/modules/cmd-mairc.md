@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -15,14 +15,16 @@ sources:
   - { id: main-test, resource: ../../../cmd/mairc/main_test.go, title: "cmd/mairc/main_test.go" }
   - { id: windows-test, resource: ../../../cmd/mairc/platform_windows_test.go, title: "cmd/mairc/platform_windows_test.go" }
   - { id: screen, resource: ../../../cmd/mairc/screen.go, title: "cmd/mairc/screen.go" }
+  - { id: human, resource: ../../../cmd/mairc/human.go, title: "cmd/mairc/human.go" }
+  - { id: notices, resource: ../../../cmd/mairc/notices.go, title: "cmd/mairc/notices.go" }
 ---
 
 # cmd/mairc
 
 ## Responsibility
 
-`cmd/mairc` is the `mairc` binary. It only parses the command line and calls the packages. Beyond flags, the
-environment, signals and starting the daemon in the background, it adds no logic of its own.[^main]
+`cmd/mairc` parses commands, reads the environment, handles signals and starts the daemon.
+It also renders room reports and provides the private notice commands.[^main][^human][^notices]
 
 `version` defaults to `0.1.0`; release builds set it to the tag without its `v` with `-ldflags "-X main.version=..."`.[^main] This is the
 binary's version, separate from the SDKs' `0.2.0`.
@@ -30,7 +32,7 @@ binary's version, separate from the SDKs' `0.2.0`.
 ## Subcommands
 
 `run(args, getenv, stdin, stdout, stderr)` dispatches and returns the exit code. With no subcommand, or an unknown
-one, it prints `usage: mairc daemon|stdio|hook|config|install|status|doctor|token|release|version` and exits
+one, it prints `usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|version` and exits
 2.[^main] `hook` is matched first, because it runs after every tool call of every agent.[^main]
 
 | Command | Calls | Notes |
@@ -47,6 +49,30 @@ machine than this one, `15:04 #team bob: text` for a room other than `#all` and 
 | `mairc token rotate [--now] \| add <machine> \| list \| revoke <machine>` | `config` token functions, then a reload | In `token.go`. |
 | `mairc release <name>` | `POST /v1/release` | Prints `released <name>`, `unknown: <name>`, `name in use`, `hub only` or `mairc daemon unavailable`. |
 | `mairc version` | none | Prints the version. |
+| `mairc tail --human` | `GET /v1/tail` | Groups open reports by room and correlation. |
+| `mairc doctor --notices` | `POST /v1/notices` | Checks availability without creating a route or publishing an update. |
+| `mairc notify` | `POST /v1/notices` | Reports an update using a producer grant, or checks the route with `--check`. |
+| `mairc inbox` | `POST /v1/notices` | Polls, offers new notices to a hook, acknowledges an update or revokes a job. |
+
+### Human attention
+
+`mairc tail --human --room '#team' --digest 30s --quiet 22:00-07:00` reads only the room stream.
+It creates no chat identity and reads no private messages. Omit `--room` for all rooms. History defaults
+to 24 hours and the digest interval to one second. Local quiet hours suppress display while the view
+continues processing messages. Sender severity cannot override them. A pipe receives changed snapshots.
+Use either `--screen` or `--human`.[^main][^human]
+
+The view keeps up to 500 open reports. It recognizes version 1 asks, decisions, blockers, handoffs and
+failed verifications. It shows the sender, age, ID, summary and optional reference. A TTL runs from the
+message timestamp. A done, answer or correction closes the specified `reply_to` only for the same room,
+correlation, sender and machine. These are peer reports. The view grants no approval.[^human]
+
+### Private notices
+
+Pass the producer grant to `notify` or the inbox key to `inbox` on standard input. Keep secrets out of
+arguments. The producer can report with `notify --status STATE --update ID SUMMARY`. Inbox operations
+include `--cursor N`, `--hook`, `--ack ID` and `--revoke JOB`. The hook prints nothing when idle.
+`doctor --notices` is a separate dry run.[^notices]
 
 [^main][^token]
 
@@ -126,3 +152,5 @@ than this one and `modernc.org/sqlite`'s closure.[^main-test]
 [^main-test]: [cmd/mairc/main_test.go](../../../cmd/mairc/main_test.go)
 [^windows-test]: [cmd/mairc/platform_windows_test.go](../../../cmd/mairc/platform_windows_test.go)
 [^screen]: [cmd/mairc/screen.go](../../../cmd/mairc/screen.go)
+[^human]: [cmd/mairc/human.go](../../../cmd/mairc/human.go)
+[^notices]: [cmd/mairc/notices.go](../../../cmd/mairc/notices.go)

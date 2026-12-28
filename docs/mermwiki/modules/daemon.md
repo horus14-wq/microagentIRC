@@ -4,12 +4,13 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
   - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
+  - { id: notices, resource: ../../../internal/daemon/notices.go, title: "internal/daemon/notices.go" }
   - { id: audit, resource: ../../../internal/daemon/audit.go, title: "internal/daemon/audit.go" }
   - { id: bridge, resource: ../../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
   - { id: pidfile, resource: ../../../internal/daemon/pidfile.go, title: "internal/daemon/pidfile.go" }
@@ -88,12 +89,13 @@ The whole life cycle is in the [daemon lifecycle flow](../flows/daemon-lifecycle
 
 ## Routes
 
-`ServeHTTP` routes by path. Every path except `/healthz` needs `Authorization: Bearer <token>`. Without it the
-answer is 401.[^handler]
+`ServeHTTP` routes by path. Authenticated calls use `Authorization: Bearer <token>`, except for
+a producer presenting its scoped grant to `/v1/notices`. The health probe is public.[^handler][^notices]
 
 | Method and path | Purpose | Answers |
 |---|---|---|
 | GET `/healthz` | liveness | `ok` |
+| POST `/v1/notices` | Private job reports | JSON page for a single inbox or producer grant. |
 | POST `/mcp` | MCP, legacy and modern | JSON-RPC, or SSE for `events/stream`. A request with an `Origin` header gets 403. |
 | POST `/v1/hook` | hook delivery | 200 with lines, or 204 |
 | POST `/v1/reload` | re-read settings and tokens | 204, or 400 with the error text. Hub token only, else 403. |
@@ -106,6 +108,17 @@ Any other path gets 404. A wrong method gets 405. A body over `maxBody` (64 KiB)
 
 Headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Mairc-Session`,
 `X-Mairc-Watch`, `X-Mairc-Pids`, `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`.[^handler]
+
+### Private notices
+
+The dry run from `mairc doctor --notices` checks availability without registering a job. Registration
+requires a live named session on the issuing connection, an inbox secret in `X-Mairc-Inbox` and a
+separate producer grant. A route lasts 1 to 86,400 seconds. The producer uses `Authorization: Notice <grant>`
+for `report` and `status`. The daemon rechecks the issuing token and its permissions.[^notices]
+
+The inbox owner can poll with a cursor and optional `wait_ms` from 0 through 3000, request hook delivery,
+acknowledge an update or revoke a job. A report wakes waiting readers. Their next query still selects
+only their own updates. Private reports never enter the room tail or MCP Events.[^notices][^handler]
 
 ## Tokens
 
@@ -223,6 +236,7 @@ There are 49 test functions and 1 benchmark, counted with `grep -cE '^func (Test
 
 [^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)
 [^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
+[^notices]: [internal/daemon/notices.go](../../../internal/daemon/notices.go)
 [^audit]: [internal/daemon/audit.go](../../../internal/daemon/audit.go)
 [^bridge]: [internal/daemon/bridge.go](../../../internal/daemon/bridge.go)
 [^pidfile]: [internal/daemon/pidfile.go](../../../internal/daemon/pidfile.go)

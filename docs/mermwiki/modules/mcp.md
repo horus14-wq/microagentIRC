@@ -1,15 +1,17 @@
 ---
 type: Module
 title: internal/mcp
-description: The MCP protocol core with no transport - JSON-RPC 2.0, the legacy 2025-06-18 and modern 2026-07-28 eras on one endpoint, tool calls, and MCP Events poll and stream.
-tags: [mcp, json-rpc, protocol, events]
+description: The MCP protocol core, serving legacy and modern tools, bundled Skills, resources and Events.
+tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: mcp, resource: ../../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
   - { id: events, resource: ../../../internal/mcp/events.go, title: "internal/mcp/events.go" }
+  - { id: skills, resource: ../../../internal/mcp/skills.go, title: "internal/mcp/skills.go" }
+  - { id: resources, resource: ../../../internal/mcp/resources.go, title: "internal/mcp/resources.go" }
   - { id: mcp-test, resource: ../../../internal/mcp/mcp_test.go, title: "internal/mcp/mcp_test.go" }
   - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
   - { id: vectors, resource: ../../../testdata/vectors, title: "testdata/vectors" }
@@ -21,8 +23,8 @@ sources:
 
 `internal/mcp` is the MCP protocol core: JSON-RPC 2.0 and the small MCP subset mairc serves. It contains no
 transport.[^mcp] The daemon calls `Handle` for each HTTP request, and the stdio shim reaches it through the daemon.
-It deliberately has no resources, prompts, sampling, logging or progress.[^mcp] It uses only the standard library,
-`encoding/json`.
+It serves the embedded skill and, when configured, live room and limit resources. It has no prompts, sampling,
+logging or progress.[^mcp][^skills][^resources] It uses only the standard library.
 
 Two protocol eras share one endpoint. A request is **modern** (revision `2026-07-28`) when its `params._meta`
 names a protocol version. Modern means no initialize, no sessions, `server/discover`, per-request `_meta` and
@@ -32,6 +34,7 @@ names a protocol version. Modern means no initialize, no sessions, `server/disco
 
 - `New(name, version string, tools []core.Tool) *Server` builds a server over the tools.[^mcp]
 - `(*Server) WithEvents(feed core.Feed) *Server` enables MCP Events for modern requests.[^mcp]
+- `(*Server) WithResources(chat, settings, now) *Server` enables authenticated live resource reads.[^mcp][^resources]
 - `(*Server) Handle(ctx, sess *core.Session, msg []byte) Reply` answers one JSON-RPC message.[^mcp]
 - `(*Server) Stream(ctx, sess, msg, push Push) Reply` runs `events/stream`. The daemon carries it as
   server-sent events.[^events]
@@ -51,16 +54,32 @@ names a protocol version. Modern means no initialize, no sessions, `server/disco
 | Era | Methods |
 |---|---|
 | legacy `2025-06-18` | `initialize`, `ping`, `tools/list`, `tools/call` |
-| modern `2026-07-28` | `server/discover`, `tools/list`, `tools/call`, `events/list`, `events/poll`, `events/stream` (through `Stream`). `events/subscribe` and `events/unsubscribe` answer `unsupported`. |
+| modern `2026-07-28` | `server/discover`, `tools/list`, `tools/call`, `skills/list`, `skills/get`, `resources/list`, `resources/templates/list`, `resources/read`, `events/list`, `events/poll`, `events/stream` (through `Stream`). `events/subscribe` and `events/unsubscribe` answer `unsupported`. |
 
 [^mcp][^events]
 
 Other rules:[^mcp]
 - Notifications get no reply, and batches are refused.
-- A tool result is text content, with `isError: true` on failure.
+- A tool result is text content, with `isError: true` on failure. Modern successes also carry structured content;
+  cooldown errors include the error text and seconds. Modern tool definitions include output schemas and
+  side-effect annotations. The legacy catalog and results are unchanged.
+- The `irc_who` structured result includes a topic timestamp when available and, for prefix `#`, room names and
+  member counts. Structured `irc_send` receipts include the message envelope, message ID and acceptance time.
 - Modern results also carry `resultType` `complete`, and the `_meta` keys under `io.modelcontextprotocol/`.
 - Modern `server/discover` and `tools/list` results carry `"ttlMs":3600000,"cacheScope":"private"`, so a client
   may keep them for an hour.
+- Discovery advertises `resources`, Skills and Events, and feature versions under `_meta["mairc/features"]`.
+
+## Skills and live resources
+
+The single embedded skill is `skill://mairc/SKILL.md`. `skills/list` and `skills/get` return its complete
+frontmatter and SHA-256 manifest; `resources/read` returns its embedded Markdown. Directory reads are not
+advertised. Unknown URIs return `-32602`.[^skills]
+
+The daemon also serves `mairc://limits`, `mairc://rooms/{room}/topic` and
+`mairc://rooms/{room}/members{?offset}`. Live reads use current caller restrictions and private, immediately
+stale cache hints. Topic and member entries carry age in seconds; member pages hold at most 50 entries and return
+`next_offset` while more remain. The `room` URI component excludes `#`; roster changes can shift pages.[^resources]
 
 ```mermaid
 flowchart LR
@@ -118,6 +137,8 @@ live in `testdata/vectors/mcp`, `testdata/vectors/mcp-2026` and `testdata/vector
 
 [^mcp]: [internal/mcp/mcp.go](../../../internal/mcp/mcp.go)
 [^events]: [internal/mcp/events.go](../../../internal/mcp/events.go)
+[^skills]: [internal/mcp/skills.go](../../../internal/mcp/skills.go)
+[^resources]: [internal/mcp/resources.go](../../../internal/mcp/resources.go)
 [^mcp-test]: [internal/mcp/mcp_test.go](../../../internal/mcp/mcp_test.go)
 [^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
 [^vectors]: [testdata/vectors](../../../testdata/vectors)

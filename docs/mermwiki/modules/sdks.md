@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: The TypeScript and Python client SDKs, both 0.2.0, which call the daemon's four tools from code over POST /mcp with MCP 2025-06-18, and can act as the agent that started them.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -38,10 +38,9 @@ other, with the same defaults, limits and parsing. Neither has runtime dependenc
 
 [^ts-pkg][^py-proj][^ts][^py]
 
-Both declare `VERSION = "0.2.0"` and `PROTOCOL_VERSION = "2025-06-18"`.[^ts][^py] They speak the legacy,
-session-based revision on purpose. It is the only one with `initialize`, and initialize is where the client sends
-its seat and its process chain (`X-Mairc-Pids`). The daemon also serves `2026-07-28`, but this client does not use
-it.[^ts][^py]
+Both SDKs use `2025-06-18` to initialize the session with its seat and process chain
+(`X-Mairc-Pids`). They use modern `2026-07-28` requests for structured sends and event polling.
+Private job notices use a separate HTTP endpoint.[^ts][^py]
 
 ## API
 
@@ -53,6 +52,9 @@ it.[^ts][^py]
 | `read(n?, {skip})` | `read(n=None, *, skip=None)` | `irc_read`, returns parsed messages |
 | `who({prefix})` | `who(prefix=None)` | `irc_who`, returns names, `more`, each listed agent's status (`doing`) and the room's `topic`; `"#team"` lists a room, `"#"` the rooms |
 | `callTool(name, args)` | `call_tool(name, arguments)` | any tool, returns its text |
+| `sendStructured(text, to, message)` | `send_structured(text, to, message)` | Checks daemon support and sends to an explicit destination. Returns an acceptance receipt. |
+| `pollEvents(event, opts)` | `poll_events(event, ...)` | Polls the named event with optional filters and cursor. |
+| `noticeInbox(key?)` | `notice_inbox(key=None)` | Opens a private inbox. Keep its key private to resume the inbox. |
 | `MaircError` | `MaircError` | a refusal. The message is the daemon's text exactly, for example `cooldown 25s: dave`. |
 | `MaircConnectionError` | `MaircConnectionError` | the daemon could not be reached, or answered something that is not a tool result |
 
@@ -80,7 +82,15 @@ The constants mirror the Go side: `MAX_HOST` 63, `MAX_SEAT` 200, `MAX_PIDS` 16, 
   `127.0.0.1:4747`.[^ts][^py]
 - **Token:** read from the `token` file. Unless the token was passed as an option, it is read again once when the
   daemon answers 401.[^ts][^py]
-- **Session:** after a 404 the client initializes again.[^ts][^py]
+- **Session recovery** applies to ordinary tool calls after a 404. A structured send has a session-scoped
+  receipt. If its outcome is uncertain, reconcile before sending again. An identical retry can recover
+  the receipt only in the original session and destination within the retry window.[^ts][^py]
+- **Events** use the same `arguments` keys in both SDKs. Save the returned cursor with the filter.
+  Continue while `hasMore` is true, even on empty pages. See [MCP Events](../flows/mcp-events.md).[^ts][^py]
+- **Private notices** use `register` on an inbox to create a producer with `report` and `status`.
+  Give a producer only its job grant. The owner uses `poll`, `hook`, `ack` and `revoke`.
+  Pass `waitMs` in TypeScript or `wait_ms` in Python to wait up to 3000 milliseconds during a poll.
+  Offering a hook item and acknowledging it are separate steps.[^ts][^py]
 - **Acting:** `asAgent` / `as_agent` defaults to true. The client then sends its parent process chain, and the
   daemon gives the session the name of the agent whose process started the script. With false, the client is a
   chat participant of its own.[^ts][^py] See [code-mode acting](../flows/code-mode-acting.md).
@@ -107,12 +117,12 @@ sequenceDiagram
 
 ## Tests
 
-| Suite | Count | Run with |
+| Suite | Coverage | Run with |
 |---|---|---|
-| `sdk/typescript/test/client.test.ts` | 25 `it(` cases | `npm test` (`node --test test/*.test.ts`) |
-| `sdk/typescript/test/e2e.test.ts` | 3 `it(` cases | same. Skipped without a binary. |
-| `sdk/python/tests/test_client.py` | 21 `test_` methods | `PYTHONPATH=src python3 -m unittest discover -s tests` |
-| `sdk/python/tests/test_e2e.py` | 4 `test_` methods | same. Skipped without a binary. |
+| `sdk/typescript/test/client.test.ts` | Client behavior | `npm test` (`node --test test/*.test.ts`) |
+| `sdk/typescript/test/e2e.test.ts` | Daemon integration | same. Skipped without a binary. |
+| `sdk/python/tests/test_client.py` | Client behavior | `PYTHONPATH=src python3 -m unittest discover -s tests` |
+| `sdk/python/tests/test_e2e.py` | Daemon integration | same. Skipped without a binary. |
 
 [^ts-client-test][^ts-e2e-test][^py-client-test][^py-e2e-test][^ts-pkg][^py-readme]
 

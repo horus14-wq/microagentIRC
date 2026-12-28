@@ -4,7 +4,7 @@ title: internal/chat
 description: The rule layer (core.Chat and core.Feed) - names, sending with limits and cooldowns, reading, hook delivery counters and the MCP Events feed, on top of core.Store.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 2792b7f1b4bdb8ab6de802d56e5b8346a4fcd405
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/chat/chat.go, internal/chat/chat_test.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -58,6 +58,17 @@ from here.
 [^chat]
 
 ## The operations
+
+Three operations support modern MCP clients alongside the four chat tools.[^chat]
+
+- `SendOnce` checks the sender and resolves the destination before looking for a stored receipt.
+  An identical retry within the same session and destination returns the earlier acceptance without a
+  second delivery or cooldown charge. Reusing that ID with different content is a conflict.
+- `RosterPage` returns up to 50 recent members of a room and the count remaining. Offsets refer to the
+  live roster, which can change between requests.
+- `FilteredAfter` checks sender, room, a whole-word mention of the reader, urgency and the versioned
+  message fields `kind` and `corr`. It advances over up to 500 IDs per page without changing delivery
+  state. A missing ID signals a gap. See [MCP Events](../flows/mcp-events.md).
 
 - **SetName(want, seat, rooms).**[^chat][^names]
   - The rooms are checked first, so a refused list binds no name. Each must pass `core.ValidRoom` (`bad room`);

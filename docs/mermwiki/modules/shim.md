@@ -4,7 +4,7 @@ title: internal/shim
 description: mairc stdio - a stateless stdio MCP server per agent that forwards every line to the daemon over HTTP, starts the daemon when it is down and survives daemon restarts.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/shim/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -56,7 +56,10 @@ sequenceDiagram
   S->>D: POST /mcp with Mcp-Session-Id
   alt daemon restarted
     D-->>S: 404
-    S->>D: replay initialize, then retry once
+    S->>D: replay initialize
+    opt no mairc/message metadata
+        S->>D: retry request once
+    end
   end
   D-->>S: result
   S-->>A: result
@@ -65,8 +68,10 @@ sequenceDiagram
 - Lines are handled in order. Invalid JSON is forwarded as it is. A notification produces no output.[^shim]
 - **401:** the shim re-reads the token file once and retries if the token changed. This is how
   `mairc token rotate` reaches running agents.[^shim]
-- **404:** the daemon forgot the session, usually because it restarted. The shim replays the saved initialize
-  line, takes the new session, reopens the watch and retries once.[^shim]
+- **404** means the old session is unavailable. The shim replays the saved initialize line, takes the new
+  session and reopens the watch. For a request carrying `_meta["mairc/message"]`, the shim reports
+  unavailability instead of resending. The new session has a different receipt scope, so replay could
+  duplicate an accepted message. Other requests get one retry.[^shim]
 - The shim keeps the seat the daemon gave it (`takeSeat`) and the session id (`takeSession`).[^shim]
 - The initialize request carries `X-Mairc-Watch: 1` to announce that a watch follows. `watch` then holds
   `GET /v1/watch` open, so the daemon knows the session is alive.[^shim]

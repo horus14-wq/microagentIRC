@@ -4,13 +4,15 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
   - { id: schema, resource: ../../internal/store/sql/schema.sql, title: "internal/store/sql/schema.sql" }
   - { id: queries, resource: ../../internal/store/sql/queries.sql, title: "internal/store/sql/queries.sql" }
   - { id: store, resource: ../../internal/store/store.go, title: "internal/store/store.go" }
+  - { id: receipts, resource: ../../internal/store/receipts.go, title: "internal/store/receipts.go" }
+  - { id: notices, resource: ../../internal/store/notices.go, title: "internal/store/notices.go" }
   - { id: core, resource: ../../internal/core/core.go, title: "internal/core/core.go" }
   - { id: chat, resource: ../../internal/chat/chat.go, title: "internal/chat/chat.go" }
   - { id: daemon, resource: ../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
@@ -24,8 +26,12 @@ sources:
 
 # The SQLite database
 
+The retention ticker also removes expired routes and send receipts once per minute using the
+`notice_expiry` and `send_expiry` indexes. Removing a route cascades to its updates.
+
 mairc keeps its state in one SQLite file, `mairc.db`, in the mairc home directory (`$MAIRC_HOME`, else the per-OS
-data directory).[^config] The schema has 6 tables and 4 indexes; the store runs 54 named statements.[^schema][^queries]
+data directory).[^config] The database has nine tables. The store prepares 56 named statements
+and runs separate receipt and notice queries.[^schema][^queries][^receipts][^notices]
 Only the daemon opens the file. Every other process reaches the data over HTTP.[^daemon]
 
 The Go side is [internal/store](modules/store.md). It implements `core.Store` and `core.Bindings` and holds no
@@ -102,6 +108,35 @@ erDiagram
         TEXT name
         INTEGER last_used_ms
     }
+    send_receipt {
+        TEXT scope PK
+        TEXT destination PK
+        TEXT client_id PK
+        TEXT fingerprint
+        INTEGER message_id
+        INTEGER accepted_ms
+    }
+    notice_route {
+        TEXT grant_hash PK
+        TEXT owner_hash
+        TEXT issuer
+        TEXT name
+        TEXT job
+        INTEGER deadline
+        INTEGER retain_until
+        INTEGER ttl_ms
+    }
+    notice_update {
+        INTEGER id PK
+        TEXT route FK
+        TEXT update_key
+        TEXT state
+        TEXT summary
+        INTEGER at_ms
+        INTEGER offered
+        INTEGER acknowledged
+    }
+    notice_route ||--o{ notice_update : "ON DELETE CASCADE"
     message ||--o{ delivery : "FOREIGN KEY ON DELETE CASCADE"
     agent ||--o{ delivery : "recipient, by query only"
     agent ||--o{ message : "sender, by query only"
@@ -109,7 +144,8 @@ erDiagram
     agent ||--o{ agent_room : "name, by query only"
 ```
 
-`agent`, `agent_room`, `delivery`, `room_topic` and `hook_session` are `WITHOUT ROWID` tables.[^schema]
+`agent`, `agent_room`, `delivery`, `room_topic`, `hook_session`, `send_receipt` and `notice_route`
+are `WITHOUT ROWID` tables.[^schema][^notices]
 
 | Table | One row is | Key |
 |---|---|---|
@@ -119,8 +155,12 @@ erDiagram
 | `delivery` | one recipient of one private message; `delivered_ms` is NULL while unread | (`message_id`, `recipient`) |
 | `room_topic` | one room's topic, one row while it has one; retention removes it only with its room, never `#all`'s | `room` |
 | `hook_session` | which name an agent CLI session's hook resolved to, so a daemon restart keeps it | `session` |
+| `send_receipt` | acceptance of a structured send | (`scope`, `destination`, `client_id`) |
+| `notice_route` | a private job route with hashed credentials and expiry | `grant_hash`, unique (`owner_hash`, `job`) |
+| `notice_update` | a job update and delivery flags | `id`, unique (`route`, `update_key`) |
 
-Sources: the schema file.[^schema] A room message has no `delivery` row; each `agent_room` row's `cursor` marks how far
+The notice tables are installed after the agent table migrations.[^schema][^store][^notices]
+A room message has no `delivery` row. Each `agent_room` row's `cursor` marks how far
 hook delivery has gone in that room for that agent.[^store][^core]
 
 Indexes:[^schema][^store]
@@ -144,9 +184,9 @@ Indexes:[^schema][^store]
 
 ## Every query, by purpose
 
-`grep -c '^-- name:' internal/store/sql/queries.sql` gives **54**. Each one is used by `store.go`.[^queries][^store]
+`grep -c '^-- name:' internal/store/sql/queries.sql` gives **56**.[^queries][^store]
 
-### Names and seats (12)
+### Names and seats (13)
 
 | Query | What it does | Store method |
 |---|---|---|
@@ -157,6 +197,7 @@ Indexes:[^schema][^store]
 | `AgentByName` | one agent by name | `Agent`, `SeatOf` |
 | `AgentBySeat` | one agent by seat | `AgentBySeat` |
 | `Agents` | names seen since a time, in one room or in any, by prefix, newest first, with a limit | `Agents` (`irc_who`) |
+| `AgentsPage` | recent room members with an offset and limit | `AgentsPage` |
 | `AgentCount` | how many such names, with the same filters | `AgentCount` (`irc_who`) |
 | `Touch` | sets last-seen time | `Touch` |
 | `SetDoing` | sets or clears the status and its time | `SetDoing` (`irc_name doing`) |
@@ -222,13 +263,14 @@ Sources.[^queries][^store][^chat]
 
 Sources.[^queries][^store]
 
-### MCP Events feed (3)
+### MCP Events feed (4)
 
 | Query | What it does | Store method |
 |---|---|---|
 | `PMsAfter` | private messages to a name after an id; marks nothing | `MessagesAfter` |
 | `RoomAfter` | lines of the reader's rooms after an id, not the reader's own; every room's for no name (`mairc tail`) | `MessagesAfter` |
 | `MessageIDs` | oldest kept id and newest id ever (from `sqlite_sequence`) | `MessageIDs` |
+| `EventWindow` | retained IDs within a bounded window and message content only for the reader's feed | `EventWindow` |
 
 The feed uses these to tell when retention removed messages after a cursor (`truncated`).[^queries][^store][^chat]
 
@@ -257,7 +299,16 @@ Sources.[^queries][^store]
 
 Sources.[^queries][^store]
 
-Total: 12 + 5 + 6 + 9 + 8 + 3 + 6 + 5 = 54.
+### Receipts and private updates
+
+The send transaction records the resolved destination, request fingerprint and original acceptance.
+The receipt can outlive its chat message. A retry within an hour in the same scope can recover the
+acceptance. Insertion clears expired receipts and enforces a 10,000-row limit.[^receipts]
+
+Private notice registration stores credential digests. An update key is unique within its route.
+Polling returns only the newest update per job. Offering a hook item and acknowledging a report are
+separate operations. Rebinding the seat or removing the agent drops its routes. Removing a route
+cascades to its updates. These rows are separate from chat messages and room cursors.[^notices]
 
 ## Pruning and limits
 
@@ -311,7 +362,7 @@ flowchart LR
 
 | Process | Tables | How |
 |---|---|---|
-| `mairc daemon` | all six | `daemon.Run` is the only caller of `store.Open` in the repository.[^daemon] |
+| `mairc daemon` | all nine | `daemon.Run` opens the database.[^daemon] |
 | `chat.Service` (in the daemon) | `agent`, `agent_room`, `message`, `delivery`, `room_topic` | through `core.Store`[^chat][^core] |
 | HTTP handler (in the daemon) | `hook_session`, and `agent` for seats, release and pruning | through `core.Bindings`[^handler][^core] |
 | `mairc hook` | none | `POST /v1/hook` only[^hook] |
@@ -328,6 +379,8 @@ See also: [boundary interfaces](05-boundary-interfaces.md), [room delivery](flow
 [^schema]: [internal/store/sql/schema.sql](../../internal/store/sql/schema.sql)
 [^queries]: [internal/store/sql/queries.sql](../../internal/store/sql/queries.sql)
 [^store]: [internal/store/store.go](../../internal/store/store.go)
+[^receipts]: [internal/store/receipts.go](../../internal/store/receipts.go)
+[^notices]: [internal/store/notices.go](../../internal/store/notices.go)
 [^core]: [internal/core/core.go](../../internal/core/core.go)
 [^chat]: [internal/chat/chat.go](../../internal/chat/chat.go)
 [^daemon]: [internal/daemon/daemon.go](../../internal/daemon/daemon.go)

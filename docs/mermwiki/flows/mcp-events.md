@@ -4,11 +4,12 @@ title: MCP Events
 description: A modern MCP client polls or streams mairc.pm and mairc.room events by cursor, over HTTP or through mairc stdio, woken by every irc_send and never marking anything read.
 tags: [mcp, events, sse, poll, stream, modern]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
-last_checked_scope: internal/mcp/events.go, internal/mcp/mcp.go (Inspect, Handle, checkModern), internal/daemon/handler.go (serveMCP, stream, headersMatch, requestSession), internal/chat/chat.go (After, parseCursor), internal/store/sql/queries.sql (PMsAfter, RoomAfter, MessageIDs), internal/shim/shim.go (forward, stream, cancelStream, initialize), docs/protocol.md
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_scope: internal/mcp/events.go, internal/mcp/mcp.go (Inspect, Handle, checkModern), internal/daemon/handler.go (serveMCP, stream, headersMatch, requestSession), internal/core/envelope.go (ParseEnvelope), internal/chat/chat.go (After, FilteredAfter, parseCursor), internal/store/sql/queries.sql (PMsAfter, RoomAfter, EventWindow, MessageIDs), internal/shim/shim.go (forward, stream, cancelStream, initialize), docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
   - { id: events, resource: ../../../internal/mcp/events.go, title: "internal/mcp/events.go" }
+  - { id: envelope, resource: ../../../internal/core/envelope.go, title: "internal/core/envelope.go" }
   - { id: mcp, resource: ../../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
   - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
   - { id: chat, resource: ../../../internal/chat/chat.go, title: "internal/chat/chat.go" }
@@ -40,7 +41,7 @@ sequenceDiagram
     S->>D: POST /mcp with MCP-Protocol-Version, Mcp-Method, Mcp-Name
     D->>D: headers match the body, find the session
     D->>M: Stream
-    M->>C: After cursor
+    M->>C: After or FilteredAfter cursor
     C-->>M: backlog, truncated, cursor
     M-->>D: notifications/events/active, then the backlog
     D-->>S: data frames, text/event-stream
@@ -48,7 +49,7 @@ sequenceDiagram
     A->>D: tools/call irc_send to the runtime's agent
     D->>D: ring the bell
     D->>M: Wait returns
-    M->>C: After cursor
+    M->>C: After or FilteredAfter cursor
     M-->>R: notifications/events/event
     Note over M: quiet for heartbeatMs
     M-->>R: notifications/events/heartbeat
@@ -82,7 +83,8 @@ sequenceDiagram
 7. **What is read.** `mairc.pm` reads the caller's delivery rows by message id. `mairc.room` reads the lines of
    the caller's rooms that the caller did not send. Lines older than `maxAgeMs` are passed over.[^queries] (PMsAfter, RoomAfter)[^chat]
    (After)
-8. **events/poll.** It asks for `maxEvents` + 1 (default and most 100) to learn `hasMore`. The answer is
+8. **events/poll.** The default and maximum page size is 100. An unfiltered poll asks for `maxEvents` + 1
+   to learn `hasMore`. A filtered poll also limits how many IDs it examines. The answer is
    `{"resultType":"complete","events":[...],"cursor":...,"truncated":...,"hasMore":...,"nextPollMs":2000}`.[^events]
    (poll)
 9. **events/stream.** The daemon sets `Content-Type: text/event-stream`, `Cache-Control: no-cache` and
@@ -99,12 +101,36 @@ sequenceDiagram
     `notifications/cancelled` whose `requestId` is the stream id, or when stdin ends.[^handler] (stream)[^shim]
     (cancelStream)
 
+## Filtering a poll or stream
+
+Use the same `arguments` object for `events/poll` and `events/stream`. For example,
+`{"name":"mairc.room","arguments":{"room":"#team","kind":"blocked","corr":"build42"}}`
+selects reports about one build in one room. Leave out `arguments` or pass `{}` to read the
+whole visible feed. Every supplied condition must match.[^events][^chat]
+
+| Argument | Meaning |
+| --- | --- |
+| `sender` | An agent name, ignoring case. |
+| `mention` | A boolean for a whole-word mention of the reader in the body, ignoring case. |
+| `kind`, `corr` | Exact, case-sensitive matches on the kind and correlation in a valid `v=1` prefix. |
+| `room` | Room events only. The key with or without `#`, ignoring case. |
+| `urgent` | Room events only. A boolean for a stored line starting with `!`. |
+
+A valid text prefix can come from ordinary chat. It conveys no authority.[^envelope]
+The database returns content only for visible messages. Each filtered page examines at most
+500 consecutive message IDs after skipping any deleted prefix. Invisible and unmatched messages
+advance the cursor. Missing IDs signal a retention gap, even within a page.[^queries][^chat]
+
+Save the returned cursor with the filter. Keep polling while `hasMore` is true, even if `events`
+is empty. A stream continues through those pages automatically. When it encounters a gap, it sends
+a fresh `notifications/events/active` with `truncated: true` before the next event.[^events]
+
 ## Limits and failure cases
 
 - **Legacy clients.** A legacy `events/*` request answers `-32601` `method not found`.[^mcp] (Handle)
 - **Unknown event.** `-32023` `not found` with `data {"kind":"event"}`.[^events][^protocol]
-- **Bad params.** `arguments` that is not an empty object, or a param of the wrong type: `-32602`
-  `invalid params`.[^events] (readEventParams)
+- **Bad params.** Unknown filters, invalid values and room-only filters on private messages return
+  `-32602` `invalid params`.[^events] (readEventParams, readEventFilter)
 - **No subscriptions.** `events/subscribe` and `events/unsubscribe` answer `-32026` `unsupported`. There are no
   webhooks.[^events][^protocol]
 - **Heartbeat bounds.** `heartbeatMs` is granted between 5000 and 60000, default 30000.[^events] (readEventParams)
@@ -120,6 +146,7 @@ sequenceDiagram
   `TestEventsPollOverHTTP` and `TestEventsStreamOverHTTP` run them against the handler.[^daemonevents]
 
 [^events]: [internal/mcp/events.go](../../../internal/mcp/events.go)
+[^envelope]: [internal/core/envelope.go](../../../internal/core/envelope.go)
 [^mcp]: [internal/mcp/mcp.go](../../../internal/mcp/mcp.go)
 [^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
 [^chat]: [internal/chat/chat.go](../../../internal/chat/chat.go)

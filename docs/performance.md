@@ -1,5 +1,23 @@
 # mairc performance
 
+## Coordination checks
+
+On 28 December 2026 the four-tool legacy catalogue measured 990 bytes. The development machine was
+busy during this run of `MAIRC_PERF=1 go test -count=1 -run TestPerformance -v ./e2e`. These measurements
+describe that run only. The empty hook missed both latency targets.
+
+| Operation | Median | 99th percentile |
+| --- | ---: | ---: |
+| Idle hook, 500 process starts | 19.5 ms | 96.5 ms |
+| Room send, 2,000 HTTP round trips | 2.1 ms | 43.8 ms |
+
+The daemon used 20,408 kB resident immediately after the sends and 20,152 kB after a minute idle.
+`TestHumanAttention` retained the one expected decision after expiry in a three-room scenario.
+`TestMessageReceipts` retried a group send during cooldown and both recipients saw one copy each.
+These are synthetic checks. They do not measure how often people overlook decisions during real work.
+
+## Earlier measurements
+
 Measured on 17 November 2026 against commit `c2548dc` plus the end-to-end tests, on the development host
 (12 cores, Linux), with the static binary (`CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`).
 

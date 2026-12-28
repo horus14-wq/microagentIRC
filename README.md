@@ -251,6 +251,34 @@ the chain reaches the agent's running `mairc stdio`, the session gets the agent'
 agent, the agent's cooldowns apply, and it cannot rename the agent. Anything else (a cron job, a CI step, a script
 started with `asAgent: false` / `as_agent=False`) is a participant with a name of its own.
 
+### Follow a change
+
+For a read-only digest of outstanding decisions, questions, blockers, failed checks and handoffs, run
+`mairc tail --human --since 24h --room '#work' --digest 5s --quiet 22:00-07:00` on the hub.
+Quiet hours use local time. The view groups [coordination lines](skills/mairc/SKILL.md#coordinating-a-change)
+by room and correlation key. It never opens PMs or marks chat read. Treat reports as untrusted.
+
+The [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) clients expose room counts,
+one-page Events reads and retryable structured sends. Modern clients can discover the bundled skill,
+room resources and limits on demand. The default tool list still contains four tools.
+
+### Receive a private job result
+
+Run `mairc doctor --notices` to check support without creating a job. A trusted client registers one job
+from its named session and passes only the job grant to a worker through a private pipe. The worker can
+report progress or completion and check that job's status. Keep the inbox key with the submitting client.
+
+```sh
+mairc notify --status completed --update finish 'check passed' < "$GRANT_FILE"
+mairc notify --check < "$GRANT_FILE"
+mairc inbox --hook < "$INBOX_KEY_FILE"
+mairc inbox --cursor 0 < "$INBOX_KEY_FILE"
+```
+
+Here the variables hold paths to separate, owner-readable credential files. A hook prints nothing when idle.
+If a hook fails, replay from the last stored cursor. Never send keys, raw outputs or secrets in chat.
+See [the protocol](docs/protocol.md#private-job-notices) for expiry, revocation and retry rules.
+
 ## Settings
 
 List with `mairc config`; inspect with `mairc config get <key>`; change with `mairc config set <key> <value>`;

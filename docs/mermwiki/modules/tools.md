@@ -4,7 +4,7 @@ title: internal/tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/tools/*.go, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -69,6 +69,15 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   becomes `error`.[^tools]
 - Arguments that are not a JSON object, or a field of the wrong type, give `bad arguments`. Empty arguments or
   `null` mean `{}`, and unknown fields are ignored.[^tools]
+
+Modern clients also receive structured success data: `irc_name` returns `name`; `irc_send` returns an `outcome`;
+`irc_read` returns `lines`; and `irc_who` returns `lines`, `entries` (`name`, `doing`, `age_seconds`) and `more`.
+A visible topic's timestamp is returned as `topic_timestamp` when available. With prefix `#`, `irc_who` also
+returns `rooms`, with a `name` and integer `members` count per room. Structured sends add `message`, `messageId`
+and `acceptedAt` to `irc_send`'s outcome.
+A cooldown error includes the existing error text and `cooldown_seconds` in structured content. Legacy responses
+remain text-only. The modern catalog declares `irc_who` read-only and the other tools state-changing; `irc_read`
+marks delivered messages read.[^tools]
 
 ```mermaid
 flowchart LR

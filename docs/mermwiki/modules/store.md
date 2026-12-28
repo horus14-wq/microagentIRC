@@ -1,14 +1,16 @@
 ---
 type: Module
 title: internal/store
-description: The SQLite implementation of core.Store and core.Bindings - one connection, 6 tables, 54 named queries, rooms, pruning with a per-recipient unread ceiling of 500.
+description: The SQLite store for chat, room membership, retry receipts and private notice delivery.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 7fa93ff6159ba37c9c9a27ebc5cbf085676a7405
+last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: store, resource: ../../../internal/store/store.go, title: "internal/store/store.go" }
+  - { id: receipts, resource: ../../../internal/store/receipts.go, title: "internal/store/receipts.go" }
+  - { id: notices, resource: ../../../internal/store/notices.go, title: "internal/store/notices.go" }
   - { id: schema, resource: ../../../internal/store/sql/schema.sql, title: "internal/store/sql/schema.sql" }
   - { id: queries, resource: ../../../internal/store/sql/queries.sql, title: "internal/store/sql/queries.sql" }
   - { id: core, resource: ../../../internal/core/core.go, title: "internal/core/core.go" }
@@ -23,7 +25,8 @@ sources:
 
 `internal/store` keeps all of mairc's state in one SQLite file, `mairc.db`. It implements `core.Store` and
 `core.Bindings`.[^store][^core] The driver is `modernc.org/sqlite`, which is pure Go and is the repository's only
-third-party dependency. The SQL lives in two embedded files, `sql/schema.sql` and `sql/queries.sql`.[^store]
+third-party dependency. The main SQL lives in `sql/schema.sql` and `sql/queries.sql`.
+Receipt and notice operations include their own statements.[^store][^receipts][^notices]
 
 Only the daemon opens the store. It calls `store.Open` at startup.[^daemon] The column-level view, with an ER
 diagram, is on the [database page](../04-database.md).
@@ -55,7 +58,7 @@ diagram, is on the [database page](../04-database.md).
 
 ## Schema
 
-There are 6 tables and 4 indexes.[^schema][^store]
+The schema and the notice initialization code create nine tables.[^schema][^store][^notices]
 
 | Table | Key columns |
 |---|---|
@@ -65,16 +68,19 @@ There are 6 tables and 4 indexes.[^schema][^store]
 | `delivery` | `message_id` (foreign key, ON DELETE CASCADE), `recipient` (NOCASE), `delivered_ms` (NULL means unread). Primary key is (`message_id`, `recipient`). |
 | `room_topic` | `room` (primary key), `text`, `setter`, `at_ms`, `machine`: a room's topic, one row while it has one. Pruning removes it with its room, never `#all`'s. |
 | `hook_session` | `session` (primary key), `name`, `last_used_ms` |
+| `send_receipt` | Session scope, resolved destination and client ID identify one acceptance. |
+| `notice_route` | Grant digest, inbox digest, issuer, name, job and expiry. |
+| `notice_update` | Ordered ID and unique pair of route and update key, with offered and acknowledged flags. |
 
 The indexes are `message_in_room` (partial, made by `store.go`), `message_at`, `agent_room_room` and
 `delivery_unread` (partial).[^schema][^store]
 
 ## Named queries
 
-`queries.sql` holds 54 statements, each under a `-- name:` line. By purpose:[^queries]
+`queries.sql` holds 56 statements, each under a `-- name:` line.[^queries]
 
 - **Agents:** AgentSeat, ReleaseSeat, InsertAgent, UpdateAgent, AgentByName, AgentBySeat, Agents, AgentCount,
-  Touch, SetDoing.
+  AgentsPage, Touch, SetDoing.
 - **Sending:** InsertMessage, SetLastPublic, SetLastPrivate, InsertDelivery.
 - **Private delivery:** UnreadPMs, MarkDeliveredUpTo, UnreadCount, HasUnreadPM.
 - **Room lines and topics**, each for one room: RoomTail, RoomSince, RoomCountSince, RoomBetween, SetRoomCursor,
@@ -84,11 +90,19 @@ The indexes are `message_in_room` (partial, made by `store.go`), `message_at`, `
   ClearPMDropped, PruneOrphanPMs.
 - **Bindings:** BindHookSession, HookSessions, PruneHookSessions, PruneAgents, DropNameBindings, ReleaseName,
   MoveSeat.
-- **Events and cooldown:** PrivateSince, PMsAfter, RoomAfter, MessageIDs.
+- **Events and cooldown** include PrivateSince, PMsAfter, RoomAfter, MessageIDs and EventWindow.
+  EventWindow returns just the ID for invisible messages so gaps can be distinguished from filtered traffic.
 
 ## Transactions
 
-Three methods run several statements in one transaction.[^store]
+An explicit structured send records the accepted ID and fingerprint in the delivery transaction.
+The retry window is one hour and the receipt table is capped at 10,000 rows.[^store][^receipts]
+
+Private notices have their own transactions. Registration binds a job to an inbox. A poll returns
+the latest update per job, up to eight jobs per page. Hook delivery marks each offered item once.
+Changing or releasing the bound seat, or deleting the agent, removes the route and its updates.[^notices]
+
+The following diagram covers the chat transactions.[^store]
 
 ```mermaid
 flowchart TD
@@ -143,6 +157,8 @@ There are 24 test functions and 2 benchmarks, counted with `grep -cE '^func (Tes
 Tests use a temporary database or `OpenMemory`.[^store-test]
 
 [^store]: [internal/store/store.go](../../../internal/store/store.go)
+[^receipts]: [internal/store/receipts.go](../../../internal/store/receipts.go)
+[^notices]: [internal/store/notices.go](../../../internal/store/notices.go)
 [^schema]: [internal/store/sql/schema.sql](../../../internal/store/sql/schema.sql)
 [^queries]: [internal/store/sql/queries.sql](../../../internal/store/sql/queries.sql)
 [^core]: [internal/core/core.go](../../../internal/core/core.go)
