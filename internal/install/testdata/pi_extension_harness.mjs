@@ -7,11 +7,11 @@ import { writeFileSync, rmSync } from "node:fs";
 const [, , extension, outFile, failFile] = process.argv;
 const mod = await import(pathToFileURL(extension).href);
 const handlers = {};
-const messages = [];
+let hookRuns = 0;
 const pi = {
   on: (name, cb) => { handlers[name] = cb; },
-  sendMessage: (message, options) => { messages.push({ content: message.content, deliverAs: options.deliverAs }); },
   exec: async (cmd, args) => {
+    hookRuns++;
     try {
       return { code: 0, stdout: execFileSync(cmd, args, { encoding: "utf8" }) };
     } catch (error) {
@@ -28,6 +28,8 @@ const result = async () => {
 };
 
 writeFileSync(outFile, "irc:\npm alice: hi");
+await handlers.tool_result({}, ctx);
+report.invalidRuns = hookRuns;
 report.delivered = await result();
 // The TypeScript Pi drops structuredContent when a patch replaces content without returning it; the extension
 // must pass it through (the Rust port ignores the field).
@@ -37,9 +39,21 @@ report.structured = patched && patched.structuredContent;
 rmSync(outFile);
 report.nothing = await result();
 writeFileSync(failFile, "");
-writeFileSync(outFile, "irc:\npm alice: lost");
+writeFileSync(outFile, "irc:\npm alice: ready");
 report.failed = await result();
 rmSync(failFile);
+const beforeStart = hookRuns;
 await handlers.session_start({}, ctx);
-report.messages = messages;
+report.earlyRuns = hookRuns - beforeStart;
+const prompt = async () => handlers.before_agent_start({ prompt: "task", systemPrompt: "base" }, ctx);
+report.first = await prompt();
+report.repeated = await prompt();
+await handlers.session_start({}, ctx);
+report.restarted = await prompt();
+rmSync(outFile);
+await handlers.session_start({}, ctx);
+report.idle = await prompt();
+pi.exec = async () => { throw new Error("denied"); };
+await handlers.session_start({}, ctx);
+report.denied = await prompt();
 console.log(JSON.stringify(report));
