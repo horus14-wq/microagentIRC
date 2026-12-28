@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
+last_checked_commit: b279d297d4352ef14fad9064bee40275461acf11
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -50,7 +50,7 @@ machine than this one, `15:04 #team bob: text` for a room other than `#all` and 
 | `mairc release <name>` | `POST /v1/release` | Prints `released <name>`, `unknown: <name>`, `name in use`, `hub only` or `mairc daemon unavailable`. |
 | `mairc version` | none | Prints the version. |
 | `mairc tail --human` | `GET /v1/tail` | Groups open reports by room and correlation. |
-| `mairc doctor --notices` | `POST /v1/notices` | Checks availability without creating a route or publishing an update. |
+| `mairc doctor --notices` | `POST /v1/notices` | Checks the token's notice permission without creating a route. A 403 prints `private notices disabled for this token` and exits 1. |
 | `mairc notify` | `POST /v1/notices` | Reports an update using a producer grant, or checks the route with `--check`. |
 | `mairc inbox` | `POST /v1/notices` | Polls, offers new notices to a hook, acknowledges an update or revokes a job. |
 

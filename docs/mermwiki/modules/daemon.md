@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
+last_checked_commit: b279d297d4352ef14fad9064bee40275461acf11
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -112,7 +112,8 @@ Headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Ma
 
 ### Private notices
 
-The dry run from `mairc doctor --notices` checks availability without registering a job. Registration
+The dry run from `mairc doctor --notices` checks the token mode and machine role without registering
+a job. It returns 403 if this bearer cannot issue grants. Registration
 requires a live named session on the issuing connection, an inbox secret in `X-Mairc-Inbox` and a
 separate producer grant. A route lasts 1 to 86,400 seconds. The producer uses `Authorization: Notice <grant>`
 for `report` and `status`. The daemon rechecks the issuing token and its permissions.[^notices]
