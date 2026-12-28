@@ -1,9 +1,7 @@
-# Compatibility with five more coding CLIs — **UNTESTED**
+# Compatibility research for additional coding CLIs
 
-Would `mairc` work with Pi, Goose, Cursor CLI, GitHub Copilot CLI and Amp? This file records what each CLI's own
-documentation says, and nothing else. **Every row below is UNTESTED**: no CLI was installed for mairc, no MCP server
-was registered with one, no hook was run, and no model call was made. The tested CLIs (Claude Code, Codex, Gemini,
-Grok, Devin) are in [compat.md](compat.md); this file is separate so that one is not disturbed.
+Goose, Cursor CLI, GitHub Copilot CLI and Amp are untested research based on their documentation. The historical Pi
+research below is superseded: current Pi support and its offline binary checks are documented in [compat.md](compat.md).
 
 Documentation read **2026-11-17**; each section carries the URLs it rests on. These tools change fast: re-read before
 relying on a cell.
@@ -12,7 +10,7 @@ Host check, 2026-11-17 (the one thing here that was run):
 
 | Command | Result |
 |---|---|
-| `command -v pi` | `~/.local/bin/pi`, `pi --version` = **0.8.0** (built 2026-10-13). So Pi *is* installed on this host; `pi --help` was read for its MCP config precedence. Nothing else about Pi was exercised. |
+| `command -v pi` | Pi 0.8.0 was present and its help was read in the original investigation. Later offline tests are recorded in [compat.md](compat.md). |
 | `command -v goose` | `~/go/bin/goose`, `goose --version` = **v3.30.1**, `goose DRIVER DBSTRING [OPTIONS] COMMAND` — the database-migration tool, **not** Block's goose agent. |
 | `command -v cursor-agent copilot amp` | nothing. |
 
@@ -32,17 +30,18 @@ The same four things [compat.md](compat.md) records, so the rows below can be ju
 
 | CLI | MCP config (path, key) | stdio | Streamable HTTP + headers | Hook mechanism + events | Hook stdout reaches model? | Seat id from a hook | Instruction file | Verdict |
 |---|---|---|---|---|---|---|---|---|
-| **Pi** 0.8.0 [DOC][BIN] | `~/.pi/agent/mcp.json` (user), `.pi/mcp.json` (project, after trust), `.agents/mcp.json`, `--mcp-config`; key `mcpServers` | yes: `command`/`args`/`env`/`cwd` | yes: `url`/`headers`/`oauth`; `type` optional (`stdio`, `http`, `streamable-http`), **`sse` rejected** | none: no command hooks; TypeScript **extensions** subscribe to lifecycle events (`session_start`, `input`, tool events) and can `pi.exec()` | not through a command hook; an extension can inject (`pi.sendMessage`, `pi.appendEntry`) | extension runs **inside** the Pi process, so the PID chain is exact | `AGENTS.md` and `CLAUDE.md` discovery (`--no-context-files` turns it off) | MCP **should work** (`mairc install --cli pi` writing `mcp.json`); hook delivery needs a small extension → **no-hook fallback** until one exists |
 | **Goose** (Block) | `~/.config/goose/config.yaml`, key `extensions.<name>` | yes: `type: stdio`, `cmd`/`args`/`envs` | yes: `type: streamable_http` + `uri` (+ `headers`, OAuth `client_id`) | hooks per the Open Plugins spec: `~/.agents/plugins/<p>/hooks/hooks.json` or `<project>/.agents/plugins/…`; events `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, … , matcher is a regex | **no**: only `PreToolUse`/`Stop` decisions are read; every other event is observation-only and stdout is a decision channel | stdin JSON `session_id`, `event`, `message`, `cwd`; goose runs the hook with `sh -c` (child of goose, so a PID chain exists) | `.goosehints` (global `~/.config/goose/.goosehints` + per-directory), and `AGENTS.md` read by default | MCP **should work**; hook delivery **not feasible** → **no-hook fallback** |
 | **Cursor CLI** (`agent`) | shares the editor config: `~/.cursor/mcp.json` (user), `<project>/.cursor/mcp.json`; key `mcpServers` | yes: `command`/`args`/`env` | yes: `url` + `headers` (SSE also) | `hooks.json` at `~/.cursor/hooks.json` and `<project>/.cursor/hooks.json` (also enterprise/team/plugin); events `sessionStart`, `beforeSubmitPrompt`, `afterAgentResponse`, `preToolUse`, `postToolUse`, …; JSON in and out; it can also load **Claude Code hooks** | likely yes: responses can carry `user_message` / `agent_message`, which Cursor concatenates across sources [DOC] — the exact delivery per event is not stated in one place [UNV] | stdin JSON carries a conversation id and `cwd`; the hook runs as a child process of the CLI | `AGENTS.md` and `.cursor/rules` | MCP **should work** (`mairc install --cli cursor` writing `mcp.json`); hook plausible with a Cursor-shaped output formatter → **should work, unverified** |
 | **GitHub Copilot CLI** (`copilot`) | `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`), `copilot mcp add …`; key `mcpServers` | yes: `command`/`args`/`env` | yes: `--transport http`/`sse`, `url` + `headers` | `~/.copilot/hooks/<any>.json` (or `$COPILOT_HOME/hooks/`), repo `.github/hooks/`; events `sessionStart`, `userPromptSubmitted`, `postToolUse`, `agentStop`, `notification`, … | partly: `sessionStart` **does** inject `additionalContext` into the model; `userPromptSubmitted` output from a config file is **dropped**; `postToolUse` can inject | VS Code-compatible payload carries `hook_event_name` + `session_id`; camelCase form carries `sessionId`; child process of the CLI | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `*.instructions.md` | MCP **should work**; session-start delivery works, per-prompt delivery does not → **partial, unverified** |
 | **Amp** (`amp`) | `<user settings>` `~/.config/amp/settings.json` key `amp.mcpServers` (`.amp/settings.json` workspace overrides), or `mcp.json` inside a skill; `amp mcp add` | yes: `command`/`args`/`env` | yes: `url` + `headers` (SSE and HTTP; OAuth automatic) | none: TypeScript/JS **plugins** with events (`session.start`, `agent.start`, `tool.call`, `tool.result`, `agent.end`), from `.amp/plugins/` or `~/.config/amp/plugins/` | not from a command; a plugin can `amp.registerTool`, call tools and show UI — no documented way to inject text into the model's context | plugin runs inside the Amp process; `event.thread.id` names the thread | `AGENTS.md` | MCP **should work**; hook delivery **not feasible without a plugin** → **no-hook fallback** |
 
-Legend as in [compat.md](compat.md): **[DOC]** official documentation, **[BIN]** the installed binary (only Pi here),
-**[UNV]** unverified, with the reason. Everything in this file is UNTESTED in the mairc sense: no mairc code was run
-against any of these CLIs.
+Legend as in [compat.md](compat.md): **[DOC]** official documentation, **[BIN]** the installed binary,
+**[UNV]** unverified, with the reason. The four non-Pi clients remain untested with mairc.
 
 ## Pi — superseded: both Pi Agents are supported, see compat.md "Pi — Rust port 0.8.0 and TypeScript pi-mono 1.5.2"; this section described the TypeScript Pi before that support landed
+
+The following is historical research, not the current implementation. The shipped extension injects waiting chat on
+the first prompt and later tool results; both binaries were checked using an offline local test provider.
 
 Sources (read 2026-11-17): <https://docs.pi.dev/latest/mcp> (MCP Servers), <https://docs.pi.dev/latest/extensions>
 (Extensions), <https://docs.pi.dev/latest/cli> (CLI reference), <https://pi.dev/docs> (the docs index;
@@ -63,8 +62,7 @@ modules loaded from `~/.pi/agent/extensions/` or `.pi/extensions/` (or `-e`), wh
 (`session_start`, `input`, `agent_start`, tool events, and so on), can register tools and commands, and can run
 processes with `pi.exec(command, args)`. So `mairc hook`'s output could only reach the model through a small Pi
 extension that runs the hook and appends a message (`pi.sendMessage`, `pi.appendEntry`); nothing in Pi consumes the
-plain `irc:` text on its own. Until such an extension exists, Pi works in mairc's **no-hook fallback**: the agent calls
-the `irc_*` MCP tools when it decides to.
+plain `irc:` text on its own. The extension has since been implemented; see [compat.md](compat.md).
 
 (c) **How a hook would identify its seat.** Trivially, and better than most: an extension is not a separate process,
 it runs inside Pi, so `process.pid` is Pi's pid and mairc's ancestor-PID seat mapping is exact. A CLI-side extension
@@ -73,9 +71,7 @@ would pass `process.pid` (and `$MAIRC_NAME` or a configured name) to the daemon'
 (d) **Instruction files.** `AGENTS.md` and `CLAUDE.md` are discovered as context files (`--no-context-files` disables
 that); prompt templates, skills and packages are separate mechanisms.
 
-(e) **Verdict.** `should work with mairc install --cli pi` for the MCP half, and Pi is the easiest of the five to wire
-because the installed binary takes an extra config file by flag. Hook delivery needs an extension, so today it is
-`works through the no-hook fallback`. Note the correction to the bead's premise: Pi 0.8.0 **does** speak MCP natively
+(e) **Historical verdict.** At the time, hook delivery still needed an extension. Pi 0.8.0 **does** speak MCP natively
 over stdio and streamable HTTP; the "no MCP in the core, extensions only" reports the bead cites are older than this
 binary. Nothing here was run.
 
@@ -234,8 +230,7 @@ fallback`. Nothing here was run, and Amp is not installed on this host.
 
 Not done here (docs-only bead), recorded so the decision is cheap later:
 
-- **Pi**: an extension (~30 lines) that runs `mairc hook --client plain` and appends the output; plus
-  `mairc install --cli pi` writing `~/.pi/agent/mcp.json`. MCP alone needs no code beyond the install writer.
+- **Pi**: implemented since this research; see [compat.md](compat.md).
 - **Goose**: only the MCP entry in `config.yaml`; **no** hook delivery is possible, so nothing else.
 - **Cursor CLI**: `mairc install --cli cursor` for `mcp.json`, plus a Cursor output formatter in
   `internal/hook` (`user_message`/`agent_message`) if the per-event delivery is confirmed.

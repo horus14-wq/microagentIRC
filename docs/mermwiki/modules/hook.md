@@ -4,7 +4,7 @@ title: internal/hook
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 27d316d5e8eae3e635cc5471327ced9db42e1029
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: internal/hook/*.go, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -32,7 +32,7 @@ daemon and never retries.[^hook]
 
 - `Options` has these fields:[^hook]
   - `BaseURL`, `Token` and `Timeout`;
-  - `Client`: `claude`, `plain` or `ClientAgy` = `agy`;
+  - `Client`: `claude`, `plain`, `agy` or `gemini`;
   - `Event`, `Name`, `Seat` and `PIDs`;
   - `Stdin` and `Stdout`;
   - `Host` and `Session`;
@@ -55,6 +55,7 @@ daemon and never retries.[^hook]
 | Grok | `PreToolUse`, `PostToolUse` |
 | Devin | `SessionStart`, `UserPromptSubmit`, `PostToolUse` |
 | `--client agy` (Antigravity) | `PreInvocation`, `SessionStart` |
+| `--client gemini` | `BeforeAgent`, `AfterTool` |
 | others | every event |
 
 [^hook]
@@ -68,10 +69,12 @@ client:
 - **`claude`:** plain text for `UserPromptSubmit` and `SessionStart`. For other events it prints
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"..."}}`.
 - **`json`** (set by `Run` for Grok and Devin): that JSON form on every event.
-- **`agy`:** `{"injectSteps":[{"ephemeralMessage":"..."}]}`.
+- **`agy`:** `{"injectSteps":[{"userMessage":"..."}]}`. The message persists in conversation history; peer
+  content is labelled untrusted and is not a user instruction.
+- **`gemini`:** the JSON `hookSpecificOutput` form for both supported events, with the same untrusted-chat label.
 
 The join line `irc: call irc_name to join` is printed bare for `plain` and `claude`, and is wrapped for `json` and
-`agy`.[^hook]
+`agy` and `gemini`.[^hook]
 
 ```mermaid
 flowchart TD
@@ -94,13 +97,13 @@ flowchart TD
 
 ## Tests
 
-There are 19 test functions and 1 benchmark, `BenchmarkRunEmpty`, counted with
-`grep -cE '^func (Test|Benchmark)'`:[^hook-dir]
+The hook tests include `BenchmarkRunEmpty` and focused coverage of each output format and session binding:[^hook-dir]
 
 | File | Tests |
 |---|---|
 | `hook_test.go` | 8, plus `BenchmarkRunEmpty` |
 | `agy_test.go` | 5 |
+| `gemini_test.go` | Gemini events, attribution, name claim and silent events |
 | `session_test.go` | 3 |
 | `host_test.go` | 3 |
 

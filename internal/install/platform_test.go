@@ -168,9 +168,13 @@ func TestWindowsHookFormForEveryTarget(t *testing.T) {
 					}
 					for _, h := range handlers {
 						command, _ := h.get("command").stringValue()
-						if command != want || h.get("args") != nil {
+						expected := want
+						if cli.name == "gemini" {
+							expected = geminiHookCommand(binary)
+						}
+						if command != expected || h.get("args") != nil {
 							t.Errorf("%s %s %s: handler %s, want command %q and no args", cli.name, scope, f.path,
-								h.bytes(), want)
+								h.bytes(), expected)
 						}
 					}
 				}

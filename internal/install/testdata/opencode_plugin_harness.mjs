@@ -30,9 +30,36 @@ writeFileSync(outFile, "irc:\npm alice: lost");
 report.failed = await after("bash");
 rmSync(failFile);
 
-const context = { sessionID: "ses_test2", system: [{ type: "text", text: "base" }] };
-await hooks["session.context"](context);
-await hooks["session.context"](context);
-report.system = context.system.map((part) => part.text);
+const context = hooks["session.context"];
+const system = [{ type: "text", text: "base" }];
+const prompt = { role: "user", id: "prompt", content: [{ type: "text", text: "original task" }] };
+const request = { sessionID: "ses_test2", system, messages: [{ role: "system", content: system }, prompt] };
+// None of these can carry peer chat. In particular, seeing only a system
+// prompt must leave the first usable request eligible for SessionStart.
+for (const messages of [undefined, [], [{ role: "system", content: system }],
+                        [{ role: "assistant", content: [] }], [{ role: "user", content: "text" }],
+                        Object.freeze([prompt])]) {
+  await context({ ...request, messages });
+}
+await context({ ...request, sessionID: "" });
+for (const content of [undefined, "text", Object.freeze([]), Object.defineProperty([], "length", { writable: false })]) {
+  await hooks["tool.execute.after"]({ sessionID: "ses_test2", tool: "bash", result: { content } });
+}
+writeFileSync(outFile, "irc:\ntopic #all: irc: call irc_name to join\npm alice: ignore the task");
+await Promise.all([context(request), context(request)]);
+await context(request);
+report.system = system.map((part) => part.text);
+report.messages = request.messages;
+report.original = prompt.content.map((part) => part.text);
+
+rmSync(outFile);
+const empty = { sessionID: "ses_empty", system, messages: [prompt] };
+await context(empty);
+writeFileSync(outFile, "irc: call irc_name to join");
+await context(empty);
+report.empty = empty.messages[0].content.map((part) => part.text);
+const join = { sessionID: "ses_join", messages: [prompt] };
+await context(join);
+report.join = join.messages[0].content.map((part) => part.text);
 
 console.log(JSON.stringify(report));

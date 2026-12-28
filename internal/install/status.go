@@ -91,6 +91,9 @@ func statusOf(c cliSpec, scope string, o Options) Status {
 			if s.MCPPath == "" {
 				s.MCPPath = f.path
 			}
+			if f.hooks != nil && s.HookPath == "" {
+				s.HookPath, s.HookNotice = f.path, f.notice
+			}
 			if len(raw) == 0 {
 				continue
 			}
@@ -104,6 +107,11 @@ func statusOf(c cliSpec, scope string, o Options) Status {
 			entry := walkKeys(root, f.server.keyPath).get(f.server.name)
 			if command, ok := serverCommand(entry); ok {
 				s.MCPPresent, s.MCPCommand = true, command
+			}
+			if f.hooks != nil {
+				if command, ok := hookCommandIn(root, f.hooks); ok {
+					s.HookPresent, s.HookCommand = true, command
+				}
 			}
 		case f.hooks != nil:
 			if s.HookPath == "" {

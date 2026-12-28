@@ -388,6 +388,7 @@ func TestEveryRowInstallsTheSkillInItsOwnFolder(t *testing.T) {
 		"prime-agent": filepath.Join(".prime", "agent", "skills"),
 		"agy":         filepath.Join(".gemini", "config", "skills"),
 		"pi":          filepath.Join(".pi", "agent", "skills"),
+		"gemini":      filepath.Join(".gemini", "skills"),
 	}
 	for _, c := range clis() {
 		t.Run(c.name, func(t *testing.T) {

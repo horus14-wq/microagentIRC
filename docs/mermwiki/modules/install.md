@@ -4,7 +4,7 @@ title: internal/install
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: a6b2309b4c90ac06fc2508ff8d30480d9ede1de9
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: internal/install/*.go, internal/install/*.js, internal/install/testdata, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -70,8 +70,9 @@ added, and `--print` changes nothing and prints the snippets instead.[^install] 
 
 ## Supported CLIs
 
-`clis()` lists 8 CLIs, in this order.[^clis] A CLI is detected when one of its binaries is on `PATH`, or one of
-its configuration directories exists under home.[^clis]
+`clis()` lists 9 CLIs, in this order.[^clis] A CLI is detected when one of its binaries is on `PATH`, or its
+configuration is present under home. Gemini requires its binary or `~/.gemini/settings.json`; Antigravity's
+config directory alone does not detect Gemini.[^clis]
 
 | Name | MCP entry (user scope) | Delivery | Fallback instructions | Skill folder |
 |---|---|---|---|---|
@@ -83,6 +84,7 @@ its configuration directories exists under home.[^clis]
 | `prime-agent` | `~/.prime/agent/settings.json` `{type stdio}` | the daemon's bridge (`prime-agent send`) | `~/.prime/agent/AGENTS.md` | `~/.prime/agent/skills` |
 | `agy` | `~/.gemini/config/mcp_config.json`, user scope only | named hook `mairc` in `~/.gemini/config/hooks.json` on `SessionStart` and `PreInvocation` | none | `~/.gemini/config/skills` |
 | `pi` | `~/.pi/agent/mcp.json` (project: `.pi/mcp.json`) | extension `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/skills` |
+| `gemini` | `~/.gemini/settings.json` (project: `.gemini/settings.json`) | same settings file, `BeforeAgent` and `AfterTool` hooks | none | `~/.gemini/skills` |
 
 [^clis]
 
@@ -100,11 +102,10 @@ Notes on the table:[^clis]
 - OpenCode's older `mcp.<name>` entry is removed when it is mairc's.
 - On Windows, Devin's user directory is `AppData\Roaming\devin`. The code says the location of its `config.json`
   there was "not checked on a Windows machine", so it is **unclear** whether it is right.
-- Gemini CLI is not in the table.
 
 The hook command written for Claude Code-style hooks is the binary path as one POSIX shell word, single-quoted
 only when it holds unsafe characters, followed by `hook --client claude`, with a 5 s timeout (`hookTimeoutSeconds`). The agy hook passes
-`hook --client agy --event <E>`.[^install]
+`hook --client agy --event <E>`. Gemini uses `hook --client gemini` and a 5000 millisecond timeout.[^install]
 
 ## How a run proceeds
 

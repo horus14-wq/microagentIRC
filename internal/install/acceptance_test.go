@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// manyCLIsHome is a home directory as found on a machine with all eight supported CLIs in daily use: every file
+// manyCLIsHome is a home directory as found on a machine with all nine supported CLIs in daily use: every file
 // already holds the user's own servers, hooks, permissions, comments and instructions. Paths are relative to home,
 // slash-separated. No seed contains the word mairc, so any mairc byte left after uninstall is the installer's.
 func manyCLIsHome() map[string]string {
@@ -93,7 +93,7 @@ trust_level = "trusted"
   }
 }
 `,
-		".gemini/settings.json": "{\"theme\": \"Default\"}\n",
+		".gemini/settings.json": "{\"theme\": \"Default\", \"mcpServers\": {\"other\": {\"command\": \"other\"}}, \"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"other\"}]}]}}\n",
 	}
 }
 
@@ -151,7 +151,7 @@ func withoutMairc(t *testing.T, raw string) string {
 	return string(canonical)
 }
 
-// The release gate (mairc-nlr): `mairc install` on a machine with all eight CLIs and real user content. Install
+// The release gate (mairc-nlr): `mairc install` on a machine with all nine CLIs and real user content. Install
 // succeeds; a second run is byte-identical; the user's content is intact; one corrupt file blocks only its own CLI;
 // uninstall leaves no mairc bytes, no stub files and no backups.
 func TestInstallOnAMachineWithManyCLIs(t *testing.T) {
@@ -247,7 +247,7 @@ func TestInstallOnAMachineWithManyCLIsAndOneCorruptFile(t *testing.T) {
 	code, out := runRaw(o)
 	devin := filepath.Join(home, ".config", "devin", "mcp_config.json")
 	if !strings.Contains(out, "devin: skipped, cannot parse "+devin+": fix it or use --print\n") || code != 1 ||
-		!strings.HasSuffix(out, "summary: set up claude, codex, grok, opencode, prime-agent, agy, pi; skipped devin\n") {
+		!strings.HasSuffix(out, "summary: set up claude, codex, grok, opencode, prime-agent, agy, pi, gemini; skipped devin\n") {
 		t.Fatalf("install = %d:\n%s", code, out)
 	}
 	if got := string(read(t, devin)); got != corrupt {
@@ -299,13 +299,19 @@ func assertOneHookPerEvent(t *testing.T, home string, files map[string]string) {
 		} else if strings.Contains(content, "[[hooks") && strings.Contains(content, "mairc") {
 			t.Fatalf("%s: a TOML hook table next to mairc's entry", rel)
 		}
-		for _, event := range hookEvents() {
+		for _, event := range append(hookEvents(), "BeforeAgent", "AfterTool") {
 			want := 0
 			switch rel {
 			case ".claude/settings.json", ".codex/hooks.json", ".config/devin/config.json":
-				want = 1
+				if event != "BeforeAgent" && event != "AfterTool" {
+					want = 1
+				}
 			case ".grok/hooks/mairc.json":
 				if event == "PostToolUse" { // the one event whose hook output Grok shows the model
+					want = 1
+				}
+			case ".gemini/settings.json":
+				if event == "BeforeAgent" || event == "AfterTool" {
 					want = 1
 				}
 			}
@@ -313,7 +319,7 @@ func assertOneHookPerEvent(t *testing.T, home string, files map[string]string) {
 				t.Fatalf("%s: mairc's hook on %s %d times, want %d", rel, event, perEvent[event], want)
 			}
 		}
-		if len(perEvent) > len(hookEvents()) {
+		if len(perEvent) > len(hookEvents()) && rel != ".gemini/settings.json" {
 			t.Fatalf("%s: mairc's hook on other events: %v", rel, perEvent)
 		}
 	}

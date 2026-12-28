@@ -34,8 +34,8 @@ import (
 	"github.com/horus14-wq/microagentIRC/internal/shim"
 )
 
-// version is the release; release builds set it with -ldflags "-X main.version=..." to the tag without its "v".
-var version = "0.1.0"
+// version is shared by source installs and release binaries. Each release checks it against the tag.
+var version = "0.1.0-rc8"
 
 const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version"
 
@@ -124,7 +124,7 @@ func runHook(args []string, getenv func(string) string, stdin io.Reader, stdout 
 	// runs the hook through pi.exec, which has no stdin, and an env option would replace the whole environment).
 	session := fs.String("session", "", "")
 	if fs.Parse(args) != nil || fs.NArg() > 0 ||
-		(*client != "claude" && *client != "plain" && *client != hook.ClientAgy) {
+		(*client != "claude" && *client != "plain" && *client != hook.ClientAgy && *client != hook.ClientGemini) {
 		return 0
 	}
 	if *name == "" {

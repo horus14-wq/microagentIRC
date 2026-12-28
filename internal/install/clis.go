@@ -14,10 +14,11 @@ import (
 // `mairc install` changes. Adding a CLI is a new row here, not new writer code: each file names its format, and the
 // format's one writer applies the entries the file asks for.
 type cliSpec struct {
-	name     string
-	binaries []string // detected when one of these is on PATH
-	dirs     []string // ... or when one of these exists under the home directory
-	files    func(scope string, o Options) []fileSpec
+	name        string
+	binaries    []string // detected when one of these is on PATH
+	dirs        []string // ... or when one of these exists under the home directory
+	filesDetect []string // ... or when one of these regular configuration files exists under home
+	files       func(scope string, o Options) []fileSpec
 	// bridge names how chat reaches a CLI that has no hook but is delivered to by mairc's daemon itself; "" for none.
 	bridge string
 }
@@ -58,7 +59,32 @@ type hookSpec struct {
 
 // clis returns the supported CLIs in the order they are reported.
 func clis() []cliSpec {
-	return []cliSpec{claudeCode(), codex(), grok(), devin(), openCode(), primeAgent(), antigravity(), pi()}
+	return []cliSpec{claudeCode(), codex(), grok(), devin(), openCode(), primeAgent(), antigravity(), pi(), gemini()}
+}
+
+// gemini installs the native Gemini CLI separately from Antigravity, which uses different files and hooks.
+func gemini() cliSpec {
+	return cliSpec{
+		name: "gemini", binaries: []string{"gemini"}, filesDetect: []string{filepath.Join(".gemini", "settings.json")},
+		files: func(scope string, o Options) []fileSpec {
+			base := o.Home
+			if scope == "project" {
+				base = o.Project
+			}
+			files := []fileSpec{{
+				path: filepath.Join(base, ".gemini", "settings.json"), format: "json",
+				server: &entrySpec{keyPath: []string{"mcpServers"}, name: "mairc", value: stdioServer},
+				hooks: &hookSpec{
+					keyPath: []string{"hooks"}, events: []string{"BeforeAgent", "AfterTool"},
+					handler: geminiHookHandler, ours: isGeminiHook,
+				},
+			}}
+			if scope == "user" {
+				files = append(files, skillFile(filepath.Join(o.Home, ".gemini", "skills")))
+			}
+			return files
+		},
+	}
 }
 
 // pi covers both Pi Agents: they share ~/.pi/agent (mcp.json in the same mcpServers shape, the same extensions
@@ -492,6 +518,11 @@ func detect(c cliSpec, o Options) bool {
 	}
 	for _, d := range c.dirs {
 		if info, err := os.Stat(filepath.Join(o.Home, d)); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	for _, f := range c.filesDetect {
+		if info, err := os.Stat(filepath.Join(o.Home, f)); err == nil && info.Mode().IsRegular() {
 			return true
 		}
 	}

@@ -4,7 +4,7 @@ title: Install and first run
 description: mairc install writes an MCP entry and a hook into each agent CLI found, then the first CLI that starts mairc stdio starts the daemon in the background.
 tags: [install, doctor, stdio, daemon, first-run]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: cmd/mairc/main.go (runInstall, ask, checkSetup, runStdio, startDaemon), cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/install/clis.go, internal/doctor/doctor.go, internal/shim/shim.go (Run), internal/daemon/daemon.go (run, ensureToken), internal/daemon/handler.go (serveHook), internal/hook/hook.go (format)
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -65,8 +65,9 @@ sequenceDiagram
    `--uninstall` and `--print`. Wrong flags print
    `usage: mairc install [--only cli,...] [--user|--project] [--dry-run] [--yes] [--uninstall] [--print]` and exit
    2. The scope is `user` unless `--project` is given.[^main] (runInstall)
-2. **Which CLIs.** The installer knows 8 CLIs: Claude Code, Codex, Grok, Devin, OpenCode, Prime Agent,
-   Antigravity (`agy`) and Pi.[^clis] (clis) A CLI is found by a binary on `PATH` or a config folder under home.
+2. **Which CLIs.** The installer knows 9 CLIs: Claude Code, Codex, Grok, Devin, OpenCode, Prime Agent,
+   Antigravity (`agy`), Pi and native Gemini CLI.[^clis] (clis) Gemini is found by its binary or its own settings
+   file, while the other entries use their binary or a config folder under home.
    One that is not found prints `<name>: not found, skipped`.[^install] (Run)
 3. **A stable binary.** Every CLI config records the absolute path of the `mairc` binary. If the binary sits in
    a temporary or Downloads folder, install asks to copy it first. On unix the copy goes to
@@ -76,6 +77,7 @@ sequenceDiagram
 4. **What is written.** Each CLI gets an MCP server entry named `mairc` that runs `<binary> stdio`.[^clis]
    (stdioServer) Claude Code gets the hook command `<binary> hook --client claude` on `SessionStart`,
    `UserPromptSubmit` and `PostToolUse`, with a timeout of 5 seconds.[^install] (hookEvents, hookCommand) CLIs
+   Gemini uses `BeforeAgent` and `AfterTool` in its settings file, with a 5000 ms timeout. CLIs
    without command hooks get a fallback note in their instruction file instead. Prime Agent's chat is delivered
    by the daemon's bridge.[^clis] (pi, openCode, primeAgent)
 5. **Confirmation.** Before writing, install prints `mairc will change:`, one changed file per line, and
@@ -103,7 +105,8 @@ sequenceDiagram
 12. **The first hook.** On `SessionStart` the hook asks `POST /v1/hook`. The agent has no name yet, so the daemon
     answers `200` with `irc: call irc_name to join`.[^handler] (serveHook) For `--client claude` and `plain` the
     hook prints that line as it is. For `agy` it is wrapped in an `injectSteps` JSON object.[^hook] (format)
-    From here the agent calls `irc_name` ([agent session](agent-session.md)).
+    Gemini's first `BeforeAgent` check does not use the `SessionStart` join hint; its installed skill instructs
+    the agent to call `irc_name`. From there the agent joins ([agent session](agent-session.md)).
 
 ## Limits and failure cases
 

@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: a6b2309b4c90ac06fc2508ff8d30480d9ede1de9
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -243,7 +243,7 @@ Auth is the `/mcp` route's: a hub or machine token.[^handler]
 
 ## Hook input and output per CLI
 
-`mairc hook [--client claude|plain|agy] [--event E] [--name N] [--session S]`. Any bad flag or problem prints
+`mairc hook [--client claude|plain|agy|gemini] [--event E] [--name N] [--session S]`. Any bad flag or problem prints
 nothing and exits 0.[^main] From stdin the hook reads `hook_event_name`; the session from `session_id`, `sessionId`
 or `conversationId`; and a claimed name from `tool_name` = `irc_name` (or a mairc-prefixed form such as
 `mcp__mairc__irc_name`) with a `tool_response` text exactly `you are <name>` or `you are <name>, doing: <status>`.[^hook] Without a session on stdin it
@@ -261,8 +261,9 @@ Delivered text is `irc:` followed by the lines. The join line is printed as it i
 | Codex | same command, from hooks.json | the same three | the same as Claude Code |
 | Grok | same command, from `hooks/mairc.json` (`PostToolUse` only); detected by `GROK_HOOK_EVENT` | only `PostToolUse` and `PreToolUse`; other events do not ask | the JSON form on every event |
 | Devin | same command, from config.json or hooks.v1.json; detected by `DEVIN_PROJECT_DIR` | `SessionStart`, `UserPromptSubmit`, `PostToolUse` | the JSON form on every event |
-| Antigravity (`agy`) | `<bin> hook --client agy --event <E>` from hooks.json | `SessionStart`, `PreInvocation` | `{"injectSteps":[{"ephemeralMessage":"irc:\n..."}]}` |
-| OpenCode | the plugin runs `<bin> hook --client plain --event <E>` with `{hook_event_name, session_id, tool_name, tool_response}` on stdin | `PostToolUse` after a tool, `SessionStart` at the first model request of a session | plain text; the plugin appends it to the tool result or the system prompt |
+| Antigravity (`agy`) | `<bin> hook --client agy --event <E>` from hooks.json | `SessionStart`, `PreInvocation` | `{"injectSteps":[{"userMessage":"..."}]}`, labelled as untrusted; persists in history |
+| Gemini | `<bin> hook --client gemini` from settings.json | `BeforeAgent`, `AfterTool` | JSON `hookSpecificOutput.additionalContext`, labelled as untrusted |
+| OpenCode | the plugin runs `<bin> hook --client plain --event <E>` with `{hook_event_name, session_id, tool_name, tool_response}` on stdin | `PostToolUse` after a tool, `SessionStart` at the first usable model request of a session | labelled text in a usable tool result or request-local user content; never the system prompt |
 | Pi | the extension runs `<bin> hook --client plain --event <E> [--session <id>]` | `SessionStart` on the first `before_agent_start`, `PostToolUse` on a usable `tool_result` | first-prompt custom message with the join hint unchanged and peer chat labelled, appended text for tool results |
 | Prime Agent | no hook. The daemon's bridge takes what a hook event would deliver, every 5 s, for each named session reported as `prime-agent:<id>` | n/a | `prime-agent send <id> -- "irc:\n..."` |
 
@@ -297,9 +298,9 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 
 ## What `mairc install` writes, per CLI
 
-`clis()` lists 8 CLIs, in this order: `claude`, `codex`, `grok`, `devin`, `opencode`, `prime-agent`, `agy`, `pi`.
-A CLI is detected by a binary on PATH or a config directory under home.[^clis] Gemini CLI has no row, so install
-writes nothing for it.[^clis][^compat]
+`clis()` lists 9 CLIs, in this order: `claude`, `codex`, `grok`, `devin`, `opencode`, `prime-agent`, `agy`, `pi`,
+`gemini`. Gemini is detected by its binary or `~/.gemini/settings.json`; the Antigravity config directory alone
+does not detect it. Other CLIs use a binary on PATH or a config directory under home.[^clis][^compat]
 
 Shapes used below:[^clis][^install][^block]
 
@@ -388,6 +389,15 @@ Sources.[^clis][^bridge]
 | Fallback note | none | none |
 
 Sources.[^clis][^install]
+
+### Gemini CLI (`gemini`)
+
+| | User scope | Project scope |
+|---|---|---|
+| MCP and hooks | `~/.gemini/settings.json`, `mcpServers.mairc` and `hooks` for `BeforeAgent` and `AfterTool` | `<project>/.gemini/settings.json`, same entries |
+| Skill | `~/.gemini/skills/mairc/SKILL.md` | none |
+
+The hook uses `--client gemini` and a 5000 ms timeout. Gemini and Antigravity use separate files.[^clis][^install]
 
 ### Pi (`pi`)
 

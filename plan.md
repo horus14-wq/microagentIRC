@@ -240,7 +240,10 @@ is the same name, so nobody can pose as another agent by changing case. `irc_nam
   a session-start event, where it prints the one line `irc: call irc_name to join`, after the room's topic line
   when the room has one.
 
-## 6. The four tools (the whole MCP surface)
+## 6. The four chat tools
+
+These are the default tools. The optional private review service can advertise `irc_review` to a
+bound requester that opts into Tasks. See [review tasks](docs/protocol.md#review-tasks).
 
 Descriptions are the exact text served. Results are plain text, one short line per fact; errors set `isError`.
 

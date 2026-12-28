@@ -73,6 +73,23 @@ func hookHandler(binary string) *node {
 	return object("type", str("command"), "command", str(hookCommand(binary)), "timeout", num(hookTimeoutSeconds))
 }
 
+// Gemini's hook timeout is milliseconds, unlike the Claude-compatible hook timeout in seconds.
+func geminiHookHandler(binary string) *node {
+	return object("type", str("command"), "command", str(geminiHookCommand(binary)), "timeout", num("5000"))
+}
+
+func geminiHookCommand(binary string) string {
+	if windowsBinary(binary) {
+		return `"` + binary + `" hook --client gemini`
+	}
+	return shellWord(binary) + " hook --client gemini"
+}
+
+func isGeminiHook(handler *node) bool {
+	command, ok := handler.get("command").stringValue()
+	return ok && strings.HasSuffix(command, " hook --client gemini") && isOurHook(handler)
+}
+
 // Run installs, uninstalls or prints. It returns the process exit code (0 ok, 1 error, 2 usage).
 func Run(o Options) int {
 	out := o.Out
@@ -733,10 +750,12 @@ func isOurHook(h *node) bool {
 		first, _ := args.items[0].stringValue()
 		return maircBinary(command) && first == "hook"
 	}
-	if quoted, found := strings.CutSuffix(command, " hook --client claude"); found &&
-		len(quoted) >= 2 && quoted[0] == '\'' && quoted[len(quoted)-1] == '\'' {
-		binary := strings.ReplaceAll(quoted[1:len(quoted)-1], "'\"'\"'", "'")
-		return maircBinary(binary) && hookCommand(binary) == command
+	for _, suffix := range []string{" hook --client claude", " hook --client gemini"} {
+		if quoted, found := strings.CutSuffix(command, suffix); found &&
+			len(quoted) >= 2 && quoted[0] == '\'' && quoted[len(quoted)-1] == '\'' {
+			binary := strings.ReplaceAll(quoted[1:len(quoted)-1], "'\"'\"'", "'")
+			return maircBinary(binary) && shellWord(binary)+suffix == command
+		}
 	}
 	fields := strings.Fields(command)
 	return len(fields) >= 2 && maircBinary(fields[0]) && fields[1] == "hook"

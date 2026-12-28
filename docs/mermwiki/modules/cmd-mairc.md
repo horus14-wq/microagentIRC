@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
+last_checked_commit: 8c1b15c804949774380f1d42d83dba2425e00ac7
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -27,8 +27,7 @@ sources:
 `cmd/mairc` parses commands, reads the environment, handles signals and starts the daemon.
 It also renders room reports and provides private notice and review commands.[^main][^human][^notices][^reviews]
 
-`version` defaults to `0.1.0`; release builds set it to the tag without its `v` with `-ldflags "-X main.version=..."`.[^main] This is the
-binary's version, separate from the SDKs' `0.2.0`.
+Source and release binaries report `0.1.0-rc8`.[^main] The [SDKs](sdks.md) have their own versions.
 
 ## Subcommands
 
@@ -38,7 +37,7 @@ one, it prints `usage: mairc daemon|stdio|hook|config|install|status|tail|doctor
 
 | Command | Calls | Notes |
 |---|---|---|
-| `mairc hook [--client claude\|plain\|agy] [--event E] [--name N] [--session S]` | `hook.Run` | Silent on every problem and always exits 0. Seat from `identity.HostSeat(identity.Seat(...))`, up to 8 ancestor pids, name from `--name` or `MAIRC_NAME`, session from `--session` or the environment. A terminal on stdin is not read. |
+| `mairc hook [--client claude\|plain\|agy\|gemini] [--event E] [--name N] [--session S]` | `hook.Run` | Silent on every problem and always exits 0. Seat from `identity.HostSeat(identity.Seat(...))`, up to 8 ancestor pids, name from `--name` or `MAIRC_NAME`, session from `--session` or the environment. A terminal on stdin is not read. |
 | `mairc daemon` | `daemon.Run` | Stops on SIGINT, and SIGTERM on unix. Prints a fatal error to stderr and exits 1. |
 | `mairc stdio` | `shim.Run` | Starts the daemon if the token is missing and waits up to 3 s for the token file. On a spoke (`hub` set) it never starts a daemon. |
 
