@@ -418,6 +418,9 @@ Version 1 requires `v`, `kind`, `id` and `corr`. Kinds are `claim`, `release`, `
 `answer`, `handoff`, `verify`, `decision` and `correction`. Optional fields are `state`, `sev`, `reply_to`
 (required for a correction), `ref` and `ttl` (seconds, at most 86400, zero means no display expiry).
 Identifiers and other string fields use 1–128 ASCII letters, digits or `._:/-`. Topics are excluded.
+Use each JSON key once throughout a tool call. Structured sends require exact, case-sensitive field
+names in the message and arguments. Omit unused fields. Unknown names and explicit nulls there
+return `-32602` before delivery. Plain text resembling a coordination line gets no retry receipt.
 The full rendered line, e.g. `v=1 kind=verify id=m6 corr=r7 state=failed ref=case2 | missed one update`,
 counts against the ordinary character limit. Anyone can type a similar line. No field grants authority.
 

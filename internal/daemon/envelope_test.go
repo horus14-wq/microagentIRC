@@ -27,6 +27,23 @@ func TestMessageReceipts(t *testing.T) {
 	}
 	const meta = `{"v":1,"kind":"ask","id":"m1","corr":"check"}`
 	const changed = `{"v":1,"kind":"ask","id":"m2","corr":"check"}`
+	for _, invalid := range []string{
+		`{"v":1,"kind":"ask","id":"m1","id":"m2","corr":"check"}`,
+		`{"v":1,"kind":"ask","id":"m1","\u0069d":"m2","corr":"check"}`,
+		`{"v":1,"kind":"ask","ID":"m1","corr":"check"}`,
+		`{"v":1,"kind":"ask","id":"m1","corr":"check","ref":null}`,
+		`{"v":1,"kind":"ask","id":"m1","corr":"check","ttl":null}`,
+		meta + `,"mairc/message":` + changed,
+	} {
+		if got := send("first", "ambiguous", invalid); !strings.Contains(got, `"code":-32602`) {
+			t.Errorf("accepted ambiguous metadata %s: %s", invalid, got)
+		}
+	}
+	for _, dst := range []string{`first","to":"second`, `first","TO":"second`} {
+		if got := send(dst, "ambiguous", meta); !strings.Contains(got, `"code":-32602`) {
+			t.Errorf("accepted ambiguous destination %s: %s", dst, got)
+		}
+	}
 	legacy := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"irc_send","arguments":{"to":"first","text":"unprotected"},"_meta":{"mairc/message":` + meta + `}}}`
 	if rec := do(f.srv, http.MethodPost, "/mcp", map[string]string{headerSession: id}, legacy); !strings.Contains(rec.Body.String(), `"code":-32602`) {
 		t.Fatal("legacy call ignored message metadata")

@@ -16,7 +16,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -269,6 +271,11 @@ func (s *Server) Handle(ctx context.Context, sess *core.Session, msg []byte) Rep
 		// A notification: nothing is sent back, and no tool runs.
 		return Reply{Modern: modern, Status: statusOK}
 	}
+	// Check the original bytes before a duplicate params or _meta can hide a
+	// structured send and silently turn it into an ordinary one.
+	if method == "tools/call" && !jsontext.Value(trimmed).IsValid() {
+		return Reply{Modern: modern, Status: statusOK, Body: failure(id, true, codeInvalidParams, "invalid params")}
+	}
 	if modern {
 		return s.handleModern(ctx, sess, id, method, fields["params"])
 	}
@@ -401,10 +408,13 @@ func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.R
 			if !modern || sess.SendScope == "" {
 				return failure(id, true, codeInvalidParams, "structured sends require a session")
 			}
+			if !exactFields(args, "text", "to", "topic") {
+				return failure(id, true, codeInvalidParams, "invalid params")
+			}
 			var envelope core.Envelope
-			decoder := json.NewDecoder(bytes.NewReader(meta["mairc/message"]))
-			decoder.DisallowUnknownFields()
-			if decoder.Decode(&envelope) != nil {
+			message := meta["mairc/message"]
+			if !exactFields(message, "v", "kind", "id", "corr", "state", "sev", "reply_to", "ref", "ttl") ||
+				json.Unmarshal(message, &envelope) != nil {
 				return failure(id, true, codeInvalidParams, "bad message metadata")
 			}
 			local := *sess
@@ -434,6 +444,21 @@ func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.R
 	}
 	b.WriteByte('}')
 	return response(id, true, json.RawMessage(b.Bytes()))
+}
+
+// exactFields rejects case aliases and explicit nulls before a typed decode
+// could accept either as a valid field. Handle already checked uniqueness.
+func exactFields(raw json.RawMessage, allowed ...string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return false
+	}
+	for key, value := range fields {
+		if !slices.Contains(allowed, key) || bytes.Equal(value, []byte("null")) {
+			return false
+		}
+	}
+	return true
 }
 
 // tool finds a tool by name.
