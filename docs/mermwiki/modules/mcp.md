@@ -1,14 +1,15 @@
 ---
 type: Module
 title: internal/mcp
-description: The MCP protocol core, serving legacy and modern tools, bundled Skills, resources and Events.
+description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: mcp, resource: ../../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
+  - { id: reviews, resource: ../../../internal/mcp/reviews.go, title: "internal/mcp/reviews.go" }
   - { id: events, resource: ../../../internal/mcp/events.go, title: "internal/mcp/events.go" }
   - { id: skills, resource: ../../../internal/mcp/skills.go, title: "internal/mcp/skills.go" }
   - { id: resources, resource: ../../../internal/mcp/resources.go, title: "internal/mcp/resources.go" }
@@ -23,8 +24,8 @@ sources:
 
 `internal/mcp` is the MCP protocol core: JSON-RPC 2.0 and the small MCP subset mairc serves. It contains no
 transport.[^mcp] The daemon calls `Handle` for each HTTP request, and the stdio shim reaches it through the daemon.
-It serves the embedded skill and, when configured, live room and limit resources. It has no prompts, sampling,
-logging or progress.[^mcp][^skills][^resources] It uses only the standard library.
+It serves the embedded skill and, when configured, live room and limit resources.[^mcp][^skills][^resources]
+It can deliver review progress to an authenticated requester through MCP Tasks.[^reviews]
 
 Two protocol eras share one endpoint. A request is **modern** (revision `2026-07-28`) when its `params._meta`
 names a protocol version. Modern means no initialize, no sessions, `server/discover`, per-request `_meta` and
@@ -34,6 +35,7 @@ names a protocol version. Modern means no initialize, no sessions, `server/disco
 
 - `New(name, version string, tools []core.Tool) *Server` builds a server over the tools.[^mcp]
 - `(*Server) WithEvents(feed core.Feed) *Server` enables MCP Events for modern requests.[^mcp]
+- `WithReviewTasks(ctx, apply)` supplies an authenticated review operation for one request.[^reviews]
 - `(*Server) WithResources(chat, settings, now) *Server` enables authenticated live resource reads.[^mcp][^resources]
 - `(*Server) Handle(ctx, sess *core.Session, msg []byte) Reply` answers one JSON-RPC message.[^mcp]
 - `(*Server) Stream(ctx, sess, msg, push Push) Reply` runs `events/stream`. The daemon carries it as
@@ -67,11 +69,21 @@ Other rules:[^mcp]
   member counts. Structured `irc_send` receipts include the message envelope, message ID and acceptance time.
   The protocol checks tool calls for duplicate JSON keys before dispatch. Structured sends also reject
   aliases, unknown fields and nulls in the message or arguments.
-- Modern results also carry `resultType` `complete`, and the `_meta` keys under `io.modelcontextprotocol/`.
-- Modern `server/discover` and `tools/list` results carry `"ttlMs":3600000,"cacheScope":"private"`, so a client
+- Modern results use `resultType` `complete` except at review task creation.[^reviews]
+- The default `server/discover` and `tools/list` results carry `"ttlMs":3600000,"cacheScope":"private"`, so a client
   may keep them for an hour.
 - Discovery advertises `resources`, Skills and Events, and feature versions under `_meta["mairc/features"]`.
   The `reviews` flag identifies the private peer review endpoint. The default tool catalogue stays at four.
+
+### Review tasks
+
+A registered key enables modern discovery of `io.modelcontextprotocol/tasks`. A review
+header selects private zero-TTL catalogues, even before binding. Declaring the extension
+on `tools/list` adds `irc_review` for a registered requester.
+The same declaration is required on the call and on `tasks/get`, `tasks/cancel` and
+`tasks/update`. Only this tool can return `resultType: "task"`. The review ID becomes the
+task ID. Progress appears under `_meta["mairc/review"]`. The requester can cancel or read
+the outcome. No input is outstanding, so updates never change a review.[^reviews]
 
 ## Skills and live resources
 
@@ -109,6 +121,7 @@ flowchart LR
 | -32601 | `method not found` |
 | -32602 | `invalid params`, or `unknown tool: X` |
 | -32020 | `header mismatch` |
+| -32021 | `missing required client capability` for Tasks.[^reviews] |
 | -32022 | `unsupported protocol version` |
 | -32023 | not found |
 | -32024 | forbidden. For events without a name the text is `no name: call irc_name`. |
@@ -142,6 +155,7 @@ See the [MCP Events flow](../flows/mcp-events.md).
 live in `testdata/vectors/mcp`, `testdata/vectors/mcp-2026` and `testdata/vectors/mcp-events`.[^vectors]
 
 [^mcp]: [internal/mcp/mcp.go](../../../internal/mcp/mcp.go)
+[^reviews]: [internal/mcp/reviews.go](../../../internal/mcp/reviews.go)
 [^events]: [internal/mcp/events.go](../../../internal/mcp/events.go)
 [^skills]: [internal/mcp/skills.go](../../../internal/mcp/skills.go)
 [^resources]: [internal/mcp/resources.go](../../../internal/mcp/resources.go)

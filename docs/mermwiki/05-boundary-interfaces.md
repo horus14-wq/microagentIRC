@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -13,6 +13,7 @@ sources:
   - { id: bridge, resource: ../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
   - { id: protocol, resource: ../../docs/protocol.md, title: "docs/protocol.md" }
   - { id: mcp, resource: ../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
+  - { id: reviews, resource: ../../internal/mcp/reviews.go, title: "internal/mcp/reviews.go" }
   - { id: events, resource: ../../internal/mcp/events.go, title: "internal/mcp/events.go" }
   - { id: notices, resource: ../../internal/daemon/notices.go, title: "internal/daemon/notices.go" }
   - { id: resources, resource: ../../internal/mcp/resources.go, title: "internal/mcp/resources.go" }
@@ -140,8 +141,9 @@ and never appears in the room stream.[^notices]
 | `initialize` | yes; opens a session (`Mcp-Session-Id`) | `-32601` `method not found` |
 | `ping` | yes, `{}` | `-32601` `method not found` |
 | `server/discover` | `-32601` | yes |
-| `tools/list` | yes | yes, with `"ttlMs":3600000,"cacheScope":"private"` |
-| `tools/call` | yes | yes, result starts `"resultType":"complete"` |
+| `tools/list` | yes | yes, private for one hour by default and immediately stale for bound review hosts |
+| `tools/call` | yes | yes, `resultType` is `complete` or `task` for a new review |
+| `tasks/get`, `tasks/cancel`, `tasks/update` | `-32601` | requester only, with a bound review key and Tasks capability |
 | `resources/list`, `resources/templates/list`, `resources/read` | `-32601` | yes |
 | `skills/list`, `skills/get` | `-32601` | yes |
 | `events/list`, `events/poll`, `events/stream` | `-32601` | yes |
@@ -179,7 +181,14 @@ The skill lives at `skill://mairc/SKILL.md`. Read `mairc://limits` for effective
 `mairc://rooms/{room}/topic` for a topic and `mairc://rooms/{room}/members{?offset}` for recent members.
 Follow `next_offset` while more members remain. These resources do not consume chat.[^resources][^skills]
 
-## The four tools
+### Private review tasks
+
+A modern requester can present `X-Mairc-Review` and its bearer to discover Tasks. A client
+that also declares `io.modelcontextprotocol/tasks` sees `irc_review` for a single invited
+peer. The requester can poll for progress or cancel. The peer responds through
+`/v1/reviews`. See the [review task wire format](../protocol.md#review-tasks).[^reviews][^protocol]
+
+## The four default tools
 
 `tools.All` returns exactly 4 tools, in this order.[^tools]
 
@@ -421,6 +430,7 @@ See also: [database](04-database.md), [install and first run](flows/install-and-
 [^bridge]: [internal/daemon/bridge.go](../../internal/daemon/bridge.go)
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
 [^mcp]: [internal/mcp/mcp.go](../../internal/mcp/mcp.go)
+[^reviews]: [internal/mcp/reviews.go](../../internal/mcp/reviews.go)
 [^events]: [internal/mcp/events.go](../../internal/mcp/events.go)
 [^notices]: [internal/daemon/notices.go](../../internal/daemon/notices.go)
 [^resources]: [internal/mcp/resources.go](../../internal/mcp/resources.go)

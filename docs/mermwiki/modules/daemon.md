@@ -4,7 +4,7 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -118,6 +118,11 @@ The daemon validates a named, non-acting session when binding a key to a review 
 Each operation requires that key and the same bearer. New invitations and responses spend
 the machine send budget once after retry lookup. The daemon checks private messaging and
 both participants' permissions. Reading the inbox has no effect on chat.[^reviews]
+
+On modern MCP requests, a valid review header gives the adapter a callback scoped to that
+request. The handler supplies the owner digest, current bearer verifier, clock and policy
+checks. No credential is carried forward in the chat session. Responses to those calls use
+`Cache-Control: no-store`.[^handler][^reviews]
 
 ### Private notices
 

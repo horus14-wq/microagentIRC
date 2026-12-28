@@ -4,7 +4,7 @@ title: internal/core
 description: Shared types, settings, errors and interfaces for chat, message delivery and private notices.
 tags: [core, contract, interfaces, errors]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: internal/core/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -61,7 +61,9 @@ The ranges of these values are checked in [config](config.md), not here.
 
 `ReviewCommand` carries a private party's key digest and token verifier. The daemon supplies
 the clock and a live permission check. `ReviewStore.ApplyReview` returns a `ReviewPage` covering
-only the authenticated party's requests. Revisions start at one.[^reviews]
+only the authenticated party's requests. Revisions start at one. The `bound` check
+confirms registration. The requester alone can use `task_status` and `task_cancel`.
+`ReviewRetentionMS` fixes the terminal result window at 24 hours.[^reviews]
 
 `SendLimit.Policy` holds the machine's role when the hub uses a policy file. `WithPolicy` shares
 that snapshot with lower layers. The daemon provides the refusal recorder and the reservation

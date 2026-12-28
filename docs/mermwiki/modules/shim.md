@@ -4,7 +4,7 @@ title: internal/shim
 description: mairc stdio - a stateless stdio MCP server per agent that forwards every line to the daemon over HTTP, starts the daemon when it is down and survives daemon restarts.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: internal/shim/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -25,6 +25,7 @@ ordinary stdio MCP server.[^shim]
 
 - `Options` has these fields:[^shim]
   - `BaseURL` and `Token`;
+  - optional `ReviewKey`, a snapshot of the bound review credential;
   - `Seat`, `AgentPID` and `Session`, sent on initialize as `X-Mairc-Seat`, `X-Mairc-Pid` and
     `X-Mairc-Session`;
   - `In` and `Out`;
@@ -66,6 +67,9 @@ sequenceDiagram
 ```
 
 - Lines are handled in order. Invalid JSON is forwarded as it is. A notification produces no output.[^shim]
+- The review credential is forwarded only for modern discovery, tool listing, `irc_review` calls and task
+  get, cancel and update. It is absent from legacy requests, other tools, initialization, watches and streams.
+  Requests carrying it do not follow redirects.[^shim]
 - **401:** the shim re-reads the token file once and retries if the token changed. This is how
   `mairc token rotate` reaches running agents.[^shim]
 - **404** means the old session is unavailable. The shim replays the saved initialize line, takes the new

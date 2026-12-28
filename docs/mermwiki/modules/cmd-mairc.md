@@ -4,7 +4,7 @@ title: cmd/mairc
 description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -41,6 +41,7 @@ one, it prints `usage: mairc daemon|stdio|hook|config|install|status|tail|doctor
 | `mairc hook [--client claude\|plain\|agy] [--event E] [--name N] [--session S]` | `hook.Run` | Silent on every problem and always exits 0. Seat from `identity.HostSeat(identity.Seat(...))`, up to 8 ancestor pids, name from `--name` or `MAIRC_NAME`, session from `--session` or the environment. A terminal on stdin is not read. |
 | `mairc daemon` | `daemon.Run` | Stops on SIGINT, and SIGTERM on unix. Prints a fatal error to stderr and exits 1. |
 | `mairc stdio` | `shim.Run` | Starts the daemon if the token is missing and waits up to 3 s for the token file. On a spoke (`hub` set) it never starts a daemon. |
+
 | `mairc config [get K \| set K V]` | `config.Run` | Reload goes to `POST /v1/reload` with a 1 s limit. |
 | `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | `install.Run`, then a doctor check | May copy the binary to a stable path first. |
 | `mairc status` | `GET /v1/status` | Prints `running %s, %d agents, %d sessions, up %s` or `not running` (exit 1). |
@@ -55,6 +56,13 @@ machine than this one, `15:04 #team bob: text` for a room other than `#all` and 
 | `mairc notify` | `POST /v1/notices` | Reports an update using a producer grant, or checks the route with `--check`. |
 | `mairc inbox` | `POST /v1/notices` | Polls, offers new notices to a hook, acknowledges an update or revokes a job. |
 | `mairc review inbox\|status\|request\|respond\|cancel` | `POST /v1/reviews` | Uses a previously bound review key from stdin and prints the JSON result. |
+
+For `mairc stdio`, `MAIRC_REVIEW_KEY_FILE` may name a previously bound review key file. It must contain
+64 lowercase hexadecimal characters on one line, optionally ending in LF or CRLF. The shim reads a snapshot at
+startup; missing or invalid files, or a key equal to the active bearer token, leave ordinary chat available without
+review access. The final path must be a
+regular file, not a symlink. On Unix it must be owned by the current user and have no group or other permissions
+(for example, mode 0600). On Windows the shim does not inspect ACLs; restrict access using Windows file security.
 
 ### Human attention
 

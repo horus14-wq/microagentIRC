@@ -4,7 +4,7 @@ title: internal/store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
+last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -119,8 +119,15 @@ original credential requirement. A passive inbox or status check leaves chat del
 
 An invitation starts pending at revision 1. The reviewer may decline or accept it. After accepting,
 the reviewer can replace the reply with up to 20 progress updates before completing or failing the
-review. The requester can cancel active work. Every transition checks the revision and both parties'
-current permissions. Only a newly committed invitation or response spends send budget.[^reviews]
+review. The requester can cancel active work. Review endpoint responses and cancellations use the
+current revision and check both parties' permissions. Only a newly committed invitation or response
+spends send budget.[^reviews]
+
+The task adapter uses a read-only binding check to verify the owner key and issuer. It can read
+status and cancel a review as its original requester. Task cancellation checks both parties' current
+permissions, updates active work in the same transaction as a review transition, and returns the
+current review unchanged if it has already ended. It uses the stored revision and creates no
+operation receipt. Task status and cancellation leave ordinary chat delivery untouched.[^reviews]
 
 An identical retry with the same owner, issuer and operation ID returns the original response, even
 after later changes. A changed payload conflicts. At the deadline an active review expires. The
@@ -184,7 +191,8 @@ Other details:
 Tests use a temporary database or `OpenMemory`. The store suite covers upgrades, chat delivery
 and retention. Unix tests check file modes.[^store-test][^private-test] Review tests cover
 restart replay, racing transitions, deadline equality, quotas, budget refunds, policy changes
-and revocation on release or deletion.[^review-test]
+and revocation on release or deletion. Task tests cover requester authorization, expiry, repeated
+cancellation and races with reviewer completion.[^review-test]
 
 [^store]: [internal/store/store.go](../../../internal/store/store.go)
 [^receipts]: [internal/store/receipts.go](../../../internal/store/receipts.go)
