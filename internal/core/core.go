@@ -475,6 +475,8 @@ type Session struct {
 // SendLimit restricts what a machine's agents may send (`mairc token mode`); reading is never restricted. The zero
 // value limits nothing.
 type SendLimit struct {
+	// Policy further restricts a machine's authority. Nil keeps the existing token mode.
+	Policy *MachinePolicy
 	// ReadOnly refuses every send, to the room and private.
 	ReadOnly bool
 	// To, when not empty, lets private messages go to these names only (compared without case) and refuses the

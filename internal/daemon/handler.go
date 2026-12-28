@@ -110,10 +110,13 @@ type server struct {
 	// The tokens the daemon accepts (guarded by authMu; replaced as a whole by setTokens): the hub token, which may
 	// do everything, and the SHA-256 of each machine token, which may act only for seats on its machine. With no hub
 	// token every protected request is refused.
-	authMu   sync.RWMutex
-	hub      []byte                    // the hub token
-	machines map[string]string         // SHA-256 (hex) of a machine token -> the machine's name
-	limits   map[string]core.SendLimit // a machine's name -> what its agents may send; not listed: anything
+	authMu    sync.RWMutex
+	refreshMu sync.Mutex
+	policies  map[string]*core.MachinePolicy
+	budgets   sendBudgets
+	hub       []byte                    // the hub token
+	machines  map[string]string         // SHA-256 (hex) of a machine token -> the machine's name
+	limits    map[string]core.SendLimit // a machine's name -> what its agents may send; not listed: anything
 	// loadTokens re-reads the tokens from disk for POST /v1/reload; nil keeps the ones given at start.
 	loadTokens func() (tokens, error)
 	version    string
@@ -245,19 +248,22 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 		return
 	}
-	machine, ok := s.authorize(r.Header.Get("Authorization"))
+	machine, limit, ok := s.authorize(r.Header.Get("Authorization"))
 	if !ok {
 		s.unauthorized(w, r)
 		return
 	}
 	if machine != "" {
 		s.noteUse(machine)
+		if limit.Policy != nil {
+			r = r.WithContext(s.scopedContext(r.Context(), machine, limit.Policy))
+		}
 	}
 	switch r.URL.Path {
 	case "/v1/notices":
 		s.serveNotices(w, r, machine, false)
 	case "/mcp":
-		s.serveMCP(w, r, machine)
+		s.serveMCP(w, r, machine, limit)
 	case "/v1/hook":
 		if method(w, r, http.MethodPost) {
 			s.serveHook(w, r, machine)
@@ -302,25 +308,26 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // authorize checks an Authorization header. ok is false for anything but a known bearer token. machine is "" for
 // the hub token, which may do everything, and the machine's name for a machine token, which may act only for seats
 // on that machine (enforced where a seat arrives: initialize, the hook, the watch).
-func (s *server) authorize(header string) (machine string, ok bool) {
+func (s *server) authorize(header string) (machine string, limit core.SendLimit, ok bool) {
 	token, found := strings.CutPrefix(header, "Bearer ")
 	if !found || token == "" {
-		return "", false
+		return "", core.SendLimit{}, false
 	}
 	s.authMu.RLock()
 	defer s.authMu.RUnlock()
 	if len(s.hub) > 0 && subtle.ConstantTimeCompare([]byte(token), s.hub) == 1 {
-		return "", true
+		return "", core.SendLimit{}, true
 	}
 	// A machine token is looked up by its SHA-256: the daemon never holds the token itself, and a lookup by hash
 	// does not depend on how much of a guess is right.
 	sum := sha256.Sum256([]byte(token))
 	name, known := s.machines[hex.EncodeToString(sum[:])]
-	return name, known
+	return name, s.limits[name], known
 }
 
 // tokens is what the daemon accepts, as the token files say.
 type tokens struct {
+	policies map[string]*core.MachinePolicy
 	hub      string
 	machines map[string]string         // SHA-256 (hex) of a machine token -> the machine's name
 	limits   map[string]core.SendLimit // a machine's name -> what its agents may send; not listed: anything
@@ -329,11 +336,13 @@ type tokens struct {
 // setTokens replaces every token the daemon accepts, and the machines' modes, which count from the next request.
 // Sessions opened with a machine token that is no longer listed are dropped, so a revoked machine is out at once.
 func (s *server) setTokens(t tokens) {
+	t = t.scoped()
 	valid := make(map[string]bool, len(t.machines))
 	for _, name := range t.machines {
 		valid[name] = true
 	}
 	s.authMu.Lock()
+	s.policies = t.policies
 	s.hub, s.machines, s.limits = []byte(t.hub), t.machines, t.limits
 	s.authMu.Unlock()
 	s.noticeBell.ring()
@@ -346,16 +355,6 @@ func (s *server) setTokens(t tokens) {
 		}
 	}
 	s.mu.Unlock()
-}
-
-// limitOf returns what the agents of a machine token may send now; the hub token ("") is never limited.
-func (s *server) limitOf(machine string) core.SendLimit {
-	if machine == "" {
-		return core.SendLimit{}
-	}
-	s.authMu.RLock()
-	defer s.authMu.RUnlock()
-	return s.limits[machine]
 }
 
 // nameOnMachine reports whether the name is bound to a seat on the machine. The answer is remembered, so that a
@@ -415,7 +414,7 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 }
 
 // serveMCP is MCP Streamable HTTP with JSON responses only, in both protocol eras (mcp.Inspect tells them apart).
-func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string) {
+func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string, limit core.SendLimit) {
 	if !method(w, r, http.MethodPost) {
 		return
 	}
@@ -493,7 +492,7 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 		return
 	}
 	// Taken on every request rather than kept with the session, so that `mairc token mode` counts at once.
-	sess.Limit = s.limitOf(machine)
+	sess.Limit = limit
 	if stored && id != "" && req.Modern {
 		sess.SendScope = noticeDigest("send:" + id + ":" + names.Key(sess.Name))
 	}
@@ -540,8 +539,8 @@ func writeReply(w http.ResponseWriter, reply mcp.Reply) {
 
 // streamAllowed binds every event to the token scope and identity that opened the stream.
 func (s *server) streamAllowed(r *http.Request, sess *core.Session, machine string) bool {
-	current, ok := s.authorize(r.Header.Get("Authorization"))
-	if !ok || current != machine {
+	current, limit, ok := s.authorize(r.Header.Get("Authorization"))
+	if !ok || current != machine || !sameRole(limit.Policy, sess.Limit.Policy) {
 		return false
 	}
 	if id := r.Header.Get(headerSession); id != "" {
@@ -1487,13 +1486,11 @@ func (s *server) serveReload(w http.ResponseWriter) {
 	// The tokens too: `mairc token rotate|add|revoke` change the files and ask for this reload, so the change is
 	// in force at once and nothing has to restart. Unreadable token files keep the tokens in force.
 	if s.loadTokens != nil {
-		t, err := s.loadTokens()
-		if err != nil {
+		if err := s.refreshTokens(); err != nil {
 			s.logf("reload failed: tokens: %v", err)
 			refuse(err)
 			return
 		}
-		s.setTokens(t)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

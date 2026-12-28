@@ -2212,6 +2212,236 @@ func TestRoomCooldownAndUrgentAcrossRooms(t *testing.T) {
 	}
 }
 
+func TestPolicyRoomMembership(t *testing.T) {
+	ctx := t.Context()
+	s, st, _ := setup(t, noCooldown(), "fox", "owl")
+	enter(t, s, st, "fox", "#all", "#ops", "#team")
+	restricted := core.WithPolicy(ctx, &core.MachinePolicy{Rooms: []string{"team", "docs"}, Send: "both"})
+	for _, rooms := range [][]string{{"#team", "#OPS"}, {"#missing"}, {}, {"#all"}} {
+		if _, _, err := s.SetName(restricted, "fox", "seat0", rooms); !errors.Is(err, core.ErrRoomDenied) {
+			t.Errorf("SetName(%q): %v", rooms, err)
+		}
+	}
+	for _, tc := range []struct {
+		rooms, want []string
+	}{
+		{nil, []string{"#team"}},
+		{[]string{"#Docs"}, []string{"#docs"}},
+	} {
+		if _, got, err := s.SetName(restricted, "fox", "seat0", tc.rooms); err != nil || !slices.Equal(got, tc.want) {
+			t.Fatalf("SetName(%q): %v %v", tc.rooms, got, err)
+		}
+	}
+	if _, got, err := s.SetName(ctx, "fox", "seat0", nil); err != nil || !slices.Equal(got, []string{"#all", "#docs", "#ops"}) {
+		t.Fatalf("memberships after replacement: %v %v", got, err)
+	}
+	for _, room := range []string{"#ops", "#all", "#missing"} {
+		if _, err := s.Send(restricted, "fox", []string{room}, "denied"); !errors.Is(err, core.ErrRoomDenied) {
+			t.Fatalf("send to %s: %v", room, err)
+		}
+		if seen, more, err := s.Who(restricted, room); err != nil || len(seen) != 0 || more != 0 {
+			t.Fatalf("Who(%s): %v %d %v", room, seen, more, err)
+		}
+		if seen, more, err := s.RosterPage(restricted, room, 0); err != nil || len(seen) != 0 || more != 0 {
+			t.Fatalf("RosterPage(%s): %v %d %v", room, seen, more, err)
+		}
+	}
+	if seen, more, err := s.Who(restricted, "#"); err != nil || len(seen) != 1 || seen[0].Name != "#docs 1" || more != 0 {
+		t.Fatalf("room list: %v %d %v", seen, more, err)
+	}
+	pmOnly := core.WithPolicy(ctx, &core.MachinePolicy{Rooms: []string{"docs"}, Send: "private"})
+	if _, err := s.Send(pmOnly, "fox", []string{"#docs"}, "denied"); !errors.Is(err, core.ErrRoomDenied) {
+		t.Fatalf("private-only role posted to a readable room: %v", err)
+	}
+	if _, err := s.SetTopic(pmOnly, "fox", "#docs", ""); !errors.Is(err, core.ErrRoomDenied) {
+		t.Fatalf("private-only role cleared a topic: %v", err)
+	}
+	private := core.WithPolicy(ctx, &core.MachinePolicy{})
+	if _, got, err := s.SetName(private, "fox", "seat0", nil); err != nil || len(got) != 0 {
+		t.Fatalf("private room list: %v %v", got, err)
+	}
+	if seen, _, err := s.Who(private, "ow"); err != nil || len(seen) != 1 || seen[0].Name != "owl" {
+		t.Fatalf("private contacts: %v %v", seen, err)
+	}
+	if _, err := s.Send(private, "fox", nil, "default"); !errors.Is(err, core.ErrRoomDenied) {
+		t.Fatalf("implicit #all send: %v", err)
+	}
+	if len(st.room) > 0 {
+		t.Fatal("a denied send reached the store")
+	}
+}
+
+func TestPolicyMembershipCapacity(t *testing.T) {
+	set := noCooldown()
+	set.MaxRoomsPerAgent = 1
+	s, st, _ := setup(t, set, "fox")
+	ctx := core.WithPolicy(t.Context(), &core.MachinePolicy{Rooms: []string{"team"}})
+	if _, _, err := s.SetName(ctx, "Fox", "seat0", []string{"#team"}); !errors.Is(err, core.ErrTooManyRooms) {
+		t.Fatalf("existing hidden membership: %v", err)
+	}
+	if name, err := s.NameForSeat(ctx, "seat0"); err != nil || name != "fox" {
+		t.Fatalf("refusal changed name: %q %v", name, err)
+	}
+	if _, rooms, err := s.SetName(ctx, "owl", "seat1", []string{"#team"}); err != nil ||
+		!slices.Equal(rooms, []string{"#team"}) || len(heard(st, "owl")) != 1 {
+		t.Fatalf("fresh membership: %v %v", rooms, err)
+	}
+}
+
+func TestPolicyRoomDelivery(t *testing.T) {
+	for _, reader := range []string{"read", "hook"} {
+		t.Run(reader, func(t *testing.T) {
+			ctx := t.Context()
+			set := noCooldown()
+			set.CheckRoomEvery = 1
+			s, st, _ := setup(t, set, "fox", "owl")
+			enter(t, s, st, "fox", "#all", "#team")
+			restricted := core.WithPolicy(ctx, &core.MachinePolicy{Rooms: []string{"team"}})
+			for _, room := range []string{"", "#team"} {
+				if _, err := s.SetTopic(ctx, "owl", room, "goal"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, body := range []string{"", "overwrite"} {
+				if _, err := s.SetTopic(restricted, "fox", "", body); !errors.Is(err, core.ErrRoomDenied) {
+					t.Fatalf("default topic update: %v", err)
+				}
+			}
+			if topic, err := s.Topic(restricted, "fox", ""); err != nil || topic != (core.Topic{}) {
+				t.Fatalf("default topic: %+v %v", topic, err)
+			}
+			if _, err := s.Send(ctx, "owl", []string{"fox"}, "private"); err != nil {
+				t.Fatal(err)
+			}
+			var got []core.Message
+			var err error
+			if reader == "hook" {
+				got, err = s.HookEvent(restricted, "fox", false)
+			} else {
+				got, err = s.Read(restricted, "fox", 1, 0)
+			}
+			want := []string{"topic #team owl: goal", "pm owl: private", "room #team owl: goal"}
+			if err != nil || !slices.Equal(bodies(got), want) || st.cursor("fox") != 0 {
+				t.Fatalf("restricted: %v %v cursor %d", bodies(got), err, st.cursor("fox"))
+			}
+			got, err = s.HookEvent(ctx, "fox", false)
+			want = []string{"topic owl: goal", "room owl: goal"}
+			if reader == "read" {
+				// Read delivers topics without changing the hook's topic markers.
+				want = []string{"topic owl: goal", "topic #team owl: goal", "room owl: goal"}
+			}
+			if err != nil || !slices.Equal(bodies(got), want) {
+				t.Fatalf("restored: %v %v", bodies(got), err)
+			}
+			if got, err = s.HookEvent(ctx, "fox", false); err != nil || len(got) != 0 {
+				t.Fatalf("redelivery: %v %v", bodies(got), err)
+			}
+		})
+	}
+}
+
+func TestPolicyFeed(t *testing.T) {
+	ctx := t.Context()
+	s, st, _ := setup(t, noCooldown(), "fox", "owl")
+	enter(t, s, st, "fox", "#all", "#team")
+	for _, room := range []string{"#all", "#team", "#all", "#team"} {
+		if _, err := s.Send(ctx, "owl", []string{room}, "line"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restricted := core.WithPolicy(ctx, &core.MachinePolicy{Rooms: []string{"team"}})
+	for _, tc := range []struct{ after, want string }{{"0", "2"}, {"2", "4"}} {
+		got, gap, cursor, err := s.After(restricted, "fox", core.KindRoom, tc.after, 0, 1)
+		if err != nil || gap || cursor != tc.want || len(got) != 1 || got[0].Room != "team" {
+			t.Fatalf("after %s: %v gap=%t cursor=%s %v", tc.after, got, gap, cursor, err)
+		}
+	}
+	for _, tc := range []struct {
+		filter core.EventFilter
+		want   int
+	}{
+		{core.EventFilter{Sender: "owl"}, 2},
+		{core.EventFilter{Room: "all"}, 0},
+	} {
+		got, gap, cursor, more, err := s.FilteredAfter(restricted, "fox", core.KindRoom, "0", 0, 10, tc.filter)
+		if err != nil || gap || more || cursor != "4" || len(got) != tc.want || st.cursor("fox") != 0 {
+			t.Fatalf("%+v: %v gap=%t more=%t cursor=%s %v", tc, got, gap, more, cursor, err)
+		}
+	}
+}
+
+type receiptTestStore struct {
+	*fakeStore
+	accepted bool
+}
+
+func (st *receiptTestStore) FindSend(context.Context, *core.SendReceipt, time.Time) (bool, error) {
+	return st.accepted, nil
+}
+
+func (st *receiptTestStore) InsertOnce(ctx context.Context, msg core.Message, _ []string, _ *core.SendReceipt) (core.Message, error) {
+	st.accepted = true
+	return st.InsertRoom(ctx, msg.Room, msg.Sender, msg.Body, msg.At)
+}
+
+func TestSendReservation(t *testing.T) {
+	s, st, _ := setup(t, noCooldown(), "fox", "owl")
+	budget := 5
+	var outcomes []bool
+	ctx := core.WithSendReservation(t.Context(), func() (func(bool), error) {
+		if budget == 0 {
+			return nil, core.ErrSendBudget
+		}
+		budget--
+		var once sync.Once
+		return func(commit bool) {
+			once.Do(func() {
+				outcomes = append(outcomes, commit)
+				if !commit {
+					budget++
+				}
+			})
+		}, nil
+	})
+	if _, err := s.Send(ctx, "fox", []string{"unknown"}, "invalid"); !errors.Is(err, core.ErrUnknown) {
+		t.Fatalf("invalid recipient: %v", err)
+	}
+	if _, err := s.Send(ctx, "fox", nil, "!first"); err != nil {
+		t.Fatal(err)
+	}
+	// Demotion of a second urgent line can make the body empty after reservation.
+	if _, err := s.Send(ctx, "fox", nil, "!"); !errors.Is(err, core.ErrEmpty) {
+		t.Fatalf("empty demotion: %v", err)
+	}
+	if _, err := s.Send(ctx, "fox", []string{"owl"}, "private"); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"goal", ""} {
+		if _, err := s.SetTopic(ctx, "fox", "", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.store = &receiptTestStore{fakeStore: st}
+	for range 2 {
+		receipt := &core.SendReceipt{Scope: "session", Key: "a"}
+		if err := s.SendOnce(ctx, "fox", []string{"#team"}, "v=1 kind=ask id=a corr=build | ready?", receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if budget != 0 || !slices.Equal(outcomes, []bool{true, false, true, true, true, true}) {
+		t.Fatalf("budget %d outcomes %v", budget, outcomes)
+	}
+	if _, err := s.Send(ctx, "fox", []string{"#other"}, "no budget"); !errors.Is(err, core.ErrSendBudget) {
+		t.Fatalf("over budget: %v", err)
+	}
+	if _, joined := heard(st, "fox")["other"]; joined || len(st.room) != 3 {
+		t.Fatalf("refusal joined a room or stored a line: %v %v", heard(st, "fox"), st.room)
+	}
+	if _, err := s.SetTopic(ctx, "fox", "", ""); !errors.Is(err, core.ErrSendBudget) {
+		t.Fatalf("clear over budget: %v", err)
+	}
+}
+
 func TestSetNameRooms(t *testing.T) {
 	cases := []struct {
 		name  string

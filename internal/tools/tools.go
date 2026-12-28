@@ -108,6 +108,10 @@ func All(chat core.Chat) []core.Tool {
 				if refused := limited(s.Limit, to, in.Topic); refused != "" {
 					return fail(refused)
 				}
+				if refused := policyLimited(s.Limit.Policy, to, in.Topic); refused != "" {
+					core.RecordDenial(ctx)
+					return fail(refused)
+				}
 				if envelope := s.Envelope; envelope != nil {
 					sender, supported := chat.(core.StructuredSender)
 					line, err := envelope.Render(text)
@@ -328,25 +332,73 @@ func recipients(to string) []string {
 	if len(parts) == 0 {
 		return nil
 	}
+	// Match chat's target normalization before checking send permissions.
+	// Keep an invalid blank recipient distinct from the implicit room.
+	for i, part := range parts {
+		parts[i] = strings.TrimSpace(part)
+	}
 	return parts
 }
 
 // limited returns why a send to these recipients (none: the room) is refused under the session's limit, or "".
 // It is checked before anything else about the send, so a refused send stores nothing.
 func limited(limit core.SendLimit, to []string, topic bool) string {
-	switch {
-	case limit.ReadOnly:
+	if limit.ReadOnly {
 		return readOnly
-	case len(limit.To) == 0:
-		return ""
-	case topic || len(to) == 0 || slices.ContainsFunc(to, func(r string) bool { return strings.HasPrefix(r, "#") }):
-		return roomNotAllowed
 	}
+	if len(limit.To) != 0 {
+		if topic || len(to) == 0 || slices.ContainsFunc(to, func(r string) bool { return strings.HasPrefix(r, "#") }) {
+			return roomNotAllowed
+		}
+		var refused []string
+		for _, name := range to {
+			if !slices.ContainsFunc(limit.To, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
+				refused = append(refused, name)
+			}
+		}
+		if len(refused) > 0 {
+			return notAllowed + strings.Join(refused, ",")
+		}
+	}
+	return ""
+}
+
+func policyLimited(p *core.MachinePolicy, to []string, topic bool) string {
+	if p == nil {
+		return ""
+	}
+	isRoom := len(to) == 0 || (len(to) == 1 && strings.HasPrefix(to[0], "#"))
+	if isRoom || topic {
+		room := core.AllRoom
+		if len(to) == 1 && strings.HasPrefix(to[0], "#") {
+			room = core.RoomKey(to[0])
+		}
+		if !p.CanSendRooms() || !p.AllowsRoom(room) {
+			return roomNotAllowed
+		}
+		return ""
+	}
+	if !p.CanSendPrivate() {
+		return "pm off"
+	}
+	seen := make(map[string]bool, len(to))
 	var refused []string
 	for _, name := range to {
-		if !slices.ContainsFunc(limit.To, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if p.Recipients != nil && !slices.ContainsFunc(p.Recipients, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
 			refused = append(refused, name)
 		}
+	}
+	maxRecipients := p.MaxRecipients
+	if maxRecipients <= 0 || maxRecipients > core.MaxRecipients {
+		maxRecipients = core.MaxRecipients
+	}
+	if len(seen) > maxRecipients {
+		return "too many recipients (max " + strconv.Itoa(maxRecipients) + ")"
 	}
 	if len(refused) > 0 {
 		return notAllowed + strings.Join(refused, ",")

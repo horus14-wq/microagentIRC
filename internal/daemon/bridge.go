@@ -6,7 +6,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/horus14-wq/microagentIRC/internal/core"
 )
+
+type bridgeTarget struct{ agent, machine string }
 
 // Prime Agent has no hooks (docs/compat.md), so the daemon delivers to it from outside (mairc-byd): a shim that runs
 // under Prime Agent reports its agent's id as its CLI session, "prime-agent:<id>" (identity.PrimeAgentSession), and
@@ -41,14 +45,14 @@ func primeAgentArgs(agent, text string) []string {
 
 // bridgeTargets returns, by name, the Prime Agent agent id of each live named session a shim reported from under
 // Prime Agent.
-func (s *server) bridgeTargets() map[string]string {
+func (s *server) bridgeTargets() map[string]bridgeTarget {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	targets := make(map[string]string)
+	targets := make(map[string]bridgeTarget)
 	for _, sess := range s.sessions {
 		agent, ok := strings.CutPrefix(sess.hookSession, primeAgentPrefix)
 		if ok && agent != "" && sess.Name != "" {
-			targets[sess.Name] = agent
+			targets[sess.Name] = bridgeTarget{agent, sess.machine}
 		}
 	}
 	return targets
@@ -64,7 +68,19 @@ func (s *server) bridgeOnce(ctx context.Context, send sendFunc) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		msgs, err := s.chat.HookEvent(ctx, name, false)
+		target := targets[name]
+		scoped := ctx
+		if target.machine != "" {
+			s.authMu.RLock()
+			role := s.limits[target.machine].Policy
+			restricted := s.policies != nil
+			s.authMu.RUnlock()
+			if restricted && role == nil || !s.nameOnMachine(ctx, name, target.machine) {
+				continue
+			}
+			scoped = core.WithPolicy(ctx, role)
+		}
+		msgs, err := s.chat.HookEvent(scoped, name, false)
 		if err != nil {
 			s.logf("error: bridge %s: %v", name, err)
 			continue
@@ -78,7 +94,7 @@ func (s *server) bridgeOnce(ctx context.Context, send sendFunc) {
 			b.WriteByte('\n')
 			b.WriteString(m.Line())
 		}
-		if err := send(ctx, targets[name], b.String()); err != nil {
+		if err := send(ctx, target.agent, b.String()); err != nil {
 			s.logf("error: bridge %s: prime-agent send: %v", name, err)
 		}
 	}

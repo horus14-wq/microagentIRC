@@ -217,6 +217,10 @@ func (s *Server) poll(ctx context.Context, sess *core.Session, id, params json.R
 	if fail != nil {
 		return fail
 	}
+	if p.filter.Room != "" && !sess.Limit.Policy.AllowsRoom(p.filter.Room) {
+		core.RecordDenial(ctx)
+		return failure(id, true, codeForbidden, "forbidden")
+	}
 	if sess.Name == "" {
 		return noName(id)
 	}
@@ -300,6 +304,10 @@ func (s *Server) Stream(ctx context.Context, sess *core.Session, msg []byte, pus
 	p, fail := readEventParams(id, fields["params"])
 	if fail != nil {
 		return Reply{Body: fail, Modern: true, Status: statusOK}
+	}
+	if p.filter.Room != "" && !sess.Limit.Policy.AllowsRoom(p.filter.Room) {
+		core.RecordDenial(ctx)
+		return Reply{Body: failure(id, true, codeForbidden, "forbidden"), Modern: true, Status: statusOK}
 	}
 	if sess.Name == "" {
 		return Reply{Body: noName(id), Modern: true, Status: statusOK}

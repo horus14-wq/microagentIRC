@@ -120,6 +120,9 @@ The four chat tools and legacy wire results stay stable. The following additions
   an inbox key and delegates a grant for one job. Only this channel has an explicit acknowledgement.
   `mairc-dly` adds a session origin digest to the core notice command to scope renames across reconnects.
   See [the wire contract](docs/protocol.md) for limits, failure handling and recovery.
+- `mairc-9xn` adds an optional machine policy to the core send limit. The request context carries
+  the same role for reads, a denial recorder and a reservation for each new send. A hub without
+  [a policy file](docs/security.md#optional-machine-roles) keeps the existing token modes.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport

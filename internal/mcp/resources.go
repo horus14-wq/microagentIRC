@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,10 @@ func (s *Server) resourceRequest(ctx context.Context, sess *core.Session, id jso
 			return failure(id, true, codeInvalidParams, "invalid params")
 		}
 		room := "#" + parts[0]
+		if !sess.Limit.Policy.AllowsRoom(core.RoomKey(room)) {
+			core.RecordDenial(ctx)
+			return failure(id, true, codeForbidden, "forbidden")
+		}
 		switch parts[1] {
 		case "topic":
 			if hasQuery {
@@ -107,7 +112,7 @@ func (s *Server) resourceRequest(ctx context.Context, sess *core.Session, id jso
 }
 
 func effectiveLimits(set core.Settings, limit core.SendLimit) map[string]any {
-	return map[string]any{
+	result := map[string]any{
 		"max_private_len": set.MaxPrivateLen, "max_public_len": set.MaxPublicLen,
 		"max_room_lines": set.MaxRoomLines, "max_rooms_per_agent": set.MaxRoomsPerAgent,
 		"private_cooldown_s": set.PrivateCooldownS, "public_cooldown_s": set.PublicCooldownS,
@@ -115,6 +120,26 @@ func effectiveLimits(set core.Settings, limit core.SendLimit) map[string]any {
 		"public_enabled":       set.PublicEnabled && !limit.ReadOnly && len(limit.To) == 0,
 		"recipient_restricted": len(limit.To) != 0,
 	}
+	if p := limit.Policy; p != nil {
+		privateAllowed := p.Recipients == nil || len(p.Recipients) > 0
+		if p.Recipients != nil && len(limit.To) > 0 {
+			privateAllowed = slices.ContainsFunc(limit.To, func(name string) bool {
+				return slices.ContainsFunc(p.Recipients, func(allowed string) bool { return strings.EqualFold(name, allowed) })
+			})
+		}
+		result["private_enabled"] = set.PrivateEnabled && !limit.ReadOnly && p.CanSendPrivate() && privateAllowed
+		result["public_enabled"] = set.PublicEnabled && !limit.ReadOnly && len(limit.To) == 0 && p.CanSendRooms() && len(p.Rooms) != 0
+		result["recipient_restricted"] = len(limit.To) != 0 || p.Recipients != nil
+		result["role"] = p.Role
+		result["allowed_rooms"] = p.Rooms
+		result["sends_per_minute"] = p.SendsPerMinute
+		maxRecipients := p.MaxRecipients
+		if maxRecipients <= 0 || maxRecipients > core.MaxRecipients {
+			maxRecipients = core.MaxRecipients
+		}
+		result["max_recipients"] = maxRecipients
+	}
+	return result
 }
 
 func resourceReply(id json.RawMessage, result map[string]any) []byte {

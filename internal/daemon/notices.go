@@ -96,7 +96,7 @@ func (s *server) noticeIssuerAllowed(issuer string) bool {
 	}
 	machine, ok := s.machines[hash]
 	limit := s.limits[machine]
-	return ok && machine == expected && !limit.ReadOnly && len(limit.To) == 0
+	return ok && machine == expected && !limit.ReadOnly && len(limit.To) == 0 && (limit.Policy == nil || limit.Policy.Notices)
 }
 
 func (s *server) serveNotices(w http.ResponseWriter, r *http.Request, machine string, producer bool) {

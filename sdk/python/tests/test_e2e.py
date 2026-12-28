@@ -22,39 +22,55 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def stop_daemon(daemon: subprocess.Popen) -> None:
+    if daemon.poll() is None:
+        daemon.terminate()
+    daemon.wait(timeout=5)
+
+
+def start_daemon(home: str) -> tuple[subprocess.Popen, str]:
+    listen = f"127.0.0.1:{free_port()}"
+    Path(home, "config.json").write_text(json.dumps({"listen": listen}))
+    url = f"http://{listen}"
+    daemon = subprocess.Popen(
+        [BIN, "daemon"],
+        env={**os.environ, "MAIRC_HOME": home},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    # The daemon is a separate process: wait until /healthz answers ok, at most 5 s.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(250):
+        if daemon.poll() is not None:
+            raise RuntimeError(f"daemon exited with {daemon.returncode}")
+        try:
+            with opener.open(url + "/healthz", timeout=1) as response:
+                if response.read() == b"ok":
+                    return daemon, url
+        except OSError:
+            pass
+        time.sleep(0.02)
+    stop_daemon(daemon)
+    raise RuntimeError("daemon did not become healthy in 5 s")
+
+
 @unittest.skipUnless(Path(BIN).exists(), f"no mairc binary at {BIN} (run: task build, or set MAIRC_BIN)")
 class DaemonTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.home = tempfile.mkdtemp(prefix="mairc-sdk-e2e-")
-        listen = f"127.0.0.1:{free_port()}"
-        Path(cls.home, "config.json").write_text(json.dumps({"listen": listen}))
-        cls.url = f"http://{listen}"
-        cls.daemon = subprocess.Popen(
-            [BIN, "daemon"],
-            env={**os.environ, "MAIRC_HOME": cls.home},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        # The daemon is a separate process: wait until /healthz answers ok, at most 5 s.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        for _ in range(250):
-            if cls.daemon.poll() is not None:
-                raise RuntimeError(f"daemon exited with {cls.daemon.returncode}")
-            try:
-                with opener.open(cls.url + "/healthz", timeout=1) as r:
-                    if r.read() == b"ok":
-                        return
-            except OSError:
-                pass
-            time.sleep(0.02)
-        cls.daemon.terminate()
-        raise RuntimeError("daemon did not become healthy in 5 s")
+        cls.daemon, cls.url = start_daemon(cls.home)
+        cls.addClassCleanup(stop_daemon, cls.daemon)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.daemon.terminate()
-        cls.daemon.wait(timeout=5)
+    def issue_machine_token(self, home, host):
+        issued = subprocess.run(
+            [BIN, "token", "add", host], env={**os.environ, "MAIRC_HOME": home},
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(issued.returncode, 0, issued.stderr)
+        token = issued.stdout.splitlines()[1]
+        self.assertEqual(len(token), 64)
+        return token
 
     def test_two_clients_chat(self):
         env = {"MAIRC_HOME": self.home}
@@ -200,13 +216,7 @@ class DaemonTest(unittest.TestCase):
         hosts = ("notice-east", "notice-west")
         owners = []
         for host in hosts:
-            issued = subprocess.run(
-                [BIN, "token", "add", host], env={**os.environ, "MAIRC_HOME": self.home},
-                capture_output=True, text=True, timeout=5,
-            )
-            self.assertEqual(issued.returncode, 0, issued.stderr)
-            token = issued.stdout.splitlines()[1]
-            self.assertEqual(len(token), 64)
+            token = self.issue_machine_token(self.home, host)
             opts = {"url": self.url, "token": token, "seat": f"@{host}/env:owner", "as_agent": False}
             owner = Mairc(**opts)
             owner.name(host)
@@ -255,6 +265,65 @@ subprocess.run([binary, "notify", "--status", "completed", "--update", "complete
                              [("shared-job", "complete", summary)])
             other_key = owners[1 - index][1]
             self.assertEqual(resumed.notice_inbox(other_key).poll().items, [])
+
+    def test_machine_policy_scopes_chat_and_notices(self):
+        policy = {
+            "version": 1,
+            "roles": {
+                "review": {"rooms": ["#docs"], "send": "both", "recipients": ["builder"]},
+                "reporter": {"rooms": [], "send": "none", "notices": True},
+            },
+            "machines": {"review-pc": "review", "report-pc": "reporter"},
+        }
+        with tempfile.TemporaryDirectory(prefix="mairc-sdk-policy-") as home:
+            Path(home, "policy.json").write_text(json.dumps(policy))
+            daemon, url = start_daemon(home)
+            try:
+                review_token = self.issue_machine_token(home, "review-pc")
+                report_token = self.issue_machine_token(home, "report-pc")
+                reviewer_seat = "@review-pc/env:policy"
+                existing = Mairc(url=url, home=home, seat=reviewer_seat, as_agent=False)
+                builder = Mairc(url=url, home=home, seat="@hub/env:builder", as_agent=False)
+                observer = Mairc(url=url, home=home, seat="@hub/env:observer", as_agent=False)
+                existing.name("Reviewer", rooms=["#docs", "#ops"])
+                builder.name("Builder")
+                observer.name("Observer")
+                builder.send("visible docs", "#docs")
+                observer.send("private ops room", "#ops")
+
+                reviewer = Mairc(url=url, home=home, token=review_token,
+                                 seat=reviewer_seat, as_agent=False)
+                # Read the existing membership before irc_name can replace the selected rooms.
+                self.assertEqual([(m.room, m.text) for m in reviewer.read(n=10) if m.kind == "room"],
+                                 [("docs", "visible docs")])
+                self.assertEqual(reviewer.who("#").names, ["#docs"])
+                with self.assertRaisesRegex(MaircError, "^room not allowed$"):
+                    reviewer.name("Reviewer", rooms=["#docs", "#ops"])
+                self.assertEqual(reviewer.name("Reviewer"), "Reviewer")
+                with self.assertRaisesRegex(MaircError, "^room not allowed$"):
+                    reviewer.send("blocked room", "#ops")
+                with self.assertRaisesRegex(MaircError, "^not allowed: Observer$"):
+                    reviewer.send("blocked recipient", "Observer")
+                reviewer.send("allowed room", "#docs")
+                reviewer.send("allowed recipient", "Builder")
+                self.assertEqual([(m.kind, m.text) for m in builder.read() if m.sender == "Reviewer"],
+                                 [("pm", "allowed recipient"), ("room", "allowed room")])
+                self.assertFalse(any(m.sender == "Reviewer" for m in observer.read()))
+
+                reporter = Mairc(url=url, home=home, token=report_token,
+                                 seat="@report-pc/env:policy", as_agent=False)
+                reporter.name("Reporter")
+                inbox = reporter.notice_inbox()
+                producer = inbox.register("policy-job")
+                producer.report("complete", "completed", "Policy fixture completed")
+                self.assertEqual([n.summary for n in inbox.poll().items], ["Policy fixture completed"])
+                restricted_inbox = reviewer.notice_inbox(inbox.key)
+                for request in (lambda: restricted_inbox.register("blocked-job"), restricted_inbox.poll):
+                    with self.assertRaises(MaircNoticeError) as denied:
+                        request()
+                    self.assertEqual(denied.exception.status, 403)
+            finally:
+                stop_daemon(daemon)
 
     def test_topic_heads_who_and_read(self):
         env = {"MAIRC_HOME": self.home}

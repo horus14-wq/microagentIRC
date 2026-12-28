@@ -13,7 +13,7 @@ import (
 // The audit trail (mairc-5hs) puts in the daemon log what a token owner needs to see misuse, and never message
 // text, a token or its hash:
 //
-//   - each refused request (401, 403): `audit refused <endpoint> <status> token=<kind>`, at most
+//   - refused requests and policy denials (401, 403, 429): `audit refused <endpoint> <status> token=<kind>`, at most
 //     auditRefusedPerWindow an hour, then one line counting the rest, so that a flood cannot grow the log;
 //   - once an hour, one line per machine token used in it: `audit used machine:<name> <count> requests`. Requests
 //     are too many to log one by one (every hook run is one), and the hub's own are not counted;
@@ -125,7 +125,7 @@ func (s *server) noteRefused(path string, status int, kind string) {
 // what it likes into the log through the path.
 func endpoint(path string) string {
 	switch path {
-	case "/mcp", "/v1/hook", "/v1/reload", "/v1/release", "/v1/status", "/v1/watch", "/v1/tail":
+	case "/mcp", "/v1/hook", "/v1/reload", "/v1/release", "/v1/status", "/v1/watch", "/v1/tail", "/v1/notices":
 		return path
 	}
 	return "other"

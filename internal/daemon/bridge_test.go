@@ -56,7 +56,7 @@ func TestTheBridgeDeliversToAPrimeAgentAgentOnce(t *testing.T) {
 	if !slices.Equal(sends, want) {
 		t.Fatalf("delivered twice: %v", sends)
 	}
-	if targets := f.srv.bridgeTargets(); len(targets) != 1 || targets["primo"] != "abc123" {
+	if targets := f.srv.bridgeTargets(); len(targets) != 1 || targets["primo"] != (bridgeTarget{agent: "abc123"}) {
 		t.Errorf("targets %v, want only primo", targets)
 	}
 }

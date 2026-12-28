@@ -73,11 +73,14 @@ func roomOrder(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// ordered returns the keys of the rooms an agent hears in roomOrder.
-func ordered(cursors map[string]int64) []string {
+// ordered returns the agent's visible room keys in roomOrder without changing shared delivery state.
+func ordered(ctx context.Context, cursors map[string]int64) []string {
+	policy := core.PolicyFrom(ctx)
 	keys := make([]string, 0, len(cursors))
 	for k := range cursors {
-		keys = append(keys, k)
+		if policy.AllowsRoom(k) {
+			keys = append(keys, k)
+		}
 	}
 	slices.SortFunc(keys, roomOrder)
 	return keys
@@ -318,12 +321,14 @@ func clean(text string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// SetName binds a name to the seat and, when rooms is not nil, makes them the rooms the agent hears: an empty list
-// leaves every room but #all. It returns the name and the rooms in force, "#all" first. An empty want keeps the
+// SetName binds a name to the seat and optionally replaces the agent's visible memberships.
+// An empty list requests #all. A denied room returns ErrRoomDenied before binding.
+// It returns the name and the visible rooms in force, "#all" first. An empty want keeps the
 // seat's name or generates a free one. Names keep their case and are unique without it: an all-lowercase want keeps
 // the spelling already stored for that name, and a want with a capital letter replaces it. The rooms are checked
 // before the name is bound.
 func (s *Service) SetName(ctx context.Context, want, seat string, rooms []string) (string, []string, error) {
+	policy := core.PolicyFrom(ctx)
 	var keys []string
 	if rooms != nil {
 		set := s.current()
@@ -341,6 +346,12 @@ func (s *Service) SetName(ctx context.Context, want, seat string, rooms []string
 		if len(keys) == 0 {
 			keys = []string{core.AllRoom}
 		}
+		for _, key := range keys {
+			if !policy.AllowsRoom(key) {
+				core.RecordDenial(ctx)
+				return "", nil, core.ErrRoomDenied
+			}
+		}
 		if len(keys) > set.MaxRoomsPerAgent {
 			return "", nil, tooManyForYou(set)
 		}
@@ -348,19 +359,49 @@ func (s *Service) SetName(ctx context.Context, want, seat string, rooms []string
 			return "", nil, err
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A restricted request keeps existing hidden memberships. Count those before binding so an
+	// over-limit replacement cannot release the caller's previous name. A new name has no hidden
+	// memberships to preserve, even though UpsertAgent adds #all as an initial default.
+	preserveHidden := false
+	if policy != nil && keys != nil {
+		member := strings.TrimSpace(want)
+		if want == "" {
+			current, err := s.NameForSeat(ctx, seat)
+			if err != nil {
+				return "", nil, err
+			}
+			member = current
+		}
+		if member != "" {
+			prior, err := s.store.Rooms(ctx, member)
+			if err != nil {
+				return "", nil, err
+			}
+			preserveHidden = len(prior) > 0
+			total := len(keys)
+			for _, r := range prior {
+				if !policy.AllowsRoom(r.Room) {
+					total++
+				}
+			}
+			if total > s.settings.MaxRoomsPerAgent {
+				return "", nil, tooManyForYou(s.settings)
+			}
+		}
+	}
 	name, err := s.bind(ctx, want, seat)
 	if err != nil {
 		return "", nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	st, err := s.state(ctx, name)
 	if err != nil {
 		return "", nil, err
 	}
 	if keys != nil {
 		for room := range st.cursors {
-			if !slices.Contains(keys, room) {
+			if (!preserveHidden || policy.AllowsRoom(room)) && !slices.Contains(keys, room) {
 				if err := s.store.Leave(ctx, name, room); err != nil {
 					return "", nil, err
 				}
@@ -376,7 +417,7 @@ func (s *Service) SetName(ctx context.Context, want, seat string, rooms []string
 			}
 		}
 	}
-	in := ordered(st.cursors)
+	in := ordered(ctx, st.cursors)
 	for i, room := range in {
 		in[i] = "#" + room
 	}
@@ -471,10 +512,14 @@ func (s *Service) send(ctx context.Context, from string, to []string, text strin
 	}
 	set := s.current()
 	room := key != ""
+	policy := core.PolicyFrom(ctx)
+	if room && (!policy.CanSendRooms() || !policy.AllowsRoom(key)) {
+		return false, core.ErrRoomDenied
+	}
 	if room && !set.PublicEnabled {
 		return false, core.ErrRoomOff
 	}
-	if !room && !set.PrivateEnabled {
+	if !room && (!set.PrivateEnabled || !policy.CanSendPrivate()) {
 		return false, core.ErrPMOff
 	}
 	limit := set.MaxPrivateLen
@@ -548,6 +593,11 @@ func (s *Service) send(ctx context.Context, from string, to []string, text strin
 	if err := s.checkCooldown(ctx, from, room, recipients, set, now); err != nil {
 		return false, err
 	}
+	finish, err := core.ReserveSend(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer finish(false)
 	if room && core.Urgent(body) {
 		if demoted = !s.takeUrgent(from, now); demoted {
 			if body = unmark(body); body == "" {
@@ -584,6 +634,7 @@ func (s *Service) send(ctx context.Context, from string, to []string, text strin
 	if err != nil {
 		return false, err
 	}
+	finish(true)
 	// Pruning is housekeeping (the daemon also prunes every minute): a failure must not report a stored message as
 	// failed (a retry would duplicate it) nor skip the hook state below.
 	_, _ = s.store.Prune(ctx, now, set.KeepHours, set.KeepMessages)
@@ -739,7 +790,7 @@ func (s *Service) Read(ctx context.Context, name string, n, skip int) ([]core.Me
 		return nil, err
 	}
 	st.hasUnreadPM = false
-	rooms := ordered(st.cursors)
+	rooms := ordered(ctx, st.cursors)
 	var out []core.Message
 	for _, room := range rooms {
 		if t := s.roomOf(room).topic; t.Text != "" {
@@ -972,19 +1023,30 @@ func (s *Service) After(ctx context.Context, name string, kind core.Kind, after 
 		cutoff = s.clock.Now().Add(-maxAge)
 	}
 	cursor := from
+	policy := core.PolicyFrom(ctx)
 	out := make([]core.Message, 0, min(limit, 16))
 	exhausted := false
 	for len(out) < limit {
 		n := limit - len(out)
+		if kind == core.KindRoom && policy != nil {
+			// Avoid a query per denied line when the caller needs just one more match.
+			n = max(n, 100)
+		}
 		page, err := s.store.MessagesAfter(ctx, kind, name, cursor, n)
 		if err != nil {
 			return nil, false, "", err
 		}
 		for _, m := range page {
 			cursor = m.ID
-			if cutoff.IsZero() || !m.At.Before(cutoff) {
+			if (kind != core.KindRoom || policy.AllowsRoom(m.Room)) && (cutoff.IsZero() || !m.At.Before(cutoff)) {
 				out = append(out, m)
+				if len(out) == limit {
+					break
+				}
 			}
+		}
+		if len(out) == limit || cursor >= newest {
+			break
 		}
 		if len(page) < n {
 			exhausted = true
@@ -1034,8 +1096,10 @@ func (s *Service) FilteredAfter(ctx context.Context, name string, kind core.Kind
 	cutoff := s.clock.Now().Add(-maxAge)
 	out := make([]core.Message, 0, min(limit, len(page)))
 	prev, truncated := start, start != from
+	policy := core.PolicyFrom(ctx)
 	for _, m := range page {
-		if m.Kind == kind && (maxAge == 0 || !m.At.Before(cutoff)) && matchesEvent(filter, name, m) {
+		if m.Kind == kind && (kind != core.KindRoom || policy.AllowsRoom(m.Room)) &&
+			(maxAge == 0 || !m.At.Before(cutoff)) && matchesEvent(filter, name, m) {
 			if len(out) == limit {
 				// Leave this match and any gap immediately before it for the next page.
 				end = prev
@@ -1096,11 +1160,17 @@ func (s *Service) SetTopic(ctx context.Context, from, room, text string) (string
 	if err != nil {
 		return "", err
 	}
+	policy := core.PolicyFrom(ctx)
+	if !policy.CanSendRooms() || !policy.AllowsRoom(key) {
+		return "", core.ErrRoomDenied
+	}
 	body := clean(text)
 	if n := utf8.RuneCountInString(body); n > core.MaxTopicLen {
 		return "", &detailError{core.ErrTooLong, "too long " + strconv.Itoa(n) + "/" + strconv.Itoa(core.MaxTopicLen)}
 	}
 	now := s.clock.Now()
+	// A nonempty topic already spends one reservation when Send stores the room line.
+	var finishClear func(bool)
 	if body != "" {
 		var to []string
 		if key != core.AllRoom {
@@ -1121,6 +1191,11 @@ func (s *Service) SetTopic(ctx context.Context, from, room, text string) (string
 		if err := s.checkCooldown(ctx, from, true, nil, set, now); err != nil {
 			return "", err
 		}
+		finishClear, err = core.ReserveSend(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer finishClear(false)
 	}
 	t := core.Topic{}
 	if body != "" {
@@ -1131,14 +1206,18 @@ func (s *Service) SetTopic(ctx context.Context, from, room, text string) (string
 		t = core.Topic{Text: body, Setter: from, Machine: machine, At: now}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.store.SetTopic(ctx, key, t); err != nil {
+		s.mu.Unlock()
 		return "", err
 	}
 	s.roomOf(key).topic = t
 	// The setter knows its own topic. Its state is loaded now if no hook has run for it yet, as HookEvent would.
 	if st, err := s.state(ctx, from); err == nil {
 		st.topicAt[key] = t.At
+	}
+	s.mu.Unlock()
+	if finishClear != nil {
+		finishClear(true)
 	}
 	return body, nil
 }
@@ -1152,6 +1231,9 @@ func (s *Service) Topic(ctx context.Context, name, room string) (core.Topic, err
 		return core.Topic{}, nil // names no room, so no topic
 	}
 	key, _ := roomKey(room) // valid by now
+	if !core.PolicyFrom(ctx).AllowsRoom(key) {
+		return core.Topic{}, nil
+	}
 	var err error
 	s.mu.Lock()
 	r, known := s.rooms[key]
@@ -1193,6 +1275,9 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, err
 			return nil, 0, nil // names no room, as a name prefix matching nobody
 		}
 		room, prefix = core.RoomKey(prefix), ""
+		if !core.PolicyFrom(ctx).AllowsRoom(room) {
+			return nil, 0, nil
+		}
 	}
 	// One more than the page: the count query runs only when there is something past it.
 	agents, err := s.store.Agents(ctx, room, since, prefix, whoLimit+1)
@@ -1223,6 +1308,9 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, err
 func (s *Service) RosterPage(ctx context.Context, room string, offset int) ([]core.Seen, int, error) {
 	if !core.ValidRoom(room) || offset < 0 {
 		return nil, 0, core.ErrBadRoom
+	}
+	if !core.PolicyFrom(ctx).AllowsRoom(core.RoomKey(room)) {
+		return nil, 0, nil
 	}
 	pager, ok := s.store.(core.AgentPager)
 	if !ok {
@@ -1262,6 +1350,9 @@ func (s *Service) roomsSeen(ctx context.Context, since time.Time) ([]core.Seen, 
 	if err != nil {
 		return nil, 0, err
 	}
+	if policy := core.PolicyFrom(ctx); policy != nil {
+		list = slices.DeleteFunc(list, func(r core.RoomCount) bool { return !policy.AllowsRoom(r.Room) })
+	}
 	more := max(len(list)-whoLimit, 0)
 	list = list[:len(list)-more]
 	seen := make([]core.Seen, 0, len(list))
@@ -1290,7 +1381,7 @@ func (s *Service) HookEvent(ctx context.Context, name string, start bool) ([]cor
 	}
 	st.privateEvents++
 	st.roomEvents++
-	rooms := ordered(st.cursors)
+	rooms := ordered(ctx, st.cursors)
 	var out []core.Message
 	for _, room := range rooms {
 		if t := s.roomOf(room).topic; t.Text != "" && (start || !st.topicAt[room].Equal(t.At)) {

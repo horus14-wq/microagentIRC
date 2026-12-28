@@ -182,8 +182,8 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 			}
 			srv.dropIdle(ctx, now)
 			// Tokens with an end stop working within a minute of it, with no reload asked for.
-			if t, err := srv.loadTokens(); err == nil {
-				srv.setTokens(t)
+			if err := srv.refreshTokens(); err != nil {
+				logf("reload failed: tokens: %v", err)
 			}
 			srv.flushAudit(now, false)
 		case err := <-served:
@@ -272,6 +272,10 @@ func loadTokens(tokenPath string, now time.Time) (tokens, error) {
 		if limit.ReadOnly || len(limit.To) > 0 {
 			t.limits[name] = limit
 		}
+	}
+	t.policies, err = config.LoadPolicy(tokenPath)
+	if err != nil {
+		return t, &policyLoadError{err}
 	}
 	return t, nil
 }
