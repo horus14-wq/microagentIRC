@@ -142,6 +142,9 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 	var probe struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"params"`
 	}
 	_ = json.Unmarshal(line, &probe) // invalid JSON is forwarded as it is
 	if s.down {
@@ -187,6 +190,10 @@ func (s *shim) forward(ctx context.Context, line []byte) error {
 		s.takeSession(initResp)
 		_ = initResp.Body.Close()
 		s.watch(ctx)
+		if probe.Params.Meta["mairc/message"] != nil {
+			// A different session has no receipt for a possibly committed send.
+			return s.unavailable(probe.ID)
+		}
 		resp, err = post()
 	}
 	if err != nil {

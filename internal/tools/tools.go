@@ -67,19 +67,20 @@ func All(chat core.Chat) []core.Tool {
 					return res
 				}
 				you := "you are " + name
+				fields := map[string]any{"name": name}
 				if len(heard) > 1 || (len(heard) == 1 && heard[0] != "#"+core.AllRoom) {
 					you += " in " + strings.Join(heard, " ")
 				}
 				if in.Doing == nil {
-					return ok(you)
+					return structured(you, fields)
 				}
 				if _, err := chat.SetDoing(ctx, name, doing); err != nil {
 					return fail(err.Error())
 				}
 				if doing == "" {
-					return ok(you)
+					return structured(you, fields)
 				}
-				return ok(you + ", doing: " + doing)
+				return structured(you+", doing: "+doing, fields)
 			},
 		},
 		{
@@ -107,6 +108,18 @@ func All(chat core.Chat) []core.Tool {
 				if refused := limited(s.Limit, to, in.Topic); refused != "" {
 					return fail(refused)
 				}
+				if envelope := s.Envelope; envelope != nil {
+					sender, supported := chat.(core.StructuredSender)
+					line, err := envelope.Render(text)
+					if !supported || in.Topic || err != nil || s.SendScope == "" {
+						return fail(core.ErrEnvelope.Error())
+					}
+					receipt := core.SendReceipt{Scope: s.SendScope, Key: envelope.ID}
+					if err = sender.SendOnce(ctx, s.Name, to, line, &receipt); err != nil {
+						return fail(err.Error())
+					}
+					return structured(sent, map[string]any{"outcome": "sent", "message": envelope, "messageId": receipt.MessageID, "acceptedAt": receipt.Accepted.UnixMilli()})
+				}
 				if in.Topic {
 					room := ""
 					switch {
@@ -120,18 +133,18 @@ func All(chat core.Chat) []core.Tool {
 						return fail(err.Error())
 					}
 					if topic == "" {
-						return ok(topicCleared)
+						return structured(topicCleared, map[string]any{"outcome": "topic_cleared"})
 					}
-					return ok(topicSet)
+					return structured(topicSet, map[string]any{"outcome": "topic_set"})
 				}
 				demoted, err := chat.Send(ctx, s.Name, to, text)
 				if err != nil {
 					return fail(err.Error())
 				}
 				if demoted {
-					return ok(sentDemoted)
+					return structured(sentDemoted, map[string]any{"outcome": "sent_demoted"})
 				}
-				return ok(sent)
+				return structured(sent, map[string]any{"outcome": "sent"})
 			},
 		},
 		{
@@ -158,13 +171,13 @@ func All(chat core.Chat) []core.Tool {
 					return fail(err.Error())
 				}
 				if len(msgs) == 0 {
-					return ok(nothingNew)
+					return structured(nothingNew, map[string]any{"lines": []string{}})
 				}
 				lines := make([]string, 0, len(msgs))
 				for _, m := range msgs {
 					lines = append(lines, m.Line())
 				}
-				return ok(strings.Join(lines, "\n"))
+				return structured(strings.Join(lines, "\n"), map[string]any{"lines": lines})
 			},
 		},
 		{
@@ -206,7 +219,26 @@ func All(chat core.Chat) []core.Tool {
 				if more > 0 {
 					lines = append(lines, "+"+strconv.Itoa(more)+" more")
 				}
-				return ok(strings.Join(lines, "\n"))
+				entries := make([]map[string]any, 0, len(seen))
+				for _, e := range seen {
+					entries = append(entries, map[string]any{"name": e.Name, "doing": e.Doing, "age_seconds": int64(max(e.Age, 0) / time.Second)})
+				}
+				fields := map[string]any{"lines": lines, "entries": entries, "more": more}
+				if topic.Text != "" && !topic.At.IsZero() {
+					fields["topic_timestamp"] = topic.At.UTC().Format(time.RFC3339Nano)
+				}
+				if strings.TrimSpace(in.Prefix) == "#" {
+					rooms := make([]map[string]any, 0, len(seen))
+					for _, e := range seen {
+						name, count, ok := strings.Cut(e.Name, " ")
+						n, err := strconv.Atoi(count)
+						if ok && err == nil && n >= 0 && core.ValidRoom(name) {
+							rooms = append(rooms, map[string]any{"name": name, "members": n})
+						}
+					}
+					fields["rooms"] = rooms
+				}
+				return structured(strings.Join(lines, "\n"), fields)
 			},
 		},
 	}
@@ -322,11 +354,20 @@ func limited(limit core.SendLimit, to []string, topic bool) string {
 	return ""
 }
 
-func ok(text string) core.ToolResult { return core.ToolResult{Text: text} }
+func structured(text string, fields map[string]any) core.ToolResult {
+	return core.ToolResult{Text: text, Structured: fields}
+}
 
 func fail(text string) core.ToolResult {
 	if text == "" {
 		text = "error"
 	}
-	return core.ToolResult{Text: text, IsError: true}
+	result := core.ToolResult{Text: text, IsError: true}
+	if rest, ok := strings.CutPrefix(text, "cooldown "); ok {
+		field, _, _ := strings.Cut(rest, ":")
+		if seconds, err := strconv.ParseUint(strings.TrimSuffix(field, "s"), 10, 63); err == nil && strings.HasSuffix(field, "s") {
+			result.Structured = map[string]any{"error": text, "cooldown_seconds": seconds}
+		}
+	}
+	return result
 }

@@ -128,7 +128,7 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 	cur := &current{settings: settings}
 	service := chat.New(ctx, st, o.Clock, settings, rand.IntN)
 	reload := reloader(o.Paths.Config, service, cur, logf)
-	srv := newServer(service, mcp.New(serverName, o.Version, tools.All(service)).WithEvents(service), token, o.Version, reload,
+	srv := newServer(service, mcp.New(serverName, o.Version, tools.All(service)).WithEvents(service).WithResources(service, cur.get, o.Clock.Now), token, o.Version, reload,
 		o.Clock, logf)
 	// The machine tokens beside the hub token, now and on every reload (`mairc token rotate|add|mode|revoke`).
 	srv.loadTokens = func() (tokens, error) { return loadTokens(o.Paths.Token, o.Clock.Now()) }
@@ -176,6 +176,9 @@ func run(ctx context.Context, o Options, logf func(format string, args ...any)) 
 			s := cur.get()
 			if _, err := st.Prune(ctx, now, s.KeepHours, s.KeepMessages); err != nil {
 				logf("error: prune: %v", err)
+			}
+			if err := st.PruneCoordination(ctx, now); err != nil {
+				logf("error: prune coordination: %v", err)
 			}
 			srv.dropIdle(ctx, now)
 			// Tokens with an end stop working within a minute of it, with no reload asked for.

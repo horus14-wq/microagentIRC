@@ -101,7 +101,9 @@ type binding struct {
 
 // server is the HTTP handler. Its mutable state (sessions and the pid index) sits behind one mutex.
 type server struct {
-	chat core.Chat
+	noticeBell    bell
+	noticeReaders int
+	chat          core.Chat
 	// feed reads the room for GET /v1/tail; nil when chat is not also a core.Feed, and the endpoint is then 404.
 	feed core.Feed
 	mcp  *mcp.Server
@@ -229,8 +231,12 @@ func (s *server) useBindings(ctx context.Context, b core.Bindings) error {
 	return nil
 }
 
-// ServeHTTP routes a request. Every path but /healthz needs the bearer token.
+// ServeHTTP routes authenticated requests. Reports use a job-scoped credential.
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/notices" && strings.HasPrefix(r.Header.Get("Authorization"), "Notice ") {
+		s.serveNotices(w, r, "", true)
+		return
+	}
 	if r.URL.Path == "/healthz" {
 		if !method(w, r, http.MethodGet) {
 			return
@@ -248,6 +254,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.noteUse(machine)
 	}
 	switch r.URL.Path {
+	case "/v1/notices":
+		s.serveNotices(w, r, machine, false)
 	case "/mcp":
 		s.serveMCP(w, r, machine)
 	case "/v1/hook":
@@ -328,6 +336,8 @@ func (s *server) setTokens(t tokens) {
 	s.authMu.Lock()
 	s.hub, s.machines, s.limits = []byte(t.hub), t.machines, t.limits
 	s.authMu.Unlock()
+	s.noticeBell.ring()
+	s.bell.ring()
 	s.mu.Lock()
 	for id, sess := range s.sessions {
 		if sess.machine != "" && !valid[sess.machine] {
@@ -484,8 +494,11 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, machine string
 	}
 	// Taken on every request rather than kept with the session, so that `mairc token mode` counts at once.
 	sess.Limit = s.limitOf(machine)
+	if stored && id != "" && req.Modern {
+		sess.SendScope = noticeDigest("send:" + id + ":" + names.Key(sess.Name))
+	}
 	if req.Modern && req.Method == "events/stream" {
-		reply, streamed := s.stream(w, r, &sess, body)
+		reply, streamed := s.stream(w, r, &sess, machine, body)
 		if !streamed {
 			writeReply(w, reply)
 		}
@@ -525,10 +538,29 @@ func writeReply(w http.ResponseWriter, reply mcp.Reply) {
 	_, _ = w.Write(reply.Body)
 }
 
+// streamAllowed binds every event to the token scope and identity that opened the stream.
+func (s *server) streamAllowed(r *http.Request, sess *core.Session, machine string) bool {
+	current, ok := s.authorize(r.Header.Get("Authorization"))
+	if !ok || current != machine {
+		return false
+	}
+	if id := r.Header.Get(headerSession); id != "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		live := s.sessions[id]
+		return live != nil && live.machine == machine && live.Name == sess.Name && live.Seat == sess.Seat
+	}
+	if sess.Acting {
+		return s.actingName(r, sess.Seat, machine) == sess.Name
+	}
+	name, err := s.nameForSeat(r.Context(), sess.Seat)
+	return err == nil && name == sess.Name
+}
+
 // stream serves events/stream as server-sent events, one JSON-RPC notification per event, until the client goes
 // away or the daemon stops (mairc-sti). It reports whether the stream started; when it did not, the reply is the
 // answer to write.
-func (s *server) stream(w http.ResponseWriter, r *http.Request, sess *core.Session, body []byte) (mcp.Reply, bool) {
+func (s *server) stream(w http.ResponseWriter, r *http.Request, sess *core.Session, machine string, body []byte) (mcp.Reply, bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	go func() {
@@ -543,6 +575,13 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, sess *core.Sessi
 	rung := s.bell.current() // taken before the first read, so no send is missed
 	push := mcp.Push{
 		Emit: func(msg []byte) error {
+			if !s.streamAllowed(r, sess, machine) {
+				if !started {
+					w.WriteHeader(http.StatusForbidden)
+					started = true
+				}
+				return context.Canceled
+			}
 			if !started {
 				started = true
 				// This response lasts as long as the stream: the server's limits must not apply, but each write gets
@@ -565,6 +604,10 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, sess *core.Sessi
 			select {
 			case <-rung:
 				rung = s.bell.current()
+				if !s.streamAllowed(r, sess, machine) {
+					cancel()
+					return false
+				}
 				return true
 			case <-fired:
 				return false

@@ -5,6 +5,8 @@ package chat
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"math"
 	"slices"
@@ -103,9 +105,10 @@ func (s *Service) machineOf(ctx context.Context, name string) (string, error) {
 
 // Service implements core.Chat.
 type Service struct {
-	store core.Store
-	clock core.Clock
-	rnd   func(n int) int
+	receipts sync.Mutex
+	store    core.Store
+	clock    core.Clock
+	rnd      func(n int) int
 
 	mu       sync.Mutex
 	settings core.Settings
@@ -440,6 +443,21 @@ func (s *Service) NameForSeat(ctx context.Context, seat string) (string, error) 
 // urgent is urgent once per sender per core.UrgentEvery, across rooms; inside that window it is sent unmarked and
 // demoted is true.
 func (s *Service) Send(ctx context.Context, from string, to []string, text string) (demoted bool, err error) {
+	return s.send(ctx, from, to, text, nil)
+}
+
+// SendOnce serializes retry checks across connections, using the normal send validation and cooldown rules.
+func (s *Service) SendOnce(ctx context.Context, from string, to []string, text string, receipt *core.SendReceipt) error {
+	if receipt == nil || receipt.Scope == "" || receipt.Key == "" || !strings.HasPrefix(text, "v=1 ") {
+		return core.ErrEnvelope
+	}
+	s.receipts.Lock()
+	defer s.receipts.Unlock()
+	_, err := s.send(ctx, from, to, text, receipt)
+	return err
+}
+
+func (s *Service) send(ctx context.Context, from string, to []string, text string, receipt *core.SendReceipt) (demoted bool, err error) {
 	if from == "" {
 		return false, core.ErrNoName
 	}
@@ -498,13 +516,35 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 			return false, &detailError{core.ErrUnknown, "unknown: " + strings.Join(unknown, ",")}
 		}
 	}
+	now := s.clock.Now()
+	var storage core.ReceiptStore
+	if receipt != nil {
+		var supported bool
+		storage, supported = s.store.(core.ReceiptStore)
+		if !supported {
+			return false, core.ErrEnvelope
+		}
+		namespaces := make([]string, len(recipients))
+		for i, name := range recipients {
+			namespaces[i] = names.Key(name)
+		}
+		slices.Sort(namespaces)
+		receipt.Destination = "#" + key
+		if !room {
+			receipt.Destination = strings.Join(namespaces, ",")
+		}
+		fingerprint := sha256.Sum256([]byte(body))
+		receipt.Fingerprint = hex.EncodeToString(fingerprint[:])
+		if found, lookupErr := storage.FindSend(ctx, receipt, now); lookupErr != nil || found {
+			return false, lookupErr
+		}
+	}
 	joining := false
 	if room {
 		if joining, err = s.mustJoin(ctx, from, key, set); err != nil {
 			return false, err
 		}
 	}
-	now := s.clock.Now()
 	if err := s.checkCooldown(ctx, from, room, recipients, set, now); err != nil {
 		return false, err
 	}
@@ -515,23 +555,30 @@ func (s *Service) Send(ctx context.Context, from string, to []string, text strin
 			}
 		}
 	}
-	var msg core.Message
-	if room {
-		if joining {
-			s.mu.Lock()
-			st, err := s.state(ctx, from)
-			if err == nil {
-				if _, in := st.cursors[key]; !in {
-					err = s.join(ctx, from, st, key)
-				}
-			}
-			s.mu.Unlock()
-			if err != nil {
-				return false, err
+	if joining {
+		s.mu.Lock()
+		st, err := s.state(ctx, from)
+		if err == nil {
+			if _, in := st.cursors[key]; !in {
+				err = s.join(ctx, from, st, key)
 			}
 		}
+		s.mu.Unlock()
+		if err != nil {
+			return false, err
+		}
+	}
+	var msg core.Message
+	switch {
+	case receipt != nil:
+		kind := core.KindPM
+		if room {
+			kind = core.KindRoom
+		}
+		msg, err = storage.InsertOnce(ctx, core.Message{At: now, Sender: from, Kind: kind, Room: key, Body: body}, recipients, receipt)
+	case room:
 		msg, err = s.store.InsertRoom(ctx, key, from, body, now)
-	} else {
+	default:
 		msg, err = s.store.InsertPM(ctx, from, recipients, body, now)
 	}
 	if err != nil {
@@ -957,6 +1004,71 @@ func (s *Service) After(ctx context.Context, name string, kind core.Kind, after 
 	return out, truncated, strconv.FormatInt(cursor, 10), nil
 }
 
+// eventWindow bounds the work of a filtered poll even when no events match.
+const eventWindow = 500
+
+// FilteredAfter reads at most one window of IDs without consuming messages or changing room cursors.
+// A page with more set can be empty. The next call resumes after its last considered ID.
+func (s *Service) FilteredAfter(ctx context.Context, name string, kind core.Kind, after string, maxAge time.Duration,
+	limit int, filter core.EventFilter,
+) ([]core.Message, bool, string, bool, error) {
+	if name == "" {
+		return nil, false, "", false, core.ErrNoName
+	}
+	oldest, newest, err := s.store.MessageIDs(ctx)
+	if err != nil {
+		return nil, false, "", false, err
+	}
+	from, ok := parseCursor(after, newest)
+	if !ok || from == newest || oldest == 0 {
+		return nil, after != "" && (!ok || from < newest), strconv.FormatInt(newest, 10), false, nil
+	}
+	// Skip a deleted prefix in one step, even after a long absence. Keep invisible IDs in the window so
+	// pruning within it is distinguishable from another reader's traffic.
+	start := max(from, oldest-1)
+	end := start + min(newest-start, eventWindow)
+	page, err := s.store.EventWindow(ctx, kind, name, start, end)
+	if err != nil {
+		return nil, false, "", false, err
+	}
+	cutoff := s.clock.Now().Add(-maxAge)
+	out := make([]core.Message, 0, min(limit, len(page)))
+	prev, truncated := start, start != from
+	for _, m := range page {
+		if m.Kind == kind && (maxAge == 0 || !m.At.Before(cutoff)) && matchesEvent(filter, name, m) {
+			if len(out) == limit {
+				// Leave this match and any gap immediately before it for the next page.
+				end = prev
+				break
+			}
+			out = append(out, m)
+		}
+		truncated = truncated || m.ID != prev+1
+		prev = m.ID
+	}
+	if len(out) > 0 {
+		machine, err := s.machineOf(ctx, name)
+		if err != nil {
+			return nil, false, "", false, err
+		}
+		local(out, machine)
+	}
+	return out, truncated || prev < end, strconv.FormatInt(end, 10), end < newest, nil
+}
+
+func matchesEvent(f core.EventFilter, name string, m core.Message) bool {
+	if f.Kind != "" || f.Correlation != "" {
+		e, _, ok := core.ParseEnvelope(m.Body)
+		if !ok || (f.Kind != "" && e.Kind != f.Kind) || (f.Correlation != "" && e.Correlation != f.Correlation) {
+			return false
+		}
+	}
+	return (f.Sender == "" || f.Sender == names.Key(m.Sender)) &&
+		(f.Room == "" || f.Room == m.Room) &&
+		(f.Mention == nil || *f.Mention == mentions(m.Body, name)) &&
+		(f.Urgent == nil || *f.Urgent == core.Urgent(m.Body))
+}
+
 // SetDoing checks the status with core.CheckDoing and stores it on the agent with the time now; "" clears it.
 func (s *Service) SetDoing(ctx context.Context, name, doing string) (string, error) {
 	if name == "" {
@@ -1103,6 +1215,42 @@ func (s *Service) Who(ctx context.Context, prefix string) ([]core.Seen, int, err
 			e.Doing, e.Age = a.Doing, max(now.Sub(a.DoingAt), 0)
 		}
 		seen = append(seen, e)
+	}
+	return seen, more, nil
+}
+
+// RosterPage returns at most 50 recent room members and the number remaining after the page.
+func (s *Service) RosterPage(ctx context.Context, room string, offset int) ([]core.Seen, int, error) {
+	if !core.ValidRoom(room) || offset < 0 {
+		return nil, 0, core.ErrBadRoom
+	}
+	pager, ok := s.store.(core.AgentPager)
+	if !ok {
+		return nil, 0, errors.New("roster pagination unavailable")
+	}
+	now := s.clock.Now()
+	since := now.Add(-time.Duration(s.current().KeepHours) * time.Hour)
+	key := core.RoomKey(room)
+	agents, err := pager.AgentsPage(ctx, key, since, offset, whoLimit+1)
+	if err != nil {
+		return nil, 0, err
+	}
+	more := 0
+	if len(agents) > whoLimit {
+		agents = agents[:whoLimit]
+		total, err := s.store.AgentCount(ctx, key, since, "")
+		if err != nil {
+			return nil, 0, err
+		}
+		more = max(total-offset-len(agents), 0)
+	}
+	seen := make([]core.Seen, 0, len(agents))
+	for _, agent := range agents {
+		entry := core.Seen{Name: agent.Name, Doing: agent.Doing}
+		if agent.Doing != "" {
+			entry.Age = max(now.Sub(agent.DoingAt), 0)
+		}
+		seen = append(seen, entry)
 	}
 	return seen, more, nil
 }

@@ -61,3 +61,11 @@ CREATE TABLE IF NOT EXISTS hook_session (
   name         TEXT NOT NULL,
   last_used_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+-- Retry records survive chat retention for their own short window.
+CREATE TABLE IF NOT EXISTS send_receipt (
+  scope TEXT NOT NULL, destination TEXT NOT NULL, client_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL, message_id INTEGER NOT NULL, accepted_ms INTEGER NOT NULL,
+  PRIMARY KEY (scope, destination, client_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS send_expiry ON send_receipt(accepted_ms);

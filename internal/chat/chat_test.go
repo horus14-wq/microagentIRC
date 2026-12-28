@@ -539,6 +539,29 @@ func (f *fakeStore) MessagesAfter(_ context.Context, kind core.Kind, name string
 	return out, nil
 }
 
+func (f *fakeStore) EventWindow(ctx context.Context, kind core.Kind, name string, after, through int64) ([]core.Message, error) {
+	visible, err := f.MessagesAfter(ctx, kind, name, after, int(through-after))
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	byID := make(map[int64]core.Message)
+	for _, m := range visible {
+		byID[m.ID] = m
+	}
+	var out []core.Message
+	for _, m := range slices.Concat(f.room, f.pms) {
+		if m.ID > after && m.ID <= through && m.ID >= f.gone {
+			v := byID[m.ID]
+			v.ID = m.ID
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Message) int { return int(a.ID - b.ID) })
+	return out, nil
+}
+
 func (f *fakeStore) MessageIDs(context.Context) (oldest, newest int64, err error) {
 	f.hit()
 	f.mu.Lock()
@@ -1860,6 +1883,100 @@ func TestHookDoesNotRedeliverToANewSessionOfTheSameName(t *testing.T) {
 	}
 	if got, _ := s.HookEvent(ctx, "alice", false); got != nil {
 		t.Fatalf("redelivered to a new session of the same name: %v", bodies(got))
+	}
+}
+
+func TestEnvelopeFilters(t *testing.T) {
+	ctx := t.Context()
+	svc, st, clk := setup(t, noCooldown(), "fox", "dog")
+	for _, body := range []string{
+		"v=1 kind=ask id=a corr=Test | First",
+		"v=1 kind=ask id=b corr=test | Second",
+		"v=1 kind=answer id=c corr=Test | Third",
+		"v=1 kind=ask corr=Test | Missing ID",
+		"ordinary message",
+	} {
+		if _, err := st.InsertPM(ctx, "dog", []string{"fox"}, body, clk.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		filter core.EventFilter
+		want   []int64
+	}{
+		{core.EventFilter{Kind: "ask"}, []int64{1, 2}},
+		{core.EventFilter{Correlation: "Test"}, []int64{1, 3}},
+		{core.EventFilter{Kind: "ask", Correlation: "Test"}, []int64{1}},
+	} {
+		msgs, gap, cursor, more, err := svc.FilteredAfter(ctx, "fox", core.KindPM, "0", 0, 10, tc.filter)
+		got := make([]int64, len(msgs))
+		for i, m := range msgs {
+			got[i] = m.ID
+		}
+		if err != nil || gap || more || cursor != "5" || !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: %v gap %t cursor %s more %t err %v", tc, got, gap, cursor, more, err)
+		}
+	}
+}
+
+func TestFilteredAfter(t *testing.T) {
+	ctx := t.Context()
+	svc, st, clk := setup(t, noCooldown(), "fox", "dog", "owl")
+	for i := range eventWindow {
+		if _, err := st.InsertRoom(ctx, core.AllRoom, "dog", "!fox-1", clk.Now()); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	for _, row := range []struct{ room, sender, body string }{
+		{"all", "dog", "!FOX,"},
+		{"all", "owl", "!fox"},
+		{"all", "dog", "fox"},
+		{"team", "dog", "!fox"},
+		{"all", "dog", "!@fox"},
+		{"all", "dog", "later"},
+	} {
+		if _, err := st.InsertRoom(ctx, row.room, row.sender, row.body, clk.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.InsertPM(ctx, "dog", []string{"fox"}, "FOX?", clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	filter := core.EventFilter{Sender: "dog", Room: "all", Mention: new(true), Urgent: new(true)}
+	for _, tc := range []struct {
+		after     string
+		filter    core.EventFilter
+		want      []string
+		cursor    string
+		more, gap bool
+	}{
+		{"", filter, nil, "507", false, false},
+		{"invalid", filter, nil, "507", false, true},
+		{"0", filter, nil, "500", true, false},
+		{"500", filter, []string{"room dog: !FOX,"}, "504", true, false},
+		{"504", filter, []string{"room dog: !@fox"}, "507", false, false},
+		{"500", core.EventFilter{Urgent: new(false), Mention: new(false)}, []string{"room dog: later"}, "507", false, false},
+	} {
+		got, gap, cursor, more, err := svc.FilteredAfter(ctx, "fox", core.KindRoom, tc.after, 0, 1, tc.filter)
+		if err != nil || !slices.Equal(bodies(got), tc.want) || gap != tc.gap || cursor != tc.cursor || more != tc.more {
+			t.Errorf("after %q: %v gap %t cursor %s more %t err %v, want %+v", tc.after, bodies(got), gap, cursor, more, err, tc)
+		}
+	}
+	// A hole inside the retained range is a gap even when no matching event remains.
+	st.mu.Lock()
+	st.room = slices.Delete(st.room, 501, 502)
+	st.mu.Unlock()
+	clk.add(time.Minute)
+	got, gap, cursor, more, err := svc.FilteredAfter(ctx, "fox", core.KindRoom, "500", time.Second, 1, filter)
+	if err != nil || !gap || cursor != "507" || more || len(got) != 0 {
+		t.Fatalf("retention: %v %t %q %t %v", got, gap, cursor, more, err)
+	}
+	pms, _, _, _, err := svc.FilteredAfter(ctx, "fox", core.KindPM, "506", 0, 1, core.EventFilter{Mention: new(true)})
+	if err != nil || len(pms) != 1 || pms[0].Body != "FOX?" {
+		t.Fatalf("PM: %v %v", pms, err)
+	}
+	if read, err := svc.Read(ctx, "fox", 0, 0); err != nil || len(read) == 0 || read[0].Body != "FOX?" {
+		t.Fatalf("read after events: %v %v", read, err)
 	}
 }
 

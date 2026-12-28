@@ -399,6 +399,11 @@ func TestAgentLookupsAndTimes(t *testing.T) {
 	if len(limited) != 1 || limited[0].Name != "fox" {
 		t.Fatalf("limit 1: %+v", limited)
 	}
+	page, err := s.AgentsPage(ctx, core.AllRoom, t0.Add(-time.Hour), 1, 1)
+	must(t, err)
+	if len(page) != 1 || page[0].Name != "dog" {
+		t.Fatalf("room page at offset 1: %+v", page)
+	}
 	// A prefix matches the start of a name, ignoring case; LIKE's own characters in it match only themselves.
 	must(t, s.UpsertAgent(ctx, "Fo_x9", "", t0))
 	must(t, s.UpsertAgent(ctx, "foax", "", t0))
@@ -698,6 +703,25 @@ func TestMessagesAfterAndMessageIDs(t *testing.T) {
 			t.Errorf("%s for %s after %d limit %d: %v, want %v", c.kind, c.name, c.after, c.limit, bodies(got), c.want)
 		}
 	}
+	// The bounded query keeps IDs for gap detection but hides every other field for invisible lines.
+	for _, c := range []struct {
+		kind core.Kind
+		want []string
+	}{
+		{core.KindPM, []string{"", "", "p3", ""}},
+		{core.KindRoom, []string{"", "r2", "", "r4"}},
+	} {
+		window, err := s.EventWindow(ctx, c.kind, "FOX", ids[0], ids[4])
+		must(t, err)
+		if !equal(bodies(window), c.want) {
+			t.Fatalf("window for %s: %v, want %v", c.kind, bodies(window), c.want)
+		}
+		for i, m := range window {
+			if m.ID != ids[i+1] || (c.want[i] == "" && m != (core.Message{ID: m.ID})) {
+				t.Errorf("window for %s at %d: %+v", c.kind, i, m)
+			}
+		}
+	}
 	// Reading them marked nothing: dog's private messages are still unread.
 	unread, _, _, err := s.UnreadPMs(ctx, "dog", t0.Add(time.Minute), 0)
 	must(t, err)
@@ -947,13 +971,14 @@ INSERT INTO hook_session VALUES ('sess', 'dog', 1);`)
 		if !strings.Contains(ddl, "COLLATE NOCASE") {
 			t.Fatalf("open %d: delivery not rebuilt: %s", open, ddl)
 		}
-		var agentsN, messages, deliveries, indexes int
+		var agentsN, messages, deliveries int
+		var indexes string
 		must(t, s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM agent), (SELECT COUNT(*) FROM message),
-			(SELECT COUNT(*) FROM delivery), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL)`).
+			(SELECT COUNT(*) FROM delivery), (SELECT group_concat(name, ',' ORDER BY name) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL)`).
 			Scan(&agentsN, &messages, &deliveries, &indexes))
-		// message_at, delivery_unread, agent_room_room and message_in_room, which replaced message_room.
-		if agentsN != 2 || messages != 3 || deliveries != 2 || indexes != 4 {
-			t.Fatalf("open %d: %d agents, %d messages, %d deliveries, %d indexes", open, agentsN, messages, deliveries, indexes)
+		const wantIndexes = "agent_room_room,delivery_unread,message_at,message_in_room,notice_expiry,send_expiry"
+		if agentsN != 2 || messages != 3 || deliveries != 2 || indexes != wantIndexes {
+			t.Fatalf("open %d: %d agents, %d messages, %d deliveries, indexes %s", open, agentsN, messages, deliveries, indexes)
 		}
 		if a, ok, err := s.Agent(ctx, "FOX"); err != nil || !ok || a.Name != "fox" || a.Seat != "s1" {
 			t.Fatalf("open %d: Agent(FOX) = %+v %v %v", open, a, ok, err)
@@ -1586,11 +1611,11 @@ func TestParseQueries(t *testing.T) {
 	embedded, err := parseQueries(queriesSQL)
 	must(t, err)
 	for _, name := range []string{
-		"AgentSeat", "ReleaseSeat", "InsertAgent", "UpdateAgent", "AgentByName", "AgentBySeat", "Agents", "Touch",
+		"AgentSeat", "ReleaseSeat", "InsertAgent", "UpdateAgent", "AgentByName", "AgentBySeat", "Agents", "AgentsPage", "Touch",
 		"InsertMessage", "SetLastPublic", "SetLastPrivate", "InsertDelivery", "UnreadPMs", "MarkDeliveredUpTo", "UnreadCount", "RoomCountSince",
 		"RoomBetween", "AgentCount", "PruneAgents", "DropNameBindings",
 		"HasUnreadPM", "RoomTail", "RoomSince", "SetRoomCursor", "MaxRoomID", "PruneByAge", "PruneByCount",
-		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter",
+		"BindHookSession", "HookSessions", "PruneHookSessions", "MoveSeat", "PrivateSince", "PMsAfter", "RoomAfter", "EventWindow",
 		"MessageIDs", "UnreadOverflow", "DropOldestUnread", "AddPMDropped", "PMDropped", "ClearPMDropped",
 		"PruneOrphanPMs", "ReleaseName", "SetDoing", "Topic", "SetTopic", "ClearTopic",
 		"PruneTopics", "JoinAll", "Rooms", "Join", "Leave", "RoomList", "RoomCount", "DropAgentRooms",
@@ -1599,8 +1624,8 @@ func TestParseQueries(t *testing.T) {
 			t.Errorf("statement %s is missing from queries.sql", name)
 		}
 	}
-	if len(embedded) != 54 {
-		t.Errorf("queries.sql has %d statements, the code uses 54", len(embedded))
+	if len(embedded) != 56 {
+		t.Errorf("queries.sql has %d statements, the code uses 56", len(embedded))
 	}
 }
 

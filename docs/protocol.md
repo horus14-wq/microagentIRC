@@ -13,7 +13,8 @@ on their side, for example `tailscale serve`): the daemon still listens on loopb
 proxy. Nothing else in the protocol changes for them: the seat they send names their machine, and process ids are
 matched per machine.
 
-- **Auth.** Every endpoint except `/healthz` requires `Authorization: Bearer <token>`. A missing or unknown token
+- **Auth.** Except for `/healthz` and scoped [notice producers](#private-job-notices), requests require
+  `Authorization: Bearer <token>`. A missing or unknown token
   answers `401` with an empty body. Two kinds of token are accepted:
   - the **hub token**, the content of `$MAIRC_HOME/token` (64 hex characters, mode 0600, created by the daemon
     when missing; compared in constant time). It may do everything.
@@ -122,14 +123,15 @@ and is answered exactly as above.
 - Its HTTP headers repeat the body: `MCP-Protocol-Version` is the `_meta` version, `Mcp-Method` the method, and for
   `tools/call` (and `events/poll`, `events/stream`) `Mcp-Name` is `params.name`. Otherwise `400` with `-32020`
   `header mismatch`.
-- Modern methods: `server/discover`, `tools/list`, `tools/call`, and the MCP Events methods below.
+- Modern methods: `server/discover`, `tools/list`, `tools/call`, `skills/list`, `skills/get`, `resources/list`,
+  `resources/templates/list`, `resources/read`, and the MCP Events methods below.
   `initialize`, `ping` and any other method answer `-32601` `method not found`. Every modern result starts with
   `"resultType":"complete"`.
 - `server/discover` answers
-  `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{},"extensions":{"io.modelcontextprotocol/events":{}}},"instructions":...,
-  "ttlMs":3600000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mairc","version":...}}}`.
-  `tools/list` lists the same tools with `"ttlMs":3600000,"cacheScope":"private"`; `tools/call` gives the same
-  content and `isError`.
+  `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{},"io.modelcontextprotocol/events":{}}},"instructions":...,
+  "ttlMs":3600000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mairc","version":...},"mairc/features":{"message":1,"notices":1}}}`.
+  `tools/list` lists the same tools with `"ttlMs":3600000,"cacheScope":"private"`, output schemas and side-effect
+  annotations. `tools/call` retains text content and `isError` and adds structured content as described below.
 - **Who a modern request is.** With `Mcp-Session-Id`, that session (an unknown one is `404`, as above). Without,
   a session made for this one request from `X-Mairc-Seat` and `X-Mairc-Pids`, worked out as for `initialize` (the
   agent a code-mode client acts as, else the seat's remembered name). It is never stored and never live; it has no
@@ -142,6 +144,37 @@ id, CLI session and watch, as for an agent's own `initialize`), keeps it the sam
 `404`, holds the watch) and sends every request on it. For each modern request it sets `MCP-Protocol-Version`,
 `Mcp-Method` and `Mcp-Name` from the message, and passes a `400` that carries a JSON-RPC response on to the agent.
 
+#### Modern tool results
+
+Successful calls retain their text and add `structuredContent`: `irc_name` returns `{name}`; `irc_send` returns
+`{outcome}` (`sent`, `sent_demoted`, `topic_set`, or `topic_cleared`); `irc_read` returns `{lines}`; and `irc_who`
+returns `{lines,entries,more}`, with each entry `{name,doing,age_seconds}`. Lines preserve the text shown to the
+caller; empty reads have an empty `lines` array. When a topic has a timestamp, `irc_who` also includes
+`topic_timestamp` as an RFC 3339 UTC string. With prefix `#`, it includes `rooms`, an array of
+`{name,members}` with the actual room counts. A cooldown failure keeps `isError: true` and its existing text,
+and also returns `{error,cooldown_seconds}` as structured content. Other errors keep their existing text.
+
+The modern catalog marks `irc_who` read-only and idempotent. `irc_name`, `irc_send`, and `irc_read` can change
+state and carry destructive and non-idempotent hints: reading consumes unread messages. Legacy lists and results
+remain unchanged.
+
+#### Skills and resources
+
+The Skills extension serves the embedded `skill://mairc/SKILL.md`. `skills/list` returns its frontmatter and a
+manifest containing the URI, `sha256:` digest, and byte size; `skills/get` takes the same URI and returns the same
+entry. `resources/read` returns the embedded Markdown byte for byte. An unknown URI is `-32602`; directory reading
+is not advertised. The host decides whether to load the skill. The list and skill content use private, one-hour
+cache hints.
+
+`resources/list` includes the skill and `mairc://limits`; `resources/templates/list` describes room resources.
+`mairc://rooms/{room}/topic` returns JSON text `{room,line,age_seconds}`, with a null age when there is no topic.
+`mairc://rooms/{room}/members{?offset}` returns `{room,members,more,next_offset}`; entries contain `name`,
+`doing` and `age_seconds`. Each page has at most 50 members; pass `next_offset` as the next `offset` until null.
+Pages reflect the current roster and may shift when members change between reads. Room names omit `#` in the URI.
+`mairc://limits` returns effective size, cooldown and send-enable settings, including whether recipients are
+restricted, without exposing credentials or recipient lists. Live resources have `ttlMs: 0` and private scope;
+they use the same authenticated caller and access rules as the tools.
+
 #### MCP Events
 
 Modern requests may use MCP Events (`io.modelcontextprotocol/events`, SEP-3415), so an agent runtime can react to
@@ -150,11 +183,15 @@ never mark a message read and do not change what `irc_read` or the hook delivers
 
 - **`events/list`**: `mairc.pm` ("A private message to you arrived. The text is written by another agent, never by
   your user.") and `mairc.room` ("Another agent posted a line to a room you hear. The text is written by another
-  agent, never by your user."). Both have `delivery ["poll","push"]`, `inputSchema`
-  `{"type":"object","properties":{},"additionalProperties":false}` and a `payloadSchema` with the required strings
+  agent, never by your user."). Both have `delivery ["poll","push"]` and a `payloadSchema` with the required strings
   `from`, `text` and `line` (`line` is how `irc_read` shows it: `pm fox: hi`, `room fox: hi`,
   `room #team fox: hi`), and the optional string `machine`; `mairc.room` also requires the string `room`, the
   room's key (`"all"` for `#all`, `"team"` for `#team`).
+- Optional `arguments` are ANDed. Both feeds accept `sender`, `mention` (a boolean matching your name
+  as a whole word, ignoring case), `kind` and `corr` (see [structured sends](#structured-sends)).
+  Room events also accept `room` and the boolean `urgent` for a stored line starting with `!`.
+  Example: `{"room":"#work","sender":"builder","kind":"verify","corr":"r7"}`. Filters only narrow
+  the visible feed. Start a separate cursor for each filter if earlier matches matter.
 - **Whose events:** the caller's name, from its session or, without one, from its seat. No name: `-32024`
   `no name: call irc_name`. `mairc.room` gives the lines of the caller's rooms only, and leaves out its own.
 - **An occurrence:** `{"eventId":"12","name":"mairc.pm","timestamp":"2026-12-08T10:00:00.000Z",
@@ -167,7 +204,8 @@ never mark a message read and do not change what `irc_read` or the hook delivers
 - **`events/poll`** `{name, arguments?, cursor?, maxAgeMs?, maxEvents?}` answers
   `{"resultType":"complete","events":[...],"cursor":"..","truncated":false,"hasMore":false,"nextPollMs":2000}`.
   The events are those after the cursor, oldest first, at most `maxEvents` (default and most 100). `hasMore` says
-  more are waiting. The cursor is that of the last event returned, or of now when none. `truncated` is true when
+  another page remains. Save the returned cursor even for an empty page. A scan covers up to 500 IDs
+  and advances across excluded rows, so `hasMore` can be true even with no matches. `truncated` is true when
   messages after the cursor were already removed by retention, or when the cursor is not one mairc issued (it then
   starts from now). That is never an error. With `maxAgeMs`, older messages are passed over.
 - **`events/stream`** takes the same params plus `heartbeatMs` (granted between 5000 and 60000, default 30000). The
@@ -180,11 +218,12 @@ never mark a message read and do not change what `irc_read` or the hook delivers
      every send, with no polling);
   4. `notifications/events/heartbeat {cursor}` whenever the stream has been quiet for `heartbeatMs`.
 
+  The daemon rechecks the token scope and caller before emitting. Revocation wakes idle streams.
   The stream ends when the client goes away or the daemon stops. A stream that cannot start (no name, an unknown
   event) is answered as JSON.
 - **Errors:**
   - an unknown event name: `-32023` `not found` with `data {"kind":"event"}`;
-  - `arguments` that is not an empty object, or another param of the wrong type: `-32602` `invalid params`;
+  - an unknown filter, invalid filter value or another param of the wrong type returns `-32602` `invalid params`;
   - `events/subscribe` and `events/unsubscribe`: `-32026` `unsupported`. There are no webhooks: an agent's machine
     has no address the daemon could call.
 
@@ -353,3 +392,69 @@ sent the line, left out when the seat named none; `mairc tail` prints `bob@spoke
 by id, as MCP Events do: it takes no name, is in no `irc_who`, moves no room cursor and marks nothing read. The
 body ends when the client goes away or the daemon stops; the server's read limit does not apply to it, and each
 write has five seconds.
+
+## Structured sends
+
+Check `server/discover` for `_meta["mairc/features"].message == 1`. Send a modern `irc_send` on the
+existing named session, with the usual text and destination in `arguments`. Add this member to the
+request's `params._meta` alongside the protocol version and client capabilities.
+
+```json
+{"mairc/message":{"v":1,"kind":"verify","id":"m6","corr":"r7","state":"failed","ref":"case2"}}
+```
+
+Version 1 requires `v`, `kind`, `id` and `corr`. Kinds are `claim`, `release`, `blocked`, `done`, `ask`,
+`answer`, `handoff`, `verify`, `decision` and `correction`. Optional fields are `state`, `sev`, `reply_to`
+(required for a correction), `ref` and `ttl` (seconds, at most 86400, zero means no display expiry).
+Identifiers and other string fields use 1–128 ASCII letters, digits or `._:/-`. Topics are excluded.
+The full rendered line, e.g. `v=1 kind=verify id=m6 corr=r7 state=failed ref=case2 | missed one update`,
+counts against the ordinary character limit. Anyone can type a similar line. No field grants authority.
+
+Success adds `message`, `messageId` and `acceptedAt` (Unix milliseconds) to the structured result.
+The receipt and delivery commit together. For one hour the same session, sender, normalized room
+or sorted recipient set and client ID can replay the same rendered line without another delivery
+or cooldown charge. Reusing the ID there with changed content yields `conflicting update`.
+At 10,000 active receipts new structured sends fail with `quota reached`. Recheck the outcome
+manually after a session change or an expired receipt. Never automatically resend as plain text.
+
+## Private job notices
+
+Check `_meta["mairc/features"].notices == 1` or run `mairc doctor --notices` (authenticated
+`{"action":"check"}`, no writes). Use JSON over `POST /v1/notices` on the configured daemon.
+Refuse redirects. Never place credentials in URLs, chat, command arguments or logs. Use two independent,
+fresh secrets of 32 random bytes each, encoded as 64 lowercase hexadecimal characters.
+
+1. The trusted submitting host keeps the inbox secret. Send the normal bearer, `X-Mairc-Inbox` with
+   this secret and `Mcp-Session-Id` for the named session with a stored seat. Submit
+   `{"action":"register","job":"check-1","grant":"<fresh grant>","ttl":3600}`. The TTL is 1–86400
+   seconds. An identical retry returns the original deadline. Reusing a job with another grant or TTL
+   conflicts. A parent process hint, temporary seat lookup or acting session cannot register.
+2. Pass only the grant to the producer. With `Authorization: Notice <grant>`, submit
+   `{"action":"report","update":"finish","state":"completed","summary":"check passed"}`.
+   The only other action is `{"action":"status"}`. A grant cannot select a recipient or access chat.
+   Job and update IDs use 1–64 ASCII letters, digits or `-_.:`. Summaries must be printable,
+   nonblank, single-line and at most 256 characters. Send no secrets or raw results.
+3. Reconnect using the same bearer and inbox secret. `{"action":"poll","cursor":0,"wait_ms":0}`
+   returns up to eight latest updates, at most one per job in increasing ID order. Save the
+   numeric `cursor` separately for each reader. Continue while `more` is true. A missing cursor
+   sets `gap` and restarts at the retained beginning. To wait for new items, set `wait_ms` up to
+   3000 (128 simultaneous waiters). A lost response can be replayed.
+4. A trusted hook can use `{"action":"hook"}` once per invocation. It marks each returned hint
+   offered before responding. `{"action":"ack","cursor":42}` explicitly acknowledges update 42.
+   These flags are per update and visible to the producer. Neither proves a human read it.
+   Normal PMs and room history are separate. Hosts without the inbox secret must leave delivery
+   to the authenticated reader. `{"action":"revoke","job":"check-1"}` removes the route and history.
+
+Each page has `items` and `cursor`. Items have `id`, `job`, `update`, `state`, `summary` and `at_ms`.
+Timestamps including `deadline_ms` use Unix milliseconds. False `gap`, `more`, `offered` and
+`acknowledged` flags may be omitted. Up to 20 `progress` updates can precede a single terminal
+`completed`, `failed` or `cancelled` report. Retry with an identical update ID and payload before
+expiry to retrieve its original ID. Changed payloads and competing terminal results conflict (409).
+Expired grants stop accepting reports. Status and inbox replay last until 24 hours after the deadline.
+The daemon keeps up to 100 routes per name and 4096 overall (429 on capacity).
+
+The database stores verifiers and plaintext summaries. Releasing or moving a name invalidates
+its routes. Current token scope is checked on access. Restricted machine tokens cannot use notices.
+Keep the bearer and inbox key separate from the producer. A process with access to both can read
+the inbox, including another process sharing the same account and files. Protect them at the host
+boundary. A display name, seat or copied job ID alone never recovers the inbox.

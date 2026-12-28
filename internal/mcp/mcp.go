@@ -9,7 +9,7 @@
 // carries as server-sent events.
 //
 // Everything here is standard library (encoding/json). The subset is deliberately small so the wire behaviour
-// stays ours: no resources, prompts, sampling, logging or progress.
+// stays ours: bundled skill resources, with no prompts, sampling, logging or progress.
 package mcp
 
 import (
@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
 )
@@ -119,7 +120,19 @@ type Server struct {
 	modernList []byte
 	discover   []byte
 	// feed serves MCP Events (WithEvents); nil: the extension is not offered.
-	feed core.Feed
+	feed     core.Feed
+	chat     core.Chat
+	settings func() core.Settings
+	now      func() time.Time
+}
+
+// WithResources adds live, authenticated room and limit resources using the current settings snapshot.
+func (s *Server) WithResources(chat core.Chat, settings func() core.Settings, now func() time.Time) *Server {
+	c := *s
+	c.chat = chat
+	c.settings = settings
+	c.now = now
+	return &c
 }
 
 // WithEvents returns a copy of the server that also serves MCP Events (io.modelcontextprotocol/events) from the
@@ -135,8 +148,8 @@ func (s *Server) WithEvents(feed core.Feed) *Server {
 func New(name, version string, tools []core.Tool) *Server {
 	copied := make([]core.Tool, len(tools))
 	copy(copied, tools)
-	list := toolList(copied)
-	modernList := complete(list)
+	list := toolList(copied, false)
+	modernList := complete(toolList(copied, true))
 	modernList = append(modernList[:len(modernList)-1], ","+cacheTTL+"}"...)
 	return &Server{
 		name: name, version: version, tools: copied, list: list, modernList: modernList,
@@ -158,17 +171,17 @@ func complete(result []byte) []byte {
 // the server's name and version.
 func discoverResult(name, version string, events bool) []byte {
 	var b bytes.Buffer
-	b.WriteString(`{"resultType":"complete","supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{}`)
+	b.WriteString(`{"resultType":"complete","supportedVersions":["` + modernVersion + `"],"capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{}`)
 	if events {
-		b.WriteString(`,"extensions":{"` + eventsExtension + `":{}}`)
+		b.WriteString(`,"` + eventsExtension + `":{}`)
 	}
-	b.WriteString(`},"instructions":`)
+	b.WriteString(`}},"instructions":`)
 	writeString(&b, Instructions)
 	b.WriteString(`,` + cacheTTL + `,"_meta":{"` + metaServerInfo + `":{"name":`)
 	writeString(&b, name)
 	b.WriteString(`,"version":`)
 	writeString(&b, version)
-	b.WriteString(`}}}`)
+	b.WriteString(`},"mairc/features":{"message":1,"notices":1}}}`)
 	return b.Bytes()
 }
 
@@ -181,7 +194,7 @@ func (s *Server) ToolListBytes() []byte {
 
 // ToolList builds the tools/list result object: the tools in the order they were given to New, each schema
 // embedded as raw JSON.
-func toolList(tools []core.Tool) []byte {
+func toolList(tools []core.Tool, modern bool) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"tools":[`)
 	for i, tool := range tools {
@@ -194,10 +207,38 @@ func toolList(tools []core.Tool) []byte {
 		writeString(&b, tool.Description)
 		b.WriteString(`,"inputSchema":`)
 		b.WriteString(tool.InputSchema)
+		if modern {
+			b.WriteString(modernToolMetadata(tool.Name))
+		}
 		b.WriteByte('}')
 	}
 	b.WriteString(`]}`)
 	return b.Bytes()
+}
+
+// modernToolMetadata describes only known tools; legacy clients keep their original catalog.
+func modernToolMetadata(name string) string {
+	const lines = `{"type":"object","properties":{"lines":{"type":"array","items":{"type":"string"}}},"required":["lines"]}`
+	var schema string
+	var annotations string
+	switch name {
+	case "irc_name":
+		schema = `{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`
+		annotations = `{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false}`
+	case "irc_send":
+		schema = `{"type":"object","properties":{"outcome":{"type":"string","enum":["sent","sent_demoted","topic_set","topic_cleared"]},"messageId":{"type":"integer"},"acceptedAt":{"type":"integer"},"message":{"type":"object","properties":{"v":{"type":"integer"},"kind":{"type":"string"},"id":{"type":"string"},"corr":{"type":"string"},"state":{"type":"string"},"sev":{"type":"string"},"reply_to":{"type":"string"},"ref":{"type":"string"},"ttl":{"type":"integer"}},"required":["v","kind","id","corr"]}},"required":["outcome"]}`
+		annotations = `{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false}`
+	case "irc_read":
+		schema = lines
+		annotations = `{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false}`
+	case "irc_who":
+		schema = `{"type":"object","properties":{"lines":{"type":"array","items":{"type":"string"}},"entries":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"doing":{"type":"string"},"age_seconds":{"type":"integer","minimum":0}},"required":["name","doing","age_seconds"]}},"more":{"type":"integer","minimum":0},"topic_timestamp":{"type":"string","format":"date-time"},"rooms":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"members":{"type":"integer","minimum":0}},"required":["name","members"]}}},"required":["lines","entries","more"]}`
+		annotations = `{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true}`
+	default:
+		return ""
+	}
+	const cooldown = `{"type":"object","properties":{"error":{"type":"string"},"cooldown_seconds":{"type":"integer","minimum":0}},"required":["error","cooldown_seconds"]}`
+	return `,"outputSchema":{"type":"object","anyOf":[` + schema + `,` + cooldown + `]},"annotations":` + annotations
 }
 
 // Handle processes one JSON-RPC message (a single request or notification; batches are refused) for a session.
@@ -266,6 +307,16 @@ func (s *Server) handleModern(ctx context.Context, sess *core.Session, id json.R
 		return modern(response(id, true, json.RawMessage(s.modernList)))
 	case "tools/call":
 		return modern(s.call(ctx, sess, id, params, true))
+	case "resources/list", "resources/templates/list", "resources/read":
+		if s.chat != nil && s.settings != nil {
+			return modern(s.resourceRequest(ctx, sess, id, method, params))
+		}
+		if method == "resources/templates/list" {
+			return modern(response(id, true, json.RawMessage(`{"resultType":"complete","resourceTemplates":[],`+cacheTTL+`}`)))
+		}
+		return modern(skillRequest(id, method, params))
+	case "skills/list", "skills/get":
+		return modern(skillRequest(id, method, params))
 	}
 	if s.feed != nil {
 		switch method {
@@ -344,6 +395,23 @@ func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.R
 	if trimmed := bytes.TrimSpace(args); len(trimmed) == 0 {
 		args = json.RawMessage(`{}`)
 	}
+	if name == "irc_send" {
+		var meta map[string]json.RawMessage
+		if json.Unmarshal(fields["_meta"], &meta) == nil && meta["mairc/message"] != nil {
+			if !modern || sess.SendScope == "" {
+				return failure(id, true, codeInvalidParams, "structured sends require a session")
+			}
+			var envelope core.Envelope
+			decoder := json.NewDecoder(bytes.NewReader(meta["mairc/message"]))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&envelope) != nil {
+				return failure(id, true, codeInvalidParams, "bad message metadata")
+			}
+			local := *sess
+			local.Envelope = &envelope
+			sess = &local
+		}
+	}
 	result := tool.Call(ctx, sess, args)
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -355,6 +423,14 @@ func (s *Server) call(ctx context.Context, sess *core.Session, id, params json.R
 	b.WriteString(`}]`)
 	if result.IsError {
 		b.WriteString(`,"isError":true`)
+	}
+	if modern && result.Structured != nil {
+		structured, err := json.Marshal(result.Structured)
+		if err != nil {
+			return failure(id, true, -32603, "internal error")
+		}
+		b.WriteString(`,"structuredContent":`)
+		b.Write(structured)
 	}
 	b.WriteByte('}')
 	return response(id, true, json.RawMessage(b.Bytes()))

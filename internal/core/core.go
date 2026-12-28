@@ -196,6 +196,16 @@ type Seen struct {
 	Age   time.Duration // how long ago Doing was set; 0 when it has none
 }
 
+// RosterPager returns one bounded page of a room's visible roster in most-recent-first order.
+type RosterPager interface {
+	RosterPage(ctx context.Context, room string, offset int) ([]Seen, int, error)
+}
+
+// AgentPager retrieves a bounded page of agents after an offset in the normal roster order.
+type AgentPager interface {
+	AgentsPage(ctx context.Context, room string, since time.Time, offset, limit int) ([]Agent, error)
+}
+
 // MaxDoingLen is the most characters (Unicode code points) a status may hold.
 const MaxDoingLen = 60
 
@@ -320,6 +330,9 @@ type Store interface {
 	// to name, for KindRoom the lines of name's rooms not sent by name, or with name "" (mairc tail) every room's
 	// lines. It marks nothing delivered (MCP Events, plan.md §1).
 	MessagesAfter(ctx context.Context, kind Kind, name string, after int64, limit int) ([]Message, error)
+	// EventWindow reads retained ids in (after, through], oldest first, without marking delivery. Only messages
+	// of kind visible to name have content. All others contain just their ID so filtering can detect gaps.
+	EventWindow(ctx context.Context, kind Kind, name string, after, through int64) ([]Message, error)
 	// MessageIDs returns the id of the oldest message kept (0 when none is) and of the newest ever stored (0 when
 	// none ever was).
 	MessageIDs(ctx context.Context) (oldest, newest int64, err error)
@@ -364,6 +377,17 @@ type Bindings interface {
 	ReleaseName(ctx context.Context, name string) error
 }
 
+// EventFilter narrows a reader's visible events by all supplied conditions.
+// Sender and Room are lowercase keys. Empty keys and nil flags impose no condition.
+type EventFilter struct {
+	Kind        string
+	Correlation string
+	Sender      string
+	Room        string
+	Mention     *bool // the body names the reader as a whole word, as for hook delivery
+	Urgent      *bool // the stored room line begins with UrgentMark
+}
+
 // Feed reads an agent's messages by id for MCP Events, without marking anything read: what irc_read and the hook
 // deliver does not change (implemented by internal/chat).
 type Feed interface {
@@ -375,6 +399,10 @@ type Feed interface {
 	// lines from the reader's own machine.
 	After(ctx context.Context, name string, kind Kind, after string, maxAge time.Duration, limit int) (
 		msgs []Message, truncated bool, cursor string, err error)
+	// FilteredAfter applies filter to a bounded window of IDs for a named reader, with After's cursor rules.
+	// A gap anywhere in the scanned IDs sets truncated. More IDs can remain even after an empty page.
+	FilteredAfter(ctx context.Context, name string, kind Kind, after string, maxAge time.Duration, limit int, filter EventFilter) (
+		msgs []Message, truncated bool, cursor string, more bool, err error)
 }
 
 // Chat is the rule layer (implemented by internal/chat) that tools, the hook endpoint and the daemon call.
@@ -426,8 +454,12 @@ type Chat interface {
 
 // Session is what the daemon knows about one caller of a tool.
 type Session struct {
-	Name string // "" until the agent has a name
-	Seat string
+	// SendScope is a non-secret server-side namespace. Empty means no persistent session.
+	SendScope string
+	// Envelope exists only during an explicitly structured send.
+	Envelope *Envelope
+	Name     string // "" until the agent has a name
+	Seat     string
 	// Acting is true for a code-mode client that acts as the agent whose process started it (X-Mairc-Pids,
 	// docs/protocol.md): it has that agent's name and may not change it.
 	Acting bool
@@ -454,6 +486,8 @@ type SendLimit struct {
 type ToolResult struct {
 	Text    string
 	IsError bool
+	// Structured contains only fields the tool deliberately exposes to modern clients.
+	Structured map[string]any
 }
 
 // Tool is one MCP tool (implemented by internal/tools, served by internal/mcp).

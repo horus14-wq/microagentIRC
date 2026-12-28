@@ -107,6 +107,19 @@ needed to build it, so nobody has to read this file to do one.
   `not a terminal`, exit 2. Who is here comes from `GET /v1/status?who=1` (hub token only), so the viewer holds
   no session and is in no `irc_who`.
 
+### Optional coordination features
+
+The four chat tools and legacy wire results stay stable. The following additions extend the core contract.
+
+- `mairc-wf2` and `mairc-elr` add SDK counts, passive event pages and modern access to the embedded skill.
+- `mairc-7je` and `mairc-gcp` add typed results, annotations, paged roster queries and read-only room
+  resources. `mairc-zd7` adds filtered feed windows shared by poll and stream.
+- `mairc-ibs` adds a session scope, versioned message metadata and a transactional receipt for opt-in
+  sends. `mairc-ls0` documents the plain-text convention and adds a human view of the public tail.
+- `mairc-v16` adds separate private notice routes for background operations. The originating host owns
+  an inbox key and delegates a grant for one job. Only this channel has an explicit acknowledgement.
+  See [the wire contract](docs/protocol.md) for limits, failure handling and recovery.
+
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
 encryption to a hub is in scope, above), TLS inside the daemon, federation between daemons, accounts or

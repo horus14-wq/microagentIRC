@@ -206,6 +206,26 @@ func TestDaemonNeverComesUp(t *testing.T) {
 	}
 }
 
+func TestStructuredSendDoesNotReplayAcrossSessions(t *testing.T) {
+	var sends atomic.Int32
+	_, srv := newFakeDaemon(t, func(s reqSeen, _ *http.Request) (int, string, http.Header) {
+		if strings.Contains(s.body, "initialize") {
+			h := http.Header{}
+			h.Set("Mcp-Session-Id", "session")
+			return http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{}}`, h
+		}
+		sends.Add(1)
+		return http.StatusNotFound, "", nil
+	})
+	var out bytes.Buffer
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"irc_send","_meta":{"mairc/message":{"v":1},"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}
+`)
+	if err := runShim(Options{BaseURL: srv.URL, Token: "t", In: in, Out: &out}); err != nil || sends.Load() != 1 || !strings.Contains(out.String(), "unavailable") {
+		t.Fatalf("replayed or silently dropped send: %v %d %s", err, sends.Load(), out.String())
+	}
+}
+
 func TestDaemonRestartReinitializes(t *testing.T) {
 	var calls atomic.Int32
 	_, srv := newFakeDaemon(t, func(s reqSeen, _ *http.Request) (int, string, http.Header) {

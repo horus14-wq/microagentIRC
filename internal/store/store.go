@@ -124,6 +124,10 @@ func open(ctx context.Context, dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, noticeSchema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply notice schema: %w", err)
+	}
 	queries, err := parseQueries(queriesSQL)
 	if err != nil {
 		_ = db.Close()
@@ -536,6 +540,24 @@ func (s *Store) Agents(ctx context.Context, room string, since time.Time, prefix
 	return out, rows.Err()
 }
 
+// AgentsPage lists a bounded page of recent members of room in normal roster order.
+func (s *Store) AgentsPage(ctx context.Context, room string, since time.Time, offset, limit int) ([]core.Agent, error) {
+	rows, err := s.stmts["AgentsPage"].QueryContext(ctx, ms(since), room, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.Agent
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // AgentCount counts the agents seen at or after since whose names start with prefix, ignoring case; with a room
 // key, only its members (core.Store).
 func (s *Store) AgentCount(ctx context.Context, room string, since time.Time, prefix string) (int, error) {
@@ -664,7 +686,12 @@ func (s *Store) InsertPM(
 func (s *Store) insert(
 	ctx context.Context, sender string, kind core.Kind, room string, recipients []string, body string, now time.Time,
 ) (core.Message, error) {
-	m := core.Message{At: now, Sender: sender, Kind: kind, Room: room, Body: body}
+	return s.InsertOnce(ctx, core.Message{At: now, Sender: sender, Kind: kind, Room: room, Body: body}, recipients, nil)
+}
+
+// InsertOnce stores the message, its deliveries and any retry receipt in a single transaction.
+func (s *Store) InsertOnce(ctx context.Context, m core.Message, recipients []string, receipt *core.SendReceipt) (core.Message, error) {
+	sender, kind, room, body, now := m.Sender, m.Kind, m.Room, m.Body, m.At
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		// The machine is the one the sender's seat names now: a name's seat can move later, the line stays put.
 		var seat sql.NullString
@@ -681,6 +708,11 @@ func (s *Store) insert(
 		}
 		if m.ID, err = res.LastInsertId(); err != nil {
 			return err
+		}
+		if receipt != nil {
+			if err = recordSend(ctx, tx, receipt, m); err != nil {
+				return err
+			}
 		}
 		sent := "SetLastPublic"
 		if kind == core.KindPM {
@@ -861,6 +893,23 @@ func (s *Store) MessagesAfter(ctx context.Context, kind core.Kind, name string, 
 	}
 	defer func() { _ = rows.Close() }()
 	return scanMessages(rows)
+}
+
+// EventWindow reads a bounded range, returning only IDs for messages outside the reader's feed.
+// The visibility check and the retained IDs come from the same SQLite snapshot.
+func (s *Store) EventWindow(ctx context.Context, kind core.Kind, name string, after, through int64) ([]core.Message, error) {
+	rows, err := s.stmts["EventWindow"].QueryContext(ctx, kind, name, after, through)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	msgs, err := scanMessages(rows)
+	for i, m := range msgs {
+		if m.Kind == "" {
+			msgs[i] = core.Message{ID: m.ID}
+		}
+	}
+	return msgs, err
 }
 
 // MessageIDs returns the id of the oldest message kept and of the newest ever stored (AUTOINCREMENT never reuses

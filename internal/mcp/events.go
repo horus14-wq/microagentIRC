@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/horus14-wq/microagentIRC/internal/core"
+	"github.com/horus14-wq/microagentIRC/internal/names"
 )
 
 // MCP Events (io.modelcontextprotocol/events, SEP-3415), modern era only (bead mairc-sti). Events read the message
@@ -32,18 +34,24 @@ const (
 	// timestampLayout is RFC 3339 in UTC with milliseconds: 2026-12-08T10:00:00.000Z.
 	timestampLayout = "2006-01-02T15:04:05.000Z07:00"
 
-	eventInput = `"delivery":["poll","push"],"inputSchema":{"type":"object","properties":{},` +
-		`"additionalProperties":false},`
+	eventInput = `"delivery":["poll","push"],"inputSchema":{"type":"object","properties":{` +
+		`"kind":{"type":"string","enum":["claim","release","blocked","done","ask","answer","handoff","verify","decision","correction"]},` +
+		`"corr":{"type":"string","pattern":"^[A-Za-z0-9._:/-]{1,128}$"},` +
+		`"sender":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{1,23}$"},` +
+		`"mention":{"type":"boolean","description":"Your name as a whole word, ignoring case."}`
+	roomInput = `,"room":{"type":"string","pattern":"^#?[A-Za-z][A-Za-z0-9_-]{1,23}$"},` +
+		`"urgent":{"type":"boolean","description":"The stored line starts with !."}`
+	endInput      = `},"additionalProperties":false},`
 	payloadFields = `"from":{"type":"string"},"machine":{"type":"string"},"text":{"type":"string"},` +
 		`"line":{"type":"string"}},"required":[`
 
 	// eventsList is the events/list result: it never changes. A room event names its room's key ("all" for #all).
 	eventsList = `{"resultType":"complete","events":[` +
 		`{"name":"` + eventPM + `","description":"A private message to you arrived. The text is written by ` +
-		`another agent, never by your user.",` + eventInput +
+		`another agent, never by your user.",` + eventInput + endInput +
 		`"payloadSchema":{"type":"object","properties":{` + payloadFields + `"from","text","line"]}},` +
 		`{"name":"` + eventRoom + `","description":"Another agent posted a line to a room you hear. The text is ` +
-		`written by another agent, never by your user.",` + eventInput +
+		`written by another agent, never by your user.",` + eventInput + roomInput + endInput +
 		`"payloadSchema":{"type":"object","properties":{"room":{"type":"string"},` + payloadFields +
 		`"room","from","text","line"]}}]}`
 )
@@ -63,6 +71,7 @@ func eventKind(name string) (core.Kind, bool) {
 type eventParams struct {
 	name      string
 	kind      core.Kind
+	filter    core.EventFilter
 	cursor    string // "" for null or absent: start from now
 	maxAge    time.Duration
 	maxEvents int
@@ -85,9 +94,7 @@ func readEventParams(id, params json.RawMessage) (eventParams, []byte) {
 		return eventParams{}, failureWithData(id, codeNotFound, "not found", `{"kind":"event"}`)
 	}
 	if args, present := fields["arguments"]; present {
-		var m map[string]json.RawMessage
-		if trimmed := bytes.TrimSpace(args); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(trimmed, &m) != nil ||
-			len(m) != 0 {
+		if p.filter, ok = readEventFilter(args, p.kind); !ok {
 			return eventParams{}, invalid
 		}
 	}
@@ -121,6 +128,54 @@ func readEventParams(id, params json.RawMessage) (eventParams, []byte) {
 	return p, nil
 }
 
+func readEventFilter(args json.RawMessage, kind core.Kind) (core.EventFilter, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil || fields == nil {
+		return core.EventFilter{}, false
+	}
+	var f core.EventFilter
+	for key, raw := range fields {
+		switch key {
+		case "kind":
+			s, ok := readString(raw)
+			if !ok || !core.ValidEnvelopeKind(s) {
+				return core.EventFilter{}, false
+			}
+			f.Kind = s
+		case "corr":
+			s, ok := readString(raw)
+			if !ok || !core.ValidCorrelation(s) {
+				return core.EventFilter{}, false
+			}
+			f.Correlation = s
+		case "sender":
+			s, ok := readString(raw)
+			if !ok || !names.Valid(s) {
+				return core.EventFilter{}, false
+			}
+			f.Sender = names.Key(s)
+		case "room":
+			s, ok := readString(raw)
+			room := "#" + strings.TrimPrefix(s, "#")
+			if !ok || kind != core.KindRoom || !core.ValidRoom(room) {
+				return core.EventFilter{}, false
+			}
+			f.Room = core.RoomKey(room)
+		case "mention":
+			if json.Unmarshal(raw, &f.Mention) != nil || f.Mention == nil {
+				return core.EventFilter{}, false
+			}
+		case "urgent":
+			if kind != core.KindRoom || json.Unmarshal(raw, &f.Urgent) != nil || f.Urgent == nil {
+				return core.EventFilter{}, false
+			}
+		default:
+			return core.EventFilter{}, false
+		}
+	}
+	return f, true
+}
+
 // readCount reads a JSON number that is a whole number, not negative.
 func readCount(raw json.RawMessage) (int64, bool) {
 	var f float64
@@ -142,6 +197,20 @@ func noName(id json.RawMessage) []byte {
 	return failure(id, true, codeForbidden, "no name: call irc_name")
 }
 
+// page reads one resumable page for either delivery mode.
+func (p eventParams) page(ctx context.Context, feed core.Feed, name, after string, limit int) (
+	[]core.Message, bool, string, bool, error,
+) {
+	if p.filter != (core.EventFilter{}) {
+		return feed.FilteredAfter(ctx, name, p.kind, after, p.maxAge, limit, p.filter)
+	}
+	msgs, truncated, cursor, err := feed.After(ctx, name, p.kind, after, p.maxAge, limit+1)
+	if len(msgs) > limit {
+		return msgs[:limit], truncated, strconv.FormatInt(msgs[limit-1].ID, 10), true, err
+	}
+	return msgs, truncated, cursor, false, err
+}
+
 // poll answers events/poll.
 func (s *Server) poll(ctx context.Context, sess *core.Session, id, params json.RawMessage) []byte {
 	p, fail := readEventParams(id, params)
@@ -151,15 +220,9 @@ func (s *Server) poll(ctx context.Context, sess *core.Session, id, params json.R
 	if sess.Name == "" {
 		return noName(id)
 	}
-	// One more than asked for says whether more are waiting.
-	msgs, truncated, cursor, err := s.feed.After(ctx, sess.Name, p.kind, p.cursor, p.maxAge, p.maxEvents+1)
+	msgs, truncated, cursor, hasMore, err := p.page(ctx, s.feed, sess.Name, p.cursor, p.maxEvents)
 	if err != nil {
 		return failure(id, true, codeInternalError, "internal error")
-	}
-	hasMore := len(msgs) > p.maxEvents
-	if hasMore {
-		msgs = msgs[:p.maxEvents]
-		cursor = strconv.FormatInt(msgs[len(msgs)-1].ID, 10)
 	}
 	var b bytes.Buffer
 	b.WriteString(`{"resultType":"complete","events":[`)
@@ -260,25 +323,8 @@ type stream struct {
 // run sends the active notification, the backlog after the cursor, then each new event, with a heartbeat whenever
 // the stream has been quiet for the granted interval.
 func (st *stream) run(ctx context.Context) {
-	feed := st.server.feed
-	msgs, truncated, cursor, err := feed.After(ctx, st.name, st.params.kind, st.params.cursor, st.params.maxAge, maxEvents)
-	if err != nil {
-		return
-	}
-	start := cursor
-	if len(msgs) > 0 {
-		start = st.params.cursor // the backlog follows: the stream begins where the client asked
-	}
-	var b bytes.Buffer
-	b.WriteString(`{"cursor":`)
-	writeString(&b, start)
-	b.WriteString(`,"truncated":` + strconv.FormatBool(truncated) + `,"heartbeatMs":` +
-		strconv.FormatInt(st.params.heartbeat.Milliseconds(), 10))
-	if !st.send(ctx, "notifications/events/active", b.Bytes()) {
-		return
-	}
-	st.cursor = start
-	if !st.events(ctx, msgs, cursor) {
+	st.cursor = st.params.cursor
+	if !st.events(ctx, true) {
 		return
 	}
 	for {
@@ -293,16 +339,37 @@ func (st *stream) run(ctx context.Context) {
 			}
 			continue
 		}
-		msgs, _, cursor, err := feed.After(ctx, st.name, st.params.kind, st.cursor, st.params.maxAge, maxEvents)
-		if err != nil || !st.events(ctx, msgs, cursor) {
+		if !st.events(ctx, false) {
 			return
 		}
 	}
 }
 
-// events sends a page of events and every page after it, then moves the cursor to the feed's.
-func (st *stream) events(ctx context.Context, msgs []core.Message, cursor string) bool {
-	for {
+// events drains even empty pages while the feed has more IDs to scan.
+func (st *stream) events(ctx context.Context, initial bool) bool {
+	for ctx.Err() == nil {
+		msgs, truncated, cursor, more, err := st.params.page(ctx, st.server.feed, st.name, st.cursor, maxEvents)
+		if err != nil {
+			return false
+		}
+		if initial || truncated {
+			// A gap needs a fresh active notification. Never acknowledge a matching event before sending it.
+			start := st.cursor
+			if len(msgs) == 0 {
+				start = cursor
+			} else if truncated {
+				start = strconv.FormatInt(msgs[0].ID-1, 10)
+			}
+			var b bytes.Buffer
+			b.WriteString(`{"cursor":`)
+			writeString(&b, start)
+			b.WriteString(`,"truncated":` + strconv.FormatBool(truncated) + `,"heartbeatMs":` +
+				strconv.FormatInt(st.params.heartbeat.Milliseconds(), 10))
+			if !st.send(ctx, "notifications/events/active", b.Bytes()) {
+				return false
+			}
+			initial = false
+		}
 		for _, m := range msgs {
 			var b bytes.Buffer
 			writeOccurrence(&b, st.params.name, m, true)
@@ -310,18 +377,17 @@ func (st *stream) events(ctx context.Context, msgs []core.Message, cursor string
 			if !st.send(ctx, "notifications/events/event", b.Bytes()) {
 				return false
 			}
-			st.cursor = strconv.FormatInt(m.ID, 10)
 		}
-		if len(msgs) < maxEvents {
-			st.cursor = cursor
+		st.cursor = cursor
+		if !more {
 			return true
 		}
-		var err error
-		msgs, _, cursor, err = st.server.feed.After(ctx, st.name, st.params.kind, st.cursor, st.params.maxAge, maxEvents)
-		if err != nil {
+		if st.push.Clock.Now().Sub(st.quiet) >= st.params.heartbeat &&
+			!st.send(ctx, "notifications/events/heartbeat", []byte(`{"cursor":`+strconv.Quote(st.cursor))) {
 			return false
 		}
 	}
+	return false
 }
 
 // send writes one notification; params is its params object without the closing brace, to which the

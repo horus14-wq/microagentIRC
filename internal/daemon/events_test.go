@@ -186,6 +186,19 @@ func TestEventsStreamOverHTTP(t *testing.T) {
 	cancel() // the client goes away; ts.Close waits for the handler to end
 	_ = resp.Body.Close()
 
+	// Even a filtered, idle stream ends when its credential is revoked.
+	resp = open(t.Context(), "@pc/tmux:%1", `"arguments":{"sender":"owl"},`)
+	r = bufio.NewReader(resp.Body)
+	if got := next(r); !strings.Contains(got, `"method":"notifications/events/active"`) {
+		t.Fatal(got)
+	}
+	f.srv.setTokens(tokens{hub: "replacement"})
+	if rest, err := io.ReadAll(r); err != nil || len(rest) != 0 {
+		t.Fatalf("after revocation: %q %v", rest, err)
+	}
+	_ = resp.Body.Close()
+	f.srv.setTokens(tokens{hub: testToken})
+
 	// The daemon stopping ends a stream: its body ends.
 	resp = open(t.Context(), "@pc/tmux:%1", "")
 	r = bufio.NewReader(resp.Body)

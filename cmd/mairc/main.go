@@ -37,7 +37,7 @@ import (
 // version is the release; release builds set it with -ldflags "-X main.version=..." to the tag without its "v".
 var version = "0.1.0"
 
-const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|version"
+const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|version"
 
 // controlTimeout bounds `mairc status` and the reload `mairc config set` asks for.
 const controlTimeout = time.Second
@@ -56,6 +56,8 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	switch args[0] {
 	case "hook":
 		return runHook(args[1:], getenv, stdin, stdout)
+	case "notify", "inbox":
+		return runNotice(args, getenv, stdin, stdout, stderr)
 	case "version":
 		if !noArgs("version", args[1:], stderr) {
 			return 2
@@ -620,7 +622,7 @@ func fetchStatus(getenv func(string) string) (daemonStatus, bool) {
 }
 
 // tailUsage is the usage line of `mairc tail`.
-const tailUsage = "usage: mairc tail [--since <duration>] [--room <#name>] [--screen]"
+const tailUsage = "usage: mairc tail [--since <duration>] [--room <#name>] [--screen | --human [--digest <duration>] [--quiet HH:MM-HH:MM]]"
 
 // runTail prints the rooms as they happen until ctx ends (Ctrl+C, exit 0): GET /v1/tail with the token, one line
 // per room message, "15:04 bob: text" in local time, "15:04 #team bob: text" for a room other than #all,
@@ -635,11 +637,20 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 	since := fs.Duration("since", 0, "")
 	roomName := fs.String("room", "", "")
 	screen := fs.Bool("screen", false, "")
-	if fs.Parse(args) != nil || fs.NArg() > 0 || *since < 0 || (*roomName != "" && !core.ValidRoom(*roomName)) {
+	human := fs.Bool("human", false, "")
+	digest := fs.Duration("digest", 0, "")
+	quiet := fs.String("quiet", "", "")
+	parseErr := fs.Parse(args)
+	hours, ok := parseQuietHours(*quiet)
+	if parseErr != nil || fs.NArg() > 0 || *since < 0 || (*roomName != "" && !core.ValidRoom(*roomName)) ||
+		(*screen && *human) || !ok || *digest < 0 || (!*human && (*digest != 0 || *quiet != "")) {
 		_, _ = fmt.Fprintln(stderr, tailUsage)
 		return 2
 	}
 	room := core.RoomKey(*roomName)
+	if *human && *since == 0 {
+		*since = screenSince
+	}
 	if *screen && room == "" {
 		room = core.AllRoom
 	}
@@ -681,6 +692,14 @@ func runTail(ctx context.Context, args []string, getenv func(string) string, std
 		return 1
 	default:
 		_, _ = fmt.Fprintf(stderr, "daemon answered %d\n", resp.StatusCode)
+		return 1
+	}
+	if *human {
+		runHuman(ctx, stdout, resp.Body, target, *digest, hours)
+		if ctx.Err() != nil {
+			return 0
+		}
+		_, _ = fmt.Fprintln(stderr, "mairc daemon stopped")
 		return 1
 	}
 	if term != nil {
@@ -790,6 +809,9 @@ const doctorTimeout = 3 * time.Minute
 // runDoctor checks what `mairc install` set up: the daemon, each configured CLI's MCP entry and hook, and with --live
 // whether a tool call actually reaches the daemon. Exit 0 only when everything checked is healthy.
 func runDoctor(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "--notices" {
+		return checkNotices(getenv, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	live := fs.Bool("live", false, "")

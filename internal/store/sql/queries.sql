@@ -25,6 +25,12 @@ WHERE last_seen_ms >= ?1 AND name LIKE ?2 ESCAPE '\'
   AND (?3 = '' OR EXISTS (SELECT 1 FROM agent_room r WHERE r.name = agent.name AND r.room = ?3))
 ORDER BY last_seen_ms DESC, name LIMIT ?4;
 
+-- name: AgentsPage
+SELECT name, seat, last_seen_ms, last_public_ms, last_private_ms, doing, doing_ms FROM agent
+WHERE last_seen_ms >= ?1
+  AND EXISTS (SELECT 1 FROM agent_room r WHERE r.name = agent.name AND r.room = ?2)
+ORDER BY last_seen_ms DESC, name LIMIT ?3 OFFSET ?4;
+
 -- name: AgentCount
 SELECT COUNT(*) FROM agent WHERE last_seen_ms >= ?1 AND name LIKE ?2 ESCAPE '\'
   AND (?3 = '' OR EXISTS (SELECT 1 FROM agent_room r WHERE r.name = agent.name AND r.room = ?3));
@@ -219,3 +225,12 @@ ORDER BY id LIMIT ?3;
 -- name: MessageIDs
 SELECT COALESCE((SELECT MIN(id) FROM message), 0),
        COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'message'), 0);
+
+-- name: EventWindow
+SELECT ids.id, COALESCE(m.at_ms, 0), COALESCE(m.sender, ''), COALESCE(m.kind, ''),
+       COALESCE(m.body, ''), COALESCE(m.machine, ''), COALESCE(m.room, '')
+FROM message ids LEFT JOIN message m ON m.id = ids.id AND m.kind = ?1 AND (
+    (m.kind = 'pm' AND EXISTS (SELECT 1 FROM delivery WHERE message_id = m.id AND recipient = ?2))
+    OR (m.kind = 'room' AND m.sender <> ?2 AND EXISTS
+        (SELECT 1 FROM agent_room WHERE name = ?2 AND room = m.room)))
+WHERE ids.id > ?3 AND ids.id <= ?4 ORDER BY ids.id;

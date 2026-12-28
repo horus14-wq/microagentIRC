@@ -195,7 +195,7 @@ func TestModernRefusals(t *testing.T) {
 			200,
 		},
 		{
-			`{"jsonrpc":"2.0","id":4,"method":"resources/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` + caps + `}}}`,
+			`{"jsonrpc":"2.0","id":4,"method":"resources/directory/read","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` + caps + `}}}`,
 			`{"jsonrpc":"2.0","id":4,"error":{"code":-32601,"message":"method not found"}}`,
 			200,
 		},
@@ -479,6 +479,27 @@ func (f *fakeFeed) After(_ context.Context, name string, kind core.Kind, after s
 	return out, from < 3, cursor, nil
 }
 
+func (f *fakeFeed) FilteredAfter(_ context.Context, name string, kind core.Kind, after string, maxAge time.Duration,
+	limit int, filter core.EventFilter,
+) ([]core.Message, bool, string, bool, error) {
+	if name != "fox" || kind != core.KindRoom || maxAge != time.Minute || limit <= 0 ||
+		filter.Kind != "ask" || filter.Correlation != "Team42" ||
+		filter.Sender != "dog" || filter.Room != "team" || filter.Mention == nil || *filter.Mention ||
+		filter.Urgent == nil || *filter.Urgent {
+		return nil, false, "", false, errors.New("unexpected filter")
+	}
+	switch after {
+	case "3":
+		return nil, false, "503", true, nil
+	case "503":
+		return []core.Message{{
+			ID: 509, At: fixedClock{}.Now(), Kind: core.KindRoom, Sender: "dog", Room: "team",
+			Body: "v=1 kind=ask id=a corr=Team42 | Ready?",
+		}}, true, "510", false, nil
+	}
+	return nil, false, "", false, errors.New("unexpected cursor")
+}
+
 // eventServer is the server the mcp-events vectors describe: the vector server with a feed.
 func eventServer(feed core.Feed) *Server {
 	return server().WithEvents(feed)
@@ -586,6 +607,62 @@ func TestEventRefusals(t *testing.T) {
 type fixedClock struct{}
 
 func (fixedClock) Now() time.Time { return time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC) }
+
+func TestFilteredEvents(t *testing.T) {
+	server := eventServer(newFakeFeed())
+	sess := &core.Session{Name: "fox"}
+	input := func(method, after, args string) []byte {
+		return []byte(`{"jsonrpc":"2.0","id":2,"method":"events/` + method + `","params":{"name":"mairc.room","cursor":"` +
+			after + `","arguments":` + args + `,"maxAgeMs":60000,` + eventMeta + `}}`)
+	}
+	args := `{"sender":"DOG","room":"#Team","mention":false,"urgent":false,"kind":"ask","corr":"Team42"}`
+	for _, tc := range []struct{ after, want string }{
+		{"3", `"events":[],"cursor":"503","truncated":false,"hasMore":true`},
+		{"503", `"cursor":"510","truncated":true,"hasMore":false`},
+	} {
+		reply := server.Handle(t.Context(), sess, input("poll", tc.after, args))
+		if !strings.Contains(string(reply.Body), tc.want) {
+			t.Errorf("poll after %s: %s", tc.after, reply.Body)
+		}
+	}
+	for _, bad := range []string{
+		`null`, `{"sender":"x"}`, `{"room":"##team"}`, `{"urgent":null}`, `{"mention":1}`, `{"other":true}`,
+		`{"kind":"unknown"}`, `{"corr":"bad space"}`,
+	} {
+		reply := server.Handle(t.Context(), sess, input("poll", "3", bad))
+		if !strings.Contains(string(reply.Body), `"code":-32602`) {
+			t.Errorf("invalid %s: %s", bad, reply.Body)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var sent []string
+	server.Stream(ctx, sess, input("stream", "3", args), Push{
+		Clock: fixedClock{},
+		Wait:  func(context.Context, time.Duration) bool { return false },
+		Emit: func(msg []byte) error {
+			sent = append(sent, string(msg))
+			if len(sent) >= 4 || strings.Contains(string(msg), "events/heartbeat") {
+				cancel()
+			}
+			return nil
+		},
+	})
+	want := []string{
+		`events/active","params":{"cursor":"503","truncated":false`,
+		`events/active","params":{"cursor":"508","truncated":true`,
+		`events/event","params":{"eventId":"509"`,
+		`events/heartbeat","params":{"cursor":"510"`,
+	}
+	if len(sent) != len(want) {
+		t.Fatalf("stream sent %v", sent)
+	}
+	for i, part := range want {
+		if !strings.Contains(sent[i], part) {
+			t.Fatalf("stream notification %d: %s", i, sent[i])
+		}
+	}
+}
 
 // events/stream sends active, the backlog, each new event when woken, a heartbeat when Wait times out, and ends
 // with ctx (mairc-sti).
