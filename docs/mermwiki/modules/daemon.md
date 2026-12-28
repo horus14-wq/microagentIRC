@@ -4,10 +4,11 @@ title: internal/daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: b279d297d4352ef14fad9064bee40275461acf11
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: internal/daemon/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: reviews, resource: ../../../internal/daemon/reviews.go, title: "internal/daemon/reviews.go" }
   - { id: policy, resource: ../../../internal/daemon/policy.go, title: "internal/daemon/policy.go" }
   - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
   - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
@@ -97,6 +98,7 @@ a producer presenting its scoped grant to `/v1/notices`. The health probe is pub
 |---|---|---|
 | GET `/healthz` | liveness | `ok` |
 | POST `/v1/notices` | Private job reports | JSON page for a single inbox or producer grant. |
+| POST `/v1/reviews` | Directed peer reviews | JSON page for one registered participant. |
 | POST `/mcp` | MCP, legacy and modern | JSON-RPC, or SSE for `events/stream`. A request with an `Origin` header gets 403. |
 | POST `/v1/hook` | hook delivery | 200 with lines, or 204 |
 | POST `/v1/reload` | re-read settings and tokens | 204, or 400 with the error text. Hub token only, else 403. |
@@ -109,6 +111,13 @@ Any other path gets 404. A wrong method gets 405. A body over `maxBody` (64 KiB)
 
 Headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Mairc-Session`,
 `X-Mairc-Watch`, `X-Mairc-Pids`, `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`.[^handler]
+
+### Private peer reviews
+
+The daemon validates a named, non-acting session when binding a key to a review participant.
+Each operation requires that key and the same bearer. New invitations and responses spend
+the machine send budget once after retry lookup. The daemon checks private messaging and
+both participants' permissions. Reading the inbox has no effect on chat.[^reviews]
 
 ### Private notices
 
@@ -247,6 +256,7 @@ There are 49 test functions and 1 benchmark, counted with `grep -cE '^func (Test
 [^policy]: [internal/daemon/policy.go](../../../internal/daemon/policy.go)
 [^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
 [^notices]: [internal/daemon/notices.go](../../../internal/daemon/notices.go)
+[^reviews]: [internal/daemon/reviews.go](../../../internal/daemon/reviews.go)
 [^audit]: [internal/daemon/audit.go](../../../internal/daemon/audit.go)
 [^bridge]: [internal/daemon/bridge.go](../../../internal/daemon/bridge.go)
 [^pidfile]: [internal/daemon/pidfile.go](../../../internal/daemon/pidfile.go)

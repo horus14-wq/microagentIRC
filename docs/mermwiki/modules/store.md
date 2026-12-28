@@ -1,16 +1,18 @@
 ---
 type: Module
 title: internal/store
-description: The SQLite store for chat, room membership, retry receipts and private notice delivery.
+description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: internal/store/*.go, internal/store/sql/*.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: store, resource: ../../../internal/store/store.go, title: "internal/store/store.go" }
   - { id: receipts, resource: ../../../internal/store/receipts.go, title: "internal/store/receipts.go" }
   - { id: notices, resource: ../../../internal/store/notices.go, title: "internal/store/notices.go" }
+  - { id: reviews, resource: ../../../internal/store/reviews.go, title: "internal/store/reviews.go" }
+  - { id: review-test, resource: ../../../internal/store/reviews_test.go, title: "internal/store/reviews_test.go" }
   - { id: schema, resource: ../../../internal/store/sql/schema.sql, title: "internal/store/sql/schema.sql" }
   - { id: queries, resource: ../../../internal/store/sql/queries.sql, title: "internal/store/sql/queries.sql" }
   - { id: core, resource: ../../../internal/core/core.go, title: "internal/core/core.go" }
@@ -26,7 +28,7 @@ sources:
 `internal/store` keeps all of mairc's state in one SQLite file, `mairc.db`. It implements `core.Store` and
 `core.Bindings`.[^store][^core] The driver is `modernc.org/sqlite`, which is pure Go and is the repository's only
 third-party dependency. The main SQL lives in `sql/schema.sql` and `sql/queries.sql`.
-Receipt and notice operations include their own statements.[^store][^receipts][^notices]
+Receipt, notice and review operations include their own statements.[^store][^receipts][^notices][^reviews]
 
 Only the daemon opens the store. It calls `store.Open` at startup.[^daemon] The column-level view, with an ER
 diagram, is on the [database page](../04-database.md).
@@ -46,7 +48,8 @@ diagram, is on the [database page](../04-database.md).
   4. `addColumn` adds `pm_dropped`, `doing` and `doing_ms` to an older `agent` table, and `machine` to an older
      `message` table.
   5. `roomIndexSQL` replaces the index `message_room` with `message_in_room`.
-  6. `parseQueries` splits `queries.sql` at each `-- name:` line, and every statement is prepared.
+  6. The store installs private notice and review tables after the agent migrations.[^notices][^reviews]
+  7. `parseQueries` splits `queries.sql` at each `-- name:` line, and every statement is prepared.
 - `*Store` has the Store and Bindings methods listed on the [core page](core.md).[^core]
 
 ## Concurrency and limits
@@ -58,7 +61,7 @@ diagram, is on the [database page](../04-database.md).
 
 ## Schema
 
-The schema and the notice initialization code create nine tables.[^schema][^store][^notices]
+The database has twelve tables.[^schema][^store][^notices][^reviews]
 
 | Table | Key columns |
 |---|---|
@@ -71,9 +74,13 @@ The schema and the notice initialization code create nine tables.[^schema][^stor
 | `send_receipt` | Session scope, resolved destination and client ID identify one acceptance. |
 | `notice_route` | Grant digest, inbox digest, issuer, name, job and expiry. |
 | `notice_update` | Ordered ID and unique pair of route and update key, with offered and acknowledged flags. |
+| `review_binding` | Owner key digest, issuer, unique case-insensitive name and verified seat. |
+| `review_request` | Random ID, two binding references, request and reply, state, revision, timestamps and retention limit. |
+| `review_operation` | Digest of owner, issuer and operation ID, payload fingerprint, review ID and original response. |
 
-The indexes are `message_in_room` (partial, made by `store.go`), `message_at`, `agent_room_room` and
-`delivery_unread` (partial).[^schema][^store]
+Chat uses `message_in_room`, `message_at`, `agent_room_room` and `delivery_unread`. Expiry indexes cover
+notices, receipts and reviews. The review tables also index both participants and the operation history
+of each request.[^schema][^store][^notices][^reviews]
 
 ## Named queries
 
@@ -102,6 +109,30 @@ Private notices have their own transactions. Registration binds a job to an inbo
 the latest update per job, up to eight jobs per page. Hook delivery marks each offered item once.
 Reassigning a seat preserves the route for its original inbox key and bearer. Explicit name release
 and agent deletion remove the route and its updates in the same transaction.[^notices][^store]
+
+### Private reviews
+
+`ApplyReview` checks a binding against the agent's name and seat inside the transaction. Only the same
+owner and issuer can refresh that binding for the same name. A new invitation requires two distinct
+bindings with current seats. Reusing a seat gives no access to existing reviews. Each side retains its
+original credential requirement. A passive inbox or status check leaves chat delivery untouched.[^reviews]
+
+An invitation starts pending at revision 1. The reviewer may decline or accept it. After accepting,
+the reviewer can replace the reply with up to 20 progress updates before completing or failing the
+review. The requester can cancel active work. Every transition checks the revision and both parties'
+current permissions. Only a newly committed invitation or response spends send budget.[^reviews]
+
+An identical retry with the same owner, issuer and operation ID returns the original response, even
+after later changes. A changed payload conflicts. At the deadline an active review expires. The
+store retains a terminal review for another 24 hours, measured from completion, cancellation,
+decline, failure or expiry. Periodic pruning removes the request and its operation history.[^reviews][^notices]
+
+Explicit release or deletion of either agent revokes the binding. The database removes both references
+and clears the request, reply and saved responses. It keeps the operation digests until retention ends
+so an old retry cannot address a new holder of the name. The limits are 4,096 bindings, 4,096 retained
+requests including revoked entries, and 100 active reviews per participant across both roles.[^reviews][^store]
+
+### Chat writes
 
 The following diagram covers the chat transactions.[^store]
 
@@ -150,16 +181,16 @@ Other details:
 
 ## Tests
 
-There are 24 test functions and 2 benchmarks, counted with `grep -cE '^func (Test|Benchmark)'`:[^store-test][^private-test]
-
-- `store_test.go` has 23 tests plus `BenchmarkInsertRoom` and `BenchmarkHasUnreadPM`.
-- `private_unix_test.go` has 1 test, built only on unix, that checks the 0600 file modes.
-
-Tests use a temporary database or `OpenMemory`.[^store-test]
+Tests use a temporary database or `OpenMemory`. The store suite covers upgrades, chat delivery
+and retention. Unix tests check file modes.[^store-test][^private-test] Review tests cover
+restart replay, racing transitions, deadline equality, quotas, budget refunds, policy changes
+and revocation on release or deletion.[^review-test]
 
 [^store]: [internal/store/store.go](../../../internal/store/store.go)
 [^receipts]: [internal/store/receipts.go](../../../internal/store/receipts.go)
 [^notices]: [internal/store/notices.go](../../../internal/store/notices.go)
+[^reviews]: [internal/store/reviews.go](../../../internal/store/reviews.go)
+[^review-test]: [internal/store/reviews_test.go](../../../internal/store/reviews_test.go)
 [^schema]: [internal/store/sql/schema.sql](../../../internal/store/sql/schema.sql)
 [^queries]: [internal/store/sql/queries.sql](../../../internal/store/sql/queries.sql)
 [^core]: [internal/core/core.go](../../../internal/core/core.go)

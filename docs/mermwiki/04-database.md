@@ -4,10 +4,11 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 0b8bf65fd210697b62fbcc1a2a90cc937da0dc9c
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: internal/store/store.go, internal/store/sql/schema.sql, internal/store/sql/queries.sql, internal/core/core.go, internal/chat/chat.go, internal/daemon/daemon.go, internal/daemon/handler.go, internal/config/config.go, cmd/mairc/main.go, internal/hook/hook.go, internal/doctor/doctor.go, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: reviews, resource: ../../internal/store/reviews.go, title: "internal/store/reviews.go" }
   - { id: schema, resource: ../../internal/store/sql/schema.sql, title: "internal/store/sql/schema.sql" }
   - { id: queries, resource: ../../internal/store/sql/queries.sql, title: "internal/store/sql/queries.sql" }
   - { id: store, resource: ../../internal/store/store.go, title: "internal/store/store.go" }
@@ -30,12 +31,12 @@ The retention ticker also removes expired routes and send receipts once per minu
 `notice_expiry` and `send_expiry` indexes. Removing a route cascades to its updates.
 
 mairc keeps its state in one SQLite file, `mairc.db`, in the mairc home directory (`$MAIRC_HOME`, else the per-OS
-data directory).[^config] The database has nine tables. The store prepares 56 named statements
-and runs separate receipt and notice queries.[^schema][^queries][^receipts][^notices]
+data directory).[^config] The database has twelve tables. The store prepares 56 named statements
+and runs separate receipt, notice and review queries.[^schema][^queries][^receipts][^notices][^reviews]
 Only the daemon opens the file. Every other process reaches the data over HTTP.[^daemon]
 
-The Go side is [internal/store](modules/store.md). It implements `core.Store` and `core.Bindings` and holds no
-rules: cooldowns, limits and names live in [internal/chat](modules/chat.md).[^store][^core]
+The Go side is [internal/store](modules/store.md). Chat limits and names live in
+[internal/chat](modules/chat.md). The store checks review transitions inside each transaction.[^store][^core][^reviews]
 
 ## How the file is opened
 
@@ -137,6 +138,34 @@ erDiagram
         INTEGER offered
         INTEGER acknowledged
     }
+    review_binding {
+        TEXT owner PK
+        TEXT issuer
+        TEXT name FK
+        TEXT seat
+    }
+    review_request {
+        TEXT id PK
+        TEXT requester FK
+        TEXT reviewer FK
+        TEXT text
+        TEXT reply
+        TEXT state
+        INTEGER revision
+        INTEGER created_ms
+        INTEGER updated_ms
+        INTEGER deadline_ms
+        INTEGER retain_until
+    }
+    review_operation {
+        BLOB op_hash PK
+        BLOB fingerprint
+        TEXT review_id FK
+        BLOB result
+    }
+    agent ||--o| review_binding : "ON DELETE CASCADE"
+    review_binding o|--o{ review_request : "requester or reviewer"
+    review_request ||--o{ review_operation : "ON DELETE CASCADE"
     notice_route ||--o{ notice_update : "ON DELETE CASCADE"
     message ||--o{ delivery : "FOREIGN KEY ON DELETE CASCADE"
     agent ||--o{ delivery : "recipient, by query only"
@@ -145,8 +174,8 @@ erDiagram
     agent ||--o{ agent_room : "name, by query only"
 ```
 
-`agent`, `agent_room`, `delivery`, `room_topic`, `hook_session`, `send_receipt` and `notice_route`
-are `WITHOUT ROWID` tables.[^schema][^notices]
+`agent`, `agent_room`, `delivery`, `room_topic`, `hook_session`, `send_receipt`, `notice_route`
+and the three review tables are `WITHOUT ROWID` tables.[^schema][^notices][^reviews]
 
 | Table | One row is | Key |
 |---|---|---|
@@ -159,6 +188,9 @@ are `WITHOUT ROWID` tables.[^schema][^notices]
 | `send_receipt` | acceptance of a structured send | (`scope`, `destination`, `client_id`) |
 | `notice_route` | a private job route with hashed credentials and expiry | `grant_hash`, unique (`owner_hash`, `job`) |
 | `notice_update` | a job update and delivery flags | `id`, unique (`route`, `update_key`) |
+| `review_binding` | per-name registration with a token verifier and a seat | `owner`, unique `name` |
+| `review_request` | private invitation and its latest revision | `id` |
+| `review_operation` | per-operation digest and original result for retries | `op_hash` |
 
 The notice tables are installed after the agent table migrations.[^schema][^store][^notices]
 A room message has no `delivery` row. Each `agent_room` row's `cursor` marks how far
@@ -315,6 +347,11 @@ cascades to its updates. These rows are separate from chat messages and room cur
 
 ## Pruning and limits
 
+Review results expire 24 hours after the final transition. An unfinished review expires at
+its deadline, even across a restart. Removing a binding scrubs the invitation text and stored
+results. Retry digests and the quota slot remain until pruning so an old retry cannot invite
+a new holder of a released name.[^reviews]
+
 ```mermaid
 flowchart TD
     T["daemon ticker, every minute"] --> P["Store.Prune"]
@@ -384,6 +421,7 @@ See also: [boundary interfaces](05-boundary-interfaces.md), [room delivery](flow
 [^store]: [internal/store/store.go](../../internal/store/store.go)
 [^receipts]: [internal/store/receipts.go](../../internal/store/receipts.go)
 [^notices]: [internal/store/notices.go](../../internal/store/notices.go)
+[^reviews]: [internal/store/reviews.go](../../internal/store/reviews.go)
 [^core]: [internal/core/core.go](../../internal/core/core.go)
 [^chat]: [internal/chat/chat.go](../../internal/chat/chat.go)
 [^daemon]: [internal/daemon/daemon.go](../../internal/daemon/daemon.go)

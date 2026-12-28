@@ -4,7 +4,7 @@ title: internal/config
 description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
 tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -145,6 +145,7 @@ An empty `machines` object denies machine access. Hub authentication continues t
 | `max_recipients` | Optional integer from 1 to 16. Defaults to 16. |
 | `sends_per_minute` | Optional nonnegative integer. Defaults to 0, which leaves the existing cooldowns in force. |
 | `notices` | Optional Boolean. Defaults to `false`. |
+| `reviews` | Optional Boolean. Defaults to `false`. Both peers also need private messaging permission. |
 
 The policy must be a regular file containing valid UTF-8 JSON of at most 64 KiB. It requires
 `version`, `roles` and `machines`.

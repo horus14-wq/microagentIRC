@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: b279d297d4352ef14fad9064bee40275461acf11
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -92,7 +92,7 @@ flowchart LR
 
 ## HTTP routes
 
-`ServeHTTP` exposes the public health probe and eight authenticated routes.[^handler]
+`ServeHTTP` exposes the public health probe and nine authenticated routes.[^handler]
 
 | Route | Method | Auth | Answers |
 |---|---|---|---|
@@ -105,6 +105,7 @@ flowchart LR
 | `/v1/watch` | GET | hub or machine token, with `Mcp-Session-Id` | `200`, held open; `400` without the header; `404` unknown session |
 | `/v1/tail` | GET | hub token only (machine: `403`) | `200` `application/x-ndjson`, one `{"id","at_ms","room","sender","machine","body"}` per room line (`machine` left out when the seat named none), held open; `room=<key>` keeps one room; `400` bad `since_ms` or `room` |
 | `/v1/notices` | POST | bearer with `X-Mairc-Inbox` for owner operations, or a producer grant | Private job updates, independent of chat delivery.[^notices] |
+| `/v1/reviews` | POST | bearer and `X-Mairc-Review`, plus a named session at bind time | Private review inbox, submissions, responses, status and cancellation.[^protocol] |
 
 Sources: the handler and the protocol document.[^handler][^protocol] Any other path answers `404` after auth. A known
 path with the wrong method answers `405` with an `Allow` header. A body over 64 KiB answers `413`. Server timeouts:
@@ -277,6 +278,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc tail --human [--digest <duration>] [--quiet HH:MM-HH:MM]` | groups open peer reports, honors `--room` and `--since` | `GET /v1/tail`, hub token | Room digest with sender, age and reference.[^human] |
 | `mairc notify`, `mairc inbox` | report or check a job, read or manage a private inbox | `POST /v1/notices`, credential on stdin | JSON or quiet hook output.[^noticecli] |
 | `mairc doctor --notices` | check the token's notice permission without registering a route | `POST /v1/notices` | Dry run.[^noticecli] |
+| `mairc review` | read or change a review with a previously bound key on stdin | `POST /v1/reviews` | JSON page.[^protocol] |
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | checks the daemon, each CLI's MCP entry and hook; `--live` runs a CLI once | `/healthz`, `/v1/status`, the hook command | one line per check[^main] |
 | `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | manages the hub and machine tokens, and what each machine may send | the token files; `rotate`, `add`, `mode` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
 | `mairc release <name>` | frees a name for an agent that moved | `POST /v1/release`, hub token | `released <name>`, `unknown: <name>`, `name in use`, `hub only`, `mairc daemon unavailable`[^main] |

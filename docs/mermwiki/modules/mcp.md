@@ -4,7 +4,7 @@ title: internal/mcp
 description: The MCP protocol core, serving legacy and modern tools, bundled Skills, resources and Events.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: e4ba862651481d370be3f6c3bca24a1255b40945
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -71,6 +71,7 @@ Other rules:[^mcp]
 - Modern `server/discover` and `tools/list` results carry `"ttlMs":3600000,"cacheScope":"private"`, so a client
   may keep them for an hour.
 - Discovery advertises `resources`, Skills and Events, and feature versions under `_meta["mairc/features"]`.
+  The `reviews` flag identifies the private peer review endpoint. The default tool catalogue stays at four.
 
 ## Skills and live resources
 

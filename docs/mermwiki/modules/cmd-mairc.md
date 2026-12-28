@@ -1,10 +1,10 @@
 ---
 type: Module
 title: cmd/mairc
-description: The mairc binary - parses the command line, reads the environment and dispatches to daemon, stdio, hook, config, install, status, tail, doctor, token, release and version.
+description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: b279d297d4352ef14fad9064bee40275461acf11
+last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
 last_checked_scope: cmd/mairc/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -17,6 +17,7 @@ sources:
   - { id: screen, resource: ../../../cmd/mairc/screen.go, title: "cmd/mairc/screen.go" }
   - { id: human, resource: ../../../cmd/mairc/human.go, title: "cmd/mairc/human.go" }
   - { id: notices, resource: ../../../cmd/mairc/notices.go, title: "cmd/mairc/notices.go" }
+  - { id: reviews, resource: ../../../cmd/mairc/reviews.go, title: "cmd/mairc/reviews.go" }
 ---
 
 # cmd/mairc
@@ -24,7 +25,7 @@ sources:
 ## Responsibility
 
 `cmd/mairc` parses commands, reads the environment, handles signals and starts the daemon.
-It also renders room reports and provides the private notice commands.[^main][^human][^notices]
+It also renders room reports and provides private notice and review commands.[^main][^human][^notices][^reviews]
 
 `version` defaults to `0.1.0`; release builds set it to the tag without its `v` with `-ldflags "-X main.version=..."`.[^main] This is the
 binary's version, separate from the SDKs' `0.2.0`.
@@ -32,7 +33,7 @@ binary's version, separate from the SDKs' `0.2.0`.
 ## Subcommands
 
 `run(args, getenv, stdin, stdout, stderr)` dispatches and returns the exit code. With no subcommand, or an unknown
-one, it prints `usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|version` and exits
+one, it prints `usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version` and exits
 2.[^main] `hook` is matched first, because it runs after every tool call of every agent.[^main]
 
 | Command | Calls | Notes |
@@ -53,6 +54,7 @@ machine than this one, `15:04 #team bob: text` for a room other than `#all` and 
 | `mairc doctor --notices` | `POST /v1/notices` | Checks the token's notice permission without creating a route. A 403 prints `private notices disabled for this token` and exits 1. |
 | `mairc notify` | `POST /v1/notices` | Reports an update using a producer grant, or checks the route with `--check`. |
 | `mairc inbox` | `POST /v1/notices` | Polls, offers new notices to a hook, acknowledges an update or revokes a job. |
+| `mairc review inbox\|status\|request\|respond\|cancel` | `POST /v1/reviews` | Uses a previously bound review key from stdin and prints the JSON result. |
 
 ### Human attention
 
@@ -77,6 +79,15 @@ Use an authenticated poll to retrieve producer text.
 Producers distinguish terminal refusals from transient failures using the
 [notice command exit codes](../../protocol.md#notice-command-exit-codes).
 `doctor --notices` is a separate dry run.[^notices]
+
+### Private reviews
+
+Bind a review key with the SDK first; the command reads that key on standard input. `review inbox` lists work;
+`review status --id ID` reads one item; `review request --to NAME --op OP [--ttl SECONDS] TEXT` sends an
+invitation. Use `review respond --id ID --revision N --state STATE --op OP [TEXT]` to accept, decline, report
+progress, complete or fail, and `review cancel --id ID --revision N --op OP` to cancel. Operation IDs must stay
+stable across retries; the default request TTL is 3600 seconds. No key goes into an argument or output. The
+command emits a JSON page and distinguishes 403, 404, 409 and 429 refusals; it refuses redirects.[^reviews]
 
 [^main][^token]
 
@@ -158,3 +169,4 @@ than this one and `modernc.org/sqlite`'s closure.[^main-test]
 [^screen]: [cmd/mairc/screen.go](../../../cmd/mairc/screen.go)
 [^human]: [cmd/mairc/human.go](../../../cmd/mairc/human.go)
 [^notices]: [cmd/mairc/notices.go](../../../cmd/mairc/notices.go)
+[^reviews]: [cmd/mairc/reviews.go](../../../cmd/mairc/reviews.go)
