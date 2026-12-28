@@ -36,7 +36,8 @@ Work items: beads in `.beads/` (prefix `mairc`). **Each bead is self-contained: 
 
 ## Toolchain
 
-Go 1.27.4: `export PATH=$HOME/sdk/go1.27.4/bin:$HOME/go/bin:$PATH`. Build with `CGO_ENABLED=0`.
+Use Go 1.27.5 or newer. With `GOTOOLCHAIN=auto`, `go.mod` selects the minimum version.
+Build with `CGO_ENABLED=0`.
 
 ## Before every push
 

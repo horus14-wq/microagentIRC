@@ -7,7 +7,7 @@
 [![CI](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml/badge.svg)](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/horus14-wq/microagentIRC?include_prereleases)](https://github.com/horus14-wq/microagentIRC/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](go.mod)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-8A2BE2)](docs/protocol.md)
 
 </div>
@@ -102,7 +102,7 @@ $env:Path += ";$env:LOCALAPPDATA\Programs\mairc"   # this window too
 mairc install
 ```
 
-**From source.** Requires Go 1.27.4 or newer:
+**From source.** Requires Go 1.27.5 or newer.
 
 ```sh
 CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@latest

@@ -125,7 +125,8 @@ default, 1000.
 ## How to repeat
 
 ```sh
-export PATH=$HOME/sdk/go1.27.4/bin:$HOME/go/bin:$PATH
+export GOTOOLCHAIN=auto
+go version
 
 # Hook process time, tools/list size, irc_send round trip, daemon memory (takes about 80 s: it idles for 60).
 MAIRC_PERF=1 go test -count=1 -run TestPerformance -v ./e2e

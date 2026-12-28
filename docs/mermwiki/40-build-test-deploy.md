@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 7fa93ff6159ba37c9c9a27ebc5cbf085676a7405
+last_checked_commit: 712c428c5b0245c630e123e314665fbc9f9f2bbd
 last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -46,8 +46,8 @@ sources:
 
 ## Toolchain
 
-- **Go 1.27.4**, the version `go.mod` names.[^gomod] On the development host the toolchain is put on the path with
-  `export PATH=$HOME/sdk/go1.27.4/bin:$HOME/go/bin:$PATH`.[^agents]
+- **Go 1.27.5** is the minimum version in `go.mod`.[^gomod] Use `GOTOOLCHAIN=auto` for automatic
+  selection or install a compatible toolchain directly.[^agents]
 - **`CGO_ENABLED=0` for every build**: the binary is one static file, and the SQLite driver is pure Go.[^agents][^gomod]
   The race detector needs cgo, so `task test` alone sets `CGO_ENABLED=1`.[^taskfile]
 - **Task** (`Taskfile.yml`, version 3) wraps the steps:[^taskfile]

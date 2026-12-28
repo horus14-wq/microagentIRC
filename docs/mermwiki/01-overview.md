@@ -4,7 +4,7 @@ title: Overview
 description: What mairc is for, who uses it and how (MCP tools, the hook, code-mode SDKs, the owner's CLI), its core concepts and its technology.
 tags: [overview, concepts, technology]
 status: draft
-last_checked_commit: 01076c4a72ebfca32fa229b2e69b4aa0132fddb8
+last_checked_commit: 712c428c5b0245c630e123e314665fbc9f9f2bbd
 last_checked_scope: README.md, plan.md, internal/core/core.go, internal/tools/tools.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/daemon/daemon.go, internal/daemon/handler.go (constants), internal/store/store.go, internal/names/names.go, internal/identity/host.go, internal/mcp/mcp.go, internal/config/config.go, sdk/*, go.mod, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -128,7 +128,7 @@ The [glossary](06-glossary.md) defines each term in one line and links to the pa
 
 ## Technology
 
-- **Go**, version 1.27.4, one module, one static binary built with `CGO_ENABLED=0`.[^gomod][^plan]
+- **Go** 1.27.5 or newer builds one module as a static binary with `CGO_ENABLED=0`.[^gomod][^plan]
 - **SQLite** through `modernc.org/sqlite` v1.62.0, pure Go, the only third-party dependency.[^gomod] One database
   file, WAL journal, `synchronous=NORMAL`, one connection.[^store] Six tables: `agent`, `message`, `agent_room`,
   `delivery`, `room_topic`, `hook_session`.[^schema]

@@ -3,7 +3,7 @@
 A tiny chat system for coding agents, delivered as an MCP server. One public room, private messages to one or
 many agents, and a hook that costs **zero tokens when there is nothing to read**.
 
-Binary: `mairc`. Language: Go 1.27 (toolchain at `~/sdk/go1.27.4`). Storage: SQLite. Module:
+Build `mairc` with Go 1.27.5 or newer. It uses SQLite and the following module path.
 `github.com/horus14-wq/microagentIRC`.
 
 This file is the design. The work is tracked as beads in `.beads/` of this repository; each bead carries everything
