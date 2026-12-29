@@ -1,6 +1,181 @@
-//! Isolated transport proof for authenticated connections between two approved peers.
+//! Operator-only proof of bidirectional pinned streams over a system Tor proxy.
 
-fn main() {
-    eprintln!("mairc-net: transport proof requires an explicit operation");
-    std::process::exit(2);
+mod identity;
+mod proof;
+mod transport;
+
+use std::io::{self, Write};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use libp2p_identity::PeerId;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+
+use transport::Role;
+
+const USAGE: &str = "usage: mairc-net init|peer PROFILE or listen|dial PROFILE PIN LOOPBACK:PORT";
+const LIMIT: Duration = Duration::from_secs(120);
+
+fn main() -> ExitCode {
+    let args: Result<Vec<_>, _> = std::env::args_os()
+        .skip(1)
+        .map(|s| s.into_string())
+        .collect();
+    let result = match args {
+        Ok(args) => execute(&args),
+        Err(_) => Err(USAGE),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("mairc-net: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn output(line: std::fmt::Arguments<'_>) -> Result<(), &'static str> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{line}")
+        .and_then(|_| out.flush())
+        .map_err(|_| "output failed")
+}
+
+fn execute(args: &[String]) -> Result<(), &'static str> {
+    match args {
+        [command, profile] => {
+            let key = match command.as_str() {
+                "init" => identity::init(Path::new(profile))?,
+                "peer" => identity::load(Path::new(profile))?,
+                _ => return Err(USAGE),
+            };
+            output(format_args!("{}", key.public().to_peer_id()))
+        }
+        [command, profile, pin, address] => {
+            let role = match command.as_str() {
+                "listen" => Role::Accept,
+                "dial" => Role::Dial,
+                _ => return Err(USAGE),
+            };
+            let pin = pin.parse::<PeerId>().map_err(|_| "invalid peer")?;
+            let addr = loopback(address)?;
+            let key = identity::load(Path::new(profile))?;
+            if key.public().to_peer_id() == pin {
+                return Err("peer must be distinct");
+            }
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "runtime unavailable")?;
+            let result = runtime.block_on(async {
+                timeout(LIMIT, run(role, addr, &key, pin))
+                    .await
+                    .map_err(|_| "deadline expired")?
+            });
+            // A pending read on the operator's stdin must not outlive the deadline.
+            runtime.shutdown_background();
+            result
+        }
+        _ => Err(USAGE),
+    }
+}
+
+fn loopback(value: &str) -> Result<SocketAddr, &'static str> {
+    value
+        .parse::<SocketAddr>()
+        .ok()
+        .filter(|addr| addr.ip().is_loopback())
+        .ok_or("expected numeric loopback address")
+}
+
+async fn destination(input: impl AsyncReadExt + Unpin) -> Result<(String, u16), &'static str> {
+    // The private controller writes the endpoint on stdin, keeping it out of process listings.
+    let mut line = String::new();
+    BufReader::new(input.take(69))
+        .read_line(&mut line)
+        .await
+        .map_err(|_| "invalid endpoint")?;
+    let (host, port) = line
+        .strip_suffix('\n')
+        .and_then(|s| s.split_once(':'))
+        .ok_or("invalid endpoint")?;
+    let port = port.parse().map_err(|_| "invalid endpoint")?;
+    Ok((host.to_owned(), port))
+}
+
+async fn run(
+    role: Role,
+    addr: SocketAddr,
+    key: &libp2p_identity::Keypair,
+    pin: PeerId,
+) -> Result<(), &'static str> {
+    let (socket, connect) = match role {
+        Role::Accept => {
+            let listener = TcpListener::bind(addr).await.map_err(|_| "listen failed")?;
+            let bound = listener.local_addr().map_err(|_| "listen failed")?;
+            output(format_args!("ready {bound}"))?;
+            let (socket, source) = listener.accept().await.map_err(|_| "accept failed")?;
+            if !source.ip().is_loopback() {
+                return Err("nonlocal connection");
+            }
+            (socket, Duration::ZERO)
+        }
+        Role::Dial => {
+            let (host, port) = destination(tokio::io::stdin()).await?;
+            let start = Instant::now();
+            let socket = transport::dial(addr, &host, port).await?;
+            (socket, start.elapsed())
+        }
+    };
+    socket
+        .set_nodelay(true)
+        .map_err(|_| "socket setup failed")?;
+    let [first, warm] = proof::exchange(socket, key, pin, role).await?;
+    output(format_args!(
+        "ok connect_us={} first_us={} warm_us={}",
+        connect.as_micros(),
+        first.as_micros(),
+        warm.as_micros()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_loopback_only() {
+        for s in ["[::1]:0", "127.0.0.1:4242"] {
+            assert!(loopback(s).is_ok());
+        }
+        for s in ["0.0.0.0:100", "[::]:4242", "localhost:123", "192.0.2.1:1"] {
+            assert!(loopback(s).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn endpoint_input_requires_a_bounded_complete_line() {
+        let host = format!("{}.onion", "a".repeat(56));
+        assert_eq!(
+            destination(format!("{host}:65535\n").as_bytes())
+                .await
+                .unwrap(),
+            (host, 65535)
+        );
+        for s in [
+            "missing-port\n",
+            "host:1",
+            "host:-1\n",
+            &format!("{}:1\n", "x".repeat(100)),
+        ] {
+            assert_eq!(
+                destination(s.as_bytes()).await.unwrap_err(),
+                "invalid endpoint"
+            );
+        }
+    }
 }
