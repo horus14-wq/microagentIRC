@@ -27,9 +27,10 @@ class _Endpoint(http.server.BaseHTTPRequestHandler):
         """Leave an authenticated watch open until the stdio test exits."""
         if self.path == "/healthz":
             self._answer(200, b"ok")
-        elif self.path == "/v1/watch" and self._valid():
+        elif self.path == "/v1/watch" and self._valid() and self.headers["Mcp-Session-Id"] == "s1":
             self.send_response(200)
             self.end_headers()
+            self.server.watching.set()
             self.server.done.wait(timeout=10)
         else:
             self._answer(403)
@@ -60,6 +61,9 @@ class _Endpoint(http.server.BaseHTTPRequestHandler):
             return self._answer(200, b'{"jsonrpc":"2.0","id":1,"result":{}}', initialize=True)
         if self.headers["Mcp-Session-Id"] != "s1":
             return self._answer(404)
+        # Keep the shim alive until the watch has received its authenticated response headers.
+        if not self.server.watching.wait(timeout=5):
+            return self._answer(504)
         self._answer(200, b'{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}')
 
 
@@ -102,6 +106,7 @@ class Spoke(unittest.TestCase):
         server.socket = context.wrap_socket(server.socket, server_side=True)
         server.posts = []
         server.token = "a" * 64
+        server.watching = threading.Event()
         server.done = threading.Event()
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -144,6 +149,7 @@ class Spoke(unittest.TestCase):
                  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n')
         replies = [json.loads(line) for line in self.invoke("stdio", stdin=stdin).splitlines()]
         self.assertEqual([row.get("result") for row in replies], [{}, {"tools": []}])
+        self.assertTrue(self.server.watching.is_set())
         self.assertEqual(self.server.posts, ["/mcp", "/mcp"])
 
 
