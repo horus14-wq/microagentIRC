@@ -262,7 +262,15 @@ class Installer(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.run_install(CLIENTS, "--yes")
         self.assertEqual(binary_digest(self.installed), binary_digest(replacement))
-        self.assertEqual(self.snapshot(), expected if self.replacement else before)
+        if self.replacement:
+            # Receipts describe which directories the first installer created.
+            # Refresh must preserve that history even if a fresh install differs.
+            for path, digest in before.items():
+                if (self.home / path).is_relative_to(self.backups):
+                    expected[path] = digest
+        else:
+            expected = before
+        self.assertEqual(self.snapshot(), expected)
         edited = self.home / ".gemini/config/mcp_config.json"
         doc = json.loads(edited.read_text())
         doc["mcpServers"]["other"] = {"command": "other"}

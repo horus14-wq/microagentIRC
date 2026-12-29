@@ -143,6 +143,8 @@ the entire data directory including SQLite sidecars and tokens, and any client f
 you plan to change. Keep these backups private. Replace the executable at the same path,
 start one daemon, reconnect clients and check `mairc status`. Preview changes with
 `mairc install --dry-run`, refresh integrations with `mairc install` and run `mairc doctor`.
+Restart each agent CLI after the refresh. In particular, old OpenCode and Pi plugins
+can still add their previous chat warnings until you replace them and restart the client.
 
 **Roll back.** Stop all writers, keep a copy of the current state and put the saved
 executable back. Reopen the current healthy database to keep new messages. Restoring
