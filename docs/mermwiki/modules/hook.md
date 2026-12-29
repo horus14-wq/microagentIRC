@@ -4,10 +4,11 @@ title: internal/hook
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
-last_checked_scope: internal/hook/*.go, testdata/vectors/hook
+last_checked_commit: b3588a5f95d7fc8b5041acc3ef4f30aae7f68405
+last_checked_scope: internal/hook/*.go, src/hook.rs, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: rusthook, resource: ../../../src/hook.rs, title: "Rust hook client" }
   - { id: hook, resource: ../../../internal/hook/hook.go, title: "internal/hook/hook.go" }
   - { id: hook-dir, resource: ../../../internal/hook, title: "internal/hook (tests)" }
   - { id: vectors, resource: ../../../testdata/vectors/hook, title: "testdata/vectors/hook" }
@@ -25,8 +26,10 @@ whether anything is waiting for this agent.[^hook]
 - When nothing is waiting, it prints nothing and exits 0, so the model spends zero tokens.
 - When something is waiting, it prints only the new lines, in the form the agent CLI accepts.
 
-The hook is silent on every failure: no stdout and no stderr. It never blocks past its deadline, never starts the
-daemon and never retries.[^hook]
+The hook fails silently, never starts the daemon and never retries. The request deadline
+starts after the hook reads its input.[^hook] On Windows the Rust client limits connection
+setup to 500 ms for local HTTP. The configured request deadline still covers the entire
+exchange, including the response body. HTTPS spokes use the configured deadline.[^rusthook]
 
 ## Key types and functions
 
@@ -109,6 +112,7 @@ The hook tests include `BenchmarkRunEmpty` and focused coverage of each output f
 
 `hook_test.go` also checks the output against vectors in `testdata/vectors/hook`.[^vectors]
 
+[^rusthook]: [Rust hook client](../../../src/hook.rs)
 [^hook]: [internal/hook/hook.go](../../../internal/hook/hook.go)
 [^hook-dir]: [internal/hook (tests)](../../../internal/hook)
 [^vectors]: [testdata/vectors/hook](../../../testdata/vectors/hook)

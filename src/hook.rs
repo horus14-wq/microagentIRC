@@ -454,6 +454,12 @@ fn hook_client(base_url: &str) -> Option<reqwest::Client> {
         // on every local hook costs hundreds of file probes. Trust no certificates
         // on this path, including on any redirect. HTTPS hubs keep the OS verifier.
         client = client.tls_certs_only([]);
+        // A closed Windows loopback port can retry the TCP handshake past the hook deadline.
+        // Limit only connection setup so a connected daemon keeps the full response budget.
+        #[cfg(windows)]
+        {
+            client = client.connect_timeout(Duration::from_millis(500));
+        }
     }
     client.build().ok()
 }

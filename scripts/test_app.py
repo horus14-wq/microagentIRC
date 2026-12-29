@@ -143,7 +143,7 @@ class App(unittest.TestCase):
         b.close()
         self.w.stop_daemon()
         self.assertEqual(self.hook("a"), "")
-        self.assertLess(self.w.events[-1]["ms"], 2000)
+        self.assertLessEqual(self.w.events[-1]["ms"], 1000)
         self.assertFalse(self.w.healthy())
 
     def test_daemon_lifecycle_and_refusals(self):
