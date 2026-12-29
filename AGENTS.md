@@ -14,9 +14,11 @@ Work items: beads in `.beads/` (prefix `mairc`). **Each bead is self-contained: 
 2. **`internal/core/core.go` is the contract.** Build against its types and interfaces and against fakes, not
    against another package's concrete types. Change it only if your bead says so, together with `plan.md`, and
    say so in the commit message.
-3. **Rust-port readiness** (`plan.md` §9): standard library first; the only third-party dependency is
-   `modernc.org/sqlite`; no reflection tricks, no code generation, no global mutable state, no `init()` side
-   effects; errors are values with stable short texts.
+3. **Rust migration** ([plan](docs/rust-migration.md)). Keep the Go reference working until the
+   cutover gates pass. Go uses only `modernc.org/sqlite` outside the standard library. Rust uses
+   reviewed, locked dependencies in Cargo.toml. Keep wire formats and public text identical.
+   Use module docs, document public Rust items and keep platform-specific calls isolated.
+   No generated protocol, global mutable state or startup side effects.
 4. **User-visible strings are exact.** Tool names, descriptions, result lines and error texts are given verbatim
    in the beads. Tests assert them byte for byte.
 5. **Stay in your package.** A bead names the files it owns. Touch other packages only where the bead says.
@@ -38,6 +40,11 @@ Work items: beads in `.beads/` (prefix `mairc`). **Each bead is self-contained: 
 
 Use Go 1.27.5 or newer. With `GOTOOLCHAIN=auto`, `go.mod` selects the minimum version.
 Build with `CGO_ENABLED=0`.
+Use Rust edition 2024 with the checked-in lockfile. On the shared VPS use
+`scripts/rch-mairc` for compilation and tests. Only `scripts/clippy-mairc` uses local Clippy slots.
+Never point a candidate at the live hub. Run installer checks through `scripts/verify-release.py`
+or `scripts/parity.py check` with disposable HOME, USERPROFILE, application data and daemon paths.
+`MAIRC_HOME` alone leaves real client settings and backup paths in scope.
 
 ## Before every push
 
@@ -45,7 +52,9 @@ Build with `CGO_ENABLED=0`.
 gofumpt -l . && go vet ./... && golangci-lint run && go test -race -count=1 ./...
 ```
 
-All four clean. Tests are table-driven, use a fake clock and a temporary database, and never sleep.
+All four clean. Rust changes also require rustfmt, workspace Clippy on all targets with
+warnings denied, library tests and a focused regression check. Run mixed-binary checks
+in disposable homes. Tests are table-driven, use a fake clock and a temporary database, and never sleep.
 
 ## Beads
 

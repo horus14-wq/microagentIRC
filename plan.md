@@ -134,7 +134,7 @@ The four chat tools and legacy wire results stay stable. The following additions
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
 encryption to a hub is in scope, above), TLS inside the daemon, federation between daemons, accounts or
-passwords, message search, read receipts shown to senders, a Rust port (only readiness for one, §9).
+passwords, message search, read receipts shown to senders.
 
 ## 2. How it fits together
 
@@ -382,11 +382,14 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
   its next delivery starts with `pm: N older messages dropped` (`pm: 1 older message dropped`).
 - **Stop:** `SIGINT`/`SIGTERM` finish in-flight requests (2 s limit) and close the database.
 
-## 9. Built in Go, ready for Rust
+## 9. Migrating the executable to Rust
 
-Rules every bead follows, so a later Rust port is a translation and not a redesign:
+Follow the [migration plan](docs/rust-migration.md). Keep Go as the release reference
+while the Rust executable proves compatibility. Both share the SQL, vectors, skill
+and integration assets. The Go contract remains authoritative during the port.
 
-- Standard library first. The only third-party dependency is `modernc.org/sqlite` (pure Go; maps to `rusqlite`).
+- Standard library first. Go uses `modernc.org/sqlite`. Rust uses bundled SQLite through
+  `rusqlite` and locked dependencies for HTTP, TLS, serialization and platform support.
 - No reflection tricks, no code generation, no global mutable state, no `init()` side effects.
 - Concurrency stays simple: request handlers plus one retention ticker. Shared state sits behind one mutex or in
   the database. No channels as an API between packages.
@@ -398,6 +401,10 @@ Rules every bead follows, so a later Rust port is a translation and not a redesi
   `internal/core`, which is the contract and changes only with a note in this file.
 
 ## 10. Layout
+
+The Rust package lives at the repository root. Its modules under `src/` correspond to
+the Go responsibilities below. `src/core.rs` carries the shared types, and `src/daemon/`
+owns HTTP and session lifetime. Keep separate binary output paths while both build.
 
 ```
 cmd/mairc/main.go        subcommand dispatch only
@@ -423,6 +430,8 @@ sdk/python/              client SDK (Python, standard library only)
 
 ## 11. Performance targets (each has a test or benchmark)
 
+Compare release builds on the same quiet machine, including whole hook process startup.
+
 | What | Target |
 |---|---|
 | `mairc hook` with nothing to deliver, whole process | p50 ≤ 15 ms, p99 ≤ 50 ms on this host |
@@ -437,6 +446,9 @@ memory, each agent's event counters, whether it has unread private messages, and
 answers `204` from those without touching SQLite.
 
 ## 12. Quality bar
+
+- For Rust run rustfmt, Clippy with warnings denied, library tests and a focused regression.
+  Exercise both combinations of Go and Rust clients and daemons before promotion.
 
 - `go vet`, `gofumpt -l`, `golangci-lint run`, `go test -race -count=1 ./...` clean before every push.
 - Tests are table-driven and use a fake clock and a temporary database; no sleeps, no network beyond loopback.
