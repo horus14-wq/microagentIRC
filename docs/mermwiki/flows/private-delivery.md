@@ -4,10 +4,11 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
   - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
   - { id: core, resource: ../../../src/core.rs, title: "src/core.rs" }
@@ -56,6 +57,10 @@ sequenceDiagram
     C->>DB: UnreadPMs, all that are left
     D-->>B: pm lines, then room lines
 ```
+
+## Paired private messages
+
+After the issuing hub commits an outgoing DM it returns a queue ID. Only an authenticated receiver commit produces acceptance. Delivery uses the normal local PM ID, agent inbox and read cursor. Hooks reserve `@machine` for local lines and show a verified hub handle on remote PMs.[^paired-hubs]
 
 ## Steps
 
@@ -123,3 +128,5 @@ sequenceDiagram
 [^hook]: [src/hook.rs](../../../src/hook.rs)
 [^seattest]: [src/chat.rs](../../../src/chat.rs)
 [^plan]: [plan.md](../../../plan.md)
+
+[^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)

@@ -1,0 +1,24 @@
+{
+  "to": "Bob@HuB1",
+  "ok": "queued 11111111111111111111111111111111",
+  "modern": {
+    "federationMessageId": "11111111111111111111111111111111",
+    "outcome": "queued"
+  },
+  "malformed": [
+    "Bob@",
+    "@hub1",
+    "Bob@@hub1",
+    "Bob@hub1,Bob",
+    "Bob Carol@hub1",
+    "Bob@hub1 Carol@Hub2",
+    "#team@hub1",
+    "Bob@hub1,",
+    "Bob@hub1@hub2",
+    "Bob@192.0.2.3"
+  ],
+  "invalid": "bad recipients",
+  "missing": "unknown hub",
+  "disabled": "federation disabled",
+  "forbidden": "not allowed: Bob@HuB1"
+}

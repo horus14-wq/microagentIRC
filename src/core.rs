@@ -156,6 +156,63 @@ pub(crate) struct Agent {
     pub doing_at: i64,
 }
 
+/// Verified remote sender attribution captured from local pairing state at delivery.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FederationOrigin {
+    /// Immutable full hub identifier, independent of aliases and transport keys.
+    pub hub_id: String,
+    /// Locally approved display label with a short disambiguating suffix.
+    pub handle: String,
+}
+
+/// One directed private message carried by an authenticated, negotiated DM stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FederatedDm {
+    /// Random 128-bit lowercase hexadecimal identifier reused on every retry.
+    pub id: String,
+    /// Stable hub ID bound to the ingress stream's authenticated peer.
+    pub origin: String,
+    /// Final receiving hub ID, never a relay.
+    pub destination: String,
+    /// Agent spelling attested by the originating hub.
+    pub sender: String,
+    /// Case-folded agent name on the receiving hub.
+    pub recipient: String,
+    /// Untrusted plain text, excluding line breaks and control characters.
+    pub text: String,
+    /// Origin-local lifetime left when this particular attempt starts, in milliseconds.
+    pub remaining_ms: u64,
+}
+
+impl FederatedDm {
+    /// Encode immutable fields in protocol order using unsigned big-endian UTF-8 byte lengths.
+    pub(crate) fn immutable_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for value in [
+            &self.origin,
+            &self.destination,
+            &self.id,
+            &self.sender,
+            &self.recipient,
+            &self.text,
+        ] {
+            // The frame ceiling is far smaller than the length field.
+            bytes.extend_from_slice(&(value.len() as u32).to_be_bytes());
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        bytes
+    }
+
+    /// Bind a receipt to the immutable message, independent of transport, clocks and retry count.
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(self.immutable_bytes()).into()
+    }
+}
+
+/// A visible chat entry with optional authenticated attribution for remote private messages.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Message {
     pub id: i64,
@@ -165,6 +222,9 @@ pub(crate) struct Message {
     pub kind: String,
     pub room: String,
     pub body: String,
+    /// Present only for an inbox row committed from a verified remote pairing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<FederationOrigin>,
 }
 
 impl Message {
@@ -177,7 +237,11 @@ impl Message {
         if !self.sender.is_empty() {
             out.push(' ');
             out.push_str(&self.sender);
-            if !self.machine.is_empty() {
+            if let Some(origin) = &self.origin {
+                out.push_str(" [hub ");
+                out.push_str(&origin.handle);
+                out.push(']');
+            } else if !self.machine.is_empty() {
                 out.push('@');
                 out.push_str(&self.machine);
             }
@@ -397,6 +461,8 @@ pub(crate) fn parse_envelope(body: &str) -> Option<(Envelope, String)> {
 /// The dispatcher serializes short operations. No socket wait holds the database.
 pub(crate) struct Hub {
     pub db: rusqlite::Connection,
+    /// Enabled only on an explicitly configured hub after its private schema is ready.
+    pub federation_enabled: bool,
     pub settings: Settings,
     pub now: i64,
     pub chat: crate::chat::ChatState,
@@ -412,6 +478,7 @@ impl Hub {
     pub fn new(db: rusqlite::Connection, settings: Settings) -> Self {
         Self {
             db,
+            federation_enabled: false,
             settings,
             now: now_ms(),
             chat: Default::default(),

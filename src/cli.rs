@@ -1,6 +1,7 @@
 //! Dispatch administrative commands and choose the display mode for live room traffic.
 //! The process receives the exit status returned by run. Invalid command syntax returns two.
 
+mod federation;
 mod human;
 mod screen;
 mod tail;
@@ -44,6 +45,7 @@ pub(crate) async fn dispatch(
         return 2;
     };
     match cmd.as_str() {
+        "federation" => federation::run(&args[1..]),
         "config" => cmd_config(&args[1..], getenv, out, err_out).await,
         "token" => token::cmd_token(&args[1..], getenv, out, err_out).await,
         "status" => {

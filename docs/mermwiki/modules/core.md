@@ -4,7 +4,7 @@ title: Rust core
 description: Shared values, settings and hub state used by the daemon and chat layers.
 tags: [core, architecture, settings]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -48,6 +48,12 @@ Core holds settings, message and session values, validation helpers, time conver
 | `hub` | empty string |
 
 ## Shared types
+
+`FederatedDm` carries the two stable hub IDs, a retry-stable message ID and the
+private text. Its receipt digest excludes the attempt lifetime. The optional
+`Message.origin` uses operator-verified attribution read from the inbox. The
+[DM contract](../../protocol.md#paired-hub-private-messages) defines these
+fields, hook limits and sender outcomes. Local rows omit the origin.[^core][^store]
 
 `Message` carries its id, timestamp, sender, machine, kind, room and body. Formatting includes the machine when a reader is on a different host. `Agent` records the seat, activity and status. `Session` carries caller identity and restrictions. `Topic`, `Seen` and `EventFilter` support room state and event feeds.[^core]
 

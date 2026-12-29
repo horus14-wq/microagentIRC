@@ -17,6 +17,26 @@ const ALL_ROOM: &str = "all";
 const MAX_TOPIC_LEN: i64 = 200;
 const MAX_RECIPIENTS: i64 = 16;
 
+/// Per-hook budget shared by attributed remote PMs and local sender notices.
+#[derive(Default)]
+pub(crate) struct HookBudget {
+    lines: usize,
+    bytes: usize,
+}
+
+impl HookBudget {
+    /// Charge the UTF-8 line including its hook prefix and final newline.
+    pub(crate) fn accept(&mut self, message: &Message) -> bool {
+        let bytes = message.line().len() + "irc: ".len() + 1;
+        if self.lines >= 5 || self.bytes + bytes > 8192 {
+            return false;
+        }
+        self.lines += 1;
+        self.bytes += bytes;
+        true
+    }
+}
+
 #[derive(Default)]
 struct AgentState {
     private_events: i64,
@@ -752,12 +772,18 @@ impl Hub {
             }
         } else {
             for recipient in recipients {
-                if let Some(state) = self.chat.agents.get_mut(&names::key(recipient)) {
-                    state.has_unread_pm = true;
-                }
+                self.mark_inbox_pending(recipient);
             }
         }
         Ok(demoted)
+    }
+
+    /// Invalidate cached inbox emptiness only after a delivery has committed.
+    /// Uncached agents load their unread state from SQLite on first use.
+    pub(crate) fn mark_inbox_pending(&mut self, recipient: &str) {
+        if let Some(state) = self.chat.agents.get_mut(&names::key(recipient)) {
+            state.has_unread_pm = true;
+        }
     }
 
     fn unread_pms(
@@ -1005,21 +1031,41 @@ impl Hub {
             }
         }
 
-        let private_due = {
+        let (private_due, unread) = {
             let state = self.state_mut(name)?;
             if state.private_events >= check_private_every {
                 state.private_events = 0;
-                state.has_unread_pm
+                (true, state.has_unread_pm)
             } else {
-                false
+                (false, false)
             }
         };
-        if private_due {
+        if private_due && unread {
             let (pms, more) = self.unread_pms(name, now, HOOK_PM_LIMIT)?;
             if let Some(state) = self.chat.agents.get_mut(&names::key(name)) {
                 state.has_unread_pm = more;
             }
             out.extend(pms);
+        }
+        if private_due && self.federation_enabled {
+            let mut budget = HookBudget::default();
+            for message in out.iter().filter(|m| m.origin.is_some()) {
+                budget.accept(message);
+            }
+            let mut ids = Vec::new();
+            for item in
+                crate::federation::status::pending_notices(&self.db, now, name, 5 - budget.lines)?
+            {
+                let line = notice(&format!("dm {}", item.id), item.state.as_str().into());
+                if !budget.accept(&line) {
+                    break;
+                }
+                ids.push(item.id);
+                out.push(line);
+            }
+            if !ids.is_empty() {
+                crate::federation::status::consume_notices(&mut self.db, name, &ids)?;
+            }
         }
 
         for room in &rooms {
@@ -1731,6 +1777,111 @@ mod tests {
         ] {
             assert_eq!(message.line(), want);
         }
+    }
+
+    fn attributed(hub: &mut Hub, text: &str, expiry: i64) -> i64 {
+        hub.db
+            .execute(
+                "INSERT INTO message(at_ms,sender,kind,body) VALUES(?,'bob','pm',?)",
+                rusqlite::params![T0, text],
+            )
+            .unwrap();
+        let id = hub.db.last_insert_rowid();
+        hub.db
+            .execute(
+                "INSERT INTO delivery(message_id,recipient) VALUES(?,'alice')",
+                [id],
+            )
+            .unwrap();
+        hub.db.execute("INSERT INTO federation_message(message_id,origin_hub_id,origin_handle,expires_ms,size_bytes)
+            VALUES(?,'0123456789abcdef0123456789abcdef','FrogHub-0fH72iL',?,?)",
+            rusqlite::params![id, expiry, text.len() as i64]).unwrap();
+        hub.mark_inbox_pending("ALICE");
+        id
+    }
+
+    #[test]
+    fn federated_events_preserve_ids_origin_and_receiver_local_expiry() {
+        let mut hub = setup(no_cooldown(), &["alice", "bob", "eve"]);
+        attributed(&mut hub, "expired", T0);
+        let id = attributed(&mut hub, "same name", T0 + 1);
+        let (events, _, cursor) = hub.after("alice", "pm", "0", 0, 1).unwrap();
+        assert_eq!(cursor, id.to_string());
+        assert_eq!(lines(&events), ["pm bob [hub FrogHub-0fH72iL]: same name"]);
+        assert_eq!(
+            events[0].origin.as_ref().unwrap().hub_id,
+            "0123456789abcdef0123456789abcdef"
+        );
+        let (filtered, _, _, _) = hub
+            .filtered_after("alice", "pm", "0", 0, 20, &EventFilter::default())
+            .unwrap();
+        assert_eq!(filtered, events);
+        assert!(hub.after("eve", "pm", "0", 0, 20).unwrap().0.is_empty());
+        assert!(hub.db_private_since("bob", T0).unwrap().is_empty());
+        assert_eq!(hub.read("alice", 1, 0).unwrap(), events);
+        assert!(hub.hook_event("alice", false).unwrap().is_empty());
+        add(&mut hub, 1);
+        assert!(hub.after("alice", "pm", "0", 0, 20).unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn remote_hook_budget_keeps_skipped_ids_pending_across_local_mail() {
+        for (text, count, first) in [("é".repeat(2048), 2, 1), ("ok".to_owned(), 6, 5)] {
+            let mut hub = setup(no_cooldown(), &["alice", "bob"]);
+            assert!(hub.hook_event("alice", false).unwrap().is_empty());
+            let ids: Vec<_> = (0..count)
+                .map(|_| attributed(&mut hub, &text, T0 + 500))
+                .collect();
+            hub.send("bob", &strings(&["alice"]), "local").unwrap();
+            let delivered = hub.hook_event("alice", false).unwrap();
+            assert_eq!(
+                delivered
+                    .iter()
+                    .filter(|m| m.origin.is_some())
+                    .map(|m| m.id)
+                    .collect::<Vec<_>>(),
+                ids[..first]
+            );
+            assert!(lines(&delivered).contains(&"pm bob: local".to_string()));
+            let rest = hub.read("alice", 1, 0).unwrap();
+            assert_eq!(rest.iter().map(|m| m.id).collect::<Vec<_>>(), ids[first..]);
+            assert!(hub.hook_event("alice", false).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn failure_notices_share_hook_budget_and_follow_ownership() {
+        let mut hub = setup(no_cooldown(), &["alice", "bob"]);
+        crate::federation::migrate(&hub.db).unwrap();
+        hub.federation_enabled = true;
+        hub.db
+            .execute("INSERT INTO federation_owner VALUES('alice','owner')", [])
+            .unwrap();
+        let failed = "a".repeat(32);
+        let lost = "b".repeat(32);
+        hub.db.execute("INSERT INTO federation_notice VALUES(?1,'owner','rejected',?3),(?2,'owner','unconfirmed',?3)",
+            rusqlite::params![failed,lost,T0]).unwrap();
+        for _ in 0..4 {
+            attributed(&mut hub, "remote", T0 + 500);
+        }
+        let first = hub.hook_event("alice", false).unwrap();
+        assert_eq!(first.len(), 5);
+        assert_eq!(first[4].line(), format!("dm {failed}: rejected"));
+        assert!(hub.hook_event("bob", false).unwrap().is_empty());
+        hub.move_seat("alice", "seat0", "seat0#12345678").unwrap();
+        assert_eq!(
+            lines(&hub.hook_event("alice", false).unwrap()),
+            [format!("dm {lost}: unconfirmed")]
+        );
+        assert!(hub.hook_event("alice", false).unwrap().is_empty());
+        hub.move_seat("alice", "seat0#12345678", "other").unwrap();
+        assert_eq!(
+            hub.db
+                .query_row("SELECT COUNT(*) FROM federation_owner", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
 
     #[test]

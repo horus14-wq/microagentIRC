@@ -1,0 +1,14 @@
+{
+  "states": [
+    "queued",
+    "accepted",
+    "rejected",
+    "expired",
+    "unconfirmed"
+  ],
+  "missing": "unknown message",
+  "notices": [
+    "dm 11111111111111111111111111111111: rejected",
+    "dm 11111111111111111111111111111111: unconfirmed"
+  ]
+}

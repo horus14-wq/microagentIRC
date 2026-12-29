@@ -417,7 +417,12 @@ impl Server {
         if raw["method"] == "tools/call" {
             match raw["params"]["name"].as_str() {
                 Some("irc_name") => self.seats.note_claim(&self.hub, &id),
-                Some("irc_send") => self.wake(),
+                Some("irc_send") => {
+                    self.wake();
+                    if self.hub.federation_enabled && self.hub.charged {
+                        d.federation_changed.notify_one();
+                    }
+                }
                 Some("irc_who") => self.who_calls += 1,
                 _ => (),
             }

@@ -1,0 +1,8 @@
+{
+  "local": "pm Alice@desk: hello",
+  "remote": "pm Alice [hub FrogHub-0fH72iL]: hello",
+  "origin": {
+    "hubId": "22222222222222222222222222222222",
+    "handle": "FrogHub-0fH72iL"
+  }
+}

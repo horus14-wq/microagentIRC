@@ -4,10 +4,11 @@ title: MCP protocol
 description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src/mcp.rs, src/mcp, src/daemon/http.rs, testdata/vectors
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: mcp, resource: ../../../src/mcp.rs, title: "src/mcp.rs" }
   - { id: reviews, resource: ../../../src/mcp/reviews.rs, title: "src/mcp/reviews.rs" }
   - { id: events, resource: ../../../src/mcp/events.rs, title: "src/mcp/events.rs" }
@@ -19,6 +20,10 @@ sources:
 ---
 
 # MCP protocol
+
+## Paired private messages
+
+The opt-in catalogue adds `irc_dm_status`, queued send outcomes and typed origin metadata to modern results. The private Event payload adds an origin only for a remote sender. Existing default and local tool vectors remain the compatibility contract.[^paired-hubs]
 
 ## Responsibility
 
@@ -149,3 +154,5 @@ Tests in `src/mcp.rs` cover protocol dispatch and wire vectors. Shared request a
 [^mcp-test]: [src/mcp.rs](../../../src/mcp.rs)
 [^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
 [^vectors]: [testdata/vectors](../../../testdata/vectors)
+
+[^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)

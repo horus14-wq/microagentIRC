@@ -96,17 +96,21 @@ UPDATE agent SET last_private_ms = ? WHERE name = ?;
 INSERT OR IGNORE INTO delivery (message_id, recipient) VALUES (?, ?);
 
 -- name: UnreadPMs
-SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine, m.room FROM delivery d JOIN message m ON m.id = d.message_id
-WHERE d.recipient = ? AND d.delivered_ms IS NULL ORDER BY m.id LIMIT ?;
+SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine, m.room, f.origin_hub_id, f.origin_handle
+FROM delivery d JOIN message m ON m.id = d.message_id
+LEFT JOIN federation_message f ON f.message_id = m.id
+WHERE d.recipient = ? AND d.delivered_ms IS NULL AND (f.expires_ms IS NULL OR f.expires_ms > ?) ORDER BY m.id;
 
--- name: MarkDeliveredUpTo
-UPDATE delivery SET delivered_ms = ? WHERE recipient = ? AND delivered_ms IS NULL AND message_id <= ?;
+-- name: MarkDelivered
+UPDATE delivery SET delivered_ms = ? WHERE recipient = ? AND delivered_ms IS NULL AND message_id = ?;
 
 -- name: UnreadCount
-SELECT COUNT(*) FROM delivery WHERE recipient = ? AND delivered_ms IS NULL;
+SELECT COUNT(*) FROM delivery d LEFT JOIN federation_message f ON f.message_id = d.message_id
+WHERE recipient = ? AND delivered_ms IS NULL AND (f.expires_ms IS NULL OR f.expires_ms > ?);
 
 -- name: HasUnreadPM
-SELECT EXISTS (SELECT 1 FROM delivery WHERE recipient = ? AND delivered_ms IS NULL);
+SELECT EXISTS (SELECT 1 FROM delivery d LEFT JOIN federation_message f ON f.message_id = d.message_id
+WHERE recipient = ? AND delivered_ms IS NULL AND (f.expires_ms IS NULL OR f.expires_ms > ?));
 
 -- name: RoomTail
 SELECT id, at_ms, sender, kind, body, machine, room FROM (
@@ -210,11 +214,14 @@ UPDATE agent SET seat = ? WHERE name = ? AND seat = ?;
 
 -- name: PrivateSince
 SELECT d.recipient, MAX(m.at_ms) FROM message m JOIN delivery d ON d.message_id = m.id
-WHERE m.kind = 'pm' AND m.sender = ? AND m.at_ms >= ? GROUP BY d.recipient;
+WHERE m.kind = 'pm' AND m.sender = ? AND m.at_ms >= ?
+  AND NOT EXISTS (SELECT 1 FROM federation_message WHERE message_id = m.id) GROUP BY d.recipient;
 
 -- name: PMsAfter
-SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine, m.room FROM delivery d JOIN message m ON m.id = d.message_id
-WHERE d.recipient = ? AND m.id > ? ORDER BY m.id LIMIT ?;
+SELECT m.id, m.at_ms, m.sender, m.kind, m.body, m.machine, m.room, f.origin_hub_id, f.origin_handle
+FROM delivery d JOIN message m ON m.id = d.message_id
+LEFT JOIN federation_message f ON f.message_id = m.id
+WHERE d.recipient = ? AND m.id > ? AND (f.expires_ms IS NULL OR f.expires_ms > ?) ORDER BY m.id LIMIT ?;
 
 -- name: RoomAfter
 SELECT id, at_ms, sender, kind, body, machine, room FROM message
@@ -228,8 +235,9 @@ SELECT COALESCE((SELECT MIN(id) FROM message), 0),
 
 -- name: EventWindow
 SELECT ids.id, COALESCE(m.at_ms, 0), COALESCE(m.sender, ''), COALESCE(m.kind, ''),
-       COALESCE(m.body, ''), COALESCE(m.machine, ''), COALESCE(m.room, '')
-FROM message ids LEFT JOIN message m ON m.id = ids.id AND m.kind = ?1 AND (
+       COALESCE(m.body, ''), COALESCE(m.machine, ''), COALESCE(m.room, ''), f.origin_hub_id, f.origin_handle
+FROM message ids LEFT JOIN federation_message f ON f.message_id = ids.id
+LEFT JOIN message m ON m.id = ids.id AND m.kind = ?1 AND (f.expires_ms IS NULL OR f.expires_ms > ?5) AND (
     (m.kind = 'pm' AND EXISTS (SELECT 1 FROM delivery WHERE message_id = m.id AND recipient = ?2))
     OR (m.kind = 'room' AND m.sender <> ?2 AND EXISTS
         (SELECT 1 FROM agent_room WHERE name = ?2 AND room = m.room)))

@@ -10,6 +10,7 @@ mod coord;
 mod core;
 mod daemon;
 mod doctor;
+mod federation;
 mod hook;
 mod identity;
 mod install;
@@ -106,7 +107,9 @@ pub fn run(args: &[String]) -> i32 {
             },
             "doctor" => coord::notices_check().await,
             "review" | "inbox" | "notify" => coord::run(args).await,
-            "config" | "status" | "tail" | "token" | "release" => cli::run(args).await,
+            "config" | "status" | "tail" | "token" | "release" | "federation" => {
+                cli::run(args).await
+            }
             _ => {
                 eprintln!("{USAGE}");
                 2
@@ -116,4 +119,41 @@ pub fn run(args: &[String]) -> i32 {
     // Process stdin may be blocked in a platform read after an interrupted session.
     rt.shutdown_timeout(std::time::Duration::from_millis(100));
     result
+}
+
+/// Runs the standalone daemon, optionally enabling explicitly configured federation.
+///
+/// The legacy no-argument form retains ordinary daemon behavior. Invalid configuration
+/// fails before opening a listener. Errors are reported on stderr.
+pub fn run_maircd(args: &[String]) -> i32 {
+    if args.is_empty() || args == ["--"] {
+        return run(&["daemon".to_string()]);
+    }
+    let options = match federation::ipc::Options::parse(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    let result = rt.block_on(daemon::run_with(Some(options)));
+    rt.shutdown_timeout(std::time::Duration::from_millis(100));
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
 }

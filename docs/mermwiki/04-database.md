@@ -4,10 +4,11 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: reviews, resource: ../../src/coord/store.rs, title: "src/coord/store.rs" }
   - { id: schema, resource: ../../assets/sql/schema.sql, title: "assets/sql/schema.sql" }
   - { id: queries, resource: ../../assets/sql/queries.sql, title: "assets/sql/queries.sql" }
@@ -37,6 +38,10 @@ Only the daemon opens the file. Every other process reaches the data over HTTP.[
 
 The [store module](modules/store.md) owns persistence. Chat limits and names live in
 [chat](modules/chat.md). The store checks review transitions inside each transaction.[^store][^core][^reviews]
+
+## Paired private messages
+
+The optional pair registry, owner-bound outbox, failure notices and receipt tables are additive. `federation_message` gives an inbound PM its verified origin and receiver-local expiry. A receipt survives PM deletion to prevent replay. An empty side table lets older local profiles keep their existing PM rows.[^paired-hubs]
 
 ## How the file is opened
 
@@ -255,8 +260,8 @@ Each insert runs in one transaction.[^store][^queries][^chat]
 
 | Query | What it does |
 |---|---|
-| `UnreadPMs` | a recipient's undelivered private messages, oldest first, with a limit |
-| `MarkDeliveredUpTo` | marks them delivered up to the last id returned |
+| `UnreadPMs` | a recipient's unexpired undelivered messages, oldest first, with limits applied during selection |
+| `MarkDelivered` | marks the exact displayed id delivered for one recipient |
 | `UnreadCount` | how many stay unread after a limited read |
 | `HasUnreadPM` | whether any is unread |
 | `PMDropped` | the agent's count of dropped unread messages |
@@ -428,3 +433,5 @@ See also: [boundary interfaces](05-boundary-interfaces.md), [room delivery](flow
 [^hook]: [src/hook.rs](../../src/hook.rs)
 [^doctor]: [src/doctor.rs](../../src/doctor.rs)
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
+
+[^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)

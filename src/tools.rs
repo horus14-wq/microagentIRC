@@ -1,4 +1,4 @@
-//! Expose the four chat tools and translate hub outcomes to stable MCP result text.
+//! Expose the local chat tools and the optional paired-hub status catalogue.
 
 use crate::core::{
     EventFilter, Hub, Message, SendReceipt, Session, Settings, Topic, check_doing, room_key,
@@ -26,6 +26,21 @@ pub(crate) const ERR_ENVELOPE: &str = "bad message metadata";
 /// The production implementation forwards to the synchronous inherent methods on
 /// [`Hub`]. Tests use small fakes, preserving the Go package's unit-test boundaries.
 pub(crate) trait Backend {
+    /// Queue one private DM from the effective named session, if explicitly enabled.
+    fn queue_dm(
+        &mut self,
+        _session: &Session,
+        _target: &str,
+        _text: &str,
+    ) -> Result<String, String> {
+        Err("federation disabled".into())
+    }
+
+    /// Look up a private outcome without revealing another sender's identifiers.
+    fn dm_status(&mut self, _session: &Session, _id: &str) -> Result<String, String> {
+        Err("unknown message".into())
+    }
+
     /// Sets or confirms an agent name and optionally replaces its rooms.
     fn set_name(
         &mut self,
@@ -131,6 +146,14 @@ pub(crate) trait Backend {
 }
 
 impl Backend for Hub {
+    fn queue_dm(&mut self, session: &Session, target: &str, text: &str) -> Result<String, String> {
+        crate::federation::send::queue(self, session, target, text)
+    }
+
+    fn dm_status(&mut self, session: &Session, id: &str) -> Result<String, String> {
+        crate::federation::send::lookup(self, session, id)
+    }
+
     fn set_name(
         &mut self,
         want: &str,
@@ -276,6 +299,38 @@ pub(crate) fn all() -> Vec<Tool> {
     ]
 }
 
+/// Extend an explicitly configured hub's catalogue without changing the ordinary four tools.
+pub(crate) fn federated() -> Vec<Tool> {
+    let mut tools = all();
+    tools[1].description = "Send locally, or queue private plain text to one agent@alias on a paired hub. Both hub operators can read it.";
+    tools.push(Tool {
+        name: "irc_dm_status",
+        description: "Check one DM you queued. Accepted means stored at the other hub, not read.",
+        input_schema: r#"{"type":"object","properties":{"id":{"type":"string","pattern":"^[0-9a-f]{32}$"}},"required":["id"],"additionalProperties":false}"#,
+        call: irc_dm_status,
+    });
+    tools
+}
+
+fn irc_dm_status(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolResult {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        id: String,
+    }
+    let Ok(Query { id }) = serde_json::from_slice(args) else {
+        return fail(BAD_ARGUMENTS);
+    };
+    match backend.dm_status(sess, &id) {
+        Ok(state) => {
+            let mut fields = outcome_fields(&state);
+            fields.insert("federationMessageId".into(), Value::String(id));
+            structured(state, fields)
+        }
+        Err(error) => fail(&error),
+    }
+}
+
 fn irc_name(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolResult {
     let Some(object) = parse_object(args) else {
         return fail(BAD_ARGUMENTS);
@@ -385,7 +440,7 @@ fn irc_send(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolR
         return fail(BAD_ARGUMENTS);
     };
     let text = text_in.unwrap_or_default();
-    let to = to_in.map(|value| recipients(&value)).unwrap_or_default();
+    let to = to_in.as_deref().map(recipients).unwrap_or_default();
 
     if let refused @ Some(_) = limited(&sess.limit, &to, topic) {
         return fail(refused.as_deref().unwrap_or_default());
@@ -393,6 +448,27 @@ fn irc_send(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolR
     if let Some(refused) = policy_limited(sess.limit.policy.as_ref(), &to, topic) {
         backend.record_denial();
         return fail(&refused);
+    }
+
+    if to.iter().any(|target| target.contains('@')) {
+        if sess.envelope.is_some() {
+            return fail(ERR_ENVELOPE);
+        }
+        if topic
+            || to.len() != 1
+            || to[0].starts_with('#')
+            || to_in.as_deref().is_none_or(|s| s.trim() != to[0])
+        {
+            return fail("bad recipients");
+        }
+        return match backend.queue_dm(sess, &to[0], &text) {
+            Ok(id) => {
+                let mut fields = outcome_fields("queued");
+                fields.insert("federationMessageId".into(), Value::String(id.clone()));
+                structured(format!("queued {id}"), fields)
+            }
+            Err(error) => fail(&error),
+        };
     }
 
     if let Some(envelope) = sess.envelope.clone() {
@@ -473,10 +549,22 @@ fn irc_read(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolR
     let lines: Vec<String> = msgs.iter().map(Message::line).collect();
     let text = lines.join("\n");
     let values = lines.into_iter().map(Value::String).collect();
-    structured(
-        text,
-        BTreeMap::from([("lines".into(), Value::Array(values))]),
-    )
+    let mut fields = BTreeMap::from([("lines".into(), Value::Array(values))]);
+    let origins: Vec<Value> = msgs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| {
+            message.origin.as_ref().map(|origin| {
+                serde_json::json!({
+                    "index":index, "hubId":origin.hub_id, "handle":origin.handle,
+                })
+            })
+        })
+        .collect();
+    if !origins.is_empty() {
+        fields.insert("origins".into(), Value::Array(origins));
+    }
+    structured(text, fields)
 }
 
 fn irc_who(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolResult {

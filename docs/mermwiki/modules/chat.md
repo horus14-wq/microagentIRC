@@ -4,10 +4,11 @@ title: Chat and delivery
 description: Chat rules for names, sends, rooms, hooks, delivery and event feeds.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src/chat.rs, src/core.rs, src/names.rs, src/daemon.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
   - { id: chat-test, resource: ../../../src/chat.rs, title: "src/chat.rs" }
   - { id: core, resource: ../../../src/core.rs, title: "src/core.rs" }
@@ -17,6 +18,10 @@ sources:
 ---
 
 # Chat and delivery
+
+## Paired private messages
+
+Remote PMs share the ordinary private delivery path. At most five remote lines and 8 KiB per hook include sender failure notices. The local cap still applies. Filter expired entries first and mark only the IDs selected for display.[^paired-hubs]
 
 ## Responsibility
 
@@ -194,3 +199,5 @@ Tests in `src/chat.rs` cover send rules, retention, hook delivery, cursors, topi
 [^policy]: [src/core.rs](../../../src/core.rs)
 [^names]: [src/names.rs](../../../src/names.rs)
 [^daemon]: [src/daemon.rs](../../../src/daemon.rs)
+
+[^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)

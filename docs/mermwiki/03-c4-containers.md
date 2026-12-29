@@ -4,10 +4,11 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src, assets/sql/schema.sql, sdk, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: main, resource: ../../src/lib.rs, title: "src/lib.rs" }
   - { id: token, resource: ../../src/cli/token.rs, title: "src/cli/token.rs" }
   - { id: unix, resource: ../../src/shim.rs, title: "src/shim.rs" }
@@ -83,6 +84,10 @@ flowchart LR
 
 The arrows to the right of the agent machine leave that machine only in a hub setup. Without a hub, every box is
 on one machine and the clients use `http://<listen>`.[^config]
+
+## Paired private messages
+
+The standalone `maircd` uses the same database and listener as the embedded daemon. With explicit operator settings only, it supervises `mairc-net` on private pipes. Tor forwards to a numeric loopback target. Only the daemon owns SQLite.[^paired-hubs]
 
 ## Where the files live
 
@@ -199,3 +204,5 @@ carries to the hub.[^multi] Either way the spoke's requests carry its machine to
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
 [^multi]: [docs/multi-machine.md](../../docs/multi-machine.md)
 [^gitignore]: [.gitignore](../../.gitignore)
+
+[^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)

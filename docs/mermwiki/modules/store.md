@@ -4,10 +4,11 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: store, resource: ../../../src/store.rs, title: "src/store.rs" }
   - { id: receipts, resource: ../../../src/store.rs, title: "src/store.rs" }
   - { id: notices, resource: ../../../src/coord/store.rs, title: "src/coord/store.rs" }
@@ -22,6 +23,10 @@ sources:
 ---
 
 # SQLite store
+
+## Paired private messages
+
+Remote entries retain a verified origin and receiver-local expiry in a side table. Selecting exact IDs preserves skipped remote mail when a later local PM fits. Moving ownership invalidates the original owner’s access to outgoing status.[^paired-hubs]
 
 ## Responsibility
 
@@ -69,7 +74,7 @@ of each request.[^schema][^store][^notices][^reviews]
 - **Agents:** AgentSeat, ReleaseSeat, InsertAgent, UpdateAgent, AgentByName, AgentBySeat, Agents, AgentCount,
   AgentsPage, Touch, SetDoing.
 - **Sending:** InsertMessage, SetLastPublic, SetLastPrivate, InsertDelivery.
-- **Private delivery:** UnreadPMs, MarkDeliveredUpTo, UnreadCount, HasUnreadPM.
+- **Private delivery:** UnreadPMs, MarkDelivered, UnreadCount, HasUnreadPM.
 - **Room lines and topics**, each for one room: RoomTail, RoomSince, RoomCountSince, RoomBetween, SetRoomCursor,
   MaxRoomID, Topic, SetTopic, ClearTopic.
 - **Rooms:** JoinAll, Rooms, Join, Leave, RoomList, RoomCount, DropAgentRooms, PruneTopics.
@@ -131,7 +136,7 @@ flowchart TD
     U2 -- no --> U4["ReleaseSeat"] --> U5["InsertAgent and JoinAll, or UpdateAgent"]
   end
   subgraph R["db_unread_pms"]
-    R1["PMDropped"] --> R2["UnreadPMs select"] --> R3["ClearPMDropped"] --> R4["MarkDeliveredUpTo"] --> R5["UnreadCount gives more"]
+    R1["PMDropped"] --> R2["UnreadPMs select"] --> R3["ClearPMDropped"] --> R4["MarkDelivered"] --> R5["UnreadCount gives more"]
   end
   subgraph P["prune"]
     P1["PruneByAge"] --> P2["drop_overflow"] --> P3["PruneByCount"] --> P5["PruneTopics"]
@@ -180,3 +185,5 @@ The store tests use temporary or in-memory databases and cover migrations, deliv
 [^store-test]: [src/store.rs](../../../src/store.rs)
 [^private-test]: [src/store.rs](../../../src/store.rs)
 [^daemon]: [src/daemon.rs](../../../src/daemon.rs)
+
+[^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)

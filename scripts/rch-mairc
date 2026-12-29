@@ -28,14 +28,17 @@ case "${1:-}" in
         --workspace|--all|--bins|--all-targets|--lib|--examples|--example|--example=*|--tests|--test|--test=*|--benches|--bench|--bench=*|--) echo 'Specify one reviewed binary' >&2; exit 2 ;;
       esac
     done
-    if [[ ${#bins[@]} != 1 ]] ||
-       ! { [[ "${bins[0]}" == mairc && ( ${#packages[@]} == 0 || ( ${#packages[@]} == 1 && "${packages[0]}" == mairc ) ) ]] ||
+    # The staged three-binary suite must share a single source receipt and build profile.
+    if [[ "${bins[*]}" == "mairc maircd mairc-net" && "${packages[*]}" == "mairc mairc-net" && " $* " == *" --release "* ]]; then
+      :
+    elif [[ ${#bins[@]} != 1 ]] ||
+       ! { [[ ( "${bins[0]}" == mairc || "${bins[0]}" == maircd ) && ( ${#packages[@]} == 0 || ( ${#packages[@]} == 1 && "${packages[0]}" == mairc ) ) ]] ||
            [[ "${bins[0]}" == mairc-net && ${#packages[@]} == 1 && "${packages[0]}" == mairc-net ]]; }; then
-      echo 'Specify --bin mairc or --bin mairc-net -p mairc-net' >&2
+      echo 'Specify --bin mairc, --bin maircd or --bin mairc-net -p mairc-net' >&2
       exit 2
     fi
     ;;
-  *) echo 'Usage: scripts/rch-mairc [overlay options --] check|clippy|test|bench|build --bin mairc|mairc-net ...' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/rch-mairc [overlay options --] check|clippy|test|bench|build --bin mairc|maircd|mairc-net ...' >&2; exit 2 ;;
 esac
 if [[ -f /data/tmp/fable-window.on ]]; then
   if [[ " $* " == *" --workspace "* || " $* " == *" --release "* || " $* " == *" --test "* || "$1" == bench || " $* " != *" --lib "* ]]; then

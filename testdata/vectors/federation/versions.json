@@ -1,0 +1,51 @@
+[
+  {
+    "dial": [
+      "/mairc/federation/dm/1"
+    ],
+    "listen": [
+      "/mairc/federation/dm/1"
+    ],
+    "expected": "/mairc/federation/dm/1"
+  },
+  {
+    "dial": [
+      "/mairc/federation/dm/1"
+    ],
+    "listen": [
+      "/mairc/federation/dm/2",
+      "/mairc/federation/dm/1"
+    ],
+    "expected": "/mairc/federation/dm/1"
+  },
+  {
+    "dial": [
+      "/mairc/federation/dm/2",
+      "/mairc/federation/dm/1"
+    ],
+    "listen": [
+      "/mairc/federation/dm/1"
+    ],
+    "expected": "/mairc/federation/dm/1"
+  },
+  {
+    "dial": [
+      "/mairc/federation/dm/2",
+      "/mairc/federation/dm/1"
+    ],
+    "listen": [
+      "/mairc/federation/dm/2",
+      "/mairc/federation/dm/1"
+    ],
+    "expected": "/mairc/federation/dm/2"
+  },
+  {
+    "dial": [
+      "/mairc/federation/dm/2"
+    ],
+    "listen": [
+      "/mairc/federation/dm/1"
+    ],
+    "expected": "incompatible"
+  }
+]

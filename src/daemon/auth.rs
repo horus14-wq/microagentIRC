@@ -106,7 +106,7 @@ impl Server {
         result
     }
 
-    pub fn authorize(&self, auth: &str) -> Option<Caller> {
+    pub(super) fn authorize(&self, auth: &str) -> Option<Caller> {
         let token = auth.strip_prefix("Bearer ")?;
         if token.is_empty() {
             return None;
@@ -126,7 +126,7 @@ impl Server {
         })
     }
 
-    pub fn scope(&mut self, c: &Caller) {
+    pub(super) fn scope(&mut self, c: &Caller) {
         let minute = self.hub.now / 60_000;
         if self.auth.minute != minute {
             self.auth.counts.clear();
@@ -147,7 +147,7 @@ impl Server {
         self.hub.budget_denied = false;
     }
 
-    pub fn finish(&mut self, c: &Caller, path: &str, status: u16) {
+    pub(super) fn finish(&mut self, c: &Caller, path: &str, status: u16) {
         if self.hub.charged
             && c.limit
                 .policy
@@ -178,7 +178,7 @@ impl Server {
         }
     }
 
-    pub fn record_use(&mut self, c: &Caller) {
+    pub(super) fn record_use(&mut self, c: &Caller) {
         if c.machine.is_empty() {
             return;
         }

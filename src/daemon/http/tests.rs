@@ -85,6 +85,7 @@ fn fixture() -> Fixture {
     let log = fs::File::create(&paths.log).unwrap();
     let server = Server::open(paths, log, hub).unwrap();
     let dispatch = Dispatch {
+        federation_changed: Default::default(),
         tx: mpsc::channel(8).0,
         waiters: std::sync::Arc::new(tokio::sync::Semaphore::new(128)),
         stop: Default::default(),

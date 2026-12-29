@@ -134,6 +134,13 @@ The four chat tools and legacy wire results stay stable. The following additions
 
 ### Approved federation work
 
+The [paired DM contract](docs/protocol.md#paired-hub-private-messages) fixes the
+originating identity, one-hop routing, strict request and receipt formats, owner-only
+outcomes and receiver-local expiry. `agent@alias` always uses the selected issuing
+hub. `#room@alias` selects a joined hub and has a separate parser. Only an explicitly
+configured `maircd` advertises the additional status tool. The network service
+runs separately. An unconfigured installation retains local transport and tools.
+
 On 29 December 2026 the owner approved a staged extension to the single-hub design.
 The current release still uses [one daemon per hub](#2-how-it-fits-together).
 The following describes the intended deployment. It does not change the existing

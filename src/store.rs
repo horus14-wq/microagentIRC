@@ -1,6 +1,6 @@
 //! SQLite persistence, schema migration, message retention, bindings and send receipts.
 
-use crate::core::{Agent, Hub, Message, SendReceipt, Settings, Topic};
+use crate::core::{Agent, FederationOrigin, Hub, Message, SendReceipt, Settings, Topic};
 use crate::identity::{host_of, shared_seat};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::collections::HashMap;
@@ -335,6 +335,9 @@ fn migrate_chat(db: &mut Connection) -> Result<(), String> {
     }
     db.execute_batch(ROOM_INDEX_SQL)
         .map_err(|e| format!("apply schema: {e}"))?;
+    // Install the reader schema after legacy table rebuilds. Existing remote
+    // deliveries retain their origin and expiry even with networking disabled.
+    crate::federation::inbox::migrate(db)?;
     crate::coord::migrate(db).map_err(|e| format!("apply coordination schema: {e}"))?;
     Ok(())
 }
@@ -348,6 +351,17 @@ fn scan_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         body: row.get(4)?,
         machine: row.get(5)?,
         room: row.get(6)?,
+        origin: if row.as_ref().column_count() > 7 {
+            match row.get::<_, Option<String>>(7)? {
+                Some(hub_id) => Some(FederationOrigin {
+                    hub_id,
+                    handle: row.get(8)?,
+                }),
+                None => None,
+            }
+        } else {
+            None
+        },
     })
 }
 
@@ -828,44 +842,56 @@ impl Hub {
                 row.get(0)
             })
             .map_err(sql_error)?;
-        let limit_sql = if limit <= 0 { -1 } else { limit };
         let mut stmt = tx.prepare(statement("UnreadPMs")?).map_err(sql_error)?;
         let rows = stmt
-            .query_map(params![recipient, limit_sql], scan_message)
+            .query_map(params![recipient, now], scan_message)
             .map_err(sql_error)?;
         let mut messages = Vec::new();
+        let mut budget = crate::chat::HookBudget::default();
+        let mut skipped = false;
         for row in rows {
-            messages.push(row.map_err(sql_error)?);
+            let message = row.map_err(sql_error)?;
+            if limit > 0 && message.origin.is_some() && (skipped || !budget.accept(&message)) {
+                // Keep remote FIFO while allowing later local mail through.
+                skipped = true;
+                continue;
+            }
+            messages.push(message);
+            if limit > 0 && messages.len() as i64 == limit {
+                break;
+            }
         }
         drop(stmt);
         if dropped > 0 {
             tx.execute(statement("ClearPMDropped")?, params![recipient])
                 .map_err(sql_error)?;
         }
-        let mut more = 0;
-        if let Some(last) = messages.last() {
-            tx.execute(
-                statement("MarkDeliveredUpTo")?,
-                params![now, recipient, last.id],
-            )
-            .map_err(sql_error)?;
-            if limit > 0 && messages.len() as i64 == limit {
-                more = tx
-                    .query_row(statement("UnreadCount")?, params![recipient], |row| {
-                        row.get(0)
-                    })
+        {
+            let mut mark = cached(&tx, "MarkDelivered")?;
+            for message in &messages {
+                mark.execute(params![now, recipient, message.id])
                     .map_err(sql_error)?;
             }
         }
+        let more = if skipped || (limit > 0 && messages.len() as i64 == limit) {
+            tx.query_row(statement("UnreadCount")?, params![recipient, now], |row| {
+                row.get(0)
+            })
+            .map_err(sql_error)?
+        } else {
+            0
+        };
         tx.commit().map_err(sql_error)?;
         Ok((messages, more, dropped))
     }
 
     pub(crate) fn db_has_unread_pm(&self, recipient: &str) -> Result<bool, String> {
         self.db
-            .query_row(statement("HasUnreadPM")?, params![recipient], |row| {
-                row.get(0)
-            })
+            .query_row(
+                statement("HasUnreadPM")?,
+                params![recipient, self.now],
+                |row| row.get(0),
+            )
             .map_err(sql_error)
     }
 
@@ -955,7 +981,7 @@ impl Hub {
             "pm" => query_messages(
                 &self.db,
                 statement("PMsAfter")?,
-                params![name, after, limit],
+                params![name, after, self.now, limit],
             ),
             "room" => query_messages(
                 &self.db,
@@ -976,7 +1002,7 @@ impl Hub {
         let mut messages = query_messages(
             &self.db,
             statement("EventWindow")?,
-            params![kind, name, after, through],
+            params![kind, name, after, through, self.now],
         )?;
         for message in &mut messages {
             if message.kind.is_empty() {
@@ -1044,6 +1070,10 @@ impl Hub {
         let mut deleted = cached(&tx, "PruneByAge")?
             .execute(params![cutoff])
             .map_err(sql_error)? as i64;
+        deleted += tx.execute(
+            "DELETE FROM message WHERE id IN (SELECT message_id FROM federation_message WHERE expires_ms <= ?)",
+            [now],
+        ).map_err(sql_error)? as i64;
         deleted += drop_overflow(&tx)?;
         deleted += cached(&tx, "PruneByCount")?
             .execute(params![keep_messages.max(1)])
@@ -1142,6 +1172,13 @@ impl Hub {
             .map_err(sql_error)?;
         tx.execute(statement("MoveSeat")?, params![to, name, from])
             .map_err(sql_error)?;
+        if shared_seat(from) != shared_seat(to)
+            && tx
+                .table_exists(None, "federation_owner")
+                .map_err(sql_error)?
+        {
+            crate::federation::status::invalidate_owner(&tx, name)?;
+        }
         tx.commit().map_err(sql_error)
     }
 

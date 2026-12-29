@@ -4,10 +4,11 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 3d5c6c6f4b19d5f46d323bcfd423d7e6622e8a83
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
   - { id: task, resource: ../../Taskfile.yml, title: "Taskfile.yml" }
@@ -38,6 +39,10 @@ sources:
 
 # Build, test and deploy
 
+## Paired private messages
+
+For paired messaging, build `mairc`, `maircd` and `mairc-net` at the same revision. The offline public-process suite covers pairing, lost acknowledgment and restart. A separate two-network check uses operator-approved, disposable Tor profiles.[^paired-hubs]
+
 ## Toolchain
 
 The executable uses Rust 2024 and locked dependencies. The minimum supported Rust version is in `Cargo.toml`. SQLite is bundled.[^cargo]
@@ -45,7 +50,7 @@ The toolchain file selects stable Rust with rustfmt and Clippy. A remote build f
 clean Git tree uses this file to select the compiler.[^rust]
 
 The default workspace member builds the released `mairc` executable. The
-separate `mairc-net` package is a transport proof. Use `-p mairc-net --bin mairc-net`
+separate `mairc-net` package handles opt-in transport. Use `-p mairc-net --bin mairc-net`
 when building it explicitly. Local chat works without system Tor.[^cargo][^net]
 The opt-in [two-host proof](../federation/transport-proof.md) uses disposable
 client-authorized Tor services, pinned Noise peers and loopback listeners.
@@ -149,3 +154,5 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^install]: [Installer](../../src/install.rs)
 [^config]: [Configuration](../../src/config.rs)
 [^shim]: [Stdio shim](../../src/shim.rs)
+
+[^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)

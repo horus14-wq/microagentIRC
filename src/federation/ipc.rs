@@ -1,0 +1,288 @@
+//! Supervision and bounded framing for the private networking child.
+
+use crate::daemon::Dispatch;
+use serde_json::Value;
+use std::{path::PathBuf, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    time,
+};
+
+const MAX_LINE: usize = 24_576;
+
+/// Explicit operator endpoint and optional child networking configuration.
+#[derive(Clone)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "no operator socket on this platform")
+)]
+pub(crate) struct Options {
+    pub admin_socket: PathBuf,
+    pub admin_credential: PathBuf,
+    pub network: Option<Network>,
+}
+
+/// Fixed startup arguments passed to the supervised networking process.
+#[derive(Clone)]
+pub(crate) struct Network {
+    executable: PathBuf,
+    profile: PathBuf,
+    listen: String,
+    socks: String,
+}
+
+impl Options {
+    /// Parse explicit pairs without accepting unknown, repeated, or partial options.
+    pub(crate) fn parse(args: &[String]) -> Result<Self, String> {
+        let mut values = std::collections::BTreeMap::new();
+        for chunk in args.chunks(2) {
+            if chunk.len() != 2
+                || !matches!(
+                    chunk[0].as_str(),
+                    "--admin-socket"
+                        | "--admin-credential-file"
+                        | "--net-executable"
+                        | "--net-profile"
+                        | "--net-listen"
+                        | "--net-socks"
+                )
+                || chunk[1].is_empty()
+                || values
+                    .insert(chunk[0].as_str(), chunk[1].as_str())
+                    .is_some()
+            {
+                return Err("invalid maircd options".into());
+            }
+        }
+        let get = |name| {
+            values
+                .get(name)
+                .copied()
+                .ok_or_else(|| "incomplete maircd options".to_string())
+        };
+        let admin_socket = PathBuf::from(get("--admin-socket")?);
+        let admin_credential = PathBuf::from(get("--admin-credential-file")?);
+        if !admin_socket.is_absolute() || !admin_credential.is_absolute() {
+            return Err("maircd paths must be absolute".into());
+        }
+        let network = if values.keys().any(|key| key.starts_with("--net-")) {
+            let executable = PathBuf::from(get("--net-executable")?);
+            let profile = PathBuf::from(get("--net-profile")?);
+            if !executable.is_absolute() || !profile.is_absolute() {
+                return Err("maircd paths must be absolute".into());
+            }
+            Some(Network {
+                executable,
+                profile,
+                listen: get("--net-listen")?.into(),
+                socks: get("--net-socks")?.into(),
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            admin_socket,
+            admin_credential,
+            network,
+        })
+    }
+}
+
+/// Restart a failed child with capped backoff until daemon shutdown.
+pub(crate) async fn supervise(config: Network, dispatch: Dispatch) {
+    let mut delay = Duration::from_secs(1);
+    loop {
+        if dispatch.stop.is_cancelled() {
+            break;
+        }
+        let _ = session(&config, &dispatch).await;
+        tokio::select! { _ = dispatch.stop.cancelled() => break, _ = time::sleep(delay) => {} }
+        delay = (delay * 2).min(Duration::from_secs(30));
+    }
+}
+
+async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
+    let mut child = Command::new(&config.executable)
+        .arg("hub")
+        .arg(&config.profile)
+        .arg(&config.listen)
+        .arg(&config.socks)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| ())?;
+    let input = child.stdout.take().ok_or(())?;
+    let mut output = child.stdin.take().ok_or(())?;
+    let mut reader = BufReader::new(input);
+    let mut tick = time::interval(Duration::from_secs(1));
+    let mut pending = Vec::new();
+    let mut partial_since = None;
+    dispatch
+        .call(|server| server.federation.reset())
+        .await
+        .ok_or(())?;
+    loop {
+        let event = tokio::select! {
+            _ = dispatch.stop.cancelled() => break,
+            _ = tick.tick() => None,
+            _ = dispatch.federation_changed.notified() => None,
+            line = bounded_line(&mut reader, &mut pending) => Some(line?),
+        };
+        let queued = time::Instant::now();
+        let first_byte = partial_since.unwrap_or(queued);
+        if queued.saturating_duration_since(first_byte) >= Duration::from_secs(5) {
+            return Err(());
+        }
+        partial_since = (!pending.is_empty()).then_some(first_byte);
+        let messages = dispatch
+            .call(move |server| {
+                let mut event = event;
+                if let Some(value) = event.as_mut()
+                    && let Some(age) = value["age_ms"].as_u64()
+                {
+                    value["age_ms"] =
+                        Value::from(age.saturating_add(first_byte.elapsed().as_millis() as u64));
+                }
+                let result = server.federation.poll(&mut server.hub, event);
+                if server.federation.committed() && result.is_ok() {
+                    server.wake();
+                }
+                result
+            })
+            .await
+            .ok_or(())?
+            .map_err(|_| ())?;
+        for message in messages {
+            let mut bytes = serde_json::to_vec(&message).map_err(|_| ())?;
+            if bytes.len() + 1 > MAX_LINE {
+                return Err(());
+            }
+            bytes.push(b'\n');
+            time::timeout(Duration::from_secs(5), output.write_all(&bytes))
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())?;
+        }
+    }
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    Ok(())
+}
+
+async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    bytes: &mut Vec<u8>,
+) -> Result<Value, ()> {
+    loop {
+        let available = reader.fill_buf().await.map_err(|_| ())?;
+        if available.is_empty() {
+            return Err(());
+        }
+        let take = available
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(available.len(), |i| i + 1);
+        if bytes.len() + take > MAX_LINE {
+            return Err(());
+        }
+        bytes.extend_from_slice(&available[..take]);
+        let end = available[take - 1] == b'\n';
+        reader.consume(take);
+        if end {
+            let result = serde_json::from_slice(bytes).map_err(|_| ());
+            bytes.clear();
+            return result;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncWriteExt, BufReader};
+
+    #[cfg(unix)]
+    #[test]
+    fn options_reject_partial_network_and_duplicate_or_relative_paths() {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        let base = [
+            "--admin-socket",
+            "/tmp/a",
+            "--admin-credential-file",
+            "/tmp/b",
+        ];
+        assert!(Options::parse(&strings(&base)).is_ok());
+        assert!(
+            Options::parse(&strings(&[
+                "--admin-socket",
+                "a",
+                "--admin-credential-file",
+                "/tmp/b"
+            ]))
+            .is_err()
+        );
+        assert!(
+            Options::parse(&strings(&[
+                "--admin-socket",
+                "/tmp/a",
+                "--admin-credential-file",
+                "/tmp/b",
+                "--net-executable",
+                "/tmp/net"
+            ]))
+            .is_err()
+        );
+        assert!(
+            Options::parse(&strings(&[
+                "--admin-socket",
+                "/tmp/a",
+                "--admin-socket",
+                "/tmp/b",
+                "--admin-credential-file",
+                "/tmp/c"
+            ]))
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn private_framing_accepts_shared_event_vectors_and_rejects_truncated_eof() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../testdata/vectors/federation/ipc.json"))
+                .unwrap();
+        assert_eq!(fixture["maxLine"], MAX_LINE);
+        for event in fixture["events"].as_array().unwrap() {
+            let frame = format!("{event}\n");
+            let mut bytes = frame.as_bytes();
+            assert_eq!(
+                bounded_line(&mut bytes, &mut Vec::new()).await.unwrap(),
+                *event
+            );
+            let mut truncated = frame.trim_end().as_bytes();
+            assert!(bounded_line(&mut truncated, &mut Vec::new()).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_frame_survives_cancel_and_oversize_is_rejected() {
+        let (mut writer, reader) = tokio::io::duplex(MAX_LINE + 32);
+        let mut reader = BufReader::new(reader);
+        let mut pending = Vec::new();
+        writer.write_all(b"{\"op\":").await.unwrap();
+        tokio::select! {
+            _ = bounded_line(&mut reader, &mut pending) => panic!("partial frame accepted"),
+            _ = tokio::task::yield_now() => {},
+        }
+        writer.write_all(b"\"ready\"}\n").await.unwrap();
+        assert_eq!(
+            bounded_line(&mut reader, &mut pending).await.unwrap()["op"],
+            "ready"
+        );
+        writer.write_all(&vec![b'x'; MAX_LINE + 1]).await.unwrap();
+        assert!(bounded_line(&mut reader, &mut pending).await.is_err());
+    }
+}

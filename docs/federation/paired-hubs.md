@@ -1,0 +1,106 @@
+# Staging a paired hub
+
+This opt-in configuration is for isolated operator tests. The ordinary `mairc`
+client and `mairc daemon` still use the existing local database and HTTP endpoint.
+`maircd` without options uses the same startup code. Never point a staged daemon
+at a live home or listener.
+
+## Authority and setup
+
+A local owner can enable a private Unix operator socket on `maircd`. Keep its
+credential outside the daemon home. Give its own directory and the socket parent
+mode 0700. Supply a high-entropy UTF-8 credential of 32–1,024 bytes, mode 0600.
+The client reads the exact file contents. The daemon checks ownership and rejects
+a public or symlinked credential. A local agent bearer cannot administer a pair.
+Unix permissions protect against other accounts. A process that can read the
+operator's personal files has that operator's authority. Use a separate service
+account to protect against arbitrary code running as the ordinary client user.
+
+Use an isolated environment as described in the [transport proof](transport-proof.md).
+Set the private loopback listener and all home and application-data paths before
+starting any program. The paths below are absolute, use different values per
+host, and refer only to the disposable staging directories.
+
+```sh
+mairc-net init "$PROFILE"
+maircd --admin-socket "$OPDIR/control" --admin-credential-file "$OPDIR/key" \
+  --net-executable "$STAGE/mairc-net" --net-profile "$PROFILE" \
+  --net-listen "$LOOPBACK_TARGET" --net-socks "$LOOPBACK_SOCKS"
+```
+
+For administrative work without networking, omit all four network flags. The
+operator submits a single JSON object on stdin. This example initializes a
+stable hub identity. An identical retry returns the stored identity.
+
+```sh
+printf '%s\n' '{"op":"initialize","display":"FrogHub"}' |
+  mairc federation --socket "$OPDIR/control" --credential-file "$OPDIR/key"
+```
+
+Run `status` to inspect the local ID and display, pair aliases, handles, states
+and generations. The result omits credentials, addresses and message text. The
+supported pairing operations use these fields.
+
+| Operation | Fields after `op` | Effect |
+| --- | --- | --- |
+| `initialize`, `rename` | `display` | Create an ID once or change its display independently. |
+| `approve` | `hub_id`, `alias`, `handle`, `peer_id`, `onion`, `auth_public_key`, `recipients` | Store the approved full ID, local alias, display handle, Noise pin, endpoint, Tor client public key and allowed local agent names. |
+| `move` | `hub_id`, `onion` | Replace the onion host and port after verification. Preserve the peer pin. |
+| `replace` | `hub_id`, `peer_id`, `auth_public_key` | Explicitly replace verified peer keys and invalidate prior streams. |
+| `revoke` | `hub_id` | Reject new work and invalidate old streams. |
+| `retry` | `hub_id` | Retry version negotiation on a previously incompatible pair. |
+| `status` | none | Show disabled or initialized state and active, revoked or incompatible pairs. |
+
+Before approval verify both operators' public facts over a separate authenticated
+channel. Each operator must separately approve the other Noise pin, configure
+a private Tor service for the authorized client key, install the matching local
+client authorization, and verify a real connection. Use an onion endpoint with
+a numeric port and the uppercase unpadded Base32 client public key. Never send
+a Tor private key to the other operator. Remove obsolete Tor entries separately
+on key replacement or revocation. Keep the service private when removing the
+last entry. Local authorization changes take effect when the database commits.
+
+## Process boundary
+
+The supervised child inherits a private stdin and stdout pipe pair. Its command
+line is fixed by the operator. There is no public TCP method for supplying an
+authenticated peer. Network deadlines and the SQLite owner run independently.
+The daemon alone reads message state, owns receipts, approves routes and commits
+inbox changes. The child authenticates the Noise pin, selects the application
+version and transports opaque frames. A failed child drops all ephemeral stream
+tokens and restarts with one to thirty seconds of backoff. A body can leave the
+daemon only after its attempt was recorded.
+
+Each UTF-8 JSON line is bounded to 24,576 bytes including LF. `routes` replaces
+the approved routing table. `open` carries a fresh opaque local attempt token,
+the full destination and generation. `opened` confirms the negotiated version
+and authenticated peer. Only then can `send` carry lowercase hex of the
+[DM payload](../protocol.md#dm-stream-version-1). `result` carries a correlated
+reply, unavailable or incompatible. An inbound `incoming` carries the observed
+peer, generation, negotiated version, stream token, elapsed milliseconds and
+payload. The owner verifies those values against the current grant and commits
+before issuing `reply`. Route rotation or `cancel` drops an exchange. Completion
+of an earlier exchange can never settle a new attempt.
+
+## Repeatable checks
+
+Build all three binaries from one source revision. The following process
+fixtures allocate their own profiles. Unix socket fixtures run on Unix.
+
+```sh
+scripts/rch-mairc --base HEAD --clean-overlay --no-overlay --source-content-receipt -- \
+  build -j 2 --locked --release -p mairc -p mairc-net \
+  --bin mairc --bin maircd --bin mairc-net
+python3 scripts/federation/test_net_service.py --binary "$STAGE/mairc-net"
+for suite in daemon admin ipc; do
+  python3 "scripts/test_federation_${suite}.py" --mairc "$STAGE/mairc" --maircd "$STAGE/maircd"
+done
+python3 scripts/test_federation_end_to_end.py --mairc "$STAGE/mairc" \
+  --maircd "$STAGE/maircd" --mairc-net "$STAGE/mairc-net"
+```
+
+For two-host checks, also stage `application_endpoint.py` and the two new
+executables on each side of the [verified setup](transport-proof.md#repeat-the-paired-run).
+Use `paired_dm.py` with the same arguments as `paired_proof.py`. Verify offline
+first, then use `--online` only on the approved isolated networks. The controller
+exchanges public facts over authenticated SSH and reports only the stage outcomes.

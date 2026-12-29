@@ -278,7 +278,13 @@ fn write_occurrence(out: &mut Vec<u8>, name: &str, message: &Message, push: bool
     }
     out.extend_from_slice(br#""from":"#);
     write_string(out, &message.sender);
-    if !message.machine.is_empty() {
+    if let Some(origin) = &message.origin {
+        out.extend_from_slice(br#","origin":{"hubId":"#);
+        write_string(out, &origin.hub_id);
+        out.extend_from_slice(br#","handle":"#);
+        write_string(out, &origin.handle);
+        out.push(b'}');
+    } else if !message.machine.is_empty() {
         out.extend_from_slice(br#","machine":"#);
         write_string(out, &message.machine);
     }
@@ -756,6 +762,30 @@ mod tests {
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
+    }
+
+    #[test]
+    fn remote_pm_origin_is_structured_in_poll_and_push() {
+        let message = Message {
+            id: 7,
+            sender: "bob".into(),
+            kind: "pm".into(),
+            body: "hi".into(),
+            origin: Some(crate::core::FederationOrigin {
+                hub_id: "a".repeat(32),
+                handle: "FrogHub-0fH72iL".into(),
+            }),
+            ..Default::default()
+        };
+        for push in [false, true] {
+            let mut bytes = Vec::new();
+            write_occurrence(&mut bytes, "mairc.pm", &message, push);
+            let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(event["data"]["origin"]["hubId"], "a".repeat(32));
+            assert_eq!(event["data"]["origin"]["handle"], "FrogHub-0fH72iL");
+            assert_eq!(event["data"]["line"], "pm bob [hub FrogHub-0fH72iL]: hi");
+            assert!(event["data"].get("machine").is_none());
+        }
     }
 
     #[test]

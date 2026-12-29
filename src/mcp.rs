@@ -121,6 +121,7 @@ pub(crate) struct Server {
     modern_list: Vec<u8>,
     discover: Vec<u8>,
     events: bool,
+    events_list: Vec<u8>,
     resources: bool,
 }
 
@@ -130,6 +131,18 @@ impl Server {
         Self::new("mairc", crate::VERSION, tools::all())
             .with_events()
             .with_resources()
+    }
+
+    /// Prepare an opt-in catalogue with paired DM status and typed origin metadata.
+    pub(crate) fn federated() -> Self {
+        let mut server = Self::new("mairc", crate::VERSION, tools::federated())
+            .with_events()
+            .with_resources();
+        let mut events: serde_json::Value =
+            serde_json::from_str(events::EVENTS_LIST).expect("static Events catalogue");
+        events["events"][0]["payloadSchema"]["properties"]["origin"] = origin_schema();
+        server.events_list = events.to_string().into_bytes();
+        server
     }
 
     /// Creates a server and pre-renders its stable catalogues.
@@ -148,6 +161,7 @@ impl Server {
             modern_list,
             discover: discover_result(name, version, false, false, CACHE_TTL),
             events: false,
+            events_list: events::EVENTS_LIST.as_bytes().to_vec(),
             resources: false,
         }
     }
@@ -327,7 +341,7 @@ impl Server {
                 params.unwrap_or(b""),
             )),
             _ if self.events => match method {
-                "events/list" => modern(response(id, true, events::EVENTS_LIST.as_bytes())),
+                "events/list" => modern(response(id, true, &self.events_list)),
                 "events/poll" => modern(events::poll(backend, sess, id, params.unwrap_or(b""))),
                 "events/subscribe" | "events/unsubscribe" => {
                     modern(failure(id, true, CODE_UNSUPPORTED, "unsupported"))
@@ -524,6 +538,7 @@ fn discover_result(name: &str, version: &str, events: bool, tasks: bool, ttl: &s
 
 fn tool_list(catalogue: &[tools::Tool], modern: bool) -> Vec<u8> {
     let mut out = br#"{"tools":["#.to_vec();
+    let federated = catalogue.iter().any(|tool| tool.name == "irc_dm_status");
     for (index, tool) in catalogue.iter().enumerate() {
         if index > 0 {
             out.push(b',');
@@ -535,12 +550,47 @@ fn tool_list(catalogue: &[tools::Tool], modern: bool) -> Vec<u8> {
         out.extend_from_slice(br#","inputSchema":"#);
         out.extend_from_slice(tool.input_schema.as_bytes());
         if modern {
-            out.extend_from_slice(modern_tool_metadata(tool.name).as_bytes());
+            let metadata = if federated && matches!(tool.name, "irc_send" | "irc_read") {
+                federation_metadata(tool.name)
+            } else {
+                modern_tool_metadata(tool.name)
+            };
+            out.extend_from_slice(metadata.as_bytes());
         }
         out.push(b'}');
     }
     out.extend_from_slice(b"]}");
     out
+}
+
+fn origin_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type":"object",
+        "properties":{"hubId":{"type":"string","pattern":"^[0-9a-f]{32}$"},"handle":{"type":"string"}},
+        "required":["hubId","handle"],
+    })
+}
+
+fn federation_metadata(name: &str) -> String {
+    let metadata = modern_tool_metadata(name);
+    let mut object: serde_json::Value =
+        serde_json::from_str(&format!("{{{}}}", &metadata[1..])).expect("static tool metadata");
+    let fields = &mut object["outputSchema"]["anyOf"][0]["properties"];
+    if name == "irc_send" {
+        fields["outcome"]["enum"]
+            .as_array_mut()
+            .expect("send outcomes")
+            .push("queued".into());
+        fields["federationMessageId"] =
+            serde_json::json!({"type":"string","pattern":"^[0-9a-f]{32}$"});
+    } else {
+        let mut item = origin_schema();
+        item["properties"]["index"] = serde_json::json!({"type":"integer","minimum":0});
+        item["required"] = serde_json::json!(["index", "hubId", "handle"]);
+        fields["origins"] = serde_json::json!({"type":"array","items":item});
+    }
+    let obj = object.to_string();
+    format!(",{}", &obj[1..obj.len() - 1])
 }
 
 /// Returns modern output schema and annotation metadata for a known tool.
@@ -554,6 +604,10 @@ pub(crate) fn modern_tool_metadata(name: &str) -> String {
         "irc_send" => (
             r#"{"type":"object","properties":{"outcome":{"type":"string","enum":["sent","sent_demoted","topic_set","topic_cleared"]},"messageId":{"type":"integer"},"acceptedAt":{"type":"integer"},"message":{"type":"object","properties":{"v":{"type":"integer"},"kind":{"type":"string"},"id":{"type":"string"},"corr":{"type":"string"},"state":{"type":"string"},"sev":{"type":"string"},"reply_to":{"type":"string"},"ref":{"type":"string"},"ttl":{"type":"integer"}},"required":["v","kind","id","corr"]}},"required":["outcome"]}"#,
             r#"{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false}"#,
+        ),
+        "irc_dm_status" => (
+            r#"{"type":"object","properties":{"outcome":{"type":"string","enum":["queued","accepted","rejected","expired","unconfirmed"]},"federationMessageId":{"type":"string","pattern":"^[0-9a-f]{32}$"}},"required":["outcome","federationMessageId"]}"#,
+            r#"{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true}"#,
         ),
         "irc_read" => (
             LINES,

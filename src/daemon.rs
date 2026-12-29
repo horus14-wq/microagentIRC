@@ -39,10 +39,10 @@ fn digest(input: &str) -> String {
     hex::encode(Sha256::digest(input.as_bytes()))
 }
 
-struct Server {
+pub(crate) struct Server {
     paths: Paths,
     file: File,
-    hub: Hub,
+    pub(crate) hub: Hub,
     protocol: crate::mcp::Server,
     seats: Sessions,
     auth: Auth,
@@ -50,6 +50,7 @@ struct Server {
     start: i64,
     who_calls: u64,
     changes: watch::Sender<()>,
+    pub(crate) federation: crate::federation::dispatch::Driver,
 }
 
 impl Server {
@@ -57,11 +58,14 @@ impl Server {
         log(&self.file, message);
     }
 
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         self.changes.send_replace(());
     }
 
     fn tick(&mut self) {
+        if self.hub.federation_enabled && crate::federation::maintain(&mut self.hub).is_err() {
+            self.log("error: prune federation");
+        }
         if self.hub.prune().is_err() {
             self.log("error: prune")
         }
@@ -92,6 +96,7 @@ impl Server {
             start,
             who_calls: 0,
             changes: watch::channel(()).0,
+            federation: Default::default(),
         };
         server.refresh()?;
         Ok(server)
@@ -101,10 +106,11 @@ impl Server {
 // One short operation at a time. Socket and child process waits run elsewhere.
 type Job = Box<dyn FnOnce(&mut Server) + Send>;
 #[derive(Clone)]
-struct Dispatch {
+pub(crate) struct Dispatch {
     tx: mpsc::Sender<Job>,
-    stop: CancellationToken,
+    pub(crate) stop: CancellationToken,
     waiters: Arc<Semaphore>,
+    pub(crate) federation_changed: Arc<tokio::sync::Notify>,
 }
 impl Dispatch {
     fn start(mut server: Server, clock: fn() -> i64) -> (Self, tokio::task::JoinHandle<()>) {
@@ -113,6 +119,7 @@ impl Dispatch {
             tx,
             stop: CancellationToken::new(),
             waiters: Arc::new(Semaphore::new(128)),
+            federation_changed: Arc::new(tokio::sync::Notify::new()),
         };
         let owner = tokio::task::spawn_blocking(move || {
             while let Some(job) = rx.blocking_recv() {
@@ -125,7 +132,7 @@ impl Dispatch {
         (dispatch, owner)
     }
 
-    async fn call<T: Send + 'static>(
+    pub(crate) async fn call<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Server) -> T + Send + 'static,
     ) -> Option<T> {
@@ -232,6 +239,13 @@ impl Drop for PidFile {
 }
 
 pub(crate) async fn run() -> Result<(), String> {
+    run_with(None).await
+}
+
+/// Start the ordinary daemon or an explicitly configured federation daemon.
+pub(crate) async fn run_with(
+    federation: Option<crate::federation::ipc::Options>,
+) -> Result<(), String> {
     let paths = config::resolve_paths()?;
     config::ensure_home(&paths)?;
     let file = private_file()
@@ -239,7 +253,7 @@ pub(crate) async fn run() -> Result<(), String> {
         .append(true)
         .open(&paths.log)
         .map_err(|e| e.to_string())?;
-    let result = serve(paths, &file).await;
+    let result = serve(paths, &file, federation).await;
     if let Err(e) = &result {
         log(&file, &format!("fatal: {e}"));
     }
@@ -264,7 +278,11 @@ fn remove_stale_pid(path: &Path, file: &File) {
     }
 }
 
-async fn serve(paths: Paths, file: &File) -> Result<(), String> {
+async fn serve(
+    paths: Paths,
+    file: &File,
+    federation: Option<crate::federation::ipc::Options>,
+) -> Result<(), String> {
     remove_stale_pid(&paths.pid, file);
     let settings = config::load(&paths.config)?;
     if !settings.hub.is_empty() {
@@ -278,13 +296,27 @@ async fn serve(paths: Paths, file: &File) -> Result<(), String> {
     let listener = match TcpListener::bind(&addr).await {
         Ok(l) => l,
         Err(e) if e.kind() == io::ErrorKind::AddrInUse && healthy(&addr).await => {
+            if federation.is_some() {
+                return Err(
+                    "daemon already running without requested federation configuration".into(),
+                );
+            }
             log(file, "already running");
             return Ok(());
         }
         Err(e) => return Err(e.to_string()),
     };
     let hub = Hub::open(&paths.db, settings)?;
-    let server = Server::open(paths, file.try_clone().map_err(|e| e.to_string())?, hub)?;
+    let mut server = Server::open(paths, file.try_clone().map_err(|e| e.to_string())?, hub)?;
+    if federation.is_some() {
+        crate::federation::migrate(&server.hub.db)?;
+        server.hub.federation_enabled = true;
+        server.protocol = crate::mcp::Server::federated();
+    }
+    let admin = match &federation {
+        Some(options) => Some(crate::federation::admin::bind(options, &server.paths.home).await?),
+        None => None,
+    };
     let mut pid = private_file()
         .create(true)
         .truncate(true)
@@ -298,6 +330,14 @@ async fn serve(paths: Paths, file: &File) -> Result<(), String> {
 
     let mut tasks = JoinSet::new();
     tasks.spawn(dispatch.clone().maintain());
+    if let Some(options) = federation {
+        if let Some(admin) = admin {
+            tasks.spawn(crate::federation::admin::serve(admin, dispatch.clone()));
+        }
+        if let Some(network) = options.network {
+            tasks.spawn(crate::federation::ipc::supervise(network, dispatch.clone()));
+        }
+    }
     if let Some(bin) = bridge_path() {
         tasks.spawn(dispatch.clone().bridge(bin));
     }

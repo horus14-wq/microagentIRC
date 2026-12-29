@@ -4,10 +4,11 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
+last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
 last_checked_scope: src, assets/install, sdk/typescript, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: handler, resource: ../../src/daemon/http.rs, title: "src/daemon/http.rs" }
   - { id: daemon, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
   - { id: bridge, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
@@ -57,6 +58,10 @@ flowchart LR
     D -->|"exec prime-agent send"| PA["Prime Agent"]
     INS["mairc install"] -->|"writes user files"| CFG["CLI config files"]
 ```
+
+## Paired private messages
+
+The Unix operator socket requires a separate private credential. The supervised network child uses inherited pipes and is restricted to approved stream operations. Ordinary agents can send to one qualified recipient and inspect their own status. No agent bearer grants administration or network ingress.[^paired-hubs]
 
 ## Auth modes at a glance
 
@@ -465,3 +470,5 @@ See also: [database](04-database.md), [install and first run](flows/install-and-
 [^piext]: [assets/install/pi_extension.js](../../assets/install/pi_extension.js)
 [^sdkts]: [sdk/typescript/src/index.ts](../../sdk/typescript/src/index.ts)
 [^compat]: [docs/compat.md](../../docs/compat.md)
+
+[^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)

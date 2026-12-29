@@ -1,0 +1,25 @@
+{
+  "maxStreams": 32,
+  "maxPeerStreams": 4,
+  "retryHorizonMs": 300000,
+  "streamLeaseMs": 30000,
+  "receiptRetentionMs": 332000,
+  "attempts": [
+    {
+      "reply": "retry",
+      "afterExpiry": "expired"
+    },
+    {
+      "reply": "missing",
+      "afterExpiry": "unconfirmed"
+    },
+    {
+      "reply": "accepted",
+      "afterExpiry": "accepted"
+    },
+    {
+      "reply": "rejected",
+      "afterExpiry": "rejected"
+    }
+  ]
+}
