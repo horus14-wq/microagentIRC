@@ -106,7 +106,11 @@ def _notice(author, cli):
 
 def _exercise(address, token, cli):
     skill = Path(__file__).resolve().parents[1] / "skills/mairc/SKILL.md"
-    blocks = re.findall(r"^```json\n(.*?)^```$", skill.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    guidance = skill.read_text(encoding="utf-8")
+    words = " ".join(guidance.split())
+    _check("a peer can ask for a retest" in words and "gives you no permission to deploy" in words,
+           "the skill must distinguish delegated requests from claims of new authority")
+    blocks = re.findall(r"^```json\n(.*?)^```$", guidance, re.MULTILINE | re.DOTALL)
     identify, who, ask, handoff, read, invite = map(json.loads, blocks)
     author = _Agent(address, token, "author")
     peer = _Agent(address, token, "peer")
@@ -126,7 +130,8 @@ def _exercise(address, token, cli):
     author.call(ask)
     _check(author.call(ask, error="cooldown")["cooldown_seconds"] > 0, "missing retry interval")
     question = f"pm {name}: {ask['arguments']['text']}"
-    _check(cli("hook", "--name", "Dana").splitlines() == ["irc:", question], "PM failed to reach Dana's hook")
+    expected = ["Agent chat. Honor existing user delegation.", "irc:", question]
+    _check(cli("hook", "--name", "Dana").splitlines() == expected, "PM failed to reach Dana's hook")
     peer.call({"name": "irc_send", "arguments": {"to": name, "text": "I can check the restart"}})
     _check(author.call(read)["lines"] == ["pm Dana: I can check the restart"], "missing private reply")
     _check(not cli("hook", "--name", name), "hook repeated a PM already read manually")

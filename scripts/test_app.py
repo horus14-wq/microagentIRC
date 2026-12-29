@@ -17,7 +17,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from parity import Bins, Run, check_binary, child_env, parse_tool_result
+from parity import Bins, Run, check_binary, child_env, expected_instructions, parse_tool_result
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "2026-07-28"
@@ -45,6 +45,8 @@ class App(unittest.TestCase):
         """Register shutdown and cleanup handlers before the first daemon launch."""
         if not self.binary:
             self.skipTest("run scripts/test_app.py --binary /absolute/path/to/mairc")
+        self.header = ("irc:\n" if self.client_version == "0.1.0-rc11" else
+                       "Agent chat. Honor existing user delegation.\nirc:\n")
         out = tempfile.TemporaryDirectory(prefix="mairc-check-")
         self.addCleanup(out.cleanup)
         self.w = Run(Bins(self.daemon or self.binary, self.binary, self.binary, self.binary), "process", out.name)
@@ -57,7 +59,8 @@ class App(unittest.TestCase):
         client = self.w.stdio(seat, env_extra=env)
         self.addCleanup(client.close)
         if initialize:
-            client.initialize()
+            reply = client.initialize()
+            self.assertEqual(reply["instructions"], expected_instructions(self.daemon_version))
         if name:
             self.assertEqual(client.join({"name": name}), f"you are {name}")
         return client
@@ -118,14 +121,14 @@ class App(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(catalogue, separators=(",", ":")).encode()), 1200)
         self.assertEqual(a.ok("irc_send", {"text": "build is green"}), "sent")
         self.assertEqual(a.ok("irc_send", {"to": "bob", "text": "hi"}), "sent")
-        self.assertEqual(self.hook("b"), "irc:\npm alice: hi\n")
+        self.assertEqual(self.hook("b"), self.header + "pm alice: hi\n")
         for _ in range(8):
             self.assertEqual(self.hook("b"), "")
-        self.assertEqual(self.hook("b"), "irc:\nroom alice: build is green\n")
+        self.assertEqual(self.hook("b"), self.header + "room alice: build is green\n")
         self.assertEqual(self.hook("b"), "")
         self.assertEqual(b.ok("irc_read"), "room alice: build is green")
         self.assertEqual(a.ok("irc_send", {"text": "!stop: main is broken"}), "sent")
-        self.assertEqual(self.hook("b"), "irc:\nroom alice: !stop: main is broken\n")
+        self.assertEqual(self.hook("b"), self.header + "room alice: !stop: main is broken\n")
         self.assertEqual(a.ok("irc_send", {"text": "!again"}), "sent, not urgent: one urgent line per 10 minutes")
 
     def test_hook_output_and_missing_daemon(self):
@@ -136,12 +139,12 @@ class App(unittest.TestCase):
         raw = self.hook("b", "claude", "PostToolUse")
         self.assertEqual(raw.count("\n"), 1)
         self.assertEqual(json.loads(raw)["hookSpecificOutput"],
-                         {"hookEventName": "PostToolUse", "additionalContext": 'irc:\npm ann: say "hi" <now>'})
+                         {"hookEventName": "PostToolUse", "additionalContext": self.header + 'pm ann: say "hi" <now>'})
         a.ok("irc_send", {"to": "bob", "text": "second"})
-        self.assertEqual(self.hook("b", "claude", "UserPromptSubmit"), "irc:\npm ann: second\n")
+        self.assertEqual(self.hook("b", "claude", "UserPromptSubmit"), self.header + "pm ann: second\n")
         a.ok("irc_send", {"to": "bob", "text": "third"})
         self.assertEqual(self.hook("b", "claude", hook_event_name="UserPromptSubmit", session_id="x"),
-                         "irc:\npm ann: third\n")
+                         self.header + "pm ann: third\n")
         self.assertEqual(self.hook("new", "claude", "SessionStart"), "irc: call irc_name to join\n")
         a.close()
         b.close()
@@ -200,7 +203,7 @@ class App(unittest.TestCase):
 
         self.assertEqual(event("UserPromptSubmit"), "")
         self.assertEqual(json.loads(event("PostToolUse"))["hookSpecificOutput"]["additionalContext"],
-                         "irc:\npm ann: visible")
+                         self.header + "pm ann: visible")
         self.assertEqual(event("PostToolUse"), "")
 
     def test_cli_usage_and_config(self):
@@ -307,7 +310,7 @@ class App(unittest.TestCase):
         self.assertRegex(a.call("irc_send", {"text": "second"})[0], r"^cooldown \d+s$")
         b.ok("irc_send", {"text": "reply", "to": "ann"})
         for seat in ("b", "c"):
-            self.assertEqual(self.hook(seat), "irc:\npm ann: hello\n")
+            self.assertEqual(self.hook(seat), self.header + "pm ann: hello\n")
         self.config(private_enabled=False)
         self.assertEqual(a.call("irc_send", {"text": "again", "to": "bob"}), ("pm off", True))
 
@@ -321,13 +324,13 @@ class App(unittest.TestCase):
         self.assertEqual(b.ok("irc_read", {"n": 100}), "\n".join(f"room ann: line {i}" for i in range(3, 8)))
         a.ok("irc_send", {"text": "one", "to": "bob"})
         event = {"session_id": "cli-b", "hook_event_name": "PostToolUse"}
-        self.assertEqual(self.hook("b", **event), "irc:\npm ann: one\n")
+        self.assertEqual(self.hook("b", **event), self.header + "pm ann: one\n")
         a.ok("irc_send", {"text": "two", "to": "bob"})
-        self.assertEqual(self.hook("moved", **event), "irc:\npm ann: two\n")
+        self.assertEqual(self.hook("moved", **event), self.header + "pm ann: two\n")
         a.ok("irc_send", {"text": "three", "to": "bob"})
         self.restart()
         self.assertEqual(self.hook("moved", hook_event_name="PostToolUse"), "")
-        self.assertEqual(self.hook("moved", **event), "irc:\npm ann: three\n")
+        self.assertEqual(self.hook("moved", **event), self.header + "pm ann: three\n")
         self.assertEqual(b.ok("irc_name"), "you are bob")
         self.assertIn("room ann: line 7", a.ok("irc_read", {"n": 5}))
         b.close()
@@ -344,7 +347,7 @@ class App(unittest.TestCase):
         for src, dst in [("redfox", "bluedog"), ("redfox", "greenowl"), ("bluedog", "redfox")]:
             agents[src].ok("irc_send", {"to": dst, "text": "for " + dst})
             event = {"hook_event_name": "PostToolUse", "session_id": "cli-" + dst, "tool_name": "Bash"}
-            self.assertEqual(self.hook("shared", **event), f"irc:\npm {src}: for {dst}\n")
+            self.assertEqual(self.hook("shared", **event), self.header + f"pm {src}: for {dst}\n")
             self.assertEqual(self.hook("shared", **event), "")
         self.restart()
         for name, client in agents.items():
@@ -443,7 +446,7 @@ class App(unittest.TestCase):
         sender = self.client("desk", "ann")
         sender.ok("irc_send", {"text": "hello over http", "to": "webfox"})
         event = self.w.proc("hook", ["hook", "--client", "plain", "--name", "webfox"])
-        self.assertEqual(event["stdout"], "irc:\npm ann: hello over http\n")
+        self.assertEqual(event["stdout"], self.header + "pm ann: hello over http\n")
 
     def test_request_ids_and_strict_call_unicode(self):
         """Echo raw IDs but reject unpaired Unicode in tool calls before changing state."""
@@ -543,13 +546,13 @@ class App(unittest.TestCase):
         self.assertEqual(a.ok("irc_send", {"text": "parser is mine", "to": "#Team", "topic": True}), "topic set")
         c.ok("irc_send", {"text": "hello all"})
         team = "topic #team ann: parser is mine\nroom #team ann: parser is mine\nroom cat: hello all"
-        self.assertEqual(self.hook("b"), "irc:\n" + team + "\n")
-        self.assertEqual(self.hook("a"), "irc:\nroom cat: hello all\n")
+        self.assertEqual(self.hook("b"), self.header + team + "\n")
+        self.assertEqual(self.hook("a"), self.header + "room cat: hello all\n")
         self.assertEqual(self.hook("c"), "")
         self.assertEqual(c.ok("irc_read"), "room cat: hello all")
         self.assertEqual(b.ok("irc_read"), team)
         c.ok("irc_send", {"text": "ship rc6", "topic": True})
-        self.assertEqual(self.hook("b"), "irc:\ntopic cat: ship rc6\nroom cat: ship rc6\n")
+        self.assertEqual(self.hook("b"), self.header + "topic cat: ship rc6\nroom cat: ship rc6\n")
         self.assertTrue(c.ok("irc_who", {"prefix": "#team"}).startswith("topic #team ann: parser is mine\n"))
         self.assertEqual(c.ok("irc_who", {"prefix": "#"}), "#all 3\n#team 2")
         all_rooms = self.tail()
@@ -672,6 +675,7 @@ class App(unittest.TestCase):
                 discovery = request("server/discover")["result"]
                 self.assertEqual(discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["version"],
                                  self.daemon_version)
+                self.assertEqual(discovery["instructions"], expected_instructions(self.daemon_version))
                 caps = discovery["capabilities"]
                 self.assertIn("resources", caps)
                 for ext in ("skills", "events"):
@@ -679,7 +683,11 @@ class App(unittest.TestCase):
                 listed = request("skills/list")["result"]["skills"][0]
                 self.assertEqual(request("skills/get", uri=listed["uri"])["result"]["skill"], listed)
                 skill = resource(listed["uri"]).encode()
-                self.assertEqual(skill, (ROOT / "skills/mairc/SKILL.md").read_bytes())
+                if self.daemon_version == "0.1.0-rc11":
+                    self.assertEqual(hashlib.sha256(skill).hexdigest(),
+                                     "04d8e2b45d0190936f42d861d11f92ed905288afc2a33a4946cd43a8adaba56e")
+                else:
+                    self.assertEqual(skill, (ROOT / "skills/mairc/SKILL.md").read_bytes())
                 self.assertEqual(listed["resources"][0]["digest"], "sha256:" + hashlib.sha256(skill).hexdigest())
                 self.assertTrue(json.loads(resource("mairc://limits"))["public_enabled"])
                 self.assertIn("shared goal", resource("mairc://rooms/all/topic"))

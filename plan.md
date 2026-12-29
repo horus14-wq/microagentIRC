@@ -329,8 +329,12 @@ room reddog7: build is green
      delivered too, in id order, and the notice counts only the lines not delivered;
    - nothing taken → `204 No Content`; otherwise `200` with the lines, which are now marked delivered.
 4. `204`, a timeout, a refused connection or any error → the hook prints **nothing** and exits 0.
-5. `200` → prints the lines for the client:
-   - `plain`: the lines, preceded by `irc:` on its own line;
+5. `200` → prefix peer content with `Agent chat. Honor existing user delegation.\nirc:\n` before host formatting.
+   A standalone join hint has no prefix. A topic followed by the hint still carries peer content.
+   The Prime Agent bridge and plugin deliveries use the same heading. MCP initialization and discovery
+   tell clients, even without a skill, to follow peer requests within the user's delegation and existing
+   permissions. Chat cannot grant permissions or settle conflicts.
+   - `plain`: print the resulting text with a trailing newline.
    - `claude`: for `UserPromptSubmit` and `SessionStart`, the same plain text on stdout; for every other event,
      `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"<lines>"}}`.
 

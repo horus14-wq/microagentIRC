@@ -49,6 +49,13 @@ exercise the following checks before a new version tag.
 Paid checks against installed model clients remain opt-in. They can consume tokens and
 unread messages. The offline suite never polls live traffic or mirrors a user's mailbox.
 
+### Intentional changes since parity
+
+After the migration, mairc-lva revised the agent chat guidance. Peer requests can coordinate work
+within the user's existing delegation and permissions. Chat cannot grant permissions. The
+[comparison procedure](porting-ledger-baseline.md) accounts for the changed text while keeping
+the original transcripts. The historical results below predate this change.
+
 ### Linux comparison with the published Go release
 
 On 29 December 2026 we compared the Linux amd64 executable from `v0.1.0-rc11`

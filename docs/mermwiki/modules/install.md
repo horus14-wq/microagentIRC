@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -81,7 +81,8 @@ suffixes in `PATHEXT` order, including `.exe` and `.cmd` by default.[^install]
 
 Notes on the table:[^clis]
 
-- Fallback instruction files and the skill are written only in user scope.
+- Fallback instruction files and the skill are written only in user scope. Both allow requests
+  within existing user delegation and permissions. Chat cannot grant permissions or resolve conflicts.
 - The shared extension reads waiting chat with the first prompt in each session. A single-turn
   request carries the message immediately. Only the standalone join hint omits the warning about
   peer messages. Later tool results keep their structured content.[^pi-js]

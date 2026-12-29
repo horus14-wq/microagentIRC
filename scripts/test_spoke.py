@@ -92,6 +92,8 @@ class Spoke(unittest.TestCase):
     binary = None
     measure = False
 
+    rc11 = False
+
     def setUp(self):
         """Keep all keys inside the private test directory and stop every listener."""
         if not self.binary:
@@ -134,10 +136,11 @@ class Spoke(unittest.TestCase):
         args = ("hook", "--client", "plain")
         self.assertEqual(self.invoke(*args, trusted=False), "")
         self.assertEqual(self.server.posts, [])
+        header = "irc:\n" if self.rc11 else "Agent chat. Honor existing user delegation.\nirc:\n"
         samples = []
         for _ in range(500 if self.measure else 1):
             start = time.perf_counter_ns()
-            self.assertEqual(self.invoke(*args), "irc:\npm owl: over tls\n")
+            self.assertEqual(self.invoke(*args), header + "pm owl: over tls\n")
             samples.append(time.perf_counter_ns() - start)
         self.assertEqual(self.server.posts, ["/v1/hook"] * len(samples))
         if self.measure:
@@ -157,7 +160,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, help="absolute path to mairc")
     parser.add_argument("--measure", action="store_true", help="measure 500 HTTPS hook launches separately")
+    parser.add_argument("--rc11", action="store_true", help="expect the published Go chat warning")
     args, rest = parser.parse_known_args()
+    Spoke.rc11 = args.rc11
     Spoke.binary = check_binary(args.binary, "--binary")
     Spoke.measure = args.measure
     unittest.main(argv=[__file__, *rest])

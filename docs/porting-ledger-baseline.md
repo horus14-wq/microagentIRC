@@ -38,7 +38,10 @@ scripts/check-migration "$scratch/mairc" "$PWD/target/release/mairc" "$scratch/e
 The runner verifies the reference version and the current manifest, then runs
 the process cases for each client and hub pairing. It checks CLI and discovery
 versions against the chosen binaries. The comparison permits the two declared
-release versions in metadata only. It keeps the original transcript files.
+release versions in metadata. For a release pair including rc11 and a different version,
+it also accounts for the exact mairc-lva changes to the hook heading and MCP initialization
+instructions. The process checks pin the wording per client and daemon, including the rc11
+embedded skill digest. Original transcripts retain the full text.
 To compare the same version byte for byte after normalizing volatile fields,
 run `python3 scripts/parity.py compare` without `--release-pair`.
 

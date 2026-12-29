@@ -371,7 +371,7 @@ impl Server {
             if let Ok(messages) = messages
                 && !messages.is_empty()
             {
-                let mut out = String::from("irc:");
+                let mut out = String::from(crate::hook::CHAT_HEADER);
                 for message in messages {
                     out.push('\n');
                     out.push_str(&message.line());

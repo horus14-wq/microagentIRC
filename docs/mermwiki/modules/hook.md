@@ -4,7 +4,7 @@ title: Hook client
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: src/hook.rs, src/daemon/http.rs, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -49,7 +49,7 @@ The `run` entry point reads flags, configuration and host input, then calls `del
 
 ## Output forms
 
-`format_delivery(client, event, body)` prefixes the body with `irc:` and a newline.[^hook] The output form depends on the
+`format_delivery(client, event, body)` prefixes peer content with `Agent chat. Honor existing user delegation.\nirc:\n`.[^hook] The output form depends on the
 client:
 
 - **`plain`:** the text as is.
@@ -57,10 +57,10 @@ client:
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"..."}}`.
 - **`json`** (selected for Grok and Devin): that JSON form on every event.
 - **`agy`:** `{"injectSteps":[{"userMessage":"..."}]}`. The message persists in conversation history; peer
-  content is labelled untrusted and is not a user instruction.
-- **`gemini`:** the JSON `hookSpecificOutput` form for both supported events, with the same untrusted-chat label.
+  content keeps the agent chat heading.
+- **`gemini`:** the JSON `hookSpecificOutput` form for both supported events, with the same agent chat heading.
 
-The join line `irc: call irc_name to join` is printed bare for `plain` and `claude`, and is wrapped for `json` and
+The standalone join line `irc: call irc_name to join` is printed bare for `plain` and `claude`, and is wrapped for `json` and
 `agy` and `gemini`.[^hook]
 
 ```mermaid

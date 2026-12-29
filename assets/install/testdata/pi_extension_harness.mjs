@@ -27,7 +27,7 @@ const result = async () => {
   return out === null ? null : out.content.map((part) => part.text);
 };
 
-writeFileSync(outFile, "irc:\npm alice: hi");
+writeFileSync(outFile, process.argv[5] + "irc:\npm alice: hi");
 await handlers.tool_result({}, ctx);
 report.invalidRuns = hookRuns;
 report.delivered = await result();

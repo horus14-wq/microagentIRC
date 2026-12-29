@@ -4,7 +4,7 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -138,7 +138,7 @@ The daemon's serialized dispatcher owns the server and its hub. Short jobs run o
 
 Prime Agent has no hooks. Every 5 seconds the bridge finds the live sessions whose hook session
 starts with `prime-agent:`.[^bridge] For each, it runs one counted hook event. If lines are due, it sends them
-with `prime-agent send <id> -- "irc:\n<lines>"` within 10 seconds. Lines are
+with `prime-agent send <id> -- "Agent chat. Honor existing user delegation.\nirc:\n<lines>"` within 10 seconds. Lines are
 delivered at most once: a failed send is logged, not retried.[^bridge]
 
 ## Who calls it, what it calls

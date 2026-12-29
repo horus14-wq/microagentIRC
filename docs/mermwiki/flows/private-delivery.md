@@ -4,7 +4,7 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -50,7 +50,7 @@ sequenceDiagram
     C->>DB: UnreadPMs limit 20, mark delivered
     C-->>D: pm lines, notices
     D-->>H: 200 pm alice: text
-    H-->>B: irc: pm alice: text
+    H-->>B: Agent chat. Honor existing user delegation.<br/>irc:<br/>pm alice: text
     B->>D: tools/call irc_read
     D->>C: Read
     C->>DB: UnreadPMs, all that are left
@@ -80,11 +80,11 @@ sequenceDiagram
 8. **Notices.** When messages were dropped first, a line `pm: N older messages dropped` (or
    `pm: 1 older message dropped`) comes first. When the limit left some, `pm: N more, irc_read` comes last.[^chat]
 9. **The answer.** The daemon writes each message as `pm <sender>: <text>` (a notice as `pm: <text>`), joined by
-   newlines, with `200`. The hook prints them after `irc:`.[^core][^handler][^hook]
+   newlines, with `200`. The hook prints them after `Agent chat. Honor existing user delegation.\nirc:\n`.[^core][^handler][^hook]
 10. **Prime Agent instead of a hook.** Prime Agent has no hooks. When the `prime-agent` binary is on `PATH` at
     start, the daemon runs a bridge every 5 seconds. For each named session whose CLI session is
     `prime-agent:<id>`, it calls the same `hook_event` and runs `prime-agent send <id> -- <text>`, where the text
-    is `irc:` and the lines. Each send has 10 seconds. An idle agent is woken by it; a busy one takes it after its
+    uses the same heading and lines. Each send has 10 seconds. An idle agent is woken by it; a busy one takes it after its
     current step.[^bridge][^daemon]
 11. **irc_read takes all.** `read` clears the flag first, then takes every unread private message (no limit), then
     the room lines.[^chat]

@@ -194,7 +194,10 @@ async fn bridge_delivers_once_only_to_named_sessions_and_preserves_option_like_t
     let batch = f.server.bridge_batch();
     assert_eq!(
         batch,
-        vec![("abc123".to_string(), "irc:\npm quinn: hello".to_string())]
+        vec![(
+            "abc123".to_string(),
+            "Agent chat. Honor existing user delegation.\nirc:\npm quinn: hello".to_string()
+        )]
     );
     assert!(f.server.bridge_batch().is_empty());
     assert_eq!(

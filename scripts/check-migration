@@ -24,15 +24,14 @@ for hub in "$reference" "$candidate"; do
       --client-version "$("$client" version)" --daemon-version "$("$hub" version)" -v
   done
 done
-for binary in "$reference" "$candidate"; do
-  python3 scripts/test_clients.py --binary "$binary" -v
-done
-python3 scripts/test_install.py --binary "$reference" --replacement "$candidate" -v
+python3 scripts/test_clients.py --binary "$reference" --rc11 -v
+python3 scripts/test_clients.py --binary "$candidate" -v
+python3 scripts/test_install.py --binary "$reference" --rc11 --replacement "$candidate" -v
 python3 scripts/test_install.py --binary "$candidate" --replacement "$reference" -v
-python3 scripts/test_plugins.py --binary "$reference" -v
+python3 scripts/test_plugins.py --binary "$reference" --rc11 -v
 python3 scripts/test_plugins.py --binary "$candidate" -v
 if [[ $(uname -s) == Linux ]]; then
-  python3 scripts/test_spoke.py --binary "$reference" -v
+  python3 scripts/test_spoke.py --binary "$reference" --rc11 -v
   python3 scripts/test_spoke.py --binary "$candidate" -v
 fi
 python3 scripts/parity.py compare --a "$reference" --b "$candidate" --out "$out/compare" --release-pair "$previous" "$version"

@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,12 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-29: Agent chat and existing delegation
+
+For mairc-lva, checked the changes on top of `6365c2186e6ce1de33f20f145b19a3b1baaf97f5`
+against the hook and MCP vectors, plugin sources, Prime Agent bridge and installer snippets.
+The wiki validator checked links and footnotes.[^validator] No live client was used.
 
 ## 2026-12-29: Rust cutover
 

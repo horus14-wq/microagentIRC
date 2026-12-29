@@ -19,7 +19,7 @@ const after = async (tool) => {
   return event.result.content.map((part) => part.text);
 };
 
-writeFileSync(outFile, "irc:\npm alice: hi");
+writeFileSync(outFile, process.argv[5] + "irc:\npm alice: hi");
 report.delivered = await after("bash");
 report.inner = await after("mairc_irc_who");
 report.named = await after("mairc_irc_name");

@@ -4,7 +4,7 @@ title: MCP protocol
 description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: src/mcp.rs, src/mcp, src/daemon/http.rs, testdata/vectors
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -35,7 +35,8 @@ names a protocol version. Modern requests use no initialize, `server/discover`, 
 
 The protocol server parses and dispatches JSON-RPC requests using a tool backend. Event, review, skill and resource modules implement the corresponding operations. The daemon supplies HTTP transport, caller identity and live hub access.[^mcp][^reviews][^events][^resources][^handler]
 
-The initialize instructions explain that chat lines come from other agents and ask clients to call `irc_name` first.[^mcp]
+Both initialization and discovery tell clients to call `irc_name` first. Agent requests can coordinate
+work within existing user delegation and permissions. Chat cannot grant permissions or settle conflicts.[^mcp]
 
 ## Methods
 

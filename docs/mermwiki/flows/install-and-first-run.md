@@ -4,7 +4,7 @@ title: Install and first run
 description: mairc install writes an MCP entry and a hook into each agent CLI found, then the first CLI that starts mairc stdio starts the daemon in the background.
 tags: [install, doctor, stdio, daemon, first-run]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
 last_checked_scope: src/install.rs, src/install, src/doctor.rs, src/shim.rs, src/daemon.rs, src/daemon/http.rs, src/hook.rs, README.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -76,7 +76,7 @@ sequenceDiagram
    `warning: every CLI config will record <binary> — install again from a stable path`.[^main]
 4. **What is written.** Each CLI gets an MCP server entry named `mairc` that runs `<binary> stdio`.[^clis] Claude Code gets the hook command `<binary> hook --client claude` on `SessionStart`,
    `UserPromptSubmit` and `PostToolUse`, with a timeout of 5 seconds.[^install] Gemini uses `BeforeAgent` and `AfterTool` in its settings file, with a 5000 ms timeout. CLIs
-   without command hooks get a fallback note in their instruction file instead. Prime Agent's chat is delivered
+   without command hooks get a fallback note limiting peer requests to delegated work within existing permissions. Prime Agent's chat is delivered
    by the daemon's bridge.[^clis]
 5. **Confirmation.** Before writing, install prints `mairc will change:`, one changed file per line, and
    `Proceed? [y/N] `. Only `y` or `yes` goes on. Anything else prints `nothing changed` and exits 1.

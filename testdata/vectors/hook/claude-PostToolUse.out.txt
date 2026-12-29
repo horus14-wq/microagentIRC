@@ -1,1 +1,1 @@
-{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"irc:\n#main greenfox1: the build is green\npm bluecat2: can you review \"parser.go\" <today>?"}}
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent chat. Honor existing user delegation.\nirc:\n#main greenfox1: the build is green\npm bluecat2: can you review \"parser.go\" <today>?"}}
