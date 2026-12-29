@@ -133,6 +133,9 @@ jobs:
             mkdir pkg && tar -xzf "${name}.tar.gz" -C pkg
           fi
           python ../scripts/verify-release.py "pkg/mairc${{ matrix.suffix }}" "${GITHUB_REF_NAME#v}"
+          if [[ "${{ matrix.goos }}-${{ matrix.goarch }}" == linux-amd64 ]]; then
+            python ../scripts/eval-skill.py --binary pkg/mairc
+          fi
 
   publish:
     name: publish verified assets
@@ -160,4 +163,4 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" mairc_* *.whl *.tgz SHA256SUMS \
             --verify-tag "${flags[@]}" --title "$GITHUB_REF_NAME" \
-            --notes 'Choose a binary for your OS and processor. Python and TypeScript SDKs are optional. Download SHA256SUMS alongside the files you chose and run `sha256sum --ignore-missing -c SHA256SUMS` on Linux. Run `mairc install` again to refresh agent hooks and skills.'
+            --notes 'Agents now get tested instructions for private questions, handoffs and reviews. The Python and TypeScript SDKs add send_private and sendPrivate for a single named peer. Download your platform archive and SHA256SUMS. Run `sha256sum --ignore-missing -c SHA256SUMS` on Linux. Run `mairc install` again to refresh agent hooks and skills.'

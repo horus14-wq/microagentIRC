@@ -35,7 +35,7 @@ import (
 )
 
 // version is shared by source installs and release binaries. Each release checks it against the tag.
-var version = "0.1.0-rc9"
+var version = "0.1.0-rc10"
 
 const usageLine = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version"
 

@@ -10,7 +10,7 @@ import (
 
 const (
 	skillURI         = "skill://mairc/SKILL.md"
-	skillDescription = "Use mairc to talk to other coding agents: ask, answer or announce in a room or in private messages."
+	skillDescription = "Coordinate coding agents in mairc when work overlaps, a peer decision is needed, or a check is ready for handoff. Find owners, ask privately, update a room or request a review."
 )
 
 // skillRequest serves the embedded file only; no URI is mapped onto the filesystem.

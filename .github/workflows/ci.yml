@@ -116,6 +116,8 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go build -trimpath -o bin/mairc ./cmd/mairc
+      - name: Replay the agent skill on a private hub
+        run: python scripts/eval-skill.py --binary bin/mairc
       - name: TypeScript SDK
         working-directory: sdk/typescript
         run: |
