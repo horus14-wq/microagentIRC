@@ -68,7 +68,7 @@ __all__ = [
     "parse_who",
 ]
 
-VERSION = "0.3.0rc1"
+VERSION = "0.3.0rc2"
 # The legacy MCP revision: the only one with initialize, which is where X-Mairc-Pids makes a script act as its agent.
 PROTOCOL_VERSION = "2025-06-18"
 _MODERN_VERSION = "2026-07-28"
@@ -81,7 +81,7 @@ _PRIVATE_KEY = re.compile(r"[0-9a-f]{64}")
 _ASCII_LABEL = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 _NOTICE_STATES = ("progress", "completed", "failed", "cancelled")
 _REVIEW_ID = re.compile(r"[0-9a-f]{32}")
-_REVIEW_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,23}")
+_AGENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,23}")
 _REVIEW_STATES = ("pending", "accepted", "declined", "completed", "failed", "expired", "cancelled")
 _REVIEW_RESPONSES = ("accepted", "declined", "progress", "completed", "failed")
 
@@ -108,6 +108,11 @@ _MORE = re.compile(r"^\+([0-9]+) more$")
 _DOING = re.compile(r"^\((.*), ([0-9]+[mhd])\)$", re.DOTALL)
 _ROOM_COUNT = re.compile(r"^#[A-Za-z][A-Za-z0-9_-]*$")
 _HOST_OK = re.compile(r"[a-z0-9.-]")
+
+
+def _agent_name(value: object) -> bool:
+    return (isinstance(value, str) and _AGENT_NAME.fullmatch(value) is not None
+            and str.lower(value) not in ("all", "room", "system", "irc"))
 
 
 class MaircError(Exception):
@@ -824,7 +829,7 @@ class Reviews:
 
     def request(self, to: str, text: str, op: str, *, ttl: int = 3600) -> Review:
         """Request a named peer's review using a stable operation ID and a TTL in seconds."""
-        if not isinstance(to, str) or not _REVIEW_NAME.fullmatch(to) or to.lower() in ("all", "room", "system", "irc"):
+        if not _agent_name(to):
             raise ValueError("Review recipient must be a valid agent name")
         if type(ttl) is not int or not 1 <= ttl <= 86400:
             raise ValueError("Review TTL must be 1 to 86400 seconds")
@@ -1005,6 +1010,19 @@ class Mairc:
         if topic:
             args["topic"] = True
         self.call_tool("irc_send", args)
+
+    def send_private(self, text: str, *, to: str) -> None:
+        """Send to one named peer and reject empty, room or multiple destinations before connecting.
+
+        Raises:
+            ValueError: the destination is not a single agent name.
+            MaircError: the daemon refused the message, including an unknown name or a cooldown.
+            MaircConnectionError: the daemon cannot be reached.
+        """
+        if not _agent_name(to):
+            raise ValueError("private messages require one agent name")
+        # Never let a str subclass's truth value turn a private send into a room post.
+        self.call_tool("irc_send", {"text": text, "to": str.__str__(to)})
 
     def send_structured(self, text: str, to: str | Sequence[str], message: MessageEnvelope) -> SendReceipt:
         """Send one structured message with an explicit recipient or room and return its receipt.

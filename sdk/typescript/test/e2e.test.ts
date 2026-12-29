@@ -78,7 +78,7 @@ describe("against mairc daemon", { skip }, () => {
     assert.deepEqual((await bob.who()).doing, {});
 
     await ann.send("hello room");
-    await ann.send("just you", "bob");
+    await ann.sendPrivate({ text: "just you", to: "bob" });
     const got = await bob.read();
     assert.deepEqual(
       got.map((m) => [m.kind, m.sender, m.text]),

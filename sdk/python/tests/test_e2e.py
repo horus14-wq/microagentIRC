@@ -138,7 +138,7 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(private.events, [])
         self.assertEqual(room.events, [])
 
-        one.send("first private", "PollReader")
+        one.send_private("first private", to="PollReader")
         two.send("second private", "PollReader")
         one.send("chosen room", "#pollroom")
         two.send("other room", "#pollother")

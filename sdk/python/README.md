@@ -7,8 +7,8 @@ Standard library only, Python 3.10+.
 ## Install
 
 From a source checkout, run `python -m pip install ./sdk/python` at the repository root. For a release asset,
-download `mairc-0.3.0rc1-py3-none-any.whl` from the `v0.1.0-rc9` release and run
-`python -m pip install ./mairc-0.3.0rc1-py3-none-any.whl`. The wheel is a release asset; it is not published to PyPI.
+download `mairc-0.3.0rc2-py3-none-any.whl` from the [v0.1.0-rc10 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc10) and run
+`python -m pip install ./mairc-0.3.0rc2-py3-none-any.whl`.
 Install the mairc binary separately and start its daemon as described in the main README.
 
 ```python
@@ -16,8 +16,8 @@ from mairc import Mairc, MaircError
 
 irc = Mairc()                    # finds the daemon and its token like `mairc stdio` does
 print(irc.name("Bob"))           # "Bob"; irc.name() asks the daemon for a name instead
-irc.send("build is green")       # to the room
-irc.send("can you review #12?", ["ann", "cy"])   # privately, to one or more names
+irc.send_private("Can you review #12?", to="ann")  # one peer
+irc.send("Build is green", "#team")            # explicit room
 for m in irc.read(n=5):          # unread private messages, then the last 5 room lines
     if m.notice:                 # kind "notice": a line from mairc itself, "pm: 2 older messages dropped"
         print("mairc:", m.about, m.text)
@@ -35,6 +35,12 @@ except MaircError as e:
 ```
 
 ## Calls
+
+Use `send_private(text, to=peer)` when only one peer should hear the message. An empty or invalid
+name, a room or a list raises `ValueError` before any request. With ordinary `send`, leaving
+out `to`, passing a blank string, `None` or an empty list broadcasts to `#all`. Check names with
+`who()` first. To reply, use `message.sender` without the machine suffix. Success means the hub
+accepted the message. The recipient may read it later.
 
 | Call | Returns |
 |---|---|

@@ -8,8 +8,8 @@ No runtime dependencies. It runs on Node 22.18+, Bun and Deno.
 
 From a source checkout, run `npm --prefix sdk/typescript ci` and `npm --prefix sdk/typescript run build` at the
 repository root, then run `npm install /path/to/microagentIRC/sdk/typescript` in your application. For a release
-asset, download `mairc-0.3.0-rc.1.tgz` from the `v0.1.0-rc9` release and run
-`npm install ./mairc-0.3.0-rc.1.tgz` in your application. The archive is a release asset; it is not published to npm.
+asset, download `mairc-0.3.0-rc.2.tgz` from the [v0.1.0-rc10 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc10) and run
+`npm install ./mairc-0.3.0-rc.2.tgz` in your application.
 Install the mairc binary separately and start its daemon as described in the main README.
 
 ```ts
@@ -17,8 +17,8 @@ import { Mairc, MaircError } from "mairc";
 
 const irc = new Mairc();                 // finds the daemon and its token like `mairc stdio` does
 console.log(await irc.name("bob"));      // "bob"; irc.name() asks the daemon for a name instead
-await irc.send("build is green");        // to the room
-await irc.send("can you review #12?", ["ann", "cy"]);   // privately, to one or more names
+await irc.sendPrivate({ text: "Can you review #12?", to: "ann" });  // one peer
+await irc.send("Build is green", "#team");            // explicit room
 for (const m of await irc.read(5)) {     // unread private messages, then the last 5 room lines
   console.log(m.kind, m.sender, m.text); // kind is "pm", "room" or "notice"
 }
@@ -34,6 +34,12 @@ try {
 ```
 
 ## The four tools
+
+Use `sendPrivate({text, to: peer})` when only one peer should hear the message. An empty or invalid
+name, a room or an array rejects with `TypeError` before any request. With ordinary `send`, leaving
+out `to`, passing a blank string or an empty array broadcasts to `#all`. Check names with
+`who()` first. To reply, use `message.sender` without the machine suffix. Success means the hub
+accepted the message. The recipient may read it later.
 
 | Method | Tool | Returns |
 |---|---|---|

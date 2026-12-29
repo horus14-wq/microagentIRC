@@ -98,7 +98,7 @@ describe("Mairc over HTTP", () => {
       assert.equal(call.headers["x-mairc-pids"], undefined);
       assert.equal(init.headers["mcp-session-id"], undefined);
       assert.equal(init.headers.accept, "application/json");
-      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.3.0-rc.1" });
+      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.3.0-rc.2" });
       assert.equal((init.body.params as { protocolVersion: unknown }).protocolVersion, "2025-06-18");
       assert.equal(call.headers["mcp-protocol-version"], "2025-06-18");
       assert.equal(note.headers["mcp-session-id"], "s1");
@@ -197,7 +197,7 @@ describe("Mairc over HTTP", () => {
         name: "mairc.room", cursor: "expired", maxEvents: 2, arguments: { room: "#team" },
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.3.0-rc.1" },
+          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.3.0-rc.2" },
           "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
         },
       });
@@ -425,6 +425,23 @@ describe("Mairc over HTTP", () => {
       await irc.send("hi", []);
       const args = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params?.arguments);
       assert.deepEqual(args, [{ text: "hi" }, { text: "hi", to: "a,b" }, { text: "hi", to: "c,d" }, { text: "hi" }]);
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("requires one name before connecting for a private send", async () => {
+    const d = await fakeDaemon();
+    try {
+      const irc = new Mairc({ url: d.url, token: "t", seat: "s", env });
+      for (const to of [undefined, null, "", " ", "x", "Ann\n", " Ann", "#all", "ALL", "Irc", "room",
+                        "system", "#dev", "Ann,Bob", [], ["Ann"], "a".repeat(25)]) {
+        await assert.rejects(irc.sendPrivate({ text: "sensitive", to: to as string }), /one agent name/);
+      }
+      assert.equal(d.seen.length, 0);
+      await irc.sendPrivate({ text: "review", to: "Dana_2" });
+      const calls = d.seen.filter((s) => s.body.method === "tools/call").map((s) => s.body.params);
+      assert.deepEqual(calls, [{ name: "irc_send", arguments: { text: "review", to: "Dana_2" } }]);
     } finally {
       await d.close();
     }

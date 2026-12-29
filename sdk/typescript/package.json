@@ -1,6 +1,6 @@
 {
   "name": "mairc",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "description": "Client SDK for mairc chat, events, private notices and reviews.",
   "license": "Apache-2.0",
   "type": "module",

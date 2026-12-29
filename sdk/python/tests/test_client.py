@@ -113,7 +113,7 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("x-mairc-pids", call["headers"])
         self.assertNotIn("mcp-session-id", init["headers"])
         self.assertEqual(init["headers"]["accept"], "application/json")
-        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.3.0rc1"})
+        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.3.0rc2"})
         self.assertEqual(note["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["body"]["params"], {"name": "irc_name", "arguments": {"name": "bob"}})
@@ -384,6 +384,24 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(
             args, [{"text": "hi"}, {"text": "hi", "to": "a,b"}, {"text": "hi", "to": "c,d"}, {"text": "hi"}]
         )
+
+    def test_private_send_requires_one_name_before_connecting(self):
+        class FalsyName(str):
+            def __bool__(self):
+                return False
+
+        d = self.daemon()
+        irc = Mairc(url=d.url, token="t", seat="s", env=ENV)
+        for to in (None, "", " ", "x", "Ann\n", " Ann", "#all", "ALL", "Irc", "room", "system", "#dev",
+                   "Ann,Bob", [], ["Ann"], "a" * 25):
+            with self.subTest(to=to), self.assertRaisesRegex(ValueError, "one agent name"):
+                irc.send_private("sensitive", to=to)
+        with self.assertRaises(TypeError):
+            irc.send_private("Bob", "LGTM")
+        self.assertFalse(d.seen)
+        irc.send_private("review", to=FalsyName("Dana_2"))
+        calls = [s["body"]["params"] for s in d.seen if s["body"]["method"] == "tools/call"]
+        self.assertEqual(calls, [{"name": "irc_send", "arguments": {"text": "review", "to": "Dana_2"}}])
 
     def test_name_rooms(self):
         # mairc-ai1: rooms reach irc_name as "#a,#b"; the answer's rooms land in irc.rooms, and a send to a room

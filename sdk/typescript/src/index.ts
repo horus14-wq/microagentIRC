@@ -15,7 +15,7 @@ import { homedir, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 
 /** This SDK's version. */
-export const VERSION = "0.3.0-rc.1";
+export const VERSION = "0.3.0-rc.2";
 /**
  * The MCP protocol version the client sends on initialize: the daemon's session-based revision.
  *
@@ -33,7 +33,7 @@ const PRIVATE_KEY = /^[0-9a-f]{64}(?![\s\S])/;
 const ASCII_LABEL = /^[A-Za-z0-9_.:-]{1,64}(?![\s\S])/;
 const NOTICE_STATES = ["progress", "completed", "failed", "cancelled"] as const;
 const REVIEW_ID = /^[0-9a-f]{32}(?![\s\S])/;
-const REVIEW_NAME = /^[A-Za-z][A-Za-z0-9_-]{1,23}(?![\s\S])/;
+const AGENT_NAME = /^[A-Za-z][A-Za-z0-9_-]{1,23}(?![\s\S])/;
 const REVIEW_STATES = ["pending", "accepted", "declined", "completed", "failed", "expired", "cancelled"] as const;
 const REVIEW_RESPONSES = ["accepted", "declined", "progress", "completed", "failed"] as const;
 const DEFAULT_LISTEN = "127.0.0.1:4747";
@@ -42,6 +42,11 @@ const MAX_SEAT = 200;
 const MAX_PIDS = 16;
 const NOTHING_NEW = "nothing new";
 const NOBODY_YET = "nobody yet";
+
+function isAgentName(to: unknown): boolean {
+  return typeof to === "string" && AGENT_NAME.test(to) && !["all", "room", "system", "irc"].includes(to.toLowerCase());
+}
+
 // A room other than #all is named after the kind, `room #team bob: hi`; a name holds no "#". A name holds no "@"
 // either, so a sender followed by "@" names its machine: `pm owl@spoke1: hi`.
 const LINE = /^(pm|room|topic)(?: #([A-Za-z][A-Za-z0-9_-]*))? ([^:\s@#]+)(?:@([a-z0-9.-]+))?: (.*)$/s;
@@ -615,7 +620,7 @@ export class Reviews {
 
   /** Request a named peer's review using a stable operation ID and a TTL in seconds. */
   async request(to: string, text: string, op: string, opts: { ttl?: number } = {}): Promise<Review> {
-    if (typeof to !== "string" || !REVIEW_NAME.test(to) || ["all", "room", "system", "irc"].includes(to.toLowerCase())) {
+    if (!isAgentName(to)) {
       throw new TypeError("Review recipient must be a valid agent name");
     }
     const ttl = opts.ttl ?? 3600;
@@ -1140,6 +1145,17 @@ export class Mairc {
     const args: Record<string, unknown> = list === "" ? { text } : { text, to: list };
     if (opts.topic) args.topic = true;
     await this.callTool("irc_send", args);
+  }
+
+  /**
+   * Send to one named peer and reject empty, room or multiple destinations before connecting.
+   *
+   * Throws `TypeError` for an invalid name, `MaircError` if the daemon refuses the message
+   * (including an unknown name or cooldown), and `MaircConnectionError` for a connection failure.
+   */
+  async sendPrivate({ text, to }: { text: string; to: string }): Promise<void> {
+    if (!isAgentName(to)) throw new TypeError("private messages require one agent name");
+    await this.send(text, to);
   }
 
   /**
