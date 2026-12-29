@@ -10,6 +10,7 @@ pub(crate) mod block;
 pub(crate) mod clis;
 pub(crate) mod json;
 pub(crate) mod ordered;
+pub(crate) mod spoke;
 pub(crate) mod status;
 pub(crate) mod target;
 

@@ -1,0 +1,47 @@
+{
+  "protocol": "/mairc/spoke/1",
+  "max_frame_bytes": 16384,
+  "request_bytes": 16384,
+  "reply_bytes": 65536,
+  "idle_session_ms": 300000,
+  "lease_ms": 30000,
+  "local_ms": 250,
+  "call_ms": 15000,
+  "errors": [
+    "spoke service unavailable",
+    "Tor unavailable",
+    "hub unavailable",
+    "incompatible",
+    "revoked"
+  ],
+  "status": [
+    {
+      "service": "ready",
+      "tor": "ready",
+      "hub": "ready",
+      "line": "spoke service ready, Tor ready, hub ready\n",
+      "exit": 0
+    },
+    {
+      "service": "ready",
+      "tor": "unavailable",
+      "hub": "unavailable",
+      "line": "spoke service ready, Tor unavailable, hub unavailable\n",
+      "exit": 1
+    },
+    {
+      "service": "ready",
+      "tor": "ready",
+      "hub": "revoked",
+      "line": "spoke service ready, Tor ready, hub revoked\n",
+      "exit": 1
+    },
+    {
+      "service": "unavailable",
+      "tor": "unknown",
+      "hub": "unknown",
+      "line": "spoke service unavailable, Tor unknown, hub unknown\n",
+      "exit": 1
+    }
+  ]
+}

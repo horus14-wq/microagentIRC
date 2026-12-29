@@ -1,0 +1,8 @@
+{
+  "request_keys": ["v", "peer", "auth", "label"],
+  "approval_keys": ["v", "peer", "auth", "hub", "onion", "pin", "expiresMs"],
+  "max_line_bytes": 2048,
+  "max_expiry_ms": 900000,
+  "valid_labels": ["", "Agent 1", "desk_A-2"],
+  "invalid_labels": ["tabs\tbad", "line\nbreak", "ümlaut", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
+}

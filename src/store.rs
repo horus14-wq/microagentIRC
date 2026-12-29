@@ -578,6 +578,9 @@ impl Hub {
             .map_err(sql_error)?;
         let exists = current.is_some();
         let current = current.flatten().unwrap_or_default();
+        if crate::federation::bindings::is_scoped_seat(&current) && current != seat {
+            return Err("name taken".into());
+        }
         if exists
             && !seat.is_empty()
             && !current.is_empty()

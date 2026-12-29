@@ -81,6 +81,7 @@ impl Server {
             }
             Err(e) => Err(e),
         };
+        self.hub.legacy_restricted = self.auth.restricted();
         if let Some(roles) = &self.auth.roles {
             machines.retain(|_, name| roles.contains_key(name));
             for (name, limit) in &mut limits {

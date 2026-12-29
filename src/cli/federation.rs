@@ -91,6 +91,7 @@ fn request(
         .map_err(|_| ())?;
     let meta = file.metadata().map_err(|_| ())?;
     if !meta.is_file()
+        || meta.nlink() != 1
         || meta.uid() != uid
         || meta.mode() & 0o077 != 0
         || !(32..=1024).contains(&meta.len())

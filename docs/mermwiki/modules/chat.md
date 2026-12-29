@@ -4,10 +4,11 @@ title: Chat and delivery
 description: Chat rules for names, sends, rooms, hooks, delivery and event feeds.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/chat.rs, src/core.rs, src/names.rs, src/daemon.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
   - { id: chat-test, resource: ../../../src/chat.rs, title: "src/chat.rs" }
@@ -18,6 +19,11 @@ sources:
 ---
 
 # Chat and delivery
+
+## Enrolled machines
+
+Spoke prefetch makes a temporary offer. Only a subsequent delivery report permits an acknowledgment. Qualified room calls stay on the explicitly joined hub. The issuing hub still resolves paired private messages.[^spoke-service]
+
 
 ## Paired private messages
 
@@ -201,3 +207,4 @@ Tests in `src/chat.rs` cover send rules, retention, hook delivery, cursors, topi
 [^daemon]: [src/daemon.rs](../../../src/daemon.rs)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

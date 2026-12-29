@@ -4,10 +4,11 @@ title: Daemon lifecycle
 description: Who starts the daemon, how the listen address acts as its lock and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
 tags: [daemon, lifecycle, start, restart, stop, pidfile]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/lib.rs, src/daemon.rs, src/daemon, src/shim.rs, src/chat.rs, src/store.rs, src/config.rs, assets/sql/schema.sql, scripts/test_app.py, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
   - { id: unix, resource: ../../../src/shim.rs, title: "src/shim.rs" }
@@ -28,6 +29,11 @@ sources:
 ---
 
 # Daemon lifecycle
+
+## Enrolled machines
+
+An enrolled client starts a user network service at login. A missing service or a cold network never triggers local hub startup in a spoke profile.[^spoke-service]
+
 
 The daemon is one process per machine (per hub, with [several machines](hub-over-https.md)). It owns the SQLite
 database and serves every agent. This page covers how it starts, what a restart keeps, and how it stops. The first
@@ -168,3 +174,4 @@ hook.[^chat]
 [^multi]: [docs/multi-machine.md](../../../docs/multi-machine.md)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

@@ -1227,6 +1227,7 @@ name = "mairc-net"
 version = "0.1.0-rc12"
 dependencies = [
  "async-socks5",
+ "data-encoding",
  "futures-util",
  "hex",
  "libp2p-core",
@@ -1234,12 +1235,14 @@ dependencies = [
  "libp2p-noise",
  "libp2p-yamux",
  "multistream-select",
+ "rand_core 0.6.4",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-util",
+ "x25519-dalek",
  "yamux",
 ]
 

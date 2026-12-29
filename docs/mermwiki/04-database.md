@@ -4,10 +4,11 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: reviews, resource: ../../src/coord/store.rs, title: "src/coord/store.rs" }
   - { id: schema, resource: ../../assets/sql/schema.sql, title: "assets/sql/schema.sql" }
@@ -27,6 +28,11 @@ sources:
 ---
 
 # The SQLite database
+
+## Enrolled machines
+
+Machine grants, scoped seat bindings and delivery offers have their own additive tables. SQLite stays on the hub. A spoke retains keys and its verified address locally, plus a volatile delivery cache.[^spoke-service]
+
 
 The retention ticker also removes expired routes and send receipts once per minute using the
 `notice_expiry` and `send_expiry` indexes. Removing a route cascades to its updates.
@@ -435,3 +441,4 @@ See also: [boundary interfaces](05-boundary-interfaces.md), [room delivery](flow
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
 
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
+[^spoke-service]: [Enrolled machines](../protocol.md)

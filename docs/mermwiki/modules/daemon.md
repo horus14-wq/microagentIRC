@@ -4,10 +4,11 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: reviews, resource: ../../../src/coord/daemon.rs, title: "src/coord/daemon.rs" }
   - { id: policy, resource: ../../../src/daemon/auth.rs, title: "src/daemon/auth.rs" }
@@ -24,6 +25,11 @@ sources:
 ---
 
 # Daemon
+
+## Enrolled machines
+
+Pending grants activate on the authenticated machine connection. Live operations recheck generation and seat authority. Recovery invalidates old local hook bindings and sessions. Scoped seats remain reserved even after an ordinary daemon restart.[^spoke-service]
+
 
 ## Paired private messages
 
@@ -168,3 +174,4 @@ Daemon HTTP tests cover routes, sessions, delivery, concurrency and protocol beh
 [^daemon-dir]: [src/daemon (tests)](../../../src/daemon)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

@@ -4,10 +4,11 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
   - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
@@ -24,6 +25,11 @@ sources:
 ---
 
 # Private delivery
+
+## Enrolled machines
+
+Prefetch uses stable delivery IDs and positions. Reports follow successful output. The hub can offer unacknowledged items again, including after a spoke process restart.[^spoke-service]
+
 
 How one private message travels from the sender's `irc_send` to the recipient. Delivery is at most once,
 by the recipient's hook, by the daemon's Prime Agent bridge, or by `irc_read`, whichever asks first. The session
@@ -130,3 +136,4 @@ After the issuing hub commits an outgoing DM it returns a queue ID. Only an auth
 [^plan]: [plan.md](../../../plan.md)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

@@ -18,8 +18,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 
-use crate::dm;
 use crate::transport::{self, Role};
+use crate::{dm, spoke_transport};
 
 const BAD: &str = "invalid controller frame";
 const FAILED: &str = "controller unavailable";
@@ -32,6 +32,14 @@ type Outcome<T> = Result<T, &'static str>;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
+    Machines {
+        machines: Vec<Machine>,
+    },
+    #[serde(rename = "machine_reply")]
+    MachineReply {
+        stream: u64,
+        body: Value,
+    },
     Routes {
         routes: Vec<Route>,
     },
@@ -51,6 +59,19 @@ enum Command {
         stream: u64,
         wire: String,
     },
+}
+
+#[derive(Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Machine {
+    peer: String,
+    generation: u64,
+}
+
+struct Grant {
+    pin: PeerId,
+    machine: Machine,
+    slot: Arc<Semaphore>,
 }
 
 #[derive(Deserialize, Clone, PartialEq, Eq)]
@@ -161,6 +182,8 @@ fn result(route: &Route, id: &str, response: Outcome<Vec<u8>>) -> Value {
 #[derive(Default, Clone)]
 struct Binding {
     pair: Rc<OnceCell<Rc<Pair>>>,
+    grant: Rc<OnceCell<Rc<Grant>>>,
+    response: Rc<RefCell<Option<oneshot::Sender<Value>>>>,
     notice: Rc<RefCell<Option<Value>>>,
 }
 
@@ -175,7 +198,7 @@ struct Job {
 
 impl Job {
     fn respond(&mut self, wire: &str) -> Outcome<()> {
-        if !self.waiting {
+        if !self.waiting || self.binding.grant.get().is_some() {
             return Ok(());
         }
         if !(2..=dm::MAX * 2).contains(&wire.len()) || !lower_hex(wire) {
@@ -192,20 +215,66 @@ struct Hub {
     key: Rc<Keypair>,
     proxy: SocketAddr,
     pairs: Vec<Rc<Pair>>,
+    grants: Vec<Rc<Grant>>,
     jobs: Vec<Job>,
     serial: u64,
 }
 
 impl Hub {
+    fn machines(&mut self, machines: Vec<Machine>) -> Outcome<()> {
+        // Up to CAP live grants and CAP retired pins for authenticated denial.
+        if machines.len() > 2 * CAP {
+            return Err(BAD);
+        }
+        let mut grants: Vec<Rc<Grant>> = Vec::new();
+        for machine in machines {
+            let pin = machine.peer.parse::<PeerId>().map_err(|_| BAD)?;
+            if machine.generation == 0
+                || pin.to_string() != machine.peer
+                || pin == self.key.public().to_peer_id()
+                || grants.iter().any(|g| g.pin == pin)
+                || self.pairs.iter().any(|p| p.pin == pin)
+            {
+                return Err(BAD);
+            }
+            let grant = match self.grants.iter().find(|g| g.machine == machine) {
+                Some(old) => old.clone(),
+                None => Rc::new(Grant {
+                    pin,
+                    machine,
+                    slot: Arc::new(Semaphore::new(1)),
+                }),
+            };
+            grants.push(grant);
+        }
+        if grants.len() != self.grants.len()
+            || grants
+                .iter()
+                .any(|g| !self.grants.iter().any(|old| Rc::ptr_eq(g, old)))
+        {
+            self.jobs.retain(|job| {
+                job.binding.pair.get().is_some()
+                    || job
+                        .binding
+                        .grant
+                        .get()
+                        .is_some_and(|g| grants.iter().any(|new| Rc::ptr_eq(new, g)))
+            });
+        }
+        self.grants = grants;
+        Ok(())
+    }
+
     fn replace(&mut self, routes: Vec<Route>) -> Outcome<()> {
         if routes.len() > CAP {
             return Err(BAD);
         }
         let mut pairs: Vec<Rc<Pair>> = Vec::new();
         for route in routes {
-            if pairs
-                .iter()
-                .any(|p| p.route.hub == route.hub || p.route.peer == route.peer)
+            if self.grants.iter().any(|g| g.machine.peer == route.peer)
+                || pairs
+                    .iter()
+                    .any(|p| p.route.hub == route.hub || p.route.peer == route.peer)
             {
                 return Err(BAD);
             }
@@ -223,10 +292,12 @@ impl Hub {
             // Pending handshakes also carry a registry snapshot. Drop them
             // before any stale snapshot can authorize a newly revoked peer.
             self.jobs.retain(|job| {
-                job.binding
-                    .pair
-                    .get()
-                    .is_some_and(|pair| pairs.iter().any(|p| Rc::ptr_eq(pair, p)))
+                job.binding.grant.get().is_some()
+                    || job
+                        .binding
+                        .pair
+                        .get()
+                        .is_some_and(|pair| pairs.iter().any(|p| Rc::ptr_eq(pair, p)))
             });
         }
         self.pairs = pairs;
@@ -290,12 +361,12 @@ impl Hub {
     }
 
     fn accept(&mut self, socket: TcpStream) {
-        if self.pairs.is_empty()
+        if (self.pairs.is_empty() && self.grants.is_empty())
             || self.jobs.len() >= CAP
             || self
                 .jobs
                 .iter()
-                .filter(|j| j.binding.pair.get().is_none())
+                .filter(|j| j.binding.pair.get().is_none() && j.binding.grant.get().is_none())
                 .count()
                 >= 8
         {
@@ -303,6 +374,7 @@ impl Hub {
         }
         let key = self.key.clone();
         let pairs = self.pairs.clone();
+        let grants = self.grants.clone();
         let binding = Binding::default();
         let task = binding.clone();
         let (tx, rx) = oneshot::channel::<Vec<u8>>();
@@ -312,6 +384,13 @@ impl Hub {
             let (peer, connection) = timeout(
                 LEASE,
                 transport::pinned(socket, &key, Role::Accept, |peer| {
+                    if let Some(grant) = grants.iter().find(|g| g.pin == peer) {
+                        let Ok(permit) = grant.slot.clone().try_acquire_owned() else {
+                            return false;
+                        };
+                        slot = Some(permit);
+                        return task.grant.set(grant.clone()).is_ok();
+                    }
                     let Some(pair) = pairs.iter().find(|p| p.pin == peer) else {
                         return false;
                     };
@@ -325,6 +404,18 @@ impl Hub {
             .await
             .map_err(|_| "timeout")??;
             let _slot = slot.ok_or(FAILED)?;
+            if let Some(grant) = task.grant.get() {
+                let generation = grant.machine.generation;
+                spoke_transport::serve(connection,move |body| {
+                    let (return_to,reply)=oneshot::channel();
+                    task.response.replace(Some(return_to));
+                    // Keep opaque machine input nested. No remote field is
+                    // interpreted as controller authority or local credentials.
+                    task.notice.replace(Some(json!({"op":"machine","peer":peer.to_string(),"generation":generation,"body":body})));
+                    async move {reply.await.map_err(|_|FAILED)}
+                }).await?;
+                return Ok(Vec::new());
+            }
             let start = Instant::now();
             timeout(LEASE, dm::transaction(connection, Role::Accept, |version, mut stream| async move {
                 let bytes = dm::read(&mut stream).await?;
@@ -348,6 +439,19 @@ impl Hub {
 
     fn command(&mut self, command: Command) -> Outcome<Option<Value>> {
         match command {
+            Command::Machines { machines } => self.machines(machines)?,
+            Command::MachineReply { stream, body } => {
+                if let Some(job) = self
+                    .jobs
+                    .iter_mut()
+                    .find(|job| stream != 0 && job.stream == stream)
+                    && let Some(sender) = job.binding.response.take()
+                {
+                    job.stream = 0;
+                    job.waiting = false;
+                    let _ = sender.send(body);
+                }
+            }
             Command::Routes { routes } => self.replace(routes)?,
             Command::Open {
                 id,
@@ -437,6 +541,7 @@ pub(crate) async fn serve(key: Keypair, address: SocketAddr, proxy: SocketAddr) 
         key: Rc::new(key),
         proxy,
         pairs: Vec::new(),
+        grants: Vec::new(),
         jobs: Vec::new(),
         serial: 0,
     };
@@ -456,6 +561,102 @@ pub(crate) async fn serve(key: Keypair, address: SocketAddr, proxy: SocketAddr) 
         if let Some(notice) = notice {
             emit(notice).await?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pinned_spoke_correlates_two_sessions_and_drops_revoked_stream() {
+        let machine = Keypair::generate_ed25519();
+        let peer = machine.public().to_peer_id().to_string();
+        let key = Rc::new(Keypair::generate_ed25519());
+        let pin = key.public().to_peer_id();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut hub = Hub {
+            key,
+            proxy: addr,
+            pairs: vec![],
+            grants: vec![],
+            jobs: vec![],
+            serial: 0,
+        };
+        let grant = Machine {
+            peer: peer.clone(),
+            generation: 2,
+        };
+        hub.machines(vec![grant.clone()]).unwrap();
+        assert!(
+            hub.replace(vec![Route {
+                peer: peer.clone(),
+                generation: 1,
+                hub: "1".repeat(32),
+                onion: format!("{}.onion:4278", "a".repeat(56))
+            }])
+            .is_err()
+        );
+        let spoke = async {
+            let socket = TcpStream::connect(addr).await.unwrap();
+            let connection = transport::authenticate(socket, &machine, pin, Role::Dial)
+                .await
+                .unwrap();
+            let (client, worker) = spoke_transport::connect(connection);
+            let worker = tokio::task::spawn_local(worker);
+            assert_eq!(
+                client
+                    .call("grant", json!({"op":"activate"}))
+                    .await
+                    .unwrap()["ok"],
+                true
+            );
+            let (alice, bob) = tokio::join!(
+                client.call(
+                    "alice",
+                    json!({"op":"read","session":"alice","peer":"forged","stream":55})
+                ),
+                client.call("bob", json!({"op":"read","session":"bob"}))
+            );
+            assert_eq!(alice.unwrap()["session"], "alice");
+            assert_eq!(bob.unwrap()["session"], "bob");
+            assert!(client.call("alice", json!({"op":"read"})).await.is_err());
+            assert!(worker.await.unwrap().is_err());
+        };
+        let controller = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            hub.accept(socket);
+            for stream in 1..=4_u64 {
+                let event = hub.progress().await.unwrap().unwrap();
+                assert_eq!(event["op"], "machine");
+                assert_eq!(event["peer"], peer);
+                assert_eq!(event["generation"], 2);
+                assert_eq!(event["stream"], stream);
+                if stream == 4 {
+                    hub.machines(vec![]).unwrap();
+                    assert!(hub.jobs.is_empty());
+                    break;
+                }
+                hub.machines(vec![grant.clone()]).unwrap();
+                hub.command(Command::MachineReply {
+                    stream: 55,
+                    body: json!({"ok":false}),
+                })
+                .unwrap();
+                hub.command(Command::MachineReply {
+                    stream,
+                    body: json!({"ok":true,"session":event["body"]["session"]}),
+                })
+                .unwrap();
+            }
+        };
+        timeout(
+            Duration::from_secs(10),
+            tokio::task::LocalSet::new().run_until(async { tokio::join!(controller, spoke) }),
+        )
+        .await
+        .unwrap();
     }
 }
 

@@ -726,3 +726,111 @@ margin). A retry never extends an inbox expiry. Neither endpoint compares its
 clock with the other endpoint's absolute timestamps. At 4,096 live receipts per
 pair or 32,768 per hub, return retry and preserve every live receipt. Allow
 32 active pairs and at most four concurrent exchanges per pair, 32 overall.
+
+## Enrolled machines
+
+### Enrollment and grants
+
+Use an independent private profile for each joined hub. Unix profiles are owned
+by the service user, mode 0700, with mode 0600 key files. The role marker
+`MAIRC_HOME/spoke` survives an interrupted join, manager failure and removal.
+Its presence prevents automatic daemon startup. The local daemon and HTTPS
+paths keep their existing contracts in homes without that marker.
+
+1. `mairc join [--hub ALIAS] [--label LABEL]` creates or loads a machine
+   identity and Tor client key. It emits one LF-terminated UTF-8 object in
+   the field order shown below. The label permits zero through 40 ASCII
+   letters, digits, spaces, underscores or hyphens.
+2. Verify both public keys with the machine operator over a trusted channel.
+   On the [operator socket](federation/paired-hubs.md), use
+   `{"op":"approve_machine","request":REQUEST}`. Install the public
+   [Tor authorization](federation/tor-auth.md) in the dedicated hub instance.
+   Return only the `approval` member to the machine over the trusted channel.
+3. Verify the hub ID, pinned Peer ID and address independently. Pass the
+   approval on stdin to `mairc join [--hub ALIAS] --approve`. Success writes
+   nothing. Linux provisions the dedicated Tor instance under `MAIRC_HOME/tor`
+   and registers the [user service](federation/spoke-service.md). Use
+   `--no-service` only when provisioning and supervision are handled separately.
+
+```json
+{"v":1,"peer":"MACHINE_PEER_ID","auth":"PUBLIC_KEY","label":"desk"}
+{"v":1,"peer":"MACHINE_PEER_ID","auth":"PUBLIC_KEY","hub":"HUB_ID","onion":"HOST.onion:PORT","pin":"HUB_PEER_ID","expiresMs":1234567890000}
+```
+
+These are field templates. Actual Peer IDs use canonical base58, the 32-byte
+public authorization key uses 52 uppercase unpadded base32 characters, and
+the hub ID uses 32 lowercase hex digits. Use a 56-character lowercase v3
+onion name and port 1–65535. Limit each document to 2,048 bytes including LF.
+Reject unknown or repeated fields, mismatched keys, changed pins and expired
+approvals. Never send either private key. The pending window ends at
+`expiresMs` (Unix milliseconds) within 900,000 ms. An active grant can reconnect
+after that deadline. An operator can pass verified replacement data
+`{"v":1,"hub":"HUB_ID","pin":"HUB_PEER_ID","onion":"NEW_HOST.onion:PORT"}`
+to `mairc join [--hub ALIAS] --move`. This preserves keys and identity. The
+next connection uses the new address.
+
+A hub supports 32 machine grants. First authenticated activation changes
+pending to active atomically. Lost replies permit another activation with
+the same peer. Expired or revoked grants cannot activate. Each operation
+checks the authenticated Peer ID, grant generation and scope. Operator
+`revoke_machine` removes application access independently of Tor. Finish
+with Tor revocation and verification. A machine grant conveys no pairing,
+operator, existing name or room rights. The hub scopes seats to the peer.
+Restoring a prior name from a different binding requires explicit
+`recover_machine` approval. Pending inbox entries remain at the hub.
+
+### Spoke streams and routing
+
+Under Noise and Yamux, negotiate `/mairc/spoke/1` independently of the DM
+protocol. Version 1 is the only initial offer. Future deployments offer a
+new version first and keep the previous one until every required peer
+overlaps. Refuse incompatible streams. A frame contains an unsigned 64-bit
+correlation ID and unsigned 32-bit length, both big-endian, then one JSON
+object of 2–16,384 bytes. Reject wrong correlation IDs and oversize lengths
+before allocation. Keep 16 calls in flight per link. The hub caps sessions
+at 64 with a five-minute idle window.
+
+Select a joined hub for the whole shim or hook with `MAIRC_SPOKE_HUB`.
+Unset means `default`. Aliases are local, case-sensitive, 1–48 ASCII letters,
+digits, underscores or hyphens starting with a letter. One process shares
+one link per approved hub, up to eight. An unqualified call uses only the
+selected session. `irc_name` rooms must belong to that hub. For `irc_send`
+and `irc_who`, `#work@cat` explicitly selects the joined hub named `cat`.
+Cross-hub room calls require a current authenticated session for the same
+seat and named agent at both hubs. No room or directory is mirrored.
+`Bob@cat` always goes through the issuing hub's pairing, even when a second
+machine grant exists. A remote DM retains the paired origin syntax above.
+The separate `@machine` suffix continues to identify a machine.
+
+### Local service and delivery
+
+Connect to the owner-only Unix socket `MAIRC_HOME/spoke.sock`, mode 0600,
+in a private directory. Check peer UID in both directions. One LF-terminated
+local JSON request per connection carries `status`, `mcp`, `close`, `hook`
+or `report`. Cap requests at 16 KiB and responses at 64 KiB, including LF.
+Bound local connect and status to 250 ms and an interactive call to 15 s.
+A later call may reinitialize an expired session. Never retry an uncertain
+send automatically. [Result vectors](../testdata/vectors/federation/spoke.json)
+fix the error strings and status text. `mairc status` exits 0 only for all
+three ready states. Missing local IPC yields exit 1 and unknown remote states.
+
+The hub offers stable `pm:ROW` and `notice:ID` delivery IDs and an opaque
+resumable position. Prefetch reserves nothing permanently. The spoke holds
+at most five new items and 8 KiB of rendered lines per batch. A hook checks
+local memory within `hook_timeout_ms` even while Tor is down. Its empty
+result is zero bytes and exit 0. A hook and an explicit read coordinate
+through the same per-seat reservation. Only successful stdout followed by
+a valid, short-lived report permits asynchronous acknowledgment. Room
+topics and cadence advance separately. A successful nonpaged read may
+carry a `readPosition` to acknowledge after stdout. A paged topic preview
+uses `topicOffset` and `nextTopic` to keep long lists moving. The independent
+`expiresInMs` budget prevents later unrelated calls from extending an old
+room preview. History reads retain their existing skip semantics. Events
+remain local to their originating hub.
+
+Keep 64 recent IDs per seat in memory and suppress known reoffers while
+retrying acknowledgment. The grant freshness lease is at most 30 seconds.
+A shorter local buffer setting wins. Discard stale offers and invalidate
+the cache on known revocation. A crash, restart, cache eviction or lost report
+can cause repeat display. The protocol promises no exactly-once presentation.
+All limits are provisional until measured in the relevant cohort.

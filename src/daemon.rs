@@ -62,6 +62,14 @@ impl Server {
         self.changes.send_replace(());
     }
 
+    /// Drop stale local sessions immediately after a verified operator transfer commits.
+    #[cfg(unix)]
+    pub(crate) fn invalidate_recovered(&mut self, name: &str) {
+        self.seats.forget_recovered(name);
+        self.hub.forget_recovered(name);
+        self.wake();
+    }
+
     fn tick(&mut self) {
         if self.hub.federation_enabled && crate::federation::maintain(&mut self.hub).is_err() {
             self.log("error: prune federation");
@@ -247,6 +255,9 @@ pub(crate) async fn run_with(
     federation: Option<crate::federation::ipc::Options>,
 ) -> Result<(), String> {
     let paths = config::resolve_paths()?;
+    if crate::spoke::configured(&paths.home) {
+        return Err("spoke cannot start a local daemon".into());
+    }
     config::ensure_home(&paths)?;
     let file = private_file()
         .create(true)

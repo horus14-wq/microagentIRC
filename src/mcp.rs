@@ -9,7 +9,7 @@ mod skills;
 use crate::core::Session;
 use crate::tools::{self, Backend as ToolBackend};
 use json::{exact_fields, raw_object, read_id, read_string, trim, write_string};
-use reviews::ReviewBackend;
+pub(crate) use reviews::ReviewBackend;
 use serde_json::Value;
 
 pub(crate) use events::{StreamStart, stream_start, stream_step};

@@ -4,10 +4,11 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: install, resource: ../../../src/install.rs, title: "src/install.rs" }
   - { id: clis, resource: ../../../src/install/clis.rs, title: "src/install/clis.rs" }
   - { id: status, resource: ../../../src/install/status.rs, title: "src/install/status.rs" }
@@ -26,6 +27,11 @@ sources:
 ---
 
 # Installer
+
+## Enrolled machines
+
+Approval registration selects user systemd or launchd. The protected role remains after a failed installation or service removal. See the [supervisor setup](../../federation/spoke-service.md) for platform evidence.[^spoke-service]
+
 
 ## Responsibility
 
@@ -172,3 +178,4 @@ Rust tests cover writers, setup and installation vectors. The process suite exer
 [^skills-go]: [skills/mairc/SKILL.md](../../../skills/mairc/SKILL.md)
 [^compat]: [docs/compat.md](../../compat.md)
 [^main]: [src/lib.rs](../../../src/lib.rs)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

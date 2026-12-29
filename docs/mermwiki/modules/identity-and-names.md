@@ -4,10 +4,11 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/identity.rs, src/identity, src/names.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: identity, resource: ../../../src/identity.rs, title: "src/identity.rs" }
   - { id: host, resource: ../../../src/identity.rs, title: "src/identity.rs" }
   - { id: parents, resource: ../../../src/identity.rs, title: "src/identity.rs" }
@@ -23,6 +24,11 @@ sources:
 ---
 
 # Agent identity and names
+
+## Enrolled machines
+
+Machine grants authenticate a specific Peer ID. Each seat keeps an independent name binding. A spelling match cannot recover another machine's seat. Transfer requires an operator action.[^spoke-service]
+
 
 Two small Rust modules. **identity** says where an agent sits and which processes are its ancestors.
 **names** says which agent names are valid and makes up free ones.[^identity][^names]
@@ -147,3 +153,4 @@ Tests in `src/names.rs` cover name validation and generation.[^names-test]
 [^identity-dir]: [src/identity.rs (tests)](../../../src/identity.rs)
 [^names]: [src/names.rs](../../../src/names.rs)
 [^names-test]: [src/names.rs](../../../src/names.rs)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

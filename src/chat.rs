@@ -9,6 +9,8 @@ use std::collections::{HashMap, HashSet};
 const WHO_LIMIT: i64 = 50;
 const HOOK_PM_LIMIT: i64 = 20;
 const TOUCH_EVERY_MS: i64 = 60_000;
+mod spoke;
+
 const NAME_ATTEMPTS: usize = 64;
 const URGENT_EVERY_MS: i64 = 10 * 60_000;
 const MENTION_SCAN: i64 = 500;
@@ -39,6 +41,8 @@ impl HookBudget {
 
 #[derive(Default)]
 struct AgentState {
+    spoke_offer: Option<spoke::Offer>,
+    spoke_read: Option<spoke::Offer>,
     private_events: i64,
     room_events: i64,
     has_unread_pm: bool,
@@ -333,6 +337,8 @@ impl Hub {
         self.db_join(name, room, cursor)?;
         let state = self.state_mut(name)?;
         state.cursors.insert(room.into(), cursor);
+        state.spoke_offer = None;
+        state.spoke_read = None;
         Ok(())
     }
 
@@ -399,18 +405,11 @@ impl Hub {
         Ok(if ok { agent.name } else { String::new() })
     }
 
-    /// Binds a name to a seat and optionally replaces its visible room memberships.
-    ///
-    /// An empty `want` reuses the seat's existing name or generates one. `rooms`
-    /// of `None` leaves memberships alone; otherwise the deduplicated list
-    /// replaces visible memberships, with an empty list meaning `#all`. Every
-    /// validation and capacity check runs before the name is bound.
-    pub(crate) fn set_name(
+    /// Validate memberships and capacity before either a local or machine-scoped name claim.
+    pub(crate) fn validate_name_rooms(
         &mut self,
-        want: &str,
-        seat: &str,
         rooms: Option<&[String]>,
-    ) -> Result<(String, Vec<String>), String> {
+    ) -> Result<Option<Vec<String>>, String> {
         let mut keys: Option<Vec<String>> = None;
         if let Some(list) = rooms {
             let settings = self.settings.clone();
@@ -440,6 +439,22 @@ impl Hub {
             self.rooms_free(&parsed, &settings)?;
             keys = Some(parsed);
         }
+        Ok(keys)
+    }
+
+    /// Binds a name to a seat and optionally replaces its visible room memberships.
+    ///
+    /// An empty `want` reuses the seat's existing name or generates one. `rooms`
+    /// of `None` leaves memberships alone; otherwise the deduplicated list
+    /// replaces visible memberships, with an empty list meaning `#all`. Every
+    /// validation and capacity check runs before the name is bound.
+    pub(crate) fn set_name(
+        &mut self,
+        want: &str,
+        seat: &str,
+        rooms: Option<&[String]>,
+    ) -> Result<(String, Vec<String>), String> {
+        let keys = self.validate_name_rooms(rooms)?;
 
         let mut preserve_hidden = false;
         if self.policy.is_some() && keys.is_some() {
@@ -476,6 +491,8 @@ impl Hub {
                     if let Some(state) = self.chat.agents.get_mut(&names::key(&name)) {
                         state.cursors.remove(&room);
                         state.topic_at.remove(&room);
+                        state.spoke_offer = None;
+                        state.spoke_read = None;
                     }
                 }
             }
@@ -831,8 +848,11 @@ impl Hub {
         let machine = self.machine_of(name)?;
         let policy = self.policy.clone();
         let rooms = {
+            let room_only = self.spoke_room_only;
             let state = self.state_mut(name)?;
-            state.has_unread_pm = false;
+            if !room_only {
+                state.has_unread_pm = false;
+            }
             ordered_rooms(&state.cursors, &policy)
         };
         let mut out = Vec::new();
@@ -845,8 +865,10 @@ impl Hub {
                 out.push(message);
             }
         }
-        let (pms, _) = self.unread_pms(name, now, 0)?;
-        out.extend(pms);
+        if !self.spoke_room_only {
+            let (pms, _) = self.unread_pms(name, now, 0)?;
+            out.extend(pms);
+        }
 
         let mut tail = Vec::new();
         if rooms.len() == 1 {
@@ -885,6 +907,10 @@ impl Hub {
                 )
             })
             .collect::<HashMap<_, _>>();
+        if self.spoke_room_only {
+            self.offer_spoke_read(name, newest_by_room)?;
+            return Ok(out);
+        }
         let mut moved = Vec::new();
         {
             let state = self.state_mut(name)?;

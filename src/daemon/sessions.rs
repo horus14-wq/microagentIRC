@@ -71,6 +71,11 @@ pub(super) fn pids(raw: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
+fn reserved(seat: &str) -> bool {
+    use crate::federation::bindings::is_scoped_seat;
+    is_scoped_seat(seat) || is_scoped_seat(legacy(seat))
+}
+
 impl Sessions {
     pub fn load(hub: &mut Hub) -> Result<Self, String> {
         let mut seats = Self::default();
@@ -109,19 +114,20 @@ impl Sessions {
     }
 
     pub fn on_machine(&mut self, hub: &mut Hub, name: &str, machine: &str) -> bool {
-        if machine.is_empty() {
-            return true;
-        }
         let key = name.to_ascii_lowercase();
         if let Some(host) = self.hosts.get(&key) {
-            return host == machine;
+            return machine.is_empty() || host == machine;
         }
         let Ok(seat) = hub.seat_of(name) else {
             return false;
         };
+        // The stored binding survives a restart without federation flags.
+        if reserved(&seat) {
+            return false;
+        }
         let host = host_of(&seat);
         self.hosts.insert(key, host.into());
-        host == machine
+        machine.is_empty() || host == machine
     }
 
     /// A unique unnamed parent stops the walk before a nested CLI can inherit another agent's mail.
@@ -158,6 +164,9 @@ impl Sessions {
     }
 
     pub fn remembered(hub: &mut Hub, seat: &str) -> Result<String, String> {
+        if reserved(seat) {
+            return Err("invalid seat".into());
+        }
         let name = hub.name_for_seat(seat)?;
         let old = legacy(seat);
         if !name.is_empty() || old == seat {
@@ -185,6 +194,9 @@ impl Sessions {
     ) -> Result<(String, Session), String> {
         let id = hex::encode(rand::random::<[u8; 16]>());
         let raw = header(headers, "x-mairc-seat");
+        if reserved(raw) {
+            return Err("invalid seat".into());
+        }
         let old = header(headers, "mcp-session-id");
         if store
             && self
@@ -388,6 +400,9 @@ impl Sessions {
             };
             req
         };
+        if reserved(&r.seat) {
+            return silent();
+        }
         if !machine.is_empty() && (!r.name.is_empty() || host_of(&r.seat) != machine) {
             return (403, String::new());
         }
@@ -422,6 +437,17 @@ impl Sessions {
         }
     }
 
+    /// Invalidate local connection, hook and host caches after an operator seat transfer.
+    #[cfg(unix)]
+    pub(super) fn forget_recovered(&mut self, name: &str) {
+        self.connections
+            .retain(|_, c| !c.session.name.eq_ignore_ascii_case(name));
+        self.bindings
+            .retain(|_, b| !b.name.eq_ignore_ascii_case(name));
+        self.hosts.remove(&name.to_ascii_lowercase());
+        self.depth.remove(&name.to_ascii_lowercase());
+    }
+
     pub fn release(&mut self, hub: &mut Hub, body: &[u8]) -> u16 {
         #[derive(Deserialize)]
         struct Release {
@@ -431,6 +457,9 @@ impl Sessions {
             return 400;
         };
         let name = req.name.trim();
+        if hub.seat_of(name).is_ok_and(|seat| reserved(&seat)) {
+            return 409;
+        }
         if name.is_empty() {
             return 400;
         }
@@ -482,6 +511,24 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_restart_cannot_move_or_inherit_an_enrolled_seat() {
+        let mut hub = Hub::open_memory(crate::core::Settings::default()).unwrap();
+        let scoped = format!("@fedspoke-{}/{}", "a".repeat(32), "b".repeat(64));
+        hub.db_upsert_agent("Alice", &scoped, 1).unwrap();
+        hub.bind_hook_session("old", "Alice").unwrap();
+        let mut sessions = Sessions::load(&mut hub).unwrap();
+        assert!(!sessions.on_machine(&mut hub, "Alice", ""));
+        assert_eq!(
+            hub.db_upsert_agent("ALICE", "", 2).unwrap_err(),
+            "name taken"
+        );
+        for raw in [scoped.clone(), format!("@legacy/{scoped}")] {
+            assert!(Sessions::remembered(&mut hub, &raw).is_err());
+            assert_eq!(hub.seat_of("Alice").unwrap(), scoped);
+        }
+    }
 
     #[test]
     fn go_hook_without_process_information_can_still_use_the_seat() {

@@ -4,10 +4,11 @@ title: Rust core
 description: Shared values, settings and hub state used by the daemon and chat layers.
 tags: [core, architecture, settings]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: core, resource: ../../../src/core.rs, title: "Core values" }
   - { id: chat, resource: ../../../src/chat.rs, title: "Chat" }
   - { id: store, resource: ../../../src/store.rs, title: "Store" }
@@ -17,6 +18,11 @@ sources:
 ---
 
 # Rust core
+
+## Enrolled machines
+
+The hub tracks whether a legacy policy restricts enrollment. Protected spoke reads use separate delivery state so a preview cannot consume an unread DM.[^spoke-service]
+
 
 The page heading retains its original anchor. The implementation is in `src/core.rs`.[^core]
 
@@ -77,3 +83,4 @@ Unit tests are colocated with the Rust modules. Store tests use in-memory or tem
 [^daemon]: [Daemon](../../../src/daemon.rs)
 [^coord]: [Coordination types](../../../src/coord/types.rs)
 [^config]: [Configuration](../../../src/config.rs)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

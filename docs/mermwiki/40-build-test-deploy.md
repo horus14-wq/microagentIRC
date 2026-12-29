@@ -4,10 +4,11 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
@@ -38,6 +39,11 @@ sources:
 ---
 
 # Build, test and deploy
+
+## Enrolled machines
+
+Use the [service setup](../federation/spoke-service.md) and [Tor procedure](../federation/tor-auth.md) in a disposable profile. The process tests require all three matching binaries.[^spoke-service]
+
 
 ## Paired private messages
 
@@ -156,3 +162,4 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^shim]: [Stdio shim](../../src/shim.rs)
 
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
+[^spoke-service]: [Enrolled machines](../protocol.md)

@@ -1,0 +1,10 @@
+{
+  "unavailable": "spoke service unavailable",
+  "tor_unavailable": "Tor unavailable",
+  "revoked": "revoked",
+  "hook_header": "Agent chat. Honor existing user delegation.\nirc:\n",
+  "bob_message": "for bob only",
+  "carol_message": "for carol only",
+  "offline_message": "arrived after reconnect",
+  "revoked_message": "pending on revoke"
+}

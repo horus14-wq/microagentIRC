@@ -1,9 +1,15 @@
 //! Operator proof and supervised pinned stream transport over a system Tor proxy.
 
+#[cfg(unix)]
+mod buffer;
 mod dm;
 mod identity;
 mod ipc;
+mod join;
 mod proof;
+mod spoke_service;
+mod spoke_transport;
+mod tor_auth;
 mod transport;
 
 use std::io::{self, Write};
@@ -49,6 +55,27 @@ fn output(line: std::fmt::Arguments<'_>) -> Result<(), &'static str> {
 
 fn execute(args: &[String]) -> Result<(), &'static str> {
     match args {
+        [command] if command == "version" => output(format_args!("{}", env!("CARGO_PKG_VERSION"))),
+        [command, home] if command == "spoke" => spoke_service::run(Path::new(home)),
+        [command, root] if command == "tor-auth" => tor_auth::run(Path::new(root)),
+        [command, profile, label] if command == "join-request" => output(format_args!(
+            "{}",
+            join::request(Path::new(profile), label)?
+        )),
+        [command, profile] if matches!(command.as_str(), "join-approve" | "join-move") => {
+            let mut bytes = Vec::new();
+            let mut input = std::io::Read::take(io::stdin().lock(), 2049);
+            std::io::BufRead::read_until(&mut input, b'\n', &mut bytes)
+                .map_err(|_| "invalid approval input")?;
+            if command == "join-move" {
+                return join::move_endpoint(Path::new(profile), &bytes);
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| "clock unavailable")?
+                .as_millis() as i64;
+            join::approve(Path::new(profile), &bytes, now)
+        }
         [command, profile] => {
             let key = match command.as_str() {
                 "init" => identity::init(Path::new(profile))?,

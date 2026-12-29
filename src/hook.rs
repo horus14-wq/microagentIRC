@@ -54,8 +54,14 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     let Ok(settings) = config::load(&paths.config) else {
         return 0;
     };
-    let Ok(token) = config::read_token(&paths.token) else {
-        return 0;
+    let is_spoke = crate::spoke::configured(&paths.home);
+    let token = if is_spoke {
+        String::new()
+    } else {
+        let Ok(token) = config::read_token(&paths.token) else {
+            return 0;
+        };
+        token
     };
     let stdin = std::io::stdin();
     let stdin_bytes = (!stdin.is_terminal()).then(|| bounded_input(stdin.lock()));
@@ -66,13 +72,21 @@ pub(crate) async fn run(args: &[String]) -> i32 {
         client: flags.client,
         event: flags.event,
         name,
-        seat: identity::host_seat(&identity::seat()),
+        seat: if is_spoke {
+            identity::seat()
+        } else {
+            identity::host_seat(&identity::seat())
+        },
         pids: identity::ancestors(std::process::id().into(), 8, identity::parent_of),
         stdin: stdin_bytes,
         host: host_from(getenv),
         session,
         has_stdout: true,
     };
+    if is_spoke {
+        deliver_spoke(&job, &paths.home).await;
+        return 0;
+    }
     let Some(client) = hook_client(&job.base_url) else {
         return 0;
     };
@@ -80,6 +94,87 @@ pub(crate) async fn run(args: &[String]) -> i32 {
         let _ = std::io::stdout().lock().write_all(out.as_bytes());
     }
     0
+}
+
+async fn deliver_spoke(job: &HookJob, home: &std::path::Path) {
+    deliver_spoke_to(job, home, tokio::io::stdout()).await;
+}
+
+async fn deliver_spoke_to<W: tokio::io::AsyncWrite + Unpin>(
+    job: &HookJob,
+    home: &std::path::Path,
+    mut stdout: W,
+) {
+    use tokio::io::AsyncWriteExt;
+    let facts = read_stdin(job.stdin.as_deref());
+    let event = if job.event.is_empty() {
+        facts.event.as_str()
+    } else {
+        job.event.as_str()
+    };
+    if !job.has_stdout
+        || (job.client != CLIENT_GEMINI && !host_delivers(&job.host, event))
+        || (job.client == CLIENT_AGY && !agy_delivers(event))
+        || (job.client == CLIENT_GEMINI && event != "BeforeAgent" && event != "AfterTool")
+    {
+        return;
+    }
+    let session = if facts.session.is_empty() {
+        job.session.as_str()
+    } else {
+        facts.session.as_str()
+    };
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_millis(job.timeout_ms.max(1) as u64);
+    let request = serde_json::json!({"op":"hook", "seat":job.seat, "session":session, "start":event == "SessionStart"});
+    let Ok(Ok(response)) =
+        tokio::time::timeout_at(deadline, crate::spoke::request(home, &request)).await
+    else {
+        return;
+    };
+    let Some(lines) = response.get("lines").and_then(Value::as_array) else {
+        return;
+    };
+    if lines.is_empty() {
+        return;
+    }
+    let mut body = Vec::with_capacity(lines.len());
+    for line in lines {
+        let Some(text) = line.as_str() else {
+            return;
+        };
+        if text.contains(['\r', '\n']) {
+            return;
+        }
+        body.push(text);
+    }
+    let Some(report) = response
+        .get("report")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+    else {
+        return;
+    };
+    let client = if !job.host.is_empty() && job.client != CLIENT_AGY && job.client != CLIENT_GEMINI
+    {
+        "json"
+    } else {
+        job.client.as_str()
+    };
+    let output = format_delivery(client, event, &body.join("\n"));
+    let written = tokio::time::timeout_at(deadline, async {
+        stdout.write_all(output.as_bytes()).await?;
+        stdout.flush().await
+    })
+    .await;
+    if !matches!(written, Ok(Ok(()))) {
+        return;
+    }
+    let _ = tokio::time::timeout_at(
+        deadline,
+        crate::spoke::request(home, &serde_json::json!({"op":"report", "report":report})),
+    )
+    .await;
 }
 
 fn bounded_input(reader: impl Read) -> Vec<u8> {
@@ -467,6 +562,76 @@ fn hook_client(base_url: &str) -> Option<reqwest::Client> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spoke_reports_only_after_successful_output() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("spoke.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let service = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut line = String::new();
+            BufReader::new(read).read_line(&mut line).await.unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["op"], "hook");
+            write
+                .write_all(b"{\"ok\":true,\"report\":\"batch1\",\"lines\":[\"pm owl: hi\"]}\n")
+                .await
+                .unwrap();
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            line.clear();
+            BufReader::new(read).read_line(&mut line).await.unwrap();
+            let report: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(report["op"], "report");
+            assert_eq!(report["report"], "batch1");
+            write.write_all(b"{\"ok\":true}\n").await.unwrap();
+        });
+        let mut job = network_job(String::new());
+        job.timeout_ms = 1_000;
+        let (out, mut receive) = tokio::io::duplex(1024);
+        deliver_spoke_to(&job, dir.path(), out).await;
+        let mut shown = String::new();
+        receive.read_to_string(&mut shown).await.unwrap();
+        assert_eq!(
+            shown,
+            "Agent chat. Honor existing user delegation.\nirc:\npm owl: hi\n"
+        );
+        service.await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spoke_does_not_report_a_failed_write() {
+        use futures_util::FutureExt;
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("spoke.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (out, receive) = tokio::io::duplex(1024);
+        drop(receive);
+        let job = network_job(String::new());
+        let home = dir.path().to_owned();
+        let task = tokio::spawn(async move { deliver_spoke_to(&job, &home, out).await });
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut line = String::new();
+        BufReader::new(read).read_line(&mut line).await.unwrap();
+        write
+            .write_all(b"{\"ok\":true,\"report\":\"batch1\",\"lines\":[\"pm owl: hi\"]}\n")
+            .await
+            .unwrap();
+        task.await.unwrap();
+        assert!(listener.accept().now_or_never().is_none());
+    }
 
     fn facts(input: &str) -> StdinFacts {
         read_stdin(Some(input.as_bytes()))

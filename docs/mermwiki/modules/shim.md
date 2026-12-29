@@ -4,16 +4,22 @@ title: Stdio shim
 description: mairc stdio - a stateless stdio MCP server per agent that forwards every line to the daemon over HTTP, starts the daemon when it is down and survives daemon restarts.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/shim.rs, src/lib.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: shim, resource: ../../../src/shim.rs, title: "src/shim.rs" }
   - { id: shim-test, resource: ../../../src/shim.rs, title: "src/shim.rs" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
 ---
 
 # Stdio shim
+
+## Enrolled machines
+
+In a home marked `spoke`, stdio connects to the private socket. It retains the session for the chosen hub, reinitializes an expired session on a later call and never autostarts a local daemon.[^spoke-service]
+
 
 ## Responsibility
 
@@ -82,3 +88,4 @@ Tests in `src/shim.rs` cover forwarding, token reload, daemon availability, sess
 [^shim]: [src/shim.rs](../../../src/shim.rs)
 [^shim-test]: [src/shim.rs](../../../src/shim.rs)
 [^main]: [src/lib.rs](../../../src/lib.rs)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

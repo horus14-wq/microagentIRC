@@ -4,10 +4,11 @@ title: Hub over HTTPS
 description: A spoke machine sets hub to an https address, keeps a machine token made on the hub, and its shim, hook and CLI talk to the hub's loopback daemon through a TLS proxy such as tailscale serve.
 tags: [hub, spoke, https, machine-token, multi-machine]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: docs/multi-machine.md, docs/protocol.md, src/config.rs, src/cli, src/daemon, src/identity.rs, src/shim.rs, src/hook.rs, scripts/test_spoke.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: multi, resource: ../../../docs/multi-machine.md, title: "docs/multi-machine.md" }
   - { id: protocol, resource: ../../../docs/protocol.md, title: "docs/protocol.md" }
   - { id: config, resource: ../../../src/config.rs, title: "src/config.rs" }
@@ -22,6 +23,11 @@ sources:
 ---
 
 # Hub over HTTPS
+
+## Enrolled machines
+
+Existing HTTPS profiles keep this path while staged machines use separate homes and supervised local IPC. No automatic fallback or traffic switch occurs.[^spoke-service]
+
 
 One machine, the **hub**, runs the daemon and owns the messages. Other machines, the **spokes**, run no daemon.
 In this flow a spoke reaches the hub over HTTPS. The daemon still listens on loopback only. A proxy on the hub,
@@ -117,3 +123,4 @@ sequenceDiagram
 [^shim]: [src/shim.rs](../../../src/shim.rs)
 [^hook]: [src/hook.rs](../../../src/hook.rs)
 [^shimtest]: [scripts/test_spoke.py](../../../scripts/test_spoke.py)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

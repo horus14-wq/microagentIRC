@@ -4,10 +4,11 @@ title: Command line
 description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
 last_checked_scope: src/lib.rs, src/cli, src/coord/cli.rs, src/shim.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
   - { id: token, resource: ../../../src/cli/token.rs, title: "src/cli/token.rs" }
   - { id: unix, resource: ../../../src/shim.rs, title: "src/shim.rs" }
@@ -21,6 +22,11 @@ sources:
 ---
 
 # Command line
+
+## Enrolled machines
+
+`mairc join` produces one request or imports a verified approval. `mairc spoke-service` manages only that home's user service. Spoke status distinguishes local IPC, Tor and hub availability.[^spoke-service]
+
 
 ## Responsibility
 
@@ -122,3 +128,4 @@ Rust unit tests cover command parsing and platform helpers. Process tests exerci
 [^human]: [src/cli/human.rs](../../../src/cli/human.rs)
 [^notices]: [src/coord/cli.rs](../../../src/coord/cli.rs)
 [^reviews]: [src/coord/cli.rs](../../../src/coord/cli.rs)
+[^spoke-service]: [Enrolled machines](../../protocol.md)

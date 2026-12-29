@@ -17,6 +17,7 @@ mod install;
 mod mcp;
 mod names;
 mod shim;
+mod spoke;
 mod store;
 mod tools;
 
@@ -107,9 +108,8 @@ pub fn run(args: &[String]) -> i32 {
             },
             "doctor" => coord::notices_check().await,
             "review" | "inbox" | "notify" => coord::run(args).await,
-            "config" | "status" | "tail" | "token" | "release" | "federation" => {
-                cli::run(args).await
-            }
+            "config" | "status" | "tail" | "token" | "release" | "federation" | "join"
+            | "spoke-service" => cli::run(args).await,
             _ => {
                 eprintln!("{USAGE}");
                 2
@@ -126,6 +126,10 @@ pub fn run(args: &[String]) -> i32 {
 /// The legacy no-argument form retains ordinary daemon behavior. Invalid configuration
 /// fails before opening a listener. Errors are reported on stderr.
 pub fn run_maircd(args: &[String]) -> i32 {
+    if args == ["version"] {
+        println!("{VERSION}");
+        return 0;
+    }
     if args.is_empty() || args == ["--"] {
         return run(&["daemon".to_string()]);
     }

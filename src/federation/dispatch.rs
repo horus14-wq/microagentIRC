@@ -26,6 +26,8 @@ struct Flight {
 #[derive(Default)]
 pub(crate) struct Driver {
     ready: bool,
+    machines: BTreeMap<String, i64>,
+    sessions: super::machine::Sessions,
     routes: BTreeMap<String, Pair>,
     flights: HashMap<String, Flight>,
     unavailable: HashMap<String, (u32, i64)>,
@@ -48,7 +50,11 @@ fn matches_route(event: &Value, route: &Pair) -> bool {
 impl Driver {
     /// Forget ephemeral streams on child exit. SQLite retains all possible deliveries.
     pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+        let sessions = std::mem::take(&mut self.sessions);
+        *self = Self {
+            sessions,
+            ..Self::default()
+        };
     }
 
     /// Report a newly committed inbox message for this poll, excluding replays.
@@ -68,6 +74,7 @@ impl Driver {
             .is_none_or(|then| then > hub.now || hub.now - then >= 1000)
         {
             super::maintain(hub)?;
+            self.sessions.prune(hub)?;
             self.last_prune = Some(hub.now);
         }
         let op = event
@@ -98,6 +105,19 @@ impl Driver {
             });
             self.routes = current;
         }
+        let machines = if hub.legacy_restricted {
+            BTreeMap::new()
+        } else {
+            super::grants::pins(&hub.db, hub.now)?
+        };
+        if self.machines != machines || (startup && !machines.is_empty()) {
+            let routes = machines
+                .iter()
+                .map(|(peer, generation)| json!({"peer":peer,"generation":generation}))
+                .collect::<Vec<_>>();
+            commands.push(json!({"op":"machines","machines":routes}));
+            self.machines = machines;
+        }
         self.flights.retain(|token, flight| {
             let work = &flight.pending;
             let live = self
@@ -112,6 +132,24 @@ impl Driver {
         });
         if let Some(ref value) = event {
             match op {
+                "machine" => {
+                    if let (Some(stream), Some(peer), Some(generation), Some(body)) = (
+                        value["stream"].as_u64(),
+                        value["peer"].as_str(),
+                        value["generation"].as_i64(),
+                        value.get("body"),
+                    ) && stream != 0
+                        && self.machines.get(peer) == Some(&generation)
+                    {
+                        let reply = self.sessions.handle(hub, peer, generation, body.clone())?;
+                        self.just_committed =
+                            body.pointer("/body/params/name").and_then(Value::as_str)
+                                == Some("irc_send")
+                                && reply.pointer("/body/result/isError").is_none()
+                                && reply.pointer("/body/result").is_some();
+                        commands.push(json!({"op":"machine_reply","stream":stream,"body":reply}));
+                    }
+                }
                 "incoming" if value["version"] == VERSION => {
                     self.incoming(hub, value, &mut commands)?
                 }
@@ -317,6 +355,7 @@ mod tests {
 
     fn setup() -> (Hub, Driver, Pair, String) {
         let mut db = fixture();
+        crate::federation::migrate(&db).unwrap();
         add_agent(&db, "Alice");
         add_agent(&db, "Bob");
         let pair = pairs::approve(&mut db, &approval(1)).unwrap();

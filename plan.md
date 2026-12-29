@@ -189,6 +189,14 @@ agent CLI hook ──> mairc hook ──HTTP────────────
 
 One executable does all of it: `mairc daemon | stdio | hook | config | install | status | version`.
 
+### Opt-in network roles
+
+A staged archive also includes `maircd` and `mairc-net`. The daemon keeps
+the only live SQLite writer. An enrolled machine uses a supervised networking
+process and private local IPC. See the [spoke contract](docs/protocol.md#enrolled-machines)
+for enrollment, routing, scoped seats, bounded delivery and user-visible
+results. Existing local and HTTPS profiles remain usable independently.
+
 ### Planned deployment gates
 
 1. Prove two isolated system Tor services can exchange authenticated streams across two

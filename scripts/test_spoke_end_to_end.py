@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Exercise a joined spoke and one hub using disposable homes and loopback SOCKS."""
+
+import argparse
+import asyncio
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from parity import Bins, Run, check_binary, child_env, quiet_port
+from test_federation_end_to_end import Hub, wait_for
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "federation"))
+from test_net_service import _Proxy, _copy, _host, _init  # noqa: E402
+
+VECTOR = json.loads((ROOT / "testdata/vectors/federation/spoke-end-to-end.json").read_text())
+
+
+class ControlledProxy(_Proxy):
+    """Forward only configured loopback targets and allow an explicit connection cut."""
+
+    def __init__(self):
+        super().__init__()
+        self.blocked = False
+        self.connections = set()
+        self.attempts = 0
+
+    async def forward(self, reader, writer):
+        """Proxy a SOCKS request while tracking stream handles, never payloads."""
+        self.attempts += 1
+        self.connections.add(writer)
+        target = None
+        try:
+            if self.blocked:
+                return
+            assert await reader.readexactly(3) == bytes([5, 1, 0])
+            writer.write(bytes([5, 0]))
+            await writer.drain()
+            assert await reader.readexactly(5) == bytes([5, 1, 0, 3, 62])
+            host = (await reader.readexactly(62)).decode("ascii")
+            assert int.from_bytes(await reader.readexactly(2), "big") == 4278
+            self.seen.append(host)
+            upstream, target = await asyncio.open_connection("127.0.0.1", self.targets[host])
+            self.connections.add(target)
+            if self.blocked:
+                return
+            writer.write(bytes([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]))
+            await writer.drain()
+            await asyncio.gather(_copy(reader, target), _copy(upstream, writer))
+        except (OSError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            self.connections.discard(writer)
+            writer.close()
+            if target:
+                self.connections.discard(target)
+                target.close()
+
+    def cut(self):
+        """Close current streams and reject subsequent dials until resumed."""
+        self.blocked = True
+        for stream in tuple(self.connections):
+            stream.close()
+
+
+async def command(binary, args, env, cwd, data=b""):
+    """Run one isolated enrollment command without recording private output."""
+    proc = await asyncio.create_subprocess_exec(binary, *map(str, args), cwd=cwd, env=env,
+                                               stdin=asyncio.subprocess.PIPE,
+                                               stdout=asyncio.subprocess.PIPE,
+                                               stderr=asyncio.subprocess.PIPE)
+    out, _ = await asyncio.wait_for(proc.communicate(data), 10)
+    return proc.returncode, out
+
+
+async def local_status(home):
+    """Read the service status through its private local socket."""
+    try:
+        reader, writer = await asyncio.open_unix_connection(str(home / "spoke.sock"))
+        try:
+            writer.write(b'{"op":"status"}\n')
+            await writer.drain()
+            return json.loads(await asyncio.wait_for(reader.readline(), 2))
+        finally:
+            writer.close()
+            await writer.wait_closed()
+    except (OSError, ValueError, TimeoutError):
+        return {}
+
+
+async def rejected_admin(hub, op, **fields):
+    """Check one rejected operator command without displaying its input or response."""
+    reader, writer = await asyncio.open_unix_connection(str(hub.socket))
+    try:
+        writer.write(json.dumps({"credential": hub.secret, "op": op, **fields}).encode() + b"\n")
+        await writer.drain()
+        result = json.loads(await asyncio.wait_for(reader.readline(), 5))
+        assert "error" in result
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+def drop_activation_wrapper(root, net):
+    """Drop one activation response after commit on the private controller pipes."""
+    wrapper = root / "activation-filter"
+    marker = root / "activation-dropped"
+    wrapper.write_text('''#!/usr/bin/python3
+import json, pathlib, subprocess, sys, threading
+child = subprocess.Popen([%r, *sys.argv[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+marker = pathlib.Path(%r)
+lock = threading.Lock()
+activation = set()
+def from_child():
+    for line in child.stdout:
+        try:
+            event = json.loads(line)
+            if event.get("op") == "machine" and event.get("body", {}).get("op") == "activate" and not marker.exists():
+                with lock:
+                    activation.add(event.get("stream"))
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        except (ValueError, BrokenPipeError):
+            break
+threading.Thread(target=from_child, daemon=True).start()
+try:
+    for line in sys.stdin.buffer:
+        command = json.loads(line)
+        with lock:
+            drop = command.get("op") == "machine_reply" and command.get("stream") in activation and not marker.exists()
+        if drop:
+            marker.touch(mode=0o600)
+            continue
+        child.stdin.write(line)
+        child.stdin.flush()
+except (ValueError, BrokenPipeError):
+    pass
+finally:
+    child.stdin.close()
+    child.wait()
+''' % (net, str(marker)))
+    wrapper.chmod(0o700)
+    return str(wrapper), marker
+
+
+class Spoke:
+    """Manage a spoke network process and local seat shims in an isolated home."""
+
+    def __init__(self, root, mairc, net, proxy):
+        self.world = Run(Bins(mairc, mairc, mairc, mairc), "spoke", root / "logs")
+        self.net = net
+        self.proxy = proxy
+        self.process = None
+        self.clients = []
+        self.env = child_env(self.world.home, self.world.work)
+        self.profile = self.world.home / "spoke-profile"
+        (self.world.home / "spoke").touch(mode=0o600)
+        path = self.world.home / "spoke-socks"
+        path.write_text(proxy + "\n")
+        path.chmod(0o600)
+
+    async def start(self):
+        """Start the spoke and wait for authenticated hub connectivity."""
+        self.process = await asyncio.create_subprocess_exec(
+            self.net, "spoke", str(self.world.home), cwd=self.world.work, env=self.env,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL)
+        await wait_for(lambda: local_status(self.world.home),
+                       lambda x: x.get("hub") == "ready", "spoke hub connection")
+        assert self.process.returncode is None
+
+    async def stop(self):
+        """Close local sessions and reap the service without affecting the hub."""
+        for client in self.clients:
+            await asyncio.to_thread(client.close)
+        self.clients.clear()
+        if self.process and self.process.returncode is None:
+            self.process.terminate()
+            try:
+                await asyncio.wait_for(self.process.wait(), 5)
+            except TimeoutError:
+                self.process.kill()
+                await self.process.wait()
+        self.process = None
+
+    async def agent(self, seat, name):
+        """Open a seat and claim its name over the shared spoke service."""
+        client = await asyncio.to_thread(self.world.stdio, seat)
+        self.clients.append(client)
+        await asyncio.to_thread(client.initialize)
+        assert await asyncio.to_thread(client.join, {"name": name}) == f"you are {name}"
+        return client
+
+    async def hook(self, seat):
+        """Run one local hook and return its output and elapsed milliseconds."""
+        result = await asyncio.to_thread(self.world.proc, "hook", ["hook", "--client", "plain"],
+                                         env_extra={"MAIRC_SEAT": seat}, timeout=3)
+        return result["stdout"], result["ms"]
+
+
+async def scenario(mairc, maircd, net, root):
+    """Verify enrollment, seat isolation, offline delivery, restart and revocation."""
+    proxy = ControlledProxy()
+    server = await asyncio.start_server(proxy.forward, "127.0.0.1", 0)
+    address = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    hub = Hub(root, "a", mairc, maircd, net, address, quiet_port())
+    spoke = Spoke(root, mairc, net, address)
+    hub.net, dropped = drop_activation_wrapper(root, net)
+    try:
+        async with server:
+            hub.peer = await _init(net, hub.profile)
+            proxy.targets[_host("a")] = hub.listen
+            await hub.start()
+            await hub.admin("initialize", display="FrogHub")
+            await hub.admin("configure_endpoint", onion=_host("a") + ":4278", pin=hub.peer)
+
+            code, out = await command(net, ["join-request", spoke.profile, "desk"], spoke.env, spoke.world.work)
+            assert code == 0
+            request = json.loads(out)
+            approval = (await hub.admin("approve_machine", request=request))["approval"]
+            wire = json.dumps(approval, separators=(",", ":")).encode() + b"\n"
+            other = spoke.world.home / "other-profile"
+            code, _ = await command(net, ["join-request", other, "other"], spoke.env, spoke.world.work)
+            assert code == 0
+            code, _ = await command(net, ["join-approve", other], spoke.env, spoke.world.work, wire)
+            assert code != 0, "approval must be bound to its requesting peer"
+            for _ in range(2):
+                code, _ = await command(net, ["join-approve", spoke.profile], spoke.env, spoke.world.work, wire)
+                assert code == 0, "matching approval should be idempotent"
+
+            pending = next(m for m in (await hub.admin("machines"))["machines"] if m["peer"] == request["peer"])
+            assert pending["state"] == "pending"
+            starting = asyncio.create_task(spoke.start())
+            await wait_for(lambda: asyncio.to_thread(dropped.exists), bool, "lost activation response")
+            committed = next(m for m in (await hub.admin("machines"))["machines"] if m["peer"] == request["peer"])
+            assert committed["state"] == "active" and committed["generation"] == pending["generation"]
+            proxy.cut()
+            proxy.blocked = False
+            await starting
+            await wait_for(lambda: hub.admin("machines"),
+                           lambda x: any(m["peer"] == request["peer"] and m["state"] == "active"
+                                         for m in x["machines"]), "machine activation")
+            machine = next(m for m in (await hub.admin("machines"))["machines"] if m["peer"] == request["peer"])
+            assert machine["generation"] == committed["generation"]
+            alice = await hub.agent("alice", "Alice")
+            bob = await spoke.agent("bob", "Bob")
+            carol = await spoke.agent("carol", "Carol")
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": VECTOR["bob_message"]})
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Carol", "text": VECTOR["carol_message"]})
+            hook = await wait_for(lambda: spoke.hook("bob"), lambda x: VECTOR["bob_message"] in x[0], "Bob hook")
+            assert hook[0].startswith(VECTOR["hook_header"]) and VECTOR["carol_message"] not in hook[0]
+            line = await wait_for(lambda: asyncio.to_thread(carol.ok, "irc_read"),
+                                  lambda x: VECTOR["carol_message"] in x, "Carol inbox")
+            assert VECTOR["bob_message"] not in line
+            assert VECTOR["bob_message"] not in await asyncio.to_thread(bob.ok, "irc_read")
+
+            # Whichever consumer wins must deliver this item exactly once.
+            race_text = "one racing delivery"
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": race_text})
+            async def race():
+                hook_result, read_result = await asyncio.gather(
+                    spoke.hook("bob"), asyncio.to_thread(bob.ok, "irc_read"))
+                return hook_result[0], read_result
+            first, second = await wait_for(race, lambda pair: race_text in pair[0] or race_text in pair[1],
+                                           "racing hook and read")
+            assert first.count(race_text) + second.count(race_text) == 1
+            assert race_text not in (await spoke.hook("bob"))[0]
+            assert race_text not in await asyncio.to_thread(bob.ok, "irc_read")
+
+            proxy.cut()
+            await wait_for(lambda: local_status(spoke.world.home),
+                           lambda x: x.get("service") == "ready" and x.get("hub") != "ready",
+                           "disconnected service")
+            disconnected = await asyncio.to_thread(bob.request, "ping")
+            assert "error" in disconnected
+            proxy.blocked = False
+            await wait_for(lambda: local_status(spoke.world.home),
+                           lambda x: x.get("hub") == "ready", "reconnection")
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": "after connection cut"})
+            await wait_for(lambda: asyncio.to_thread(bob.ok, "irc_read"),
+                           lambda x: "after connection cut" in x, "delivery after reconnect")
+
+            # Operator verification transfers a known local identity and its queued inbox.
+            old = await hub.agent("old-dave", "Dave")
+            await asyncio.to_thread(old.close)
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Dave", "text": "before verified recovery"})
+            with sqlite3.connect(f"file:{hub.world.home / 'mairc.db'}?mode=ro", uri=True) as db:
+                old_seat = db.execute("SELECT seat FROM agent WHERE name = ?", ("Dave",)).fetchone()[0]
+            dave = await asyncio.to_thread(spoke.world.stdio, "dave")
+            spoke.clients.append(dave)
+            await asyncio.to_thread(dave.initialize)
+            recovery = {"peer": request["peer"], "generation": machine["generation"],
+                        "seat": "env:dave", "name": "Dave"}
+            await rejected_admin(hub, "recover_machine", **recovery, oldSeat="wrong-seat")
+            await hub.admin("recover_machine", **recovery, oldSeat=old_seat)
+            assert await asyncio.to_thread(dave.join, {"name": "Dave"}) == "you are Dave"
+            await wait_for(lambda: asyncio.to_thread(dave.ok, "irc_read"),
+                           lambda x: "before verified recovery" in x, "recovered inbox")
+
+            await spoke.stop()
+            attempts = proxy.attempts
+            output, elapsed = await spoke.hook("bob")
+            assert output == "" and elapsed < 3000
+            assert proxy.attempts == attempts, "a quiet hook must not initiate a SOCKS connection"
+            unavailable = await asyncio.to_thread(spoke.world.stdio, "bob")
+            spoke.clients.append(unavailable)
+            reply = await asyncio.to_thread(unavailable.request, "ping")
+            assert reply.get("error", {}).get("message") == VECTOR["unavailable"]
+            assert not (spoke.world.home / "mairc.db").exists(), "spoke must never start a local hub"
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": VECTOR["offline_message"]})
+            await spoke.stop()
+            await spoke.start()
+            bob = await spoke.agent("bob", "Bob")
+            await wait_for(lambda: asyncio.to_thread(bob.ok, "irc_read"),
+                           lambda x: VECTOR["offline_message"] in x, "offline inbox after restart")
+
+            await spoke.stop()
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": VECTOR["revoked_message"]})
+            await hub.admin("revoke_machine", peer=request["peer"])
+            machines = await hub.admin("machines")
+            assert any(m["peer"] == request["peer"] and m["state"] == "revoked" for m in machines["machines"])
+            spoke.process = await asyncio.create_subprocess_exec(
+                net, "spoke", str(spoke.world.home), cwd=spoke.world.work, env=spoke.env,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL)
+            await wait_for(lambda: local_status(spoke.world.home),
+                           lambda x: x.get("hub") == "revoked", "revocation")
+            output, _ = await spoke.hook("bob")
+            assert VECTOR["revoked_message"] not in output
+            assert not (spoke.world.home / "mairc.db").exists()
+    finally:
+        proxy.cut()
+        await spoke.stop()
+        await hub.stop()
+        shutil.rmtree(spoke.world.dir, ignore_errors=True)
+        shutil.rmtree(hub.world.dir, ignore_errors=True)
+
+
+def main():
+    """Run against explicit candidate binaries, never a user or production profile."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mairc", required=True)
+    parser.add_argument("--maircd", required=True)
+    parser.add_argument("--mairc-net", required=True)
+    args = parser.parse_args()
+    if os.name != "posix":
+        raise SystemExit("Unix local sockets are required")
+    binaries = [check_binary(value, label) for value, label in
+                ((args.mairc, "mairc"), (args.maircd, "maircd"), (args.mairc_net, "mairc-net"))]
+    with tempfile.TemporaryDirectory(prefix="mairc-spoke-e2e-") as tmp:
+        asyncio.run(asyncio.wait_for(scenario(*binaries, Path(tmp)), 120))
+    print("spoke end-to-end passed")
+
+
+if __name__ == "__main__":
+    main()

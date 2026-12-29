@@ -2,7 +2,7 @@
 
 use crate::{
     daemon::Dispatch,
-    federation::{ipc::Options, pairs},
+    federation::{bindings, grants, ipc::Options, pairs},
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -37,17 +37,25 @@ impl Drop for Endpoint {
 /// Bind a private Unix endpoint after checking the operator secret and parent directory.
 #[cfg(unix)]
 pub(crate) async fn bind(options: &Options, home: &Path) -> Result<Endpoint, String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let secret_path = std::fs::canonicalize(&options.admin_credential)
         .map_err(|_| "operator credential unavailable")?;
     let home = std::fs::canonicalize(home).map_err(|_| "daemon home unavailable")?;
     if secret_path.starts_with(home) {
         return Err("operator credential must be outside daemon home".into());
     }
-    let meta = std::fs::symlink_metadata(&options.admin_credential)
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&options.admin_credential)
+        .map_err(|_| "operator credential unavailable")?;
+    let meta = file
+        .metadata()
         .map_err(|_| "operator credential unavailable")?;
     let uid = unsafe { libc::geteuid() };
     if !meta.file_type().is_file()
+        || meta.nlink() != 1
         || meta.uid() != uid
         || meta.permissions().mode() & 0o077 != 0
         || meta.len() < 32
@@ -55,8 +63,13 @@ pub(crate) async fn bind(options: &Options, home: &Path) -> Result<Endpoint, Str
     {
         return Err("invalid operator credential permissions or length".into());
     }
-    let secret =
-        std::fs::read(&options.admin_credential).map_err(|_| "operator credential unavailable")?;
+    let mut secret = Vec::new();
+    file.take(1025)
+        .read_to_end(&mut secret)
+        .map_err(|_| "operator credential unavailable")?;
+    if !(32..=1024).contains(&secret.len()) {
+        return Err("invalid operator credential permissions or length".into());
+    }
     if std::str::from_utf8(&secret).is_err() {
         return Err("operator credential must be UTF-8".into());
     }
@@ -126,6 +139,12 @@ pub(crate) async fn serve(_endpoint: Endpoint, _dispatch: Dispatch) {}
 
 #[cfg(unix)]
 async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
+    if !stream
+        .peer_cred()
+        .is_ok_and(|c| c.uid() == unsafe { libc::geteuid() })
+    {
+        return;
+    }
     let (read, mut write) = stream.into_split();
     let mut reader = BufReader::new(read);
     let mut bytes = Vec::new();
@@ -160,7 +179,20 @@ async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
         return;
     }
     let result = dispatch
-        .call(move |server| command(&mut server.hub.db, value))
+        .call(move |server| {
+            let recovery = if value["op"] == "recover_machine" {
+                value["name"].as_str().map(str::to_owned)
+            } else {
+                None
+            };
+            let result = command(&mut server.hub.db, server.hub.now, value);
+            if let Some(agent) = recovery
+                && result.is_ok()
+            {
+                server.invalidate_recovered(&agent);
+            }
+            result
+        })
         .await;
     let response = match result {
         Some(Ok(value)) => value,
@@ -182,7 +214,7 @@ async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
         reason = "operator endpoint requires protected Unix sockets"
     )
 )]
-fn command(db: &mut rusqlite::Connection, request: Value) -> Result<Value, String> {
+fn command(db: &mut rusqlite::Connection, now: i64, request: Value) -> Result<Value, String> {
     let field = |key: &str| {
         request
             .get(key)
@@ -192,6 +224,54 @@ fn command(db: &mut rusqlite::Connection, request: Value) -> Result<Value, Strin
     };
     let op = field("op")?;
     match op.as_str() {
+        "configure_endpoint" | "move_endpoint" => {
+            let address = field("onion")?;
+            let pin = field("pin")?;
+            let endpoint = if op == "configure_endpoint" {
+                grants::configure_endpoint(db, &address, &pin)?
+            } else {
+                grants::move_address(db, &address, &pin)?
+            };
+            Ok(json!({"hub":endpoint.hub}))
+        }
+        "approve_machine" => {
+            let body = request.get("request").ok_or("invalid request")?;
+            let document = body
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| body.to_string());
+            let parsed = grants::parse_request(document.as_bytes())?;
+            let grant = grants::approve(db, now, &parsed)?;
+            let approved = grants::encode_approval(&grant)?;
+            let approval: Value =
+                serde_json::from_str(&approved).map_err(|_| "invalid approval")?;
+            Ok(json!({"approval":approval}))
+        }
+        "revoke_machine" => {
+            let grant = grants::revoke(db, &field("peer")?)?.ok_or("unknown machine")?;
+            Ok(json!({"state":grant.state.as_str(),"generation":grant.generation}))
+        }
+        "machines" => {
+            let rows=grants::list(db,now)?.into_iter().map(|grant|{
+                use sha2::{Digest,Sha256};
+                let digest=Sha256::digest(grant.peer.as_bytes());
+                json!({"id":hex::encode(&digest[..16]),"peer":grant.peer,"state":grant.state.as_str(),"generation":grant.generation,"expiresMs":grant.expires_ms})
+            }).collect::<Vec<_>>();
+            Ok(json!({"machines":rows}))
+        }
+        "recover_machine" => {
+            let generation = request["generation"].as_i64().ok_or("invalid request")?;
+            let agent = bindings::recover(
+                db,
+                now,
+                &field("peer")?,
+                generation,
+                &field("seat")?,
+                &field("name")?,
+                &field("oldSeat")?,
+            )?;
+            Ok(json!({"name":agent.name,"auditId":agent.audit_id}))
+        }
         "initialize" => {
             let local = pairs::initialize(db, &field("display")?)?;
             Ok(json!({"hub_id":local.hub_id,"display":local.display,"handle":local.handle}))

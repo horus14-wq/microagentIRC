@@ -44,6 +44,10 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     let Ok(paths) = config::resolve_paths() else {
         return 0;
     };
+    if crate::spoke::configured(&paths.home) {
+        crate::spoke::stdio(&paths.home, identity::seat()).await;
+        return 0;
+    }
     let settings = config::load(&paths.config).unwrap_or_default();
     let can_start = settings.hub.is_empty();
     let mut token = config::read_token(&paths.token).unwrap_or_default();

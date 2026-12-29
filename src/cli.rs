@@ -3,6 +3,7 @@
 
 mod federation;
 mod human;
+mod join;
 mod screen;
 mod tail;
 mod term;
@@ -45,6 +46,8 @@ pub(crate) async fn dispatch(
         return 2;
     };
     match cmd.as_str() {
+        "join" => join::run(&args[1..]),
+        "spoke-service" => join::service(&args[1..]),
         "federation" => federation::run(&args[1..]),
         "config" => cmd_config(&args[1..], getenv, out, err_out).await,
         "token" => token::cmd_token(&args[1..], getenv, out, err_out).await,
@@ -118,6 +121,11 @@ async fn fetch_status(getenv: &dyn Fn(&str) -> String) -> Option<DaemonStatus> {
 
 /// `runStatus` prints "not running" (exit 1) or the one-line summary.
 async fn cmd_status(getenv: &dyn Fn(&str) -> String, out: &mut dyn Write) -> i32 {
+    if let Ok(p) = config::resolve_paths_env(getenv)
+        && crate::spoke::configured(&p.home)
+    {
+        return crate::spoke::status(&p.home, out).await;
+    }
     match fetch_status(getenv).await {
         None => {
             let _ = writeln!(out, "not running");
