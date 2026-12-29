@@ -389,3 +389,57 @@ async fn shim_reinitialize_keeps_its_name() {
     );
     assert_eq!(f.server.seats.connections[&second].session.name, "fox");
 }
+
+#[tokio::test]
+async fn revocation_between_headers_and_body_rejects_the_upload() {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::{TcpListener, TcpStream},
+    };
+
+    let f = fixture();
+    let machines = config::machines_path(&f.server.paths.token);
+    let (dispatch, owner) = Dispatch::start(f.server, || 1_800_000_000_000);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let service = dispatch.clone();
+    let connection = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        daemon::socket::serve(stream, service).await;
+    });
+
+    time::timeout(Duration::from_secs(10), async {
+        let mut client = BufReader::new(TcpStream::connect(addr).await.unwrap());
+        let request = format!(
+            "POST /v1/hook HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {PC}\r\n\
+             Expect: 100-continue\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
+        );
+        client
+            .get_mut()
+            .write_all(request.as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        client.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("HTTP/1.1 100 "), "{line}");
+        loop {
+            line.clear();
+            assert!(client.read_line(&mut line).await.unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        // The server has admitted the headers but cannot dispatch an incomplete body.
+        fs::write(machines, "{}").unwrap();
+        dispatch.call(Server::refresh).await.unwrap().unwrap();
+        client.get_mut().write_all(b"{}").await.unwrap();
+        line.clear();
+        client.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("HTTP/1.1 401 "), "{line}");
+    })
+    .await
+    .unwrap();
+    connection.await.unwrap();
+    drop(dispatch);
+    owner.await.unwrap();
+}
