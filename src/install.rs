@@ -2614,7 +2614,7 @@ mod acceptance {
     #[test]
     fn binary_stays_says_the_program_stays() {
         let tmp = tempfile::tempdir().unwrap();
-        let stable = tmp.path().join("bin/mairc");
+        let stable = tmp.path().join("bin").join("mairc");
         let mut out: Vec<u8> = Vec::new();
         binary_stays(&stable.to_string_lossy(), &mut out);
         assert!(out.is_empty());

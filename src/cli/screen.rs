@@ -588,12 +588,6 @@ mod tests {
         )
     }
 
-    async fn drain() {
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
-    }
-
     /// Go's TestShowScreen: an empty frame first, one repaint when the tick sees the change,
     /// no repaint for a tick that changes nothing; ends on Ctrl+C (false) or a closed stream (true).
     #[tokio::test]
@@ -603,33 +597,28 @@ mod tests {
             let at = 1_735_689_600_000i64;
             let cancel = CancellationToken::new();
             let mut out = Vec::new();
-            // show_screen's writer is not Send, so feeder and screen share this task via join!.
-            let screen = show_screen(&cancel, &mut out, "hub1", "team", at, feeds);
-            let feed_cancel = cancel.clone();
-            let feed = async move {
-                who_tx
-                    .send(ScreenWho {
-                        who: vec!["bob".into()],
-                        ..Default::default()
-                    })
-                    .await
-                    .unwrap();
-                lines_tx.send("09:04 bob: hi".to_owned()).await.unwrap();
-                drain().await;
-                tick_tx.send(at).await.unwrap();
-                drain().await;
-                // Same minute: the header clock does not move, so nothing changes.
-                tick_tx.send(at + 10_000).await.unwrap();
-                drain().await;
-                if end_by_cancel {
-                    feed_cancel.cancel();
-                } else {
-                    drop(lines_tx);
-                    drop(who_tx);
-                    drop(tick_tx);
-                }
-            };
-            let (stopped, ()) = tokio::join!(screen, feed);
+            let mut screen = Box::pin(show_screen(&cancel, &mut out, "hub1", "team", at, feeds));
+            // Drive each input to the next wait so a tick cannot overtake a queued change.
+            assert!(futures_util::poll!(screen.as_mut()).is_pending());
+            who_tx
+                .try_send(ScreenWho {
+                    who: vec!["bob".into()],
+                    ..Default::default()
+                })
+                .unwrap();
+            lines_tx.try_send("09:04 bob: hi".to_owned()).unwrap();
+            assert!(futures_util::poll!(screen.as_mut()).is_pending());
+            for time in [at, at + 10_000] {
+                tick_tx.try_send(time).unwrap();
+                assert!(futures_util::poll!(screen.as_mut()).is_pending());
+            }
+            // On Ctrl+C the sender stays open, leaving exactly one reason to stop.
+            if end_by_cancel {
+                cancel.cancel();
+            } else {
+                drop(lines_tx);
+            }
+            let stopped = screen.await;
             assert_eq!(stopped, !end_by_cancel, "end_by_cancel={end_by_cancel}");
             let view = |who: ScreenWho, lines: &[&str]| {
                 paint(

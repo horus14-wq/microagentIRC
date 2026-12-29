@@ -750,7 +750,12 @@ mod tests {
             (None, true, true, None),
         ] {
             let tmp = tempfile::tempdir().unwrap();
-            let path = tmp.path().join(".claude/skills/mairc/SKILL.md");
+            let path = tmp
+                .path()
+                .join(".claude")
+                .join("skills")
+                .join("mairc")
+                .join("SKILL.md");
             if let Some(data) = before {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(&path, data).unwrap();

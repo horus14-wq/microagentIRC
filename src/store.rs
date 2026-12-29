@@ -1648,7 +1648,13 @@ mod tests {
     #[test]
     fn uri_significant_characters_in_database_paths_are_literal() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["odd name #1 100%?.db", "literal%23%25%3f.db"] {
+        for name in [
+            "odd name #1 100%.db",
+            "literal%23%25.db",
+            "literal%23%25%3f.db",
+            #[cfg(not(windows))]
+            "odd name #1 100%?.db",
+        ] {
             let path = dir.path().join(name);
             {
                 let mut hub = Hub::open(&path, Settings::default()).unwrap();
@@ -1659,7 +1665,7 @@ mod tests {
             assert!(hub.db_agent("fox").unwrap().1);
         }
         assert!(
-            !dir.path().join("literal#%?.db").exists(),
+            !dir.path().join("literal#%.db").exists() && !dir.path().join("literal#%?.db").exists(),
             "percent escapes must not be decoded as a URI"
         );
     }

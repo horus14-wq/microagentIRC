@@ -761,7 +761,8 @@ mod go_vectors {
         assert!(!codex.mcp_present, "{codex:?}");
         assert_eq!(
             codex.mcp_path,
-            home.join(".codex/config.toml")
+            home.join(".codex")
+                .join("config.toml")
                 .to_string_lossy()
                 .into_owned()
         );
