@@ -1163,8 +1163,13 @@ mod tests {
 
         let mut status = review_cmd("task_status", "fox-owner");
         status.id = id;
-        let current = file_hub(&path)
-            .apply_review(&status, Allow::Denied)
+        let mut reopened = file_hub(&path);
+        assert_eq!(
+            reopened.apply_review(&status, Allow::Denied),
+            Err(CoordError::ReviewDenied)
+        );
+        let current = reopened
+            .apply_review(&status, Allow::Custom(&allow_all))
             .unwrap();
         assert_eq!(current.items.len(), 1);
         assert_eq!(stopped.unwrap(), current);
