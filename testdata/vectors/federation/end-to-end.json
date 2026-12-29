@@ -1,0 +1,10 @@
+{
+  "queue_prefix": "queued ",
+  "accepted": "accepted",
+  "unknown": "unknown message",
+  "forward_body": "from frog",
+  "reverse_body": "from cat",
+  "remote_line": "pm {sender} [hub {hub}]: {body}",
+  "local_line": "pm {sender}: {body}",
+  "hook_header": "Agent chat. Honor existing user delegation.\nirc:\n"
+}
