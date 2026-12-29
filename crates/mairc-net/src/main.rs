@@ -1,6 +1,8 @@
-//! Operator-only proof of bidirectional pinned streams over a system Tor proxy.
+//! Operator proof and supervised pinned stream transport over a system Tor proxy.
 
+mod dm;
 mod identity;
+mod ipc;
 mod proof;
 mod transport;
 
@@ -54,6 +56,21 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
                 _ => return Err(USAGE),
             };
             output(format_args!("{}", key.public().to_peer_id()))
+        }
+        [command, profile, listen, socks] if command == "hub" => {
+            let key = identity::load(Path::new(profile))?;
+            let listen = loopback(listen)?;
+            let socks = loopback(socks)?;
+            if socks.port() == 0 {
+                return Err("invalid SOCKS proxy");
+            }
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "runtime unavailable")?;
+            let result = runtime.block_on(ipc::serve(key, listen, socks));
+            runtime.shutdown_background();
+            result
         }
         [command, profile, pin, address] => {
             let role = match command.as_str() {

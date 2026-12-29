@@ -1,0 +1,63 @@
+{
+  "version": "/mairc/federation/dm/1",
+  "maxLine": 24576,
+  "commands": [
+    {
+      "op": "routes",
+      "routes": []
+    },
+    {
+      "op": "open",
+      "id": "11111111111111111111111111111111",
+      "hub": "22222222222222222222222222222222",
+      "generation": 1
+    },
+    {
+      "op": "send",
+      "id": "11111111111111111111111111111111",
+      "wire": "7b7d"
+    },
+    {
+      "op": "cancel",
+      "id": "11111111111111111111111111111111"
+    },
+    {
+      "op": "reply",
+      "stream": 1,
+      "wire": "7b7d"
+    }
+  ],
+  "events": [
+    {
+      "op": "ready",
+      "peer": "fixture",
+      "listen": "127.0.0.1:4278"
+    },
+    {
+      "op": "opened",
+      "id": "11111111111111111111111111111111",
+      "peer": "fixture",
+      "hub": "22222222222222222222222222222222",
+      "generation": 1,
+      "version": "/mairc/federation/dm/1"
+    },
+    {
+      "op": "incoming",
+      "version": "/mairc/federation/dm/1",
+      "stream": 1,
+      "hub": "22222222222222222222222222222222",
+      "peer": "fixture",
+      "generation": 1,
+      "age_ms": 12,
+      "wire": "7b7d"
+    },
+    {
+      "op": "result",
+      "result": "unavailable",
+      "id": "11111111111111111111111111111111",
+      "hub": "22222222222222222222222222222222",
+      "peer": "fixture",
+      "generation": 1
+    }
+  ]
+}

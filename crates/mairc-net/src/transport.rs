@@ -1,6 +1,9 @@
 //! Loopback SOCKS dialing and authenticated libp2p connections for the operator proof.
 
+use libp2p_core::muxing::StreamMuxerExt;
+use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::task::Poll;
 
 use async_socks5::{AddrKind, Error, UnsuccessfulReply};
 use futures_util::io::{AsyncRead, AsyncWrite};
@@ -19,6 +22,17 @@ pub(crate) enum Role {
     Accept,
 }
 
+/// Require a v3 onion label and a nonzero destination port.
+pub(crate) fn valid_endpoint(onion: &str, port: u16) -> bool {
+    port != 0
+        && onion.strip_suffix(".onion").is_some_and(|label| {
+            label.len() == 56
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || matches!(b, b'2'..=b'7'))
+        })
+}
+
 /// Connect through one numeric loopback proxy under the caller's deadline.
 ///
 /// Only Tor validates the onion checksum and version bytes. The target is always
@@ -31,17 +45,9 @@ pub(crate) async fn dial(
     if !proxy.ip().is_loopback() || proxy.port() == 0 {
         return Err("invalid SOCKS proxy");
     }
-    if port == 0
-        || !onion.strip_suffix(".onion").is_some_and(|label| {
-            label.len() == 56
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || matches!(b, b'2'..=b'7'))
-        })
-    {
+    if !valid_endpoint(onion, port) {
         return Err("invalid onion endpoint");
     }
-
     let mut socket = TcpStream::connect(proxy)
         .await
         .map_err(|_| "SOCKS failed")?;
@@ -79,6 +85,17 @@ pub(crate) async fn authenticate(
     expected: PeerId,
     role: Role,
 ) -> Result<Connection, &'static str> {
+    let (_, connection) = pinned(socket, key, role, |peer| peer == expected).await?;
+    Ok(connection)
+}
+
+/// Check an authenticated identity against the current registry before allowing Yamux.
+pub(crate) async fn pinned(
+    socket: TcpStream,
+    key: &Keypair,
+    role: Role,
+    approved: impl FnOnce(PeerId) -> bool,
+) -> Result<(PeerId, Connection), &'static str> {
     let noise = libp2p_noise::Config::new(key).map_err(|_| "Noise setup failed")?;
     let (protocol, socket) = negotiate(socket.compat(), role, noise.protocol_info())
         .await
@@ -88,7 +105,7 @@ pub(crate) async fn authenticate(
         Role::Accept => noise.upgrade_inbound(socket, protocol).await,
     }
     .map_err(|_| "Noise authentication failed")?;
-    if peer != expected {
+    if !approved(peer) {
         return Err("peer mismatch");
     }
 
@@ -98,11 +115,40 @@ pub(crate) async fn authenticate(
     let (protocol, socket) = negotiate(secure, role, yamux.protocol_info())
         .await
         .map_err(|_| "yamux negotiation failed")?;
-    match role {
+    let connection = match role {
         Role::Dial => yamux.upgrade_outbound(socket, protocol).await,
         Role::Accept => yamux.upgrade_inbound(socket, protocol).await,
     }
-    .map_err(|_| "yamux setup failed")
+    .map_err(|_| "yamux setup failed")?;
+    Ok((peer, connection))
+}
+
+/// Drive Yamux until the stream operation finishes or the connection fails.
+pub(crate) async fn drive<T>(
+    connection: &mut Connection,
+    work: impl Future<Output = Result<T, &'static str>>,
+) -> Result<T, &'static str> {
+    let mut work = std::pin::pin!(work);
+    // Keep the connection moving while streams wait for data. A single poll
+    // may deliver the last reply and a peer close, so drain buffered data first.
+    poll_fn(|cx| {
+        let progress = connection.poll_unpin(cx);
+        if let Poll::Ready(Err(error)) = progress {
+            let error = std::io::Error::from(error);
+            let cause = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<yamux::ConnectionError>());
+            if !matches!(cause, Some(yamux::ConnectionError::Closed)) {
+                return Poll::Ready(Err("transport"));
+            }
+            return match work.as_mut().poll(cx) {
+                Poll::Pending => Poll::Ready(Err("transport")),
+                done => done,
+            };
+        }
+        work.as_mut().poll(cx)
+    })
+    .await
 }
 
 #[cfg(test)]

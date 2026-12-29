@@ -2,7 +2,6 @@
 
 use std::future::poll_fn;
 use std::pin::pin;
-use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
@@ -56,7 +55,7 @@ async fn round(connection: &mut Connection, number: u8) -> Result<(), &'static s
         }
     };
     let inbound = proof_stream(stream.map_err(|_| STREAM_ERROR)?, Role::Accept, number);
-    let mut work = pin!(async {
+    let work = async {
         tokio::try_join!(inbound, async {
             if !sent {
                 outbound.await?;
@@ -64,28 +63,11 @@ async fn round(connection: &mut Connection, number: u8) -> Result<(), &'static s
             Ok(())
         })
         .map(|_| ())
-    });
+    };
 
-    // Keep the connection moving while streams wait for data. A single poll
-    // may deliver the last reply and a peer close, so drain buffered data first.
-    poll_fn(|cx| {
-        let progress = connection.poll_unpin(cx);
-        if let Poll::Ready(Err(error)) = progress {
-            let error = std::io::Error::from(error);
-            let cause = error
-                .get_ref()
-                .and_then(|e| e.downcast_ref::<yamux::ConnectionError>());
-            if !matches!(cause, Some(yamux::ConnectionError::Closed)) {
-                return Poll::Ready(Err(STREAM_ERROR));
-            }
-            return match work.as_mut().poll(cx) {
-                Poll::Pending => Poll::Ready(Err(STREAM_ERROR)),
-                done => done,
-            };
-        }
-        work.as_mut().poll(cx)
-    })
-    .await
+    crate::transport::drive(connection, work)
+        .await
+        .map_err(|_| STREAM_ERROR)
 }
 
 async fn proof_stream(stream: Stream, role: Role, number: u8) -> Result<(), &'static str> {
