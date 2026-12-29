@@ -67,6 +67,7 @@ class ScenarioFail(Exception):
 
 
 def expect(cond, msg):
+    """Raise ScenarioFail with the supplied diagnostic when a scenario invariant fails."""
     if not cond:
         raise ScenarioFail(msg)
 
@@ -85,13 +86,16 @@ class Bins:
     cli: str
 
     def path(self, role):
+        """Return the executable selected for one of the four process roles."""
         return getattr(self, role)
 
     def as_dict(self):
+        """Expose all role assignments for provenance and evidence records."""
         return {role: getattr(self, role) for role in ROLES}
 
 
 def check_binary(path, what):
+    """Require an existing absolute file path before starting a scenario."""
     p = Path(path)
     if not p.is_absolute():
         raise SystemExit(f"{what}: {path} is not an absolute path")
@@ -101,6 +105,7 @@ def check_binary(path, what):
 
 
 def binary_digest(path):
+    """Hash executable contents in bounded chunks to identify the exact build."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -183,16 +188,19 @@ class Normalizer:
     """Maps one run's generated values to stable labels, in order of appearance."""
 
     def __init__(self, run):
+        """Keep generated name aliases local to a single run."""
         self.run = run
         self.names = {}
 
     def agent_name(self, match):
+        """Assign an alias on first sight and reuse it in subsequent messages."""
         name = match.group(0)
         if name not in self.names:
             self.names[name] = f"<NAME{len(self.names) + 1}>"
         return self.names[name]
 
     def text(self, s):
+        """Remove volatile paths, generated identifiers and timing fields from a copy of the text."""
         s = str(s)
         s = s.replace(str(self.run.home), "<HOME>").replace(str(self.run.dir), "<TMP>")
         seen = []
@@ -252,6 +260,7 @@ class Run:
     """One scenario instance: a private home plus the recorder for everything done in it."""
 
     def __init__(self, bins, label, outdir, settings=None):
+        """Create a private profile, choose a loopback port and record the binaries under test."""
         self.bins = bins
         self.label = label
         self.outdir = Path(outdir)
@@ -305,9 +314,11 @@ class Run:
         self.events.append({"kind": "phase", "name": phase})
 
     def token(self):
+        """Read the bearer from this run's profile after the daemon creates it."""
         return (self.home / "token").read_text().strip()
 
     def healthy(self):
+        """Check for a successful response from the private health endpoint."""
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=0.5)
         try:
             conn.request("GET", "/healthz")
@@ -320,6 +331,7 @@ class Run:
             conn.close()
 
     def event(self, kind, **fields):
+        """Append one raw observation, including the current handoff phase when present."""
         ev = {"kind": kind}
         if self.phase:
             ev["phase"] = self.phase
@@ -369,6 +381,7 @@ class Run:
     # -- daemon -------------------------------------------------------------
 
     def start_daemon(self):
+        """Launch the selected hub and verify that its own token authenticates on the chosen port."""
         self.daemon_seq += 1
         seq = self.daemon_seq
         out = open(self.outdir / f"daemon-{self.safe_label}-{seq}.stdout.log", "wb")
@@ -401,6 +414,7 @@ class Run:
         expect(status == 200, f"/v1/status with the world's token answered {status}")
 
     def stop_daemon(self):
+        """Stop only this run's daemon and record how it exited."""
         if self.daemon is None:
             return
         proc, self.daemon = self.daemon, None
@@ -485,6 +499,7 @@ class Run:
         return status, session, text
 
     def mcp_call(self, session, method, params, token=None, headers=None):
+        """Send a session-bound MCP request to the private endpoint and return the HTTP response."""
         hdrs = {"Mcp-Session-Id": session}
         if headers:
             hdrs.update(headers)
@@ -513,6 +528,7 @@ class Run:
     # -- stdio shim ------------------------------------------------------------
 
     def stdio(self, seat, env_extra=None, bins=None, label=None):
+        """Launch and register a shim so teardown also closes it after a failed assertion."""
         client = Stdio(self, seat, env_extra=env_extra, bins=bins, label=label)
         self.stdio_clients.append(client)
         return client
@@ -594,6 +610,7 @@ class Run:
     # -- output ------------------------------------------------------------------
 
     def write_evidence(self):
+        """Write raw and normalized transcripts and binary provenance to the private evidence directory."""
         raw = self.outdir / f"{self.label}.events.raw.jsonl"
         norm = self.outdir / f"{self.label}.events.norm.jsonl"
         meta = self.outdir / f"{self.label}.meta.json"
@@ -607,6 +624,7 @@ class Run:
         return norm
 
     def finish(self):
+        """Reap child processes and save the final state before removing the disposable profile."""
         for client in self.stdio_clients:
             client.close()
         self.stop_daemon()
@@ -634,6 +652,7 @@ def parse_tool_result(text):
 
 
 def line_of(obj):
+    """Encode a diagnostic JSON value on one line, retaining readable Unicode."""
     return json.dumps(obj, ensure_ascii=False)
 
 
@@ -641,6 +660,7 @@ class Stdio:
     """One `mairc stdio` shim process with synchronous JSON-RPC requests."""
 
     def __init__(self, run, seat, env_extra=None, bins=None, label=None):
+        """Start a shim for the given seat and collect its output on a reader thread."""
         self.run = run
         self.seat = seat
         self.next_id = 0
@@ -676,18 +696,21 @@ class Stdio:
         self.lines.put(None)
 
     def send(self, msg):
+        """Record a compact JSON line and flush it to the shim."""
         line = json.dumps(msg, separators=(",", ":"))
         self.run.event("stdio", seat=self.seat, dir="send", line=line)
         self.proc.stdin.write(line + "\n")
         self.proc.stdin.flush()
 
     def notify(self, method, params=None):
+        """Send a JSON-RPC notification without allocating a request identifier."""
         msg = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             msg["params"] = params
         self.send(msg)
 
     def request(self, method, params=None, timeout=TIMEOUT):
+        """Wait up to timeout seconds for this request's reply, recording intervening messages."""
         self.next_id += 1
         mid = self.next_id
         self.send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}})
@@ -708,6 +731,7 @@ class Stdio:
                 return reply
 
     def initialize(self):
+        """Negotiate a legacy session and send the completion notification."""
         reply = self.request("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "parity", "version": "0"},
@@ -717,11 +741,13 @@ class Stdio:
         return reply["result"]
 
     def call(self, tool, args=None):
+        """Return the tool's text and error flag, raising ScenarioFail on an RPC failure."""
         reply = self.request("tools/call", {"name": tool, "arguments": args or {}})
         expect("result" in reply, f"{tool} failed: {line_of(reply)}")
         return parse_tool_result(line_of(reply))
 
     def ok(self, tool, args=None):
+        """Require a successful tool call and return its text."""
         text, is_error = self.call(tool, args)
         if is_error:
             raise ScenarioFail(f"{tool} {args}: error result {text!r}")
@@ -734,10 +760,12 @@ class Stdio:
         return text
 
     def agent_name(self):
+        """Extract the active name from this shim's latest join response."""
         text = self._last_name_text
         return text.removeprefix("you are ").split(" ", 1)[0] if text.startswith("you are ") else ""
 
     def close(self):
+        """Close the input stream, reap the child and record its exit status."""
         if self.proc is None:
             return
         try:
@@ -766,6 +794,7 @@ def agent_name(text):
 
 
 def sc_chat(run):
+    """Check chat, private delivery, hooks and explicit HTTP calls on a common hub."""
     run.start_daemon()
     a = run.stdio("seat-a")
     a.initialize()
@@ -854,6 +883,7 @@ def sc_members_page(run):
 
 
 def sc_limits(run):
+    """Exercise cooldowns, message size limits, recipient validation and disabled delivery."""
     run.start_daemon()
     a = run.stdio("seat-a")
     a.initialize()
@@ -882,6 +912,7 @@ def sc_limits(run):
 
 
 def sc_cli(run):
+    """Check administrative output and failures with and without a running hub."""
     run.start_daemon()
     status, sid, _ = run.mcp_initialize(seat="seat-cli", pid=4400)
     expect(status == 200 and sid, f"initialize: {status}")
@@ -1037,6 +1068,7 @@ def sc_client_handoff(run, hub_first, hub_second):
 
 
 def run_once(fn, bins, label, outdir, settings=None):
+    """Run a scenario in a disposable profile and preserve evidence on failure."""
     run = Run(bins, label, outdir, settings=settings)
     try:
         fn(run)
@@ -1049,6 +1081,7 @@ def run_once(fn, bins, label, outdir, settings=None):
 
 
 def diff_norm(run_a, run_b, label_a, label_b, outdir, stem):
+    """Write a unified transcript diff when two independent scenarios disagree."""
     na, nb = run_a.write_evidence(), run_b.write_evidence()
     a_lines = Path(na).read_text().splitlines()
     b_lines = Path(nb).read_text().splitlines()
@@ -1059,6 +1092,7 @@ def diff_norm(run_a, run_b, label_a, label_b, outdir, stem):
 
 
 def cmd_compare(args):
+    """Run matching scenarios against two sets of binaries and report unexplained differences."""
     side_a = resolve_bins(args, "a")
     side_b = resolve_bins(args, "b")
     names = args.scenario or list(COMPARE_SCENARIOS)
@@ -1094,6 +1128,7 @@ def cmd_compare(args):
 
 
 def cmd_handoff(args):
+    """Check state continuity in both swap orders and optionally against an unchanged reference."""
     side_a = resolve_bins(args, "a")
     side_b = resolve_bins(args, "b")
     reference = resolve_bins(args, "reference") if args.reference else None
@@ -1155,6 +1190,7 @@ def cmd_handoff(args):
 
 
 def write_report(out, mode, side_a, side_b, results):
+    """Save the verdicts and executable assignments as JSON and a Markdown summary."""
     lines = [
         f"# parity {mode} report",
         "",
@@ -1239,6 +1275,7 @@ def scan_go_tests(root):
 
 
 def load_status():
+    """Load the maintained case mappings or an empty mapping on first use."""
     if LEDGER_STATUS.exists():
         return json.loads(LEDGER_STATUS.read_text())
     return {"cases": {}}
@@ -1316,10 +1353,12 @@ def rust_test_names():
 
 
 def fmt_cell(text):
+    """Escape Markdown table delimiters in an optional ledger value."""
     return str(text).replace("|", "\\|") if text else ""
 
 
 def render_ledger_md(inventory, rows):
+    """Render coverage counts, case mappings and platform gates as a reviewable table."""
     totals = {
         "tests": sum(1 for c in rows if c["kind"] == "test"),
         "benchmarks": sum(1 for c in rows if c["kind"] == "benchmark"),
@@ -1386,6 +1425,7 @@ def render_ledger_md(inventory, rows):
 
 
 def write_ledger(inventory, status):
+    """Validate the case mappings and refresh the generated coverage table."""
     rows = ledger_rows(inventory, status)
     LEDGER_JSON.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n")
     LEDGER_MD.write_text(render_ledger_md(inventory, rows))
@@ -1393,6 +1433,7 @@ def write_ledger(inventory, status):
 
 
 def cmd_ledger(args):
+    """Update a mapping, regenerate the ledger or verify its checked-in contents."""
     if args.key == "set" and not args.key2:
         raise SystemExit("ledger set needs a pkg::TestName")
     key = args.key2 if args.key == "set" else args.key
@@ -1433,6 +1474,7 @@ def cmd_ledger(args):
 
 
 def run_logged(cmd, cwd, env, outdir, name):
+    """Capture suite output to separate files and record its exit code and duration."""
     started = time.monotonic()
     done = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=900)
     (outdir / f"{name}.stdout.log").write_text(done.stdout)
@@ -1540,12 +1582,14 @@ def check_suites(args, work):
 
 
 def add_bins_args(parser, prefix):
+    """Accept a shared executable and overrides for individual roles on one side."""
     parser.add_argument(f"--{prefix}", help=f"one binary for all four {prefix} roles (absolute path)")
     for role in ROLES:
         parser.add_argument(f"--{prefix}-{role}", help=f"{prefix} {role} binary (absolute path)")
 
 
 def main():
+    """Parse the comparison, handoff, ledger or standalone check command and return its exit code."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
