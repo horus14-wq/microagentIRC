@@ -25,8 +25,18 @@ import (
 	"time"
 )
 
-// binary is the mairc binary built once for the whole run (TestMain).
-var binary string //nolint:gochecknoglobals // set once in TestMain, before any test runs
+// testBins holds the executables the suite drives, one per role a test spawns (docs/rust-migration.md §2).
+// Each role resolves from MAIRC_E2E_<ROLE>, then MAIRC_BIN, then the Go build of ../cmd/mairc; an explicit
+// path must be absolute and exist, and the Go build is skipped when every role names a binary, so the suite
+// can run against the Rust port or a mix of both.
+type testBins struct {
+	daemon string // `mairc daemon`
+	shim   string // `mairc stdio`
+	hook   string // `mairc hook`
+	cli    string // one-shot commands: config, token, status, tail, ...
+}
+
+var bins testBins //nolint:gochecknoglobals // set once in TestMain, before any test runs
 
 const wait = 10 * time.Second
 
@@ -41,17 +51,79 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	binary = filepath.Join(dir, "mairc")
+	built := filepath.Join(dir, "mairc")
 	if runtime.GOOS == "windows" {
-		binary += ".exe" // Windows runs only files with an executable extension
+		built += ".exe" // Windows runs only files with an executable extension
 	}
-	build := exec.CommandContext(context.Background(), "go", "build", "-o", binary, "../cmd/mairc")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "e2e: build failed: %v\n%s", err, out)
+	needBuild, err := resolveBins(built)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
 	}
+	if needBuild {
+		build := exec.CommandContext(context.Background(), "go", "build", "-o", built, "../cmd/mairc")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "e2e: build failed: %v\n%s", err, out)
+			return 1
+		}
+	}
 	return m.Run()
+}
+
+// explicitBinary returns the absolute, existing path named by the environment variable, or "" when unset.
+func explicitBinary(name string) (string, error) {
+	p := os.Getenv(name)
+	if p == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("%s=%q is not an absolute path", name, p)
+	}
+	info, err := os.Stat(p) // #nosec G703 -- the override path is the point of the check
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s=%q: %w", name, p, err)
+	case info.IsDir():
+		return "", fmt.Errorf("%s=%q is a directory", name, p)
+	}
+	return p, nil
+}
+
+// resolveBins applies MAIRC_E2E_<ROLE>, then MAIRC_BIN, then fallback to each role and reports whether the Go
+// build is still needed by at least one role.
+func resolveBins(fallback string) (bool, error) {
+	shared, err := explicitBinary("MAIRC_BIN")
+	if err != nil {
+		return false, err
+	}
+	roles := []struct {
+		env  string
+		name string
+	}{
+		{"MAIRC_E2E_DAEMON", "daemon"},
+		{"MAIRC_E2E_SHIM", "shim"},
+		{"MAIRC_E2E_HOOK", "hook"},
+		{"MAIRC_E2E_CLI", "cli"},
+	}
+	paths := map[string]string{}
+	needBuild := false
+	for _, role := range roles {
+		p, err := explicitBinary(role.env)
+		if err != nil {
+			return false, err
+		}
+		if p == "" {
+			p = shared
+		}
+		if p == "" {
+			needBuild = true
+			p = fallback
+		}
+		paths[role.name] = p
+	}
+	bins = testBins{daemon: paths["daemon"], shim: paths["shim"], hook: paths["hook"], cli: paths["cli"]}
+	return needBuild, nil
 }
 
 // world is one installation: a home directory, a port and (usually) a running daemon.
@@ -156,7 +228,7 @@ func (w *world) until(what string, cond func() bool) {
 
 func (w *world) startDaemon() {
 	w.t.Helper()
-	w.daemon = exec.CommandContext(context.Background(), binary, "daemon")
+	w.daemon = exec.CommandContext(context.Background(), bins.daemon, "daemon")
 	w.daemon.Env = w.env()
 	ownGroup(w.daemon)
 	var stderr bytes.Buffer
@@ -234,7 +306,7 @@ func (w *world) newAgent(seat string, extra ...string) *agent {
 func (w *world) stdio(seat string, extra ...string) *agent {
 	w.t.Helper()
 	a := &agent{w: w, seat: seat, lines: make(chan []byte, 16)}
-	a.cmd = exec.CommandContext(context.Background(), binary, "stdio")
+	a.cmd = exec.CommandContext(context.Background(), bins.shim, "stdio")
 	a.cmd.Env = w.env(append([]string{"MAIRC_SEAT=" + seat}, extra...)...)
 	var err error
 	if a.in, err = a.cmd.StdinPipe(); err != nil {
@@ -360,7 +432,7 @@ func (w *world) hook(seat string, args ...string) (stdout, stderr string, code i
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(w.t.Context(), wait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, append([]string{"hook"}, args...)...)
+	cmd := exec.CommandContext(ctx, bins.hook, append([]string{"hook"}, args...)...)
 	cmd.Env = w.env("MAIRC_SEAT=" + seat)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -507,7 +579,7 @@ func TestLimitsAnswerVerbatim(t *testing.T) {
 	// `mairc config set` saves the setting and reloads the running daemon.
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
-	set := exec.CommandContext(ctx, binary, "config", "set", "private_enabled", "false")
+	set := exec.CommandContext(ctx, bins.cli, "config", "set", "private_enabled", "false")
 	set.Env = w.env()
 	if out, err := set.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "private_enabled = false" {
 		t.Fatalf("config set: %v, output %q", err, out)
@@ -594,7 +666,7 @@ func TestClaudeCodeHookOutput(t *testing.T) {
 	a.ok("irc_send", map[string]any{"text": "third", "to": nameB})
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "hook", "--client", "claude")
+	cmd := exec.CommandContext(ctx, bins.hook, "hook", "--client", "claude")
 	cmd.Env = w.env("MAIRC_SEAT=seat-b")
 	cmd.Stdin = strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"x"}`)
 	fromStdin, err := cmd.Output()
@@ -751,7 +823,7 @@ type tailer struct {
 func (w *world) tail(args ...string) *tailer {
 	w.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, binary, append([]string{"tail"}, args...)...)
+	cmd := exec.CommandContext(ctx, bins.cli, append([]string{"tail"}, args...)...)
 	cmd.Env = w.env()
 	out, err := cmd.StdoutPipe()
 	if err != nil {

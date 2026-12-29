@@ -36,7 +36,7 @@ func TestPerformance(t *testing.T) {
 	hook := make([]time.Duration, 0, 500)
 	for range 500 {
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
-		cmd := exec.CommandContext(ctx, binary, "hook", "--client", "plain")
+		cmd := exec.CommandContext(ctx, bins.hook, "hook", "--client", "plain")
 		cmd.Env = w.env("MAIRC_SEAT=seat-b")
 		started := time.Now()
 		out, err := cmd.Output()

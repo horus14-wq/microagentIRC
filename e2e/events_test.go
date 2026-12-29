@@ -20,7 +20,7 @@ func TestAModernClientPollsAndStreamsEvents(t *testing.T) {
 	w := newWorld(t, nil)
 	owl := w.remoteAgent("@pc/tmux:%2", 2002, "owl")
 
-	cmd := exec.CommandContext(context.Background(), binary, "stdio")
+	cmd := exec.CommandContext(context.Background(), bins.shim, "stdio")
 	cmd.Env = w.env("MAIRC_SEAT=@pc/tmux:%1")
 	in, err := cmd.StdinPipe()
 	if err != nil {

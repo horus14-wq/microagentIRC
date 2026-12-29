@@ -1,0 +1,144 @@
+{
+  "cases": {
+    "github.com/horus14-wq/microagentIRC/e2e::TestADaemonRestartIsSurvived": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAMachineTokenIsAddedConfinedAndRevoked": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAModernClientPollsAndStreamsEvents": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestANameIsRememberedForItsSeat": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAReadOnlyMachineHearsButCannotSend": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestARoomReachesOnlyItsMembers": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestASessionSurvivesAMovedSeatAndADaemonRestart": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAgentsInOneSeatEachGetAndKeepTheirOwnName": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAgentsThatShareASeatAndAParentAreToldApartByTheirSession": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAnOlderClientIsServedAsBefore": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestAnUrgentLineArrivesAtTheNextEvent": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestClaudeCodeHookOutput": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestLimitsAnswerVerbatim": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestMain": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestMermwikiSourcesFootnotesAndLinks": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestNothingNewCostsNothing": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestOnlyTheNewestMessagesAreKept": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestPerformance": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*; env-gated: MAIRC_PERF",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestReviewTaskSurvivesRestart": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestRoomLinesArriveEveryTenthEvent": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestRoundTrip": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestSkillOverStdioAndHTTP": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestSmokeEachInstalledCLI": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*; opt-in live-CLI smoke (never in CI parity runs); env-gated: MAIRC_SMOKE_ONLY",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestStreamableHTTP": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestTheHubTokenIsRotatedWithoutARestart": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestThePrivateCooldownIsPerRecipient": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestTwoMachinesWithTheSameSeatAndProcessIDStayApart": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/e2e::TestWithoutADaemonTheHookIsSilentAndFast": {
+      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
+      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "status": "check-only"
+    }
+  }
+}

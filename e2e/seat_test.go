@@ -20,7 +20,7 @@ func (w *world) hookJSON(seat, stdin string) string {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(w.t.Context(), wait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "hook")
+	cmd := exec.CommandContext(ctx, bins.hook, "hook")
 	cmd.Env = w.env("MAIRC_SEAT=" + seat)
 	cmd.Stdin = strings.NewReader(stdin)
 	var errOut bytes.Buffer
@@ -347,7 +347,7 @@ func (w *world) mairc(args ...string) (string, int) {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(w.t.Context(), wait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(ctx, bins.cli, args...)
 	cmd.Env = w.env()
 	out, err := cmd.CombinedOutput()
 	code := 0

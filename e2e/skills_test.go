@@ -10,12 +10,9 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/horus14-wq/microagentIRC/internal/store"
 	"github.com/horus14-wq/microagentIRC/skills"
 )
 
@@ -24,19 +21,12 @@ func TestSkillOverStdioAndHTTP(t *testing.T) {
 	agent := w.newAgent("resource-agent")
 	joined := agent.join()
 	agent.ok("irc_send", map[string]any{"text": "shared goal", "topic": true})
-	db, err := store.Open(t.Context(), filepath.Join(w.home, "mairc.db"))
-	if err != nil {
-		t.Fatal(err)
+	// The 51 filler members come from clients, not the store: each is an HTTP session that takes a name,
+	// so the roster page exercises the same path every binary must reproduce (docs/rust-migration.md §2).
+	for i := range 51 {
+		w.remoteAgent(fmt.Sprintf("member-seat-%02d", i), 4000+i, fmt.Sprintf("member%02d", i))
 	}
-	for i := 0; i < 51; i++ {
-		if err := db.UpsertAgent(t.Context(), fmt.Sprintf("member%02d", i), "", time.Now()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(context.Background(), binary, "stdio")
+	cmd := exec.CommandContext(context.Background(), bins.shim, "stdio")
 	cmd.Env = w.env("MAIRC_SEAT=skill-test")
 	in, err := cmd.StdinPipe()
 	if err != nil {
