@@ -18,8 +18,16 @@ python3 scripts/parity.py ledger --verify
 python3 scripts/check_wiki.py
 python3 scripts/test_app.py --binary "$reference" -v
 python3 scripts/test_app.py --binary "$candidate" -v
+for binary in "$reference" "$candidate"; do
+  python3 scripts/test_clients.py --binary "$binary" -v
+  python3 scripts/test_install.py --binary "$binary" -v
+done
 python3 scripts/test_plugins.py --binary "$reference" -v
 python3 scripts/test_plugins.py --binary "$candidate" -v
+if [[ $(uname -s) == Linux ]]; then
+  python3 scripts/test_spoke.py --binary "$reference" -v
+  python3 scripts/test_spoke.py --binary "$candidate" -v
+fi
 python3 scripts/parity.py compare --a "$reference" --b "$candidate" --out "$out/compare"
 python3 scripts/test_recovery.py --reference "$reference" --candidate "$candidate" -v
 python3 scripts/parity.py handoff --a "$reference" --b "$candidate" --reference "$reference" --out "$out/handoff"

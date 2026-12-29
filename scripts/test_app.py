@@ -9,6 +9,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -145,6 +146,44 @@ class App(unittest.TestCase):
         self.assertLess(self.w.events[-1]["ms"], 2000)
         self.assertFalse(self.w.healthy())
 
+    def test_daemon_lifecycle_and_refusals(self):
+        """Check process ownership, shutdown, startup recovery and hub-mode exclusion."""
+        home = self.w.home
+        pid, log = home / "daemon.pid", home / "daemon.log"
+        owner = self.w.daemon.pid
+        self.assertEqual(int(pid.read_text()), owner)
+        self.assertTrue(re.fullmatch(r"[a-f0-9]{64}", (home / "token").read_text()))
+        if os.name != "nt":
+            for file in (pid, log, home / "token", home / "mairc.db"):
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600, file.name)
+        self.assertEqual(self.w.http("GET", "/healthz")[2], "ok")
+        self.assertEqual(self.w.http("GET", "/v1/status")[0], 401)
+        self.assertEqual(self.w.proc("daemon", ["daemon"])["stderr"], "")
+        self.assertEqual(int(pid.read_text()), owner)
+        self.w.stop_daemon()
+        self.assertFalse(pid.exists())
+        self.assertFalse(self.w.healthy())
+        history = log.read_text()
+        self.assertIn(" already running\n", history)
+        self.assertIn(" audit refused /v1/status 401 token=none\n", history)
+        self.assertTrue(history.endswith(" stop\n"))
+        for stale in ("not a pid", str(owner)):
+            pid.write_text(stale + "\n")
+            if os.name != "nt":
+                pid.chmod(0o600)
+            self.w.start_daemon()
+            self.assertEqual(int(pid.read_text()), self.w.daemon.pid)
+            self.w.stop_daemon()
+            self.assertFalse(pid.exists())
+        self.assertIn(" removed stale daemon.pid\n", log.read_text())
+        self.assertIn(f" removed stale daemon.pid (pid {owner})\n", log.read_text())
+        url = "https://hub.example.invalid"
+        (home / "config.json").write_text(json.dumps({"hub": url}))
+        refused = self.w.proc("daemon", ["daemon"], check=False)
+        self.assertEqual((refused["code"], refused["stdout"]), (1, ""))
+        self.assertEqual(refused["stderr"],
+                         f"hub is set: this machine uses the daemon at {url}; unset hub to run one here\n")
+
     def test_grok_only_consumes_visible_events(self):
         """Keep a pending PM available until the client actually shows hook output."""
         a = self.client("a", "ann")
@@ -196,6 +235,13 @@ class App(unittest.TestCase):
             with self.subTest(args=args):
                 p = self.w.proc("cli", args, check=False)
                 self.assertEqual((p["code"], p["stdout"], p["stderr"]), (code, out, err))
+
+    def test_tail_when_daemon_is_stopped(self):
+        """Report an unavailable daemon without falling back to another address."""
+        self.w.stop_daemon()
+        result = self.w.proc("cli", ["tail"], check=False)
+        self.assertEqual((result["code"], result["stdout"], result["stderr"]),
+                         (1, "", "mairc daemon unavailable\n"))
 
     def test_token_modes_and_last_use(self):
         """Show effective modes and ignore usage data for credentials that have been replaced."""
@@ -373,6 +419,17 @@ class App(unittest.TestCase):
         self.assertEqual(self.w.http("GET", "/v1/status", token=self.w.token())[0], 200)
 
 
+    def test_unauthorized_post_is_refused_before_reading_its_body(self):
+        """Reject an invalid bearer without asking the client to transmit its body."""
+        for endpoint in ["/mcp", "/v1/hook", "/v1/reviews", "/v1/notices"]:
+            with self.subTest(endpoint=endpoint), socket.create_connection(("127.0.0.1", self.w.port), 5) as conn:
+                headers = (f"POST {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{self.w.port}\r\n"
+                           "Authorization: Bearer invalid\r\nExpect: 100-continue\r\n"
+                           "Content-Length: 1000\r\nConnection: close\r\n\r\n")
+                conn.sendall(headers.encode("ascii"))
+                with conn.makefile("rb") as response:
+                    self.assertEqual(response.readline(1024).split()[:2], [b"HTTP/1.1", b"401"])
+
     def test_http_authority_and_explicit_hook(self):
         """Reject requests with a browser origin and allow authorized headless hook delivery."""
         body = '{"jsonrpc":"2.0","method":"initialize","id":1,"params":{}}'
@@ -384,6 +441,36 @@ class App(unittest.TestCase):
         sender.ok("irc_send", {"text": "hello over http", "to": "webfox"})
         event = self.w.proc("hook", ["hook", "--client", "plain", "--name", "webfox"])
         self.assertEqual(event["stdout"], "irc:\npm ann: hello over http\n")
+
+    def test_unnamed_hooks_and_topic_delivery(self):
+        """Keep unnamed hooks quiet outside session start and deliver a changed topic once."""
+        self.config(check_room_every=1)
+        join = "irc: call irc_name to join"
+        start = {"pids": [5], "seat": "s", "event": "SessionStart"}
+        for body, code, want in [
+            ("", 204, ""), ("{}", 204, ""), ('{"pids":"x"', 204, ""),
+            (json.dumps({**start, "event": "PostToolUse"}), 204, ""),
+            (json.dumps(start), 200, join), ('{"event":"SessionStart"}', 200, join),
+            (json.dumps({"seat": "a" * (65 << 10)}), 413, ""),
+        ]:
+            status, _, text = self.w.http("POST", "/v1/hook", body, token=self.w.token())
+            self.assertEqual((status, text), (code, want))
+        alice = self.client("a", "alice")
+        bob = self.client("b", "bob")
+        self.assertEqual(self.http_hook(name="bob"), "")
+        self.assertEqual(alice.ok("irc_send", {"topic": True, "text": "ship rc5"}), "topic set")
+        line = "topic alice: ship rc5"
+        self.assertEqual(self.http_hook(**start), line + "\n" + join)
+        self.assertEqual(self.http_hook(name="bob"), line + "\nroom alice: ship rc5")
+        self.assertEqual(self.http_hook(name="bob"), "")
+        self.assertEqual(self.http_hook(name="bob", event="SessionStart"), line)
+        self.assertEqual(self.http_hook(name="alice"), "")
+        self.assertEqual(bob.ok("irc_who").splitlines()[0], line)
+        self.assertEqual(bob.ok("irc_read", {"n": 1}), line + "\nroom alice: ship rc5")
+        self.assertEqual(alice.ok("irc_send", {"topic": True, "text": "ship rc6"}), "topic set")
+        self.assertEqual(self.http_hook(name="bob"), "topic alice: ship rc6\nroom alice: ship rc6")
+        self.assertEqual(bob.ok("irc_send", {"topic": True, "text": ""}), "topic cleared")
+        self.assertEqual(self.http_hook(**start), join)
 
     def tail(self, *args):
         """Read output from a live tail with a bounded wait for each line."""
@@ -557,7 +644,10 @@ class App(unittest.TestCase):
                 def resource(uri):
                     return request("resources/read", uri=uri)["result"]["contents"][0]["text"]
 
-                caps = request("server/discover")["result"]["capabilities"]
+                discovery = request("server/discover")["result"]
+                self.assertEqual(discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["version"],
+                                 json.loads((ROOT / "plugin.json").read_text())["version"])
+                caps = discovery["capabilities"]
                 self.assertIn("resources", caps)
                 for ext in ("skills", "events"):
                     self.assertIn("io.modelcontextprotocol/" + ext, caps["extensions"])
@@ -685,6 +775,70 @@ class PrivateCLI(unittest.TestCase):
                                 status=http_code, endpoint="/v1/release")
             self.assertEqual(error, message + "\n")
             self.assertEqual(self.server.requests[0][2], {"name": "bob"})
+
+    @unittest.skipIf(os.name == "nt", "uses the POSIX TZ environment setting")
+    def test_tail_response_and_query_matrix(self):
+        """Check command-level query encoding, refusals and stream termination."""
+        usage = ("usage: mairc tail [--since <duration>] [--room <#name>] "
+                 "[--screen | --human [--digest <duration>] [--quiet HH:MM-HH:MM]]\n")
+        body = ('{"id":7,"at_ms":1796731500000,"sender":"bob","body":"yes, moved"}\n'
+                'not json\n'
+                '{"id":9,"at_ms":1796731500000,"sender":"owl","machine":"spoke1x","body":"far"}\n'
+                '{"id":12,"at_ms":1796731500000,"room":"team","sender":"owl","machine":"spoke1x","body":"to team"}\n')
+        plain = "12:05 bob: yes, moved\n12:05 owl@spoke1x: far\n12:05 #team owl@spoke1x: to team\n"
+        team = plain.replace("#team owl@spoke1x: to team", "owl@spoke1x: to team")
+        cases = [
+            ([], 200, body, 1, plain, "mairc daemon stopped\n", "/v1/tail"),
+            (["--since", "1h"], 200, "", 1, "", "mairc daemon stopped\n", "/v1/tail?since_ms=3600000"),
+            (["--room", "#Team"], 200, body, 1, team, "mairc daemon stopped\n", "/v1/tail?room=team"),
+            (["--room", "#all", "--since", "1m"], 200, "", 1, "", "mairc daemon stopped\n",
+             "/v1/tail?room=all&since_ms=60000"),
+            ([], 403, "", 1, "", "hub only\n", "/v1/tail"),
+            ([], 404, "", 1, "", "daemon answered 404\n", "/v1/tail"),
+            (["--room", "team"], 200, "", 2, "", usage, None),
+            (["room"], 200, "", 2, "", usage, None),
+            (["--since", "soon"], 200, "", 2, "", usage, None),
+            (["--since", "-1m"], 200, "", 2, "", usage, None),
+        ]
+        for args, status, reply, code, stdout, stderr, path in cases:
+            with self.subTest(args=args, status=status):
+                self.server.requests.clear()
+                self.server.reply = status, reply.encode()
+                env = child_env(self.home, self.work, {"TZ": "UTC"})
+                result = subprocess.run([App.binary, "tail", *args], cwd=self.work, env=env,
+                                        input="", capture_output=True, text=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (code, stdout, stderr))
+                self.assertEqual(len(self.server.requests), int(path is not None))
+                if path:
+                    self.assertEqual(self.server.requests[0][0], path)
+                    self.assertEqual(self.server.requests[0][1]["Authorization"], "Bearer " + self.secret)
+
+    @unittest.skipIf(os.name == "nt", "uses the POSIX TZ environment setting")
+    def test_human_tail_room_and_quiet_window(self):
+        """Filter human reports by room and suppress output during a local quiet window."""
+        body = "".join(json.dumps({"room": room, "sender": "fox", "body": text, "at_ms": 1000}) + "\n"
+                       for room, text in [("team", "v=1 kind=ask id=a corr=b | Which limit?"),
+                                          ("other", "v=1 kind=ask id=c corr=b | Wrong room")])
+        def run(extra):
+            self.server.requests.clear()
+            self.server.reply = 200, body.encode()
+            env = child_env(self.home, self.work, {"TZ": "UTC"})
+            result = subprocess.run([App.binary, "tail", "--human", "--room", "#Team", "--digest", "5m", *extra],
+                                    cwd=self.work, env=env, input="", capture_output=True, text=True, timeout=10)
+            self.assertEqual((result.returncode, result.stderr), (1, "mairc daemon stopped\n"))
+            self.assertEqual(len(self.server.requests), 1)
+            self.assertEqual(self.server.requests[0][0], "/v1/tail?room=team&since_ms=86400000")
+            self.assertEqual(self.server.requests[0][1]["Authorization"], "Bearer " + self.secret)
+            return result.stdout
+        out = run([])
+        self.assertIn("#team  b\n  ask  fox", out)
+        self.assertIn("Which limit?", out)
+        self.assertNotIn("Wrong room", out)
+        self.assertNotIn("\x1b", out)
+        now = datetime.now(timezone.utc)
+        start, end = now - timedelta(hours=1), now + timedelta(hours=1)
+        quiet = start.strftime("%H:%M") + "-" + end.strftime("%H:%M")
+        self.assertEqual(run(["--quiet", quiet]), "")
 
     def test_notice_commands(self):
         """Keep producer reports, diagnostics and untrusted hook text on separate paths."""

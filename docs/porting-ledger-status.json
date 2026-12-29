@@ -1,144 +1,1928 @@
 {
   "cases": {
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestAskAcceptsOnlyYes": {
+      "rust": "install::ask_accepts_only_yes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestBuildLinksOnlyAllowedModules": {
+      "check": "scripts/check-dependencies.py, cargo audit, cargo about generate",
+      "notes": "Reviewed direct Rust crates replace the Go SQLite-only policy. CI verifies bundled SQLite, locked checksums, licenses and native binary imports.",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestConfigGetWorks": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestConfigSetReloadsTheDaemon": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config, scripts/test_app.py PrivateCLI.test_status_reload_and_release",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestConfigSetReportsADaemonThatIsDown": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestCopyFile": {
+      "rust": "install::tests::binary_copy_skips_identical_bytes_and_replaces_an_open_program_safely, install::tests::prepare_binary_copies_unstable",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestDetachRequestsJobBreakaway": {
+      "notes": "Checks the Windows flags and fallback with an injected spawn operation.",
+      "rust": "shim::tests::windows_detach_requests_job_breakaway_and_retries_without_it",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestDoctorOnlyRejectsAnUnknownCLI": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config",
+      "rust": "install::status::go_vectors::check_names_gives_install_usage_error",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestHookDeliversThroughTheDaemon": {
+      "check": "scripts/test_app.py App.test_hook_output_and_missing_daemon, scripts/test_clients.py ClientTests.test_host_event_matrix",
+      "rust": "hook::tests::delivery_posts_one_exact_hook_request",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestHookIsSilentOnEveryProblem": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config, scripts/test_clients.py ClientTests.test_hook_silent_failures",
+      "rust": "hook::tests::every_problem_is_silent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestHookUnderGrokConsumesOnlyWhatGrokDelivers": {
+      "check": "scripts/test_app.py App.test_grok_only_consumes_visible_events, scripts/test_clients.py ClientTests.test_host_event_matrix",
+      "rust": "hook::tests::suppressed_host_events_do_not_consume_mail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestHumanAttention": {
+      "rust": "cli::human::tests::attention_apply_and_frame",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestHumanQuiet": {
+      "check": "scripts/test_app.py PrivateCLI.test_human_tail_room_and_quiet_window",
+      "rust": "cli::human::tests::quiet_hours_parse, cli::human::tests::quiet_windows_follow_wall_time_through_repeated_hours",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestHumanTail": {
+      "rust": "cli::human::tests::human_tail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestInstallOnlyRejectsAnUnknownCLI": {
+      "rust": "install::status::go_vectors::check_names_gives_install_usage_error",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestInstallPrintWiresTheBinary": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config",
+      "rust": "install::acceptance::print_matches_golden_and_writes_no_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestNoticeCLI": {
+      "check": "scripts/test_app.py PrivateCLI.test_notice_commands, scripts/test_app.py PrivateCLI.test_private_http_errors",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestNoticeHookOmitsProducerText": {
+      "check": "scripts/test_clients.py ClientTests.test_notice_hook_omits_untrusted_producer_text",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestNoticeProducerExitCodes": {
+      "rust": "coord::cli::tests::fail_exit_maps_status_to_go_codes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestReadReviewKey": {
+      "rust": "shim::tests::review_key_validation_and_file_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestRelease": {
+      "check": "scripts/test_app.py PrivateCLI.test_status_reload_and_release, scripts/test_app.py App.test_cli_usage_and_config",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestReviewCLIRequests": {
+      "check": "scripts/test_app.py PrivateCLI.test_review_requests",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestReviewCompleteAndBoundedResponses": {
+      "check": "scripts/test_app.py PrivateCLI.test_review_response_bounds",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestReviewHTTPRefusalsAndRedirects": {
+      "check": "scripts/test_app.py PrivateCLI.test_private_http_errors",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestReviewInvalidInputAndKey": {
+      "check": "scripts/test_app.py PrivateCLI.test_review_invalid_input_and_key",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestReviewKeyUnixPermissions": {
+      "rust": "shim::tests::review_key_rejects_group_or_world_readable_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestScreenFetchWho": {
+      "rust": "cli::screen::tests::fetch_who_room_and_topic",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestScreenFrame": {
+      "rust": "cli::screen::tests::frame_groups_lines, cli::screen::tests::screen_rows_keep_the_topic_roster_and_newest_lines_within_bounds",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestShowScreen": {
+      "rust": "cli::screen::tests::show_screen_paints_and_stops",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestStatus": {
+      "check": "scripts/test_app.py PrivateCLI.test_status_reload_and_release, scripts/test_app.py App.test_cli_usage_and_config",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestStdioForwardsOneRequestEndToEnd": {
+      "check": "scripts/test_app.py App.test_round_trip_and_room_frequency, scripts/test_clients.py ClientTests.test_stdio_legacy_and_reinitialize",
+      "rust": "shim::tests::forwards_initialize_then_tools_list",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestTail": {
+      "check": "scripts/test_app.py PrivateCLI.test_tail_response_and_query_matrix, scripts/test_app.py App.test_tail_when_daemon_is_stopped",
+      "rust": "cli::tail::tests::tail_line_formats",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestTailInterrupted": {
+      "rust": "cli::tail::live_tests::tail_interrupted",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestTailScreenNotATerminal": {
+      "rust": "cli::tail::live_tests::tail_screen_not_a_terminal",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestTokenListLastUse": {
+      "check": "scripts/test_app.py App.test_token_modes_and_last_use",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestTokenModes": {
+      "check": "scripts/test_app.py App.test_token_modes_and_last_use",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestUninstallSaysTheProgramStays": {
+      "rust": "install::acceptance::binary_stays_says_the_program_stays",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestUnstableDir": {
+      "rust": "install::tests::prepare_binary_copies_unstable, install::tests::temporary_and_download_directories_match_whole_components",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/cmd/mairc::TestUsageAndExitCodes": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config",
+      "rust": "cli::tests::usage_and_exit_codes, install::acceptance::usage_errors_return_two",
+      "status": "mapped"
+    },
     "github.com/horus14-wq/microagentIRC/e2e::TestADaemonRestartIsSurvived": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_retention_and_reconnect",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAMachineTokenIsAddedConfinedAndRevoked": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_machine_scope_and_revocation, scripts/test_app.py App.test_token_modes_and_last_use",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAModernClientPollsAndStreamsEvents": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_events_stream_does_not_consume_private_mail",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestANameIsRememberedForItsSeat": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_retention_and_reconnect",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAReadOnlyMachineHearsButCannotSend": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_machine_scope_and_revocation",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestARoomReachesOnlyItsMembers": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_room_isolation_and_live_tail",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestASessionSurvivesAMovedSeatAndADaemonRestart": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_sessions_share_a_parent_and_a_seat, scripts/test_app.py App.test_retention_and_reconnect",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAgentsInOneSeatEachGetAndKeepTheirOwnName": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_sessions_share_a_parent_and_a_seat",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAgentsThatShareASeatAndAParentAreToldApartByTheirSession": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_sessions_share_a_parent_and_a_seat",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAnOlderClientIsServedAsBefore": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_legacy_process_seat_or_name",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestAnUrgentLineArrivesAtTheNextEvent": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_round_trip_and_room_frequency",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestClaudeCodeHookOutput": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_hook_output_and_missing_daemon",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestLimitsAnswerVerbatim": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_limits_and_private_cooldown",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestMain": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py",
+      "notes": "The process suite accepts a selected binary and isolates each daemon.",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestMermwikiSourcesFootnotesAndLinks": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/check_wiki.py",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestNothingNewCostsNothing": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
-      "status": "check-only"
+      "check": "scripts/test_app.py App.test_round_trip_and_room_frequency",
+      "rust": "daemon::http::tests::seats::idle_hook_runs_no_sql_after_learning_a_session",
+      "status": "mapped"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestOnlyTheNewestMessagesAreKept": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_retention_and_reconnect",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestPerformance": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*; env-gated: MAIRC_PERF",
-      "status": "check-only"
+      "check": "scripts/measure.py, scripts/test_spoke.py --measure",
+      "notes": "Compare optimized binaries on the same host. Record HTTPS separately.",
+      "status": "opt-in"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestReviewTaskSurvivesRestart": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_review_task_survives_two_restarts",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestRoomLinesArriveEveryTenthEvent": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_round_trip_and_room_frequency",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestRoundTrip": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_round_trip_and_room_frequency",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestSkillOverStdioAndHTTP": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_embedded_skill_and_paged_members",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestSmokeEachInstalledCLI": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*; opt-in live-CLI smoke (never in CI parity runs); env-gated: MAIRC_SMOKE_ONLY",
-      "status": "check-only"
+      "check": "scripts/smoke-cli.sh --rust",
+      "notes": "Token-spending smoke requires operator opt-in.",
+      "rust": "doctor::smoke::installed_clients",
+      "status": "opt-in"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestStreamableHTTP": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_http_authority_and_explicit_hook, scripts/test_app.py App.test_embedded_skill_and_paged_members",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestTheHubTokenIsRotatedWithoutARestart": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_credential_changes_while_running",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestThePrivateCooldownIsPerRecipient": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_limits_and_private_cooldown",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestTwoMachinesWithTheSameSeatAndProcessIDStayApart": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_shared_pid_on_distinct_hosts",
       "status": "check-only"
     },
     "github.com/horus14-wq/microagentIRC/e2e::TestWithoutADaemonTheHookIsSilentAndFast": {
-      "check": "go test ./e2e (MAIRC_BIN / MAIRC_E2E_DAEMON|SHIM|HOOK|CLI)",
-      "notes": "executable check: runs against the binary selected by MAIRC_BIN / MAIRC_E2E_*",
+      "check": "scripts/test_app.py App.test_hook_output_and_missing_daemon",
       "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::BenchmarkHookEventEmpty": {
+      "rust": "daemon::http::tests::performance::measure_empty_hook_paths",
+      "status": "opt-in"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestConcurrentSendReadHook": {
+      "rust": "daemon::http::tests::concurrency::readers_and_hooks_collect_every_private_message_exactly_once_under_load",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestCooldownNamesTheBlockingRecipient": {
+      "rust": "chat::tests::cooldown_names_the_longest_then_alphabetical_blocker",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestDroppedNoticeComesFirst": {
+      "rust": "chat::tests::dropped_private_notice_comes_first_once",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestEnvelopeFilters": {
+      "rust": "chat::tests::envelope_filters_match_only_valid_structured_prefixes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestFeedAfter": {
+      "rust": "chat::tests::feed_after_pages_by_cursor_age_and_visibility_without_consuming",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestFilteredAfter": {
+      "rust": "chat::tests::filtered_after_pages_windows_reports_more_and_detects_gaps",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookAcrossRooms": {
+      "rust": "chat::tests::hook_merges_due_rooms_once_and_keeps_mentions_across_the_cap",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookCheckPrivateEveryThree": {
+      "rust": "chat::tests::private_checks_wait_for_the_configured_event_count",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookDefaultsPrivateNextEventRoomEveryTenth": {
+      "rust": "chat::tests::hook_defaults_private_next_event_and_room_every_tenth",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookDoesNotRedeliverAfterADaemonRestart": {
+      "rust": "chat::tests::hook_cursors_survive_chat_state_restart_and_same_name_rebind",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookDoesNotRedeliverToANewSessionOfTheSameName": {
+      "rust": "chat::tests::hook_cursors_survive_chat_state_restart_and_same_name_rebind",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookNeverDeliversOwnRoomLines": {
+      "rust": "chat::tests::hook_never_delivers_own_room_lines_and_read_clears_pending_state",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookPMCap": {
+      "rust": "chat::tests::hook_private_cap_notices_and_later_delivery_match_the_exact_table",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookRoomMentions": {
+      "rust": "chat::tests::room_mentions_survive_skipped_history_and_reduce_the_notice",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookRoomSkippedNotice": {
+      "rust": "chat::tests::hook_skipped_notices_follow_the_exact_room_count_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookUnnamedGetsNothing": {
+      "rust": "chat::tests::hook_without_a_name_returns_nothing",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestHookZeroCostWhenNothingIsDue": {
+      "rust": "daemon::http::tests::seats::idle_hook_runs_no_sql_after_learning_a_session",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestLineNamesARoomOtherThanAll": {
+      "rust": "chat::tests::line_formats_room_topic_machine_and_notice_exactly",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestMachineOnLines": {
+      "rust": "chat::tests::machine_is_shown_only_across_machines",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestMentions": {
+      "rust": "chat::tests::mentions_match_whole_ascii_names_without_case",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestPolicyFeed": {
+      "rust": "chat::tests::policy_feeds_scan_hidden_lines_without_returning_them",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestPolicyMembershipCapacity": {
+      "rust": "chat::tests::policy_capacity_counts_existing_hidden_but_not_fresh_default_membership",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestPolicyRoomDelivery": {
+      "rust": "chat::tests::policy_restricts_room_delivery_but_not_private_mail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestPolicyRoomMembership": {
+      "rust": "chat::tests::policy_hides_denied_memberships_and_preserves_them_for_unrestricted_use",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReadAcrossRooms": {
+      "rust": "chat::tests::read_merges_room_tails_in_id_order_and_moves_each_cursor",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReadAfterHookShowsRoomAsHistoryAndNoPrivate": {
+      "rust": "chat::tests::read_after_hook_shows_room_history_but_not_consumed_private_mail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReadClearsHookStateSoNothingIsRedelivered": {
+      "rust": "chat::tests::hook_never_delivers_own_room_lines_and_read_clears_pending_state",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReadDoesNotLoseAPrivateMessageSentDuringTheRead": {
+      "notes": "A single owner serializes cursor commits with new sends.",
+      "rust": "daemon::http::tests::concurrency::concurrent_private_reads_consume_the_message_once, daemon::http::tests::concurrency::readers_and_hooks_collect_every_private_message_exactly_once_under_load",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReadPrivateFirstThenRoomAndMovesCursor": {
+      "rust": "chat::tests::read_puts_private_first_then_room_tail_and_moves_cursor",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReadSkipPagesBack": {
+      "rust": "chat::tests::read_skip_pages_back_without_moving_cursor",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestReloadChangesLimitsImmediately": {
+      "rust": "chat::tests::reload_changes_limits_immediately",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestRoomCooldownAndUrgentAcrossRooms": {
+      "rust": "chat::tests::cooldown_and_urgent_windows_follow_the_sender_across_rooms",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendAddressesNamesWithoutCase": {
+      "rust": "chat::tests::private_addresses_ignore_case_but_self_is_unknown",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendCleansAndCountsRunes": {
+      "rust": "chat::tests::send_cleans_controls_and_counts_unicode_characters",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendCooldown": {
+      "rust": "chat::tests::private_and_room_cooldowns_are_independent_and_per_recipient",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendMultiRecipientIsOneSend": {
+      "rust": "chat::tests::multi_recipient_private_send_is_one_message_and_zero_cooldown_never_refuses",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendReservation": {
+      "rust": "chat::tests::send_once_reconciles_retries_detects_conflicts_and_respects_budget, chat::tests::send_reservation_lifecycle_matches_commit_and_refund_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendRulesInOrderWithExactTexts": {
+      "rust": "chat::tests::send_rules_in_order_with_exact_texts",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendSucceedsAndUpdatesHookStateWhenPruneFails": {
+      "rust": "chat::tests::send_succeeds_and_updates_hook_state_when_prune_fails",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendToARoom": {
+      "rust": "chat::tests::sends_to_rooms_validate_join_and_enforce_caps_in_order",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSendUnknownNamesInOrderGiven": {
+      "rust": "chat::tests::send_rules_in_order_with_exact_texts",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSetDoing": {
+      "rust": "chat::tests::who_is_recent_first_and_doing_has_exact_validation",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSetName": {
+      "rust": "chat::tests::set_name_generates_reuses_validates_and_preserves_spelling",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSetNameRooms": {
+      "rust": "chat::tests::set_name_replaces_rooms_and_joining_skips_backlog",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestSetTopic": {
+      "rust": "chat::tests::topic_posts_once_per_agent_changes_clears_and_uses_room_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestTopicPerRoom": {
+      "rust": "chat::tests::topics_are_per_room_and_do_not_cache_unjoined_reads",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestUrgentLines": {
+      "rust": "chat::tests::urgent_lines_are_immediate_then_demoted_for_ten_minutes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestWhoMoreAndPrefix": {
+      "rust": "chat::tests::who_counts_past_fifty_and_prefixes_without_case",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestWhoRecentFirst": {
+      "rust": "chat::tests::who_is_recent_first_and_doing_has_exact_validation",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestWhoRooms": {
+      "rust": "chat::tests::who_lists_room_members_and_rooms_in_order",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/chat::TestZeroCooldownNeverRefuses": {
+      "rust": "chat::tests::multi_recipient_private_send_is_one_message_and_zero_cooldown_never_refuses",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestBaseURL": {
+      "rust": "config::tests::base_url_values",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestDataHomePerOS": {
+      "rust": "config::tests::data_home_per_os",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestDefaultsMatchTheTable": {
+      "rust": "config::tests::defaults_match_the_table",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestEnsureHome": {
+      "rust": "config::tests::ensure_home_cases",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestGetEveryKey": {
+      "rust": "config::tests::get_every_key",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestGoldenDefault": {
+      "rust": "config::tests::golden_default",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestHub": {
+      "rust": "config::tests::hub",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestKeepPreviousHasAnEnd": {
+      "rust": "config::tokens::tests::keep_previous_has_an_end",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestLoad": {
+      "rust": "config::tests::load_settings",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestLoadPolicy": {
+      "rust": "config::policy::tests::load_policy_ok",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestLoadPolicyRejectsDirectory": {
+      "rust": "config::policy::tests::load_policy_rejects_directory",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestLoadPolicyRejectsInvalidFile": {
+      "rust": "config::policy::tests::load_policy_rejects_invalid_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestMachineModes": {
+      "rust": "config::tokens::tests::machine_modes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestMachineTokens": {
+      "rust": "config::tokens::tests::machine_tokens",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestReadToken": {
+      "rust": "config::tests::read_token_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestResolveHonoursMaircHomeOnEveryOS": {
+      "rust": "config::tests::data_home_per_os",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestResolvePaths": {
+      "rust": "config::tests::resolve_paths_cases",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestRun": {
+      "rust": "config::tests::run_lists_and_get, config::tests::run_set_unset_usage",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestSaveRoundTripsAndIsAtomic": {
+      "rust": "config::tests::save_round_trips_and_is_atomic",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestSetBooleans": {
+      "rust": "config::tests::set_booleans",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestUsedRoundTrip": {
+      "rust": "config::tokens::tests::used_round_trip",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestValidateRanges": {
+      "rust": "config::tests::validate_ranges",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestValidateRejectsNonLoopbackListen": {
+      "rust": "config::tests::validate_rejects_non_loopback_listen",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/config::TestWriteTokenReplacesTheFileAndKeepsItPrivate": {
+      "rust": "config::tokens::tests::write_token_replaces_and_stays_private",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::BenchmarkHookEmpty": {
+      "rust": "daemon::http::tests::performance::measure_empty_hook_paths",
+      "status": "opt-in"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAChildAgentCLIDoesNotTakeItsParentsName": {
+      "rust": "daemon::sessions::tests::a_nested_process_cannot_claim_the_outer_agents_binding, daemon::sessions::tests::ambiguous_seats_and_unnamed_children_cannot_read_a_parents_mail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestACodeModeClientActsAsTheAgentThatStartedIt": {
+      "rust": "daemon::http::tests::seats::acting_sessions_require_the_correct_host_and_cannot_change_the_owners_name",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestACodeModeClientOnAMachineToken": {
+      "rust": "daemon::http::tests::seats::acting_sessions_require_the_correct_host_and_cannot_change_the_owners_name",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestACodeModeClientWithoutItsAgentIsAClientOfItsOwn": {
+      "rust": "daemon::http::tests::seats::acting_sessions_require_the_correct_host_and_cannot_change_the_owners_name",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestADaemonDoesNotStartWhereAHubIsSet": {
+      "check": "scripts/test_app.py App.test_daemon_lifecycle_and_refusals",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAHookSessionIsLearnedAndThenResolvesByItself": {
+      "rust": "daemon::http::tests::seats::session_beats_process_and_seat_until_it_is_released",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAMachineTokenActsOnlyForItsOwnMachine": {
+      "rust": "daemon::http::tests::tokens::machine_token_acts_only_for_its_own_machine",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAMachineTokensHookReadsOnlyItsOwnAgents": {
+      "rust": "daemon::http::tests::tokens::machine_tokens_hook_reads_only_its_own_agents",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAMachineTokensModeLimitsItsSends": {
+      "rust": "daemon::http::tests::tokens::machine_mode_limits_its_sends",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAModernRequestWithoutASessionIsItsSeat": {
+      "rust": "daemon::http::tests::modern::modern_request_without_a_session_is_its_seat",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestANameIsFreeAgainWhenItsWatchEnds": {
+      "rust": "daemon::http::tests::concurrency::watcher_disconnect_frees_seat_and_shutdown_ends_open_watch",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestANameRememberedUnderAnOldSeatIsAdopted": {
+      "rust": "daemon::http::tests::seats::adoption_moves_a_legacy_seat_to_the_first_host_only",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestARenameMovesTheBinding": {
+      "rust": "daemon::http::tests::seats::inherited_session_cannot_steal_mail_and_original_binding_tracks_rename",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestARequestWithAnOriginIsRefused": {
+      "check": "scripts/test_app.py App.test_http_authority_and_explicit_hook",
+      "rust": "daemon::http::tests::auth_origin_method_and_notification",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestARestartedAgentGetsItsNameBackInItsPlace": {
+      "check": "scripts/test_app.py App.test_retention_and_reconnect",
+      "rust": "daemon::http::tests::seat_is_exclusive_until_grace_expires",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestASeatSharedByDifferentNamesIsSkipped": {
+      "rust": "daemon::http::tests::seats::a_second_agent_at_the_same_seat_keeps_separate_claims",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestASecondAgentInTheSeatDoesNotTakeTheFirstOnesHook": {
+      "rust": "daemon::http::tests::seats::a_second_agent_at_the_same_seat_keeps_separate_claims",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestASecondLiveAgentInASeatGetsItsOwnSeatAndName": {
+      "rust": "daemon::http::tests::concurrency::one_live_claim_wins_for_two_sessions_in_the_same_seat, daemon::http::tests::seat_is_exclusive_until_grace_expires",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestASessionResolvedHookTouchesNoDatabaseWhenNothingIsDue": {
+      "rust": "daemon::http::tests::seats::idle_hook_runs_no_sql_after_learning_a_session",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAShimThatInitializesAgainKeepsItsName": {
+      "rust": "daemon::http::tests::tokens::shim_reinitialize_keeps_its_name",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAShimThatKnowsItsSessionBindsIt": {
+      "rust": "daemon::http::tests::seats::inherited_session_cannot_steal_mail_and_original_binding_tracks_rename",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAnInheritedSessionIDDoesNotMoveTheOuterAgentsHook": {
+      "rust": "daemon::http::tests::seats::inherited_session_cannot_steal_mail_and_original_binding_tracks_rename",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAnotherAgentCannotClaimAFreshName": {
+      "rust": "daemon::sessions::tests::claim_requires_the_same_machine_and_process_or_the_same_seat_within_one_minute",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAuditLines": {
+      "rust": "daemon::http::tests::receipts::audit_log_has_a_per_hour_limit_and_never_echoes_unknown_paths",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestAuth": {
+      "check": "scripts/test_app.py App.test_http_authority_and_explicit_hook, scripts/test_app.py App.test_unauthorized_post_is_refused_before_reading_its_body",
+      "rust": "daemon::http::tests::auth_origin_method_and_notification",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestBindingsSurviveARestart": {
+      "rust": "daemon::http::tests::private_delivery_and_hook_binding_survive_restart",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestEventsPollOverHTTP": {
+      "check": "scripts/test_app.py App.test_events_stream_does_not_consume_private_mail",
+      "rust": "daemon::http::tests::concurrency::concurrent_private_reads_consume_the_message_once",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestEventsStreamOverHTTP": {
+      "check": "scripts/test_app.py App.test_events_stream_does_not_consume_private_mail",
+      "rust": "daemon::http::tests::concurrency::filtered_stream_observes_revocation_and_shutdown_while_idle, daemon::http::tests::concurrency::stalled_stream_rechecks_permissions_before_queueing_the_backlog, mcp::events::tests::stream_start_and_steps_emit_backlog_events_and_heartbeat",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestHookDelivery": {
+      "check": "scripts/test_app.py App.test_round_trip_and_room_frequency",
+      "rust": "daemon::http::tests::private_delivery_and_hook_binding_survive_restart",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestHookEmptyTouchesNoDatabase": {
+      "rust": "daemon::http::tests::seats::idle_hook_runs_no_sql_after_learning_a_session",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestHookResolution": {
+      "check": "scripts/test_app.py App.test_legacy_process_seat_or_name",
+      "rust": "daemon::http::tests::seats::session_beats_process_and_seat_until_it_is_released",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestHookTopic": {
+      "check": "scripts/test_app.py App.test_unnamed_hooks_and_topic_delivery, scripts/test_app.py App.test_room_isolation_and_live_tail",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestHookUnnamed": {
+      "check": "scripts/test_app.py App.test_unnamed_hooks_and_topic_delivery",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestLoadTokensReadsModes": {
+      "rust": "daemon::http::tests::tokens::machine_mode_limits_its_sends, daemon::http::tests::tokens::unreadable_machine_mode_keeps_the_last_tokens",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestMCP": {
+      "check": "scripts/test_app.py App.test_http_authority_and_explicit_hook",
+      "rust": "daemon::http::tests::auth_origin_method_and_notification, daemon::http::tests::modern::modern_headers_must_match_the_body",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestMachineTokenLastUse": {
+      "check": "scripts/test_app.py App.test_token_modes_and_last_use",
+      "rust": "daemon::http::tests::receipts::last_use_is_hourly_except_on_token_rotation_and_never_contains_the_token",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestMessageReceipts": {
+      "rust": "daemon::http::tests::receipts::replay_is_free_but_obeys_the_live_role, daemon::http::tests::receipts::unique_receipts_are_scoped_by_destinations",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestModernHeadersMustMatchTheBody": {
+      "rust": "daemon::http::tests::modern::modern_headers_must_match_the_body",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNamesKeepTheirCase": {
+      "rust": "daemon::http::tests::seats::names_preserve_case_until_an_explicit_spelling_change",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeAuthorityAndReplay": {
+      "check": "scripts/test_recovery.py Recovery.test_upgrade_and_rollback",
+      "rust": "daemon::http::tests::private::notice_machine_mode_revocation, daemon::http::tests::private::notice_replay_hook_ack_revoke_and_authority",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeFollowsOnlyRegisteringSessionRename": {
+      "rust": "coord::tests::notice_resume_rename_follows_origin, daemon::http::tests::private::notice_resume_and_rename_follow_the_live_session",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeMachineRestrictions": {
+      "rust": "daemon::http::tests::private::notice_machine_mode_revocation",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeQuotaAndExpiry": {
+      "rust": "coord::tests::notice_update_quota_terminal_conflict_and_expiry, coord::tests::prune_removes_expired_coordination_rows, daemon::http::tests::private::notice_update_cap_and_detached_owner",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeReplayAndOwnership": {
+      "rust": "coord::tests::notice_register_report_poll_hook_ack_revoke, daemon::http::tests::private::notice_replay_hook_ack_revoke_and_authority",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeResumeBeforeRename": {
+      "rust": "coord::tests::notice_resume_rename_follows_origin, daemon::http::tests::private::notice_resume_and_rename_follow_the_live_session",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticeTerminalRaceAndReassignment": {
+      "rust": "coord::tests::notice_terminal_reports_race_atomically, daemon::http::tests::private::notice_terminal_race_and_reassignment",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestNoticesSurviveReverseSeatReconnect": {
+      "rust": "daemon::http::tests::private::notice_reverse_seat_reconnect_keeps_inboxes_separate",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestParsePids": {
+      "rust": "daemon::http::tests::seats::only_a_bounded_chain_of_positive_process_ids_is_accepted",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestPrimeAgentSendArguments": {
+      "rust": "daemon::http::tests::seats::bridge_delivers_once_only_to_named_sessions_and_preserves_option_like_text",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestProcessIDsAreMatchedPerHost": {
+      "check": "scripts/test_app.py App.test_shared_pid_on_distinct_hosts",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestProtocolDoc": {
+      "rust": "daemon::http::tests::contract::protocol_doc_lists_endpoints_headers_and_wire_examples",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReleaseFreesANameForAnAgentThatMoved": {
+      "rust": "daemon::http::tests::seats::release_refuses_live_names_and_moves_unread_mail_after_detach",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReload": {
+      "rust": "daemon::http::tests::invalid_role_reload_never_widens_access_or_blocks_revocation, daemon::http::tests::reload_logs_applied_settings_and_keeps_last_valid_limits",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewInput": {
+      "rust": "coord::tests::review_input_decoding",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewKeyOwnership": {
+      "rust": "daemon::http::tests::private::review_ownership_release_and_replay",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewLivePolicyAndBudget": {
+      "rust": "daemon::http::tests::private::review_authority_change, daemon::http::tests::private::review_send_budget",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewTaskLivePermissions": {
+      "rust": "daemon::http::tests::private::tasks::task_policy_changes_apply_to_advertising_limits_and_cancellation",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewTaskNegotiation": {
+      "rust": "daemon::http::tests::private::tasks::task_discovery_and_validation_require_bound_credentials_and_client_support",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewTaskOutcomes": {
+      "rust": "daemon::http::tests::private::tasks::task_progress_and_terminal_outcomes_survive_a_late_cancel",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestReviewTaskOwnershipAndCancel": {
+      "rust": "daemon::http::tests::private::tasks::task_retry_scope_cancellation_and_terminal_retention",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestRoleBudgetAndReplay": {
+      "rust": "daemon::http::tests::receipts::replay_is_free_but_obeys_the_live_role",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestRoleBudgetConcurrency": {
+      "rust": "daemon::http::tests::concurrency::concurrent_requests_share_a_machine_budget_and_failed_sends_are_free",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestRoleNoticeAndHook": {
+      "rust": "daemon::http::tests::private::live_role_removal_hides_the_topic_and_revokes_notice_access, daemon::http::tests::private::notice_machine_mode_revocation",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestRoleReloadAndRemoval": {
+      "rust": "daemon::http::tests::concurrency::stream_stops_when_role_changes, daemon::http::tests::invalid_role_reload_never_widens_access_or_blocks_revocation",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestRoomStreamEndsOnRoleChange": {
+      "rust": "daemon::http::tests::concurrency::stalled_stream_rechecks_permissions_before_queueing_the_backlog, daemon::http::tests::concurrency::stream_stops_when_role_changes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestRun": {
+      "check": "scripts/test_app.py App.test_daemon_lifecycle_and_refusals",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestSeatRemembersName": {
+      "check": "scripts/test_app.py App.test_retention_and_reconnect",
+      "rust": "daemon::http::tests::private_delivery_and_hook_binding_survive_restart",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestStalePIDFileIsRemovedOnStart": {
+      "check": "scripts/test_app.py App.test_daemon_lifecycle_and_refusals",
+      "rust": "daemon::http::tests::pid_cleanup_distinguishes_live_and_stale_files",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestStatus": {
+      "check": "scripts/test_app.py App.test_daemon_lifecycle_and_refusals",
+      "rust": "daemon::http::tests::contract::only_the_hub_can_request_a_room_roster_and_topic",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestStatusWho": {
+      "rust": "daemon::http::tests::contract::only_the_hub_can_request_a_room_roster_and_topic",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestTailOverHTTP": {
+      "check": "scripts/test_app.py App.test_room_isolation_and_live_tail",
+      "rust": "daemon::http::tests::tail_excludes_private_messages_and_preserves_escaping",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestTheBridgeDeliversToAPrimeAgentAgentOnce": {
+      "rust": "daemon::http::tests::seats::bridge_delivers_once_only_to_named_sessions_and_preserves_option_like_text",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestTheNameIsClaimedFromTheIRCNameResult": {
+      "rust": "daemon::http::tests::seats::shared_process_claims_require_a_fresh_name_and_follow_renewal",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestTokensAreReloadedAndARevokedMachineIsOut": {
+      "rust": "daemon::http::tests::tokens::tokens_are_reloaded_and_a_revoked_machine_is_out",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestUnusedBindingsAreDropped": {
+      "rust": "daemon::http::tests::seats::unused_bindings_expire_independently_of_active_ones",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/daemon::TestUnusedNamesAreForgotten": {
+      "rust": "daemon::http::tests::seats::pruning_keeps_recent_or_connected_agents_and_unread_recipients",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestAfterInstallADaemonNotRunningYetIsNoProblem": {
+      "rust": "doctor::live_vectors::after_install_daemon_states",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestBridgedCLISaysHowChatArrives": {
+      "rust": "doctor::tests::bridge_cli_reports_no_hook",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestDaemonNotReachableSaysHowToStartIt": {
+      "rust": "doctor::live_vectors::daemon_not_reachable_says_how_to_start_it",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestEntryPointingAtAMissingBinaryIsAFailure": {
+      "rust": "doctor::live_vectors::entry_pointing_at_a_missing_binary_is_a_failure",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestHealthyCLIReportsOkAndExitsZero": {
+      "rust": "doctor::live_vectors::healthy_cli_reports_ok_and_exits_zero",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestHookNeedingApprovalIsNotPlainOk": {
+      "rust": "doctor::live_vectors::hook_needing_approval_is_not_plain_ok",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestHookThatCannotRunNamesTheCommand": {
+      "rust": "doctor::live_vectors::hook_that_cannot_run_names_the_command",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestHookThatPrintsWithNothingNewIsAFailure": {
+      "rust": "doctor::live_vectors::hook_that_prints_with_nothing_new_is_a_failure",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestLiveCommandPerCLI": {
+      "rust": "doctor::live_vectors::live_command_per_cli",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestLiveOffersTheCheckAndSaysItSpendsTokens": {
+      "rust": "doctor::live_vectors::live_offers_the_check_and_says_it_spends_tokens",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestLiveRunDeclinedIsSkippedNotAFailure": {
+      "rust": "doctor::live_vectors::live_run_declined_is_skipped_not_a_failure",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestLiveRunReachingTheDaemonIsHealthy": {
+      "rust": "doctor::live_vectors::live_run_reaching_the_daemon_is_healthy",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestLiveRunThatDoesNotReachIsAFailure": {
+      "rust": "doctor::live_vectors::live_run_that_does_not_reach_is_a_failure",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestLiveRunWithoutARecordedCommandIsNotCheckedAndNotAProblem": {
+      "rust": "doctor::live_vectors::live_run_without_a_recorded_command_is_not_checked",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestMissingHookSaysDeliveryIsOff": {
+      "rust": "doctor::live_vectors::missing_hook_says_delivery_is_off",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestMissingMCPEntryNamesTheInstallCommand": {
+      "rust": "doctor::live_vectors::missing_mcp_entry_names_the_install_command",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestNoHookCLIIsHealthyAndSaysWhy": {
+      "rust": "doctor::live_vectors::no_hook_cli_is_healthy_and_says_why",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestRejectedTokenIsItsOwnFix": {
+      "rust": "doctor::live_vectors::rejected_token_is_its_own_fix",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestRelativeEntryCommandIsAFailure": {
+      "rust": "doctor::live_vectors::relative_entry_command_is_a_failure",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestUndetectedUnconfiguredCLIIsOneLineAndNoProblem": {
+      "rust": "doctor::tests::undetected_unconfigured_is_one_line",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/doctor::TestUnreadableConfigIsAFailure": {
+      "rust": "doctor::live_vectors::unreadable_config_is_a_failure",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::BenchmarkRunEmpty": {
+      "notes": "Measures the client separately from the process and the daemon.",
+      "rust": "hook::tests::measure_hook_client_on_empty_response",
+      "status": "opt-in"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyAsksNothingOnOtherEvents": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::host_delivery_filters_match_compat_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyDeliversThroughInjectSteps": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::agy_and_gemini_output_forms",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyJSONKeepsSpecialCharacters": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::json_formats_keep_special_characters_unescaped",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyJoinLineIsInjected": {
+      "rust": "hook::tests::agy_and_gemini_output_forms",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyPrintsNothingWhenThereIsNothingNew": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::every_problem_is_silent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyTopicWithJoinHint": {
+      "rust": "hook::tests::agy_topic_with_join_hint_keeps_the_untrusted_warning",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestAgyWithoutOutputLeavesChatUnread": {
+      "rust": "hook::tests::agy_without_output_does_not_consume_mail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestClaudeJSONKeepsSpecialCharacters": {
+      "rust": "hook::tests::json_formats_keep_special_characters_unescaped",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestDeliversOverHTTPS": {
+      "check": "scripts/test_spoke.py Spoke.test_hook_over_https",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestGeminiAfterToolBindsNameAndEmptyDeliveryIsSilent": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::name_is_claimed_only_from_irc_name_results, hook::tests::stdin_session_and_claimed_name_reach_the_daemon",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestGeminiEventsDeliverUntrustedChat": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::agy_and_gemini_output_forms",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestGeminiOtherEventsDoNotConsume": {
+      "check": "scripts/test_clients.py ClientTests.test_agy_and_gemini_tables",
+      "rust": "hook::tests::host_delivery_filters_match_compat_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestGoldenVectors": {
+      "rust": "hook::tests::golden_vectors_match_byte_for_byte",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestHookAsksOnlyWhenTheHostCLIDeliversAndPrintsItsForm": {
+      "check": "scripts/test_clients.py ClientTests.test_host_event_matrix",
+      "rust": "hook::tests::host_delivery_filters_match_compat_rules, hook::tests::suppressed_host_events_do_not_consume_mail",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestHostFromEnvironment": {
+      "rust": "hook::tests::host_from_environment_matches_compat_table",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestJoinLineUsesTheHostForm": {
+      "check": "scripts/test_clients.py ClientTests.test_join_and_request_precedence",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestNilPIDsAreSentAsAnEmptyList": {
+      "rust": "hook::tests::request_body_is_unchanged_without_new_facts",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestOddStdinDoesNotBreakAnything": {
+      "check": "scripts/test_clients.py ClientTests.test_join_and_request_precedence",
+      "rust": "hook::tests::hook_input_is_bounded_and_read_errors_discard_the_prefix, hook::tests::stdin_session_precedence_and_loose_fields",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestRequestCarriesTokenBodyAndEvent": {
+      "check": "scripts/test_clients.py ClientTests.test_join_and_request_precedence",
+      "rust": "hook::tests::delivery_posts_one_exact_hook_request, hook::tests::stdin_session_precedence_and_loose_fields",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestSessionIDComesFromStdinThenTheEnvironment": {
+      "rust": "hook::tests::stdin_session_precedence_and_loose_fields, hook::tests::stdin_session_and_claimed_name_reach_the_daemon",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestTheNameIsClaimedOnlyFromAnIRCNameResult": {
+      "rust": "hook::tests::name_is_claimed_only_from_irc_name_results",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestTheRequestIsUnchangedWithoutTheNewFacts": {
+      "rust": "hook::tests::request_body_is_unchanged_without_new_facts",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestTimeoutIsHonouredAndSilent": {
+      "rust": "hook::tests::a_hung_daemon_times_out_without_output",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/hook::TestZeroOutputWhenNothingIsDelivered": {
+      "check": "scripts/test_clients.py ClientTests.test_hook_silent_failures",
+      "rust": "hook::tests::every_problem_is_silent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestAncestors": {
+      "rust": "identity::tests::ancestors_match_go_walk",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestAncestorsOverAWindowsTable": {
+      "rust": "identity::tests::windows_ancestors_stop_where_the_snapshot_stops_vouching",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestControllingTTYReadsTheCommand": {
+      "rust": "identity::tests::macos_ps_glue_asks_the_exact_questions, identity::tests::ps_parsers_match_go_tables",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestControllingTTYSmoke": {
+      "rust": "identity::tests::linux_probes_use_injected_reads_and_validate_ttys, identity::tests::live_identity_probes_agree_with_a_fresh_parent_and_a_reaped_child",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestHostName": {
+      "rust": "identity::tests::host_names_and_seat_round_trip",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestHostSeatRoundTrip": {
+      "rust": "identity::tests::host_names_and_seat_round_trip",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestOwnSeats": {
+      "rust": "identity::tests::own_seat_suffixes_are_removed_repeatedly",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestPIDAlive": {
+      "rust": "identity::tests::live_identity_probes_agree_with_a_fresh_parent_and_a_reaped_child, identity::tests::pid_liveness_uses_fake_platform_probes_only",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestParentInChecksWhatWindowsDoesNotGuarantee": {
+      "rust": "identity::tests::windows_parent_table_checks_reuse_and_missing_parents",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestParentOfLive": {
+      "rust": "identity::tests::live_identity_probes_agree_with_a_fresh_parent_and_a_reaped_child, identity::tests::windows_parent_table_checks_reuse_and_missing_parents",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestParentOfReadsTheCommand": {
+      "rust": "identity::tests::macos_ps_glue_asks_the_exact_questions, identity::tests::ps_parsers_match_go_tables",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestParsePpid": {
+      "rust": "identity::tests::ps_parsers_match_go_tables",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestParseStatPpid": {
+      "rust": "identity::tests::stat_parser_accepts_parentheses_in_command",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestParseTTY": {
+      "rust": "identity::tests::ps_parsers_match_go_tables",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestPrimeAgentSessionComesOnlyFromTheKernel": {
+      "rust": "identity::tests::prime_agent_session_comes_only_from_kernel",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestSeatIgnoresInheritedClaudeVariables": {
+      "rust": "identity::tests::inherited_claude_variables_never_become_the_seat",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestSeatLongValueIsCutWithHash": {
+      "rust": "identity::tests::long_seat_is_cut_with_hash",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestSeatSourcesAndPrecedence": {
+      "rust": "identity::tests::seat_sources_and_precedence",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/identity::TestSessionIDs": {
+      "rust": "identity::tests::session_id_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestANewBinaryPathUpdatesOurEntriesInPlace": {
+      "rust": "install::acceptance::new_binary_path_updates_our_entries_in_place",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestAgentPluginManifests": {
+      "rust": "install::clis::tests::agent_plugin_manifests_follow_stdio_schema",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestAntigravityHooks": {
+      "check": "scripts/test_install.py Installer.test_antigravity_hooks_and_project_skip",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestAntigravityRow": {
+      "check": "scripts/test_install.py Installer.test_antigravity_hooks_and_project_skip",
+      "rust": "install::clis::tests::agy_is_user_scope_only",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestBackupIsWrittenOnceAndNeverOverwritten": {
+      "check": "scripts/test_install.py Installer.test_receipt_backups_restore_and_keep_user_edits",
+      "rust": "install::acceptance::backup_is_written_once_and_never_overwritten",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestBlockWriter": {
+      "rust": "install::block::tests::apply_block_inserts_and_is_idempotent, install::block::tests::apply_block_uninstall_removes_block_keeps_rest, install::block::tests::foreign_conflict_is_a_problem, install::block::tests::user_lines_inside_block_are_kept",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestCodexGetsTheHookTheApprovalLineAndTheNote": {
+      "rust": "install::json::tests::codex_notice_hook_and_fallback_follow_install_lifecycle, install::status::go_vectors::statuses_carries_the_hook_notice",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestDecliningTheConfirmationWritesNothing": {
+      "rust": "install::tests::declined_confirm_changes_nothing",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestDetectionSetsUpWhatIsPresentAndSkipsTheRest": {
+      "check": "scripts/test_install.py Installer.test_detection_and_jsonc_precedence",
+      "rust": "install::clis::tests::detect_uses_path_then_dirs",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestDryRunShowsNoHookArgs": {
+      "rust": "install::json::tests::dry_run_hook_files_use_command_form_without_hook_args",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestDryRunShowsTheDiffAndWritesNothing": {
+      "check": "scripts/test_install.py Installer.test_dry_run_and_decline",
+      "rust": "install::tests::dry_run_writes_nothing",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestEveryRowInstallsTheSkillInItsOwnFolder": {
+      "rust": "install::clis::tests::every_row_installs_the_skill_in_its_own_folder",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestEveryRowMergesIdempotentlyAndUninstallsExactly": {
+      "check": "scripts/test_install.py Installer.test_all_clients_install_idempotent_and_uninstall",
+      "rust": "install::acceptance::every_client_merges_and_restores_existing_files_in_both_scopes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestFallbackSnippetsMatchSkill": {
+      "rust": "install::clis::tests::fallback_snippets_match_skill",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestFreshInstallMatchesGoldenFilesForBothScopes": {
+      "rust": "install::acceptance::fresh_install_matches_golden_files_for_both_scopes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestGeminiDetectionAndShellPaths": {
+      "rust": "install::clis::tests::gemini_detection_distinguishes_antigravity_and_quotes_shell_paths",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestGeminiInstallMergeStatusAndUninstall": {
+      "rust": "install::acceptance::gemini_install_merge_status_and_uninstall",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestGrokAndDevinGetTheirOwnHookWithoutClaudeCode": {
+      "check": "scripts/test_install.py Installer.test_grok_devin_events_and_project",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestHookEditsKeepTheUsersFormatting": {
+      "rust": "install::json::tests::formatted_hook_edits_restore_user_bytes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestHookOwnershipDoesNotRemoveUnrelatedCommands": {
+      "rust": "install::acceptance::is_our_hook_rejects_unrelated_commands",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestHookOwnershipForms": {
+      "rust": "install::tests::hook_ownership_forms",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestInstallIsIdempotent": {
+      "rust": "install::acceptance::repeated_install_is_byte_identical",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestInstallOnAMachineWithManyCLIs": {
+      "check": "scripts/test_install.py Installer.test_all_clients_install_idempotent_and_uninstall",
+      "rust": "install::acceptance::install_on_a_machine_with_many_clis",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestInstallOnAMachineWithManyCLIsAndOneCorruptFile": {
+      "check": "scripts/test_install.py Installer.test_corrupt_devin_skips_only_devin",
+      "rust": "install::tests::invalid_json_file_skips_cli_with_problem",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestInstallReplacesAnOldExecFormHook": {
+      "rust": "install::json::tests::windows_legacy_exec_hook_is_replaced_once_per_event",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestInvalidJSONIsReportedAndNothingIsTouched": {
+      "rust": "install::acceptance::invalid_json_is_reported_and_nothing_touched",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestJSONEditsKeepTheUsersFormatting": {
+      "rust": "install::json::tests::formatted_json_insertions_preserve_style_and_restore_bytes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestJSONWriterNestedEntry": {
+      "rust": "install::json::tests::nested_entry_preserves_user_fields_and_prunes_empty_containers",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestMergeKeepsOtherContentInOrderAndUninstallRestoresIt": {
+      "rust": "install::acceptance::merge_keeps_other_content_in_order_and_uninstall_restores_it",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestNewRowsWriteTheirDocumentedEntry": {
+      "check": "scripts/test_install.py Installer.test_project_scope_all_documented_entries",
+      "rust": "install::acceptance::fresh_install_matches_golden_files_for_both_scopes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestNoHookRowsWriteTheFallbackSnippet": {
+      "check": "scripts/test_install.py Installer.test_fallback_and_user_restore",
+      "rust": "install::clis::tests::fallback_snippets_match_skill",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestOneBadFileSkipsOnlyItsCLI": {
+      "rust": "install::tests::invalid_json_file_skips_cli_with_problem",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestOnlyNamesAnUnknownCLI": {
+      "rust": "install::status::go_vectors::check_names_gives_install_usage_error",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestOpenCodeInstallMovesTheLegacyEntry": {
+      "rust": "install::acceptance::opencode_install_moves_the_legacy_entry",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestOpenCodeInstallWritesAndRemovesThePlugin": {
+      "check": "scripts/test_plugins.py Plugins.test_opencode",
+      "rust": "install::acceptance::opencode_install_moves_the_legacy_entry",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestOpenCodePluginDeliversWhatTheHookPrints": {
+      "check": "scripts/test_plugins.py Plugins.test_opencode",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestOpenCodeRow": {
+      "check": "scripts/test_install.py Installer.test_detection_and_jsonc_precedence, scripts/test_install.py Installer.test_project_scope_all_documented_entries",
+      "rust": "install::acceptance::opencode_install_moves_the_legacy_entry, install::clis::tests::opencode_prefers_jsonc_and_project_plugins",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestPiExtensionDeliversWhatTheHookPrints": {
+      "check": "scripts/test_plugins.py Plugins.test_pi",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestPiInstallNamesTheTrustStep": {
+      "check": "scripts/test_install.py Installer.test_pi_variant_probe_and_path_detection",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestPiInstallOmitsTrustStepForTypeScriptPi": {
+      "check": "scripts/test_install.py Installer.test_pi_variant_probe_and_path_detection",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestPiVariant": {
+      "check": "scripts/test_install.py Installer.test_pi_variant_probe_and_path_detection",
+      "rust": "install::clis::tests::pi_variant_probes_version",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestPlatformHookPathsAndMerge": {
+      "check": "scripts/test_plugins.py Plugins.test_shell_path_and_removal",
+      "rust": "install::json::tests::windows_hook_commands_cover_every_client_target_and_scope, install::platform_hook_paths_and_merge",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestPrintMatchesGoldenAndWritesNoFile": {
+      "rust": "install::acceptance::print_matches_golden_and_writes_no_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestQuotedHookExecutesTheLiteralPOSIXPath": {
+      "check": "scripts/test_plugins.py Plugins.test_shell_path_and_removal",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestRenderRoundTripsTheFile": {
+      "rust": "install::ordered::tests::parse_render_round_trip_preserves_bytes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestSkillFileInstallReplaceAndUninstall": {
+      "rust": "install::json::tests::skill_install_replace_and_uninstall_preserves_originals",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestSkillNameMatchesItsDirectory": {
+      "rust": "install::clis::tests::skill_frontmatter_names_match_directory_names",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesCarriesTheHookNotice": {
+      "rust": "install::status::go_vectors::statuses_carries_the_hook_notice",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesFindsAProjectScopeFile": {
+      "rust": "install::status::go_vectors::statuses_finds_a_project_scope_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesHonoursOnlyAndLeavesUndetectedCLIsOut": {
+      "rust": "install::status::go_vectors::statuses_honours_only_and_leaves_undetected_clis_out",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesOnlyNamesExactlyTheCLIsAskedFor": {
+      "rust": "install::status::go_vectors::check_names_gives_install_usage_error",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesReadsOpenCodeCommandArray": {
+      "rust": "install::status::go_vectors::statuses_reads_opencode_command_array",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesReadsTheTOMLBlockCommand": {
+      "rust": "install::status::tests::statuses_block_format_detects_toml_entry, install::status::go_vectors::statuses_reads_escaped_windows_toml_path",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesReportsAnUnparsableConfig": {
+      "rust": "install::status::go_vectors::statuses_reports_an_unparsable_config",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesReportsWhatInstallWrote": {
+      "rust": "install::status::go_vectors::statuses_reports_what_install_wrote",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesSeesAnUnconfiguredCLI": {
+      "rust": "install::status::go_vectors::statuses_sees_an_unconfigured_cli",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestStatusesSeesTheFallbackInstructionFile": {
+      "rust": "install::status::go_vectors::statuses_sees_the_fallback_instruction_file",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestSymlinkedConfigStaysALink": {
+      "rust": "install::target::tests::symlink_writes_through_to_target",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestTOMLRowsWriteTheBlock": {
+      "check": "scripts/test_install.py Installer.test_project_scope_all_documented_entries",
+      "rust": "install::block::tests::apply_block_inserts_and_is_idempotent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestTOMLStringRoundTrips": {
+      "rust": "install::block::tests::toml_string_round_trip, install::status::go_vectors::toml_string_round_trips",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestUninstallKeepsACreatedFileTheUserFilledIn": {
+      "check": "scripts/test_install.py Installer.test_receipt_backups_restore_and_keep_user_edits",
+      "rust": "install::acceptance::uninstall_keeps_a_created_file_the_user_filled_in",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestUninstallLeavesNoBackupsAndNoStubs": {
+      "check": "scripts/test_install.py Installer.test_all_clients_install_idempotent_and_uninstall",
+      "rust": "install::acceptance::uninstall_leaves_no_backups_and_no_stubs",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestUninstallOfFilesWeCreatedRemovesThem": {
+      "rust": "install::acceptance::uninstall_of_files_we_created_removes_them",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestUsageErrorsReturnTwo": {
+      "check": "scripts/test_app.py App.test_cli_usage_and_config",
+      "rust": "install::acceptance::usage_errors_return_two",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/install::TestWindowsHookFormForEveryTarget": {
+      "rust": "install::json::tests::windows_hook_commands_cover_every_client_target_and_scope",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::FuzzHandle": {
+      "notes": "A deterministic corpus combines the original seeds, random bytes and mutated requests. Set MAIRC_FUZZ_CASES for longer runs.",
+      "rust": "mcp::tests::fuzz_seeds_never_produce_invalid_json, mcp::tests::generated_requests_and_arbitrary_bytes_never_produce_invalid_json",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestBundledSkillProtocol": {
+      "rust": "mcp::skills::tests::bundled_skill_manifest_get_and_resource_are_embedded, mcp::skills::tests::foreign_or_empty_skill_uris_are_invalid_params, mcp::skills::tests::resource_templates_fallback_is_empty_and_cacheable",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestCallPassesRawArgumentsAndTheSession": {
+      "rust": "mcp::tests::call_passes_raw_arguments_and_the_mutable_session",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestCallWithoutANameIsInvalidParams": {
+      "rust": "mcp::tests::call_without_a_name_is_invalid_params",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestEffectiveLimitsHonorTokenRestrictions": {
+      "rust": "mcp::resources::tests::effective_limits_honor_read_only_recipients_and_policy",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestEventRefusals": {
+      "rust": "mcp::events::tests::event_refusals_and_feed_limits_are_exact",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestEventVectors": {
+      "rust": "mcp::events::tests::event_vectors_match_byte_for_byte",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestFilteredEvents": {
+      "rust": "mcp::events::tests::filtered_polls_and_streams_drain_empty_pages",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestInitializeAnswersThisRevision": {
+      "rust": "mcp::tests::initialize_always_answers_legacy_revision",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestInspect": {
+      "rust": "mcp::tests::inspect_modern_triple_and_header_mismatch",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestInstructionsSayChatIsNotTheUser": {
+      "rust": "mcp::tests::instructions_are_short_and_warn_that_chat_is_not_the_user",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestInvalidRequestsEchoNullID": {
+      "rust": "mcp::tests::malformed_requests_and_notifications_follow_id_shape",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestMissingArgumentsMeansEmptyObject": {
+      "rust": "mcp::tests::missing_arguments_means_empty_object",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestModernCooldownStructuredContent": {
+      "rust": "mcp::tests::modern_cooldown_errors_keep_typed_seconds",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestModernOutputSchemasDescribeReceiptsAndCooldowns": {
+      "rust": "mcp::tests::modern_typed_results_annotations_and_output_schemas",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestModernRefusals": {
+      "rust": "mcp::tests::modern_refusals_are_exact",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestModernTypedResultsAndAnnotations": {
+      "rust": "mcp::tests::modern_typed_results_annotations_and_output_schemas",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestModernVectors": {
+      "rust": "mcp::tests::modern_vectors_match_bytes_and_status",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestNotificationsAnswerNothingButRequestsAlwaysDo": {
+      "rust": "mcp::tests::malformed_requests_and_notifications_follow_id_shape",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestPolicyDenialsAreAudited": {
+      "rust": "mcp::events::tests::room_policy_denies_filtered_room_events_and_records_audit, mcp::resources::tests::room_resources_enforce_normalized_policy_and_audit_denial",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestPolicyLimitsAndRoomResources": {
+      "rust": "mcp::resources::tests::db_backed_room_topic_and_members_resources_match_views, mcp::resources::tests::empty_recipient_policy_denies_private_messages_even_without_a_token_limit, mcp::resources::tests::room_resources_enforce_normalized_policy_and_audit_denial",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestPolicyRejectsDisallowedEventFilters": {
+      "rust": "mcp::events::tests::room_policy_denies_filtered_room_events_and_records_audit, mcp::events::tests::stream_start_enforces_room_policy_before_reading",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestStream": {
+      "rust": "mcp::events::tests::stream_start_and_steps_emit_backlog_events_and_heartbeat",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestStreamEnds": {
+      "check": "scripts/test_clients.py ClientTests.test_stream_cancel_and_server_end",
+      "rust": "daemon::http::tests::concurrency::filtered_stream_observes_revocation_and_shutdown_while_idle, daemon::http::tests::concurrency::stalled_stream_rechecks_permissions_before_queueing_the_backlog, mcp::events::tests::stream_start_refuses_before_any_frame_and_from_now_is_active_only",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestToolListBytesIsTheVectorResult": {
+      "rust": "mcp::tests::tool_list_bytes_is_vector_result",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/mcp::TestVectors": {
+      "rust": "mcp::tests::legacy_vectors_match_byte_for_byte",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/names::TestCheck": {
+      "rust": "names::tests::check_returns_exact_invalid_error",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/names::TestGenerateAllValid": {
+      "rust": "names::tests::generated_names_are_valid",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/names::TestGenerateCollisions": {
+      "rust": "names::tests::generate_returns_taken_error_unchanged, names::tests::generate_stops_after_one_thousand_collisions, names::tests::generate_widens_after_collision_thresholds",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/names::TestGenerateScripted": {
+      "rust": "names::tests::generate_scripted_name",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/names::TestKey": {
+      "rust": "names::tests::key_lowercases_ascii",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/names::TestValid": {
+      "rust": "names::tests::valid_names_match_go_table",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestAChangedTokenIsPickedUpOnA401": {
+      "rust": "shim::tests::unauthorized_rereads_a_rotated_token_once, shim::tests::unchanged_token_is_not_retried_after_unauthorized",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestAModernClientGetsASessionTheShimOpens": {
+      "check": "scripts/test_clients.py ClientTests.test_stdio_forwarding_and_review_scope",
+      "rust": "shim::tests::modern_client_gets_the_shims_own_initialize_first",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestAnEventStreamRunsBesideTheLoop": {
+      "check": "scripts/test_clients.py ClientTests.test_stream_runs_beside_requests_and_stdin_end, scripts/test_clients.py ClientTests.test_stream_cancel_and_server_end",
+      "rust": "shim::tests::cancelled_stream_writes_no_unavailable_error, shim::tests::event_stream_runs_beside_the_line_loop",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestBigLinePasses": {
+      "rust": "shim::tests::one_mib_line_passes_byte_for_byte",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestDaemonNeverComesUp": {
+      "check": "scripts/test_clients.py ClientTests.test_stdio_unavailable_echoes_raw_ids_not_notifications",
+      "rust": "shim::tests::daemon_never_coming_up_gets_the_exact_error, shim::tests::unavailable_echoes_the_raw_id_bytes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestDaemonRestartReinitializes": {
+      "rust": "shim::tests::daemon_restart_reinitializes_and_retries_an_idempotent_request",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestEOFReturnsNil": {
+      "rust": "shim::tests::eof_and_a_final_line_without_newline_are_clean",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestForwardsInitializeThenToolsList": {
+      "rust": "shim::tests::forwards_initialize_then_tools_list",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestForwardsOverHTTPS": {
+      "check": "scripts/test_spoke.py Spoke.test_shim_over_https",
+      "status": "check-only"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestInvalidJSONForwarded": {
+      "rust": "shim::tests::invalid_json_is_forwarded_as_bytes",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestNotificationWritesNothing": {
+      "rust": "shim::tests::notifications_write_nothing",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestReviewCredentialDoesNotFollowRedirect": {
+      "rust": "shim::tests::review_credential_does_not_follow_redirect",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestReviewCredentialForwardedByStdio": {
+      "check": "scripts/test_clients.py ClientTests.test_stdio_forwarding_and_review_scope, scripts/test_clients.py ClientTests.test_stdio_review_without_key",
+      "rust": "shim::tests::review_credential_scope_matches_go_table",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestReviewCredentialScope": {
+      "rust": "shim::tests::review_credential_scope_matches_go_table",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestStartsDaemonWhenDown": {
+      "rust": "shim::tests::starts_the_daemon_when_health_fails",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestStructuredSendDoesNotReplayAcrossSessions": {
+      "rust": "shim::tests::structured_send_is_not_replayed_across_a_session_restart",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestTheShimWatchesItsSessionAndKeepsTheSeatItWasGiven": {
+      "check": "scripts/test_clients.py ClientTests.test_stdio_legacy_and_reinitialize",
+      "rust": "shim::tests::reinitialize_reuses_the_seat_the_daemon_assigned",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/shim::TestUnreachableHubIsAnUnavailableDaemon": {
+      "rust": "shim::tests::daemon_never_coming_up_gets_the_exact_error",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::BenchmarkHasUnreadPM": {
+      "rust": "daemon::http::tests::performance::measure_file_backed_store",
+      "status": "opt-in"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::BenchmarkInsertRoom": {
+      "rust": "daemon::http::tests::performance::measure_file_backed_store",
+      "status": "opt-in"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::BenchmarkSendAndPrune": {
+      "rust": "daemon::http::tests::performance::measure_file_backed_store",
+      "status": "opt-in"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestAgentLookupsAndTimes": {
+      "rust": "store::tests::agent_lookup_pagination_prefixes_and_send_times_are_exact",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestConcurrentUse": {
+      "notes": "Eight clients share a serialized SQLite owner.",
+      "rust": "daemon::http::tests::concurrency::readers_and_hooks_collect_every_private_message_exactly_once_under_load",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestCountPruneWaitsForTheReader": {
+      "rust": "store::tests::count_prune_waits_for_every_recipient_but_age_does_not",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestDatabaseFilesArePrivate": {
+      "rust": "store::tests::file_backed_store_keeps_data_and_pragmas",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestFileBackedStoreKeepsItsData": {
+      "rust": "store::tests::file_backed_store_keeps_data_and_pragmas",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestFileURI": {
+      "rust": "store::tests::file_backed_store_keeps_data_and_pragmas, store::tests::uri_significant_characters_in_database_paths_are_literal",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestGroupMessageWaitsForEveryRecipient": {
+      "rust": "store::tests::count_prune_waits_for_every_recipient_but_age_does_not",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestHookSessionBindings": {
+      "rust": "store::tests::hook_session_bindings_survive_reopen_and_prune_by_last_use",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestJoinLeaveAndRoomList": {
+      "rust": "store::tests::room_reads_cursors_counts_and_topics_match_the_store_contract, store::tests::rooms_are_kept_apart_and_room_lists_are_ordered",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestMessageMachine": {
+      "rust": "store::tests::messages_keep_the_machine_the_sender_had_when_sent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestMessagesAfterAndMessageIDs": {
+      "rust": "store::tests::messages_after_and_event_window_keep_invisible_ids",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestMoveSeat": {
+      "rust": "store::tests::move_and_upsert_seats_follow_the_shared_place_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestNoticeUpgradePreservesDetachedOwner": {
+      "rust": "coord::tests::migrate_is_idempotent, coord::tests::notice_routes_survive_db_reopen, daemon::http::tests::private::notice_update_cap_and_detached_owner",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestOpenAddsNewAgentColumnsToAnOldDatabase": {
+      "rust": "store::tests::old_agent_rows_gain_status_columns_and_keep_defaults",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestOpenMakesAnOldDatabaseCompareNamesWithoutCase": {
+      "rust": "store::tests::old_database_is_moved_to_rooms_and_caseless_tables_once",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestOpenMovesAOneRoomDatabaseIntoRooms": {
+      "rust": "store::tests::one_room_database_moves_lines_cursors_and_topic_once",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestParseQueries": {
+      "rust": "store::tests::parses_every_named_statement, store::tests::query_parser_rejects_empty_and_duplicate_statements",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestPrivateMessagesAreDeliveredOnce": {
+      "rust": "store::tests::private_mail_is_unread_once_then_settled, store::tests::private_messages_deduplicate_recipients_and_are_delivered_once",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestPrivateSince": {
+      "rust": "store::tests::private_since_is_per_recipient_and_inclusive",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestPrune": {
+      "rust": "store::tests::pruning_uses_age_count_rooms_and_unread_rules",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestPruneAgents": {
+      "rust": "store::tests::bindings_move_release_and_prune_without_losing_unread_mail, store::tests::doing_is_caseless_persistent_clearable_and_pruned_with_the_agent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestPruneKeepsEachRoomsLinesAndTopics": {
+      "rust": "store::tests::prune_keeps_each_room_and_its_topic_independently",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReleaseName": {
+      "rust": "store::tests::bindings_move_release_and_prune_without_losing_unread_mail, store::tests::release_keeps_unread_mail_for_the_next_holder",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewAuthorization": {
+      "rust": "coord::tests::review_bind_invite_respond_inbox, coord::tests::review_self_invite_and_denied_allow",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewBudgetAndRace": {
+      "rust": "coord::tests::review_budget_denial_is_atomic_under_race, coord::tests::review_respond_and_cancel_race_consistently, daemon::http::tests::private::review_send_budget",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewDurableReplay": {
+      "rust": "coord::tests::review_bind_invite_respond_inbox",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewQuotas": {
+      "rust": "coord::tests::review_live_policy_and_quota_bounds, coord::tests::review_terminal_transitions_and_progress_quota, daemon::http::tests::private::review_active_quota",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewRetainedLimit": {
+      "rust": "coord::tests::prune_removes_expired_coordination_rows, coord::tests::review_live_policy_and_quota_bounds",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewRevocation": {
+      "rust": "coord::tests::review_revoke_binding_denies_everything",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewTaskBindingAndAuthorization": {
+      "rust": "coord::tests::review_task_cancel_active_and_expiry_projection",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewTaskCancelIsIdempotentWithoutBudgetOrReceipt": {
+      "rust": "coord::tests::review_task_cancel_active_and_expiry_projection",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewTaskCancelRacesWithCompletion": {
+      "rust": "coord::tests::review_respond_and_cancel_race_consistently",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestReviewTransitions": {
+      "rust": "coord::tests::review_bind_invite_respond_inbox, coord::tests::review_terminal_transitions_and_progress_quota",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestRoomReads": {
+      "rust": "store::tests::room_reads_cursors_counts_and_topics_match_the_store_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestRoomsAreKeptApart": {
+      "rust": "store::tests::rooms_are_kept_apart_and_room_lists_are_ordered",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestSetDoing": {
+      "rust": "store::tests::doing_is_caseless_persistent_clearable_and_pruned_with_the_agent",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestTopic": {
+      "rust": "store::tests::prune_keeps_each_room_and_its_topic_independently, store::tests::room_reads_cursors_counts_and_topics_match_the_store_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestUnreadCeilingDropsTheOldestAndCountsThem": {
+      "rust": "store::tests::unread_overflow_drops_oldest_and_reports_count_once",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestUnreadPMsLimit": {
+      "rust": "store::tests::unread_private_limit_pages_new_arrivals_and_exact_limits",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/store::TestUpsertAgent": {
+      "rust": "store::tests::agents_rebind_caselessly_and_keep_machine_from_seat, store::tests::move_and_upsert_seats_follow_the_shared_place_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestBadArguments": {
+      "rust": "tools::tests::bad_arguments_and_unknown_fields_match_go_decoding",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestEmptyAndNullArgsMeanEmptyObjectAndUnknownFieldsAreIgnored": {
+      "rust": "tools::tests::bad_arguments_and_unknown_fields_match_go_decoding, tools::tests::irc_name_decodes_leniently_and_rejects_wrong_types",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestErrorsPassThroughVerbatim": {
+      "rust": "tools::tests::chat_errors_pass_through_verbatim",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIdleReadReplyIsTwoTokens": {
+      "rust": "tools::tests::send_recipient_splitting_demotion_and_idle_read_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcName": {
+      "rust": "tools::tests::irc_name_decodes_leniently_and_rejects_wrong_types, tools::tests::irc_name_rooms_doing_and_session_binding_match_go",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcNameActing": {
+      "rust": "tools::tests::irc_name_acting_and_held_checks_precede_store, tools::tests::rooms_replacement_empty_split_invalid_capacity_and_acting_match_go",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcNameDoing": {
+      "rust": "tools::tests::doing_set_clear_keep_and_validation_order_match_go",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcNameHeldByAnother": {
+      "rust": "tools::tests::irc_name_acting_and_held_checks_precede_store",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcNameRooms": {
+      "rust": "tools::tests::rooms_replacement_empty_split_invalid_capacity_and_acting_match_go",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcReadFormatting": {
+      "rust": "tools::tests::irc_read_formats_nothing_pm_rooms_and_skip",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcSendDemoted": {
+      "rust": "tools::tests::irc_send_reports_topics_demotion_and_bad_arguments, tools::tests::send_recipient_splitting_demotion_and_idle_read_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcSendLimit": {
+      "rust": "tools::tests::irc_send_token_restrictions_and_policy_are_prechecked",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcSendRecipients": {
+      "rust": "tools::tests::recipients_split_commas_and_ascii_space_then_trim_unicode_space, tools::tests::send_recipient_splitting_demotion_and_idle_read_contract",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcSendTopic": {
+      "rust": "tools::tests::irc_send_reports_topics_demotion_and_bad_arguments",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestIrcWho": {
+      "rust": "tools::tests::irc_who_formats_entries_topics_rooms_and_more",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestMachinePolicySendRestrictions": {
+      "rust": "tools::tests::irc_send_token_restrictions_and_policy_are_prechecked, tools::tests::machine_policy_matrix_and_unicode_room_classification_are_exact",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestResultsAreBareText": {
+      "rust": "tools::tests::bare_results_do_not_expose_json_or_trailing_newline",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestStructuredCooldown": {
+      "rust": "tools::tests::cooldown_errors_have_typed_seconds",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestStructuredResults": {
+      "rust": "tools::tests::structured_results_have_exact_modern_shapes, tools::tests::who_structured_entries_rooms_and_topic_timestamp_are_exact",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestToolsListSizeAndGolden": {
+      "rust": "tools::tests::tool_catalogue_is_byte_stable",
+      "status": "mapped"
+    },
+    "github.com/horus14-wq/microagentIRC/internal/tools::TestToolsVerbatimAndOrdered": {
+      "rust": "tools::tests::tool_catalogue_is_byte_stable",
+      "status": "mapped"
     }
   }
 }

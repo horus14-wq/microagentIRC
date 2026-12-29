@@ -27,6 +27,7 @@ Subcommands:
 """
 
 import argparse
+import ast
 import difflib
 import hashlib
 import http.client
@@ -307,15 +308,16 @@ class Run:
         return (self.home / "token").read_text().strip()
 
     def healthy(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=0.5)
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=0.5)
             conn.request("GET", "/healthz")
             resp = conn.getresponse()
             body = resp.read()
-            conn.close()
             return resp.status == 200 and body == b"ok"
-        except OSError:
+        except (OSError, http.client.HTTPException):
             return False
+        finally:
+            conn.close()
 
     def event(self, kind, **fields):
         ev = {"kind": kind}
@@ -1195,7 +1197,7 @@ def scan_go_tests(root):
     files = 0
     for path in sorted(root.rglob("*_test.go")):
         rel = path.relative_to(root)
-        if any(part in {".git", "node_modules"} for part in rel.parts):
+        if any(part in {".git", "node_modules", "target"} for part in rel.parts):
             continue
         files += 1
         text = path.read_text(encoding="utf-8")
@@ -1210,6 +1212,8 @@ def scan_go_tests(root):
         for i, match in enumerate(starts):
             kind_word, name = match.group(1).lower(), match.group(2)
             func_name = {"test": "Test", "benchmark": "Benchmark", "fuzz": "Fuzz"}[kind_word] + name
+            if func_name == "TestMain":
+                kind_word = "harness"
             # The body runs to the next top-level func (or EOF); helpers are top-level too.
             limit = starts[i + 1].start() if i + 1 < len(starts) else len(text)
             nxt = TOP_FUNC_RE.search(text, match.end(), limit)
@@ -1221,14 +1225,14 @@ def scan_go_tests(root):
                 "func": func_name,
                 "package": import_path,
                 "package_name": pkg,
-                "file": str(rel),
+                "file": rel.as_posix(),
                 "line": line_no,
                 "build_tags": tags,
                 "sub_runs": len(re.findall(r"\.Run\(", body)),
                 "parallel": ".Parallel(" in body,
                 "env_gates": sorted(set(GETENV_RE.findall(body)) |
                                     ({"testing.Short"} if SHORT_RE.search(body) else set())),
-                "fuzz_seeds": body.count(".Add("),
+                "fuzz_seed_sites": body.count(".Add(") if kind_word == "fuzz" else 0,
             })
     cases.sort(key=lambda c: (c["package"], c["file"], c["line"]))
     return {"module": module, "files": files, "cases": cases}
@@ -1240,15 +1244,75 @@ def load_status():
     return {"cases": {}}
 
 
+def python_checks():
+    """Find process suite cases without importing test modules or launching subprocesses."""
+    for path in (REPO / "scripts").glob("test_*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.name)
+        for suite in tree.body:
+            if isinstance(suite, ast.ClassDef):
+                for method in suite.body:
+                    if isinstance(method, ast.FunctionDef) and method.name.startswith("test_"):
+                        yield f"scripts/{path.name} {suite.name}.{method.name}"
+
+
 def ledger_rows(inventory, status):
+    """Reject dangling cases and missing evidence before writing either ledger."""
+    entries = status.get("cases", {})
+    known = {f"{case['package']}::{case['func']}" for case in inventory["cases"]}
+    unknown = entries.keys() - known
+    if unknown:
+        raise SystemExit("unknown Go cases: " + ", ".join(sorted(unknown)))
+    tests = rust_test_names()
+    checks = set(python_checks())
     rows = []
     for case in inventory["cases"]:
         key = f"{case['package']}::{case['func']}"
-        st = status.get("cases", {}).get(key, {})
+        st = entries.get(key, {})
+        state = st.get("status", "pending")
+        if state not in {"pending", "partial", "mapped", "check-only", "opt-in"}:
+            raise SystemExit(f"{key}: unknown status {state!r}")
+        if state == "mapped" and not st.get("rust"):
+            raise SystemExit(f"{key}: mapped requires a Rust test")
+        if state == "check-only" and not st.get("check"):
+            raise SystemExit(f"{key}: check-only requires a check")
+        if state == "opt-in" and not (st.get("rust") or st.get("check")):
+            raise SystemExit(f"{key}: opt-in requires a test or check")
+        if st.get("rust"):
+            for test in st["rust"].split(", "):
+                if test not in tests:
+                    raise SystemExit(f"{key}: unknown Rust test {test!r}")
+        if st.get("check"):
+            for check in st["check"].split(", "):
+                script, _, selector = check.partition(" ")
+                if script == "cargo" and selector in {"about generate", "audit"}:
+                    continue
+                if not script.startswith("scripts/") or not (REPO / script).is_file():
+                    raise SystemExit(f"{key}: unknown check {script!r}")
+                if selector and not selector.startswith("--") and check not in checks:
+                    raise SystemExit(f"{key}: unknown Python test {check!r}")
         rows.append({**case, "key": key, "status": st.get("status", "pending"),
                      "rust": st.get("rust", ""), "check": st.get("check", ""),
                      "notes": st.get("notes", "")})
     return rows
+
+
+def rust_test_names():
+    """Index the repository's file modules and inline test modules, including platform tests."""
+    tests = set()
+    for path in (REPO / "src").rglob("*.rs"):
+        module = "::".join(path.relative_to(REPO / "src").with_suffix("").parts).removesuffix("::mod")
+        scope = ""
+        pending = False
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if match := re.match(r"^mod (\w+) \{", line):
+                scope = match[1]
+            if re.match(r"\s*#\[(?:tokio::)?test(?:\(|\])", line):
+                pending = True
+            elif pending and (match := re.match(r"(\s*)(?:async )?fn (\w+)\(", line)):
+                nested = scope if match[1] else ""
+                tests.add("::".join(filter(None, (module, nested, match[2]))))
+                pending = False
+    return tests
 
 
 def fmt_cell(text):
@@ -1259,6 +1323,7 @@ def render_ledger_md(inventory, rows):
     totals = {
         "tests": sum(1 for c in rows if c["kind"] == "test"),
         "benchmarks": sum(1 for c in rows if c["kind"] == "benchmark"),
+        "harnesses": sum(1 for c in rows if c["kind"] == "harness"),
         "fuzz": sum(1 for c in rows if c["kind"] == "fuzz"),
         "cases": len(rows),
         "files": inventory["files"],
@@ -1270,10 +1335,14 @@ def render_ledger_md(inventory, rows):
         "Generated by `scripts/parity.py ledger` from the Go sources; do not edit by hand.",
         "Statuses live in `docs/porting-ledger-status.json` and are joined in here; update one case",
         "with `python3 scripts/parity.py ledger set 'pkg::TestName' --status ... --rust ... --check ...`.",
-        "A skipped or absent test cannot establish parity (docs/rust-migration.md §2).",
+        "A mapping identifies a counterpart. It does not establish that the test passed.",
+        "A partial mapping still needs coverage. Check-only cases use the listed script.",
+        "Opt-in cases require a separate run. See the [migration gates](rust-migration.md).",
         "",
         f"- test functions: **{totals['tests']}** across {totals['packages']} packages in {totals['files']} test files",
-        f"- benchmarks: {totals['benchmarks']}, fuzz targets: {totals['fuzz']}",
+        f"- benchmarks: {totals['benchmarks']}, fuzz targets: {totals['fuzz']}, harnesses: {totals['harnesses']}",
+        "- " + ", ".join(f"{s}: {sum(c['status'] == s for c in rows)}"
+                          for s in ("mapped", "check-only", "opt-in", "partial", "pending")),
         "",
         "## Inventory",
         "",
@@ -1292,7 +1361,7 @@ def render_ledger_md(inventory, rows):
             if c["sub_runs"]:
                 subs = str(c["sub_runs"])
             if c["kind"] == "fuzz":
-                subs = f"seeds:{c['fuzz_seeds']}" + (f" sub:{subs}" if subs else "")
+                subs = f"seed loops/calls: {c['fuzz_seed_sites']}" + (f" sub:{subs}" if subs else "")
             elif c["kind"] == "benchmark" and subs:
                 subs = f"sub:{subs}"
             name = c["func"] if c["kind"] == "test" else f"{c['kind']}:{c['func']}"
@@ -1334,8 +1403,9 @@ def cmd_ledger(args):
             value = getattr(args, field_name)
             if value is not None:
                 entry[field_name] = value
+        inventory = scan_go_tests(REPO)
+        ledger_rows(inventory, status)
         LEDGER_STATUS.write_text(json.dumps(status, indent=2, sort_keys=True) + "\n")
-        inventory = json.loads(LEDGER_JSON.read_text()) if LEDGER_JSON.exists() else scan_go_tests(REPO)
         write_ledger(inventory, status)
         print(f"updated {key}")
         return 0
@@ -1353,7 +1423,7 @@ def cmd_ledger(args):
         return 0 if ok else 1
     write_ledger(inventory, status)
     tests = sum(1 for c in inventory["cases"] if c["kind"] == "test")
-    print(f"ledger: {tests} tests, {len(inventory['cases']) - tests} bench/fuzz cases, "
+    print(f"ledger: {tests} tests, {len(inventory['cases']) - tests} bench/fuzz/harness cases, "
           f"{inventory['files']} files -> docs/porting-ledger.json, docs/porting-ledger.md")
     return 0
 
