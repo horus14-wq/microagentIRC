@@ -859,7 +859,7 @@ impl Hub {
                 )
             })
             .collect::<HashMap<_, _>>();
-        let mut moved = HashMap::new();
+        let mut moved = Vec::new();
         {
             let state = self.state_mut(name)?;
             for room in &rooms {
@@ -869,7 +869,7 @@ impl Hub {
                 let newest = newest_by_room.get(room).copied().unwrap_or_default();
                 if newest > cursor {
                     state.cursors.insert(room.clone(), newest);
-                    moved.insert(room.clone(), newest);
+                    moved.push((room.clone(), newest));
                 }
             }
         }
@@ -1049,37 +1049,12 @@ impl Hub {
             }
         };
         if room_due && !due.is_empty() {
-            let cursors = self
-                .chat
-                .agents
-                .get(&names::key(name))
-                .map(|state| state.cursors.clone())
-                .unwrap_or_default();
-            let lines = self.room_since(name, &due, &cursors)?;
-            let newest_by_room = due
-                .iter()
-                .map(|room| {
-                    (
-                        room.clone(),
-                        self.chat
-                            .rooms
-                            .get(room)
-                            .map(|room_state| room_state.max_id)
-                            .unwrap_or_default(),
-                    )
-                })
-                .collect::<HashMap<_, _>>();
-            let mut updates = Vec::new();
-            {
-                let state = self.state_mut(name)?;
-                for room in &due {
-                    let newest = newest_by_room.get(room).copied().unwrap_or_default();
-                    state.cursors.insert(room.clone(), newest);
-                    updates.push((room.clone(), newest));
-                }
-            }
-            for (room, cursor) in updates {
-                self.db_set_room_cursor(name, &room, cursor)?;
+            let lines = self.room_since(name, &due, &cursors_now)?;
+            // An error in one room must leave every later room pending.
+            for room in due {
+                let newest = self.chat.rooms[&room].max_id;
+                self.state_mut(name)?.cursors.insert(room.clone(), newest);
+                self.db_set_room_cursor(name, &room, newest)?;
             }
             out.extend(lines);
         }
@@ -2459,6 +2434,34 @@ mod tests {
             hub.db_rooms("alice").unwrap(),
             [("all".into(), 7), ("team".into(), 8)]
         );
+    }
+
+    #[test]
+    fn hook_cursor_failure_leaves_later_rooms_pending() {
+        let mut settings = no_cooldown();
+        settings.check_room_every = 1;
+        let mut hub = setup(settings, &["alice", "bob"]);
+        enter(&mut hub, "alice", &["#all", "#team"]);
+        enter(&mut hub, "bob", &["#all", "#team"]);
+        hub.send("bob", &[], "first").unwrap();
+        hub.send("bob", &strings(&["#team"]), "second").unwrap();
+        hub.db
+            .execute_batch(
+                "CREATE TRIGGER fail_cursor BEFORE UPDATE OF cursor ON agent_room
+             WHEN NEW.room='all' BEGIN SELECT RAISE(FAIL, 'cursor error'); END;",
+            )
+            .unwrap();
+        assert!(
+            hub.hook_event("alice", false)
+                .unwrap_err()
+                .contains("cursor error")
+        );
+        hub.db.execute_batch("DROP TRIGGER fail_cursor").unwrap();
+        assert_eq!(
+            lines(&hub.hook_event("alice", false).unwrap()),
+            ["room #team bob: second"]
+        );
+        assert!(hub.hook_event("alice", false).unwrap().is_empty());
     }
 
     #[test]

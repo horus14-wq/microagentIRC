@@ -84,13 +84,11 @@ fn ensure_private(path: &Path) -> Result<(), String> {
     {
         use std::os::unix::fs::PermissionsExt;
         for extra in ["", "-wal", "-shm"] {
-            let p = if extra.is_empty() {
-                path.to_path_buf()
-            } else {
-                Path::new(&format!("{}{extra}", path.display())).to_path_buf()
-            };
-            match std::fs::metadata(&p) {
-                Ok(_) => std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))
+            let mut sidecar = path.as_os_str().to_os_string();
+            sidecar.push(extra);
+            let p = Path::new(&sidecar);
+            match std::fs::metadata(p) {
+                Ok(_) => std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))
                     .map_err(|e| format!("make {} private: {e}", p.display()))?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("make {} private: {e}", p.display())),
@@ -113,7 +111,9 @@ fn configure_file_database(db: &Connection) -> Result<(), String> {
 }
 
 fn open_connection(path: &Path) -> Result<Connection, String> {
-    ensure_private(path)?;
+    // Keep relative names beginning with "file:" literal even when SQLite accepts URIs.
+    let path = std::path::absolute(path).map_err(|e| format!("open database: {e}"))?;
+    ensure_private(&path)?;
     let db = Connection::open(path).map_err(|e| format!("open database: {e}"))?;
     configure_file_database(&db)?;
     Ok(db)
@@ -1547,10 +1547,40 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn relative_file_prefix_is_a_literal_database_path() {
+        const CHILD: &str = "MAIRC_TEST_LITERAL_FILENAME";
+        let path = Path::new("file:actual.db?mode=memory");
+        if std::env::var_os(CHILD).is_some() {
+            let db = open_connection(path).unwrap();
+            db.execute_batch("CREATE TABLE proof(x)").unwrap();
+            return;
+        }
+        // A child owns the temporary working directory. Other tests keep theirs.
+        let dir = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(dir.path())
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "store::tests::relative_file_prefix_is_a_literal_database_path",
+            ])
+            .status()
+            .unwrap();
+        assert!(result.success());
+        let db = open_connection(&dir.path().join(path)).unwrap();
+        db.prepare("SELECT x FROM proof").unwrap();
+        assert!(!dir.path().join("actual.db").exists());
+    }
+
     #[test]
     fn file_backed_store_keeps_data_and_pragmas() {
         let dir = tempfile::tempdir().unwrap();
+        #[cfg(not(windows))]
         let path = dir.path().join("odd name #1 100%?.db");
+        #[cfg(windows)]
+        let path = dir.path().join("odd name #1 100%.db");
         {
             let mut hub = Hub::open(&path, Settings::default()).unwrap();
             hub.now = T0;
