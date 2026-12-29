@@ -4,10 +4,11 @@ title: internal/shim
 description: mairc stdio - a stateless stdio MCP server per agent that forwards every line to the daemon over HTTP, starts the daemon when it is down and survives daemon restarts.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
-last_checked_scope: internal/shim/*.go
+last_checked_commit: 5ea6dab01ba6be8319e18e2fbcf81e236144e87f
+last_checked_scope: src/shim.rs, internal/shim/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: rustshim, resource: ../../../src/shim.rs, title: "Rust shim" }
   - { id: shim, resource: ../../../internal/shim/shim.go, title: "internal/shim/shim.go" }
   - { id: shim-test, resource: ../../../internal/shim/shim_test.go, title: "internal/shim/shim_test.go" }
   - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
@@ -67,6 +68,8 @@ sequenceDiagram
 ```
 
 - Lines are handled in order. Invalid JSON is forwarded as it is. A notification produces no output.[^shim]
+- On Windows, the Rust shim opens the review key without following reparse points. It checks
+  that both handles refer to the same regular file before reading the credential.[^rustshim]
 - The review credential is forwarded only for modern discovery, tool listing, `irc_review` calls and task
   get, cancel and update. It is absent from legacy requests, other tools, initialization, watches and streams.
   Requests carrying it do not follow redirects.[^shim]
@@ -96,6 +99,7 @@ sequenceDiagram
 never coming up and restarting, a token picked up on a 401, HTTPS, an unreachable hub, modern sessions and an
 event stream beside the loop.
 
+[^rustshim]: [Rust shim](../../../src/shim.rs)
 [^shim]: [internal/shim/shim.go](../../../internal/shim/shim.go)
 [^shim-test]: [internal/shim/shim_test.go](../../../internal/shim/shim_test.go)
 [^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)

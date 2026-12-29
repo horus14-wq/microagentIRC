@@ -309,21 +309,56 @@ fn open_review_key(path: &str) -> io::Result<File> {
 
 #[cfg(windows)]
 fn open_review_key(path: &str) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+
     let invalid = || io::Error::new(io::ErrorKind::PermissionDenied, "invalid review key file");
     let before = fs::symlink_metadata(path).map_err(|_| invalid())?;
     if !before.file_type().is_file() {
         return Err(invalid());
     }
-    let file = fs::File::open(path).map_err(|_| invalid())?;
-    if !file
-        .metadata()
-        .map_err(|_| invalid())?
-        .file_type()
-        .is_file()
+    // Keep the first handle alive through the check. Neither open should
+    // follow a link introduced while the installer is replacing a file.
+    let mut options = fs::OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let probe = options.open(path).map_err(|_| invalid())?;
+    let file = options.open(path).map_err(|_| invalid())?;
+    if !file.metadata().map_err(|_| invalid())?.is_file()
+        || !same_windows_file(&probe, &file).map_err(|_| invalid())?
     {
         return Err(invalid());
     }
     Ok(file)
+}
+
+#[cfg(windows)]
+fn same_windows_file(a: &File, b: &File) -> io::Result<bool> {
+    Ok(windows_file_identity(a)? == windows_file_identity(b)?)
+}
+
+#[cfg(windows)]
+fn windows_file_identity(file: &File) -> io::Result<(u32, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the raw handle is borrowed from a live File and remains owned by it;
+    // GetFileInformationByHandle only writes the initialized stack structure.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok((
+        info.dwVolumeSerialNumber,
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+    ))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1955,6 +1990,34 @@ mod tests {
         assert_eq!(read_review_key(path.to_str().unwrap()), "");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(read_review_key(path.to_str().unwrap()), "a".repeat(64));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_review_key_compares_file_identities() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+
+        let key = "a".repeat(64);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("key");
+        fs::write(&path, &key).unwrap();
+        let probe = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+            .unwrap();
+        let file = fs::File::open(&path).unwrap();
+        assert!(same_windows_file(&probe, &file).unwrap());
+        let other_path = dir.path().join("other");
+        fs::write(&other_path, &key).unwrap();
+        let other = fs::File::open(&other_path).unwrap();
+        assert!(!same_windows_file(&probe, &other).unwrap());
+        assert_eq!(read_review_key(path.to_str().unwrap()), key);
+        let link = dir.path().join("linked-key");
+        if std::os::windows::fs::symlink_file(&path, &link).is_ok() {
+            assert!(read_review_key(link.to_str().unwrap()).is_empty());
+        }
     }
 
     #[test]
