@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Use only the VPS's shared Clippy slots. CI uses ordinary Cargo.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+slots=/data/tmp/local-clippy-slots
+until=/data/tmp/local-clippy-until
+count=/data/tmp/local-clippy-nslots
+if [[ ! -d "$slots" || ! -r "$count" || -f /data/tmp/fable-window.on ]]; then
+  echo 'No local Clippy pool available. Use scripts/rch-mairc clippy.' >&2
+  exit 2
+fi
+if [[ -e "$until" ]]; then
+  deadline="$(cat "$until")"
+  if [[ ! "$deadline" =~ ^[0-9]+$ || "$(date +%s)" -ge "$deadline" ]]; then
+    echo 'Local Clippy is disabled.' >&2
+    exit 2
+  fi
+fi
+limit="$(cat "$count")"
+[[ "$limit" =~ ^[123]$ ]] || exit 2
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+cargo_bin="$(type -P cargo)"
+[[ "$cargo_bin" != */.rch/shims/* ]] || exit 2
+unset CARGO_TARGET_DIR RUSTC_WRAPPER
+if mountpoint -q /data/btrfs && [[ -w /data/btrfs/targets ]]; then
+  hash="$(printf %s "$PWD" | sha256sum | cut -c1-12)"
+  export CARGO_TARGET_DIR="/data/btrfs/targets/microagentIRC-$hash"
+fi
+for ((i=1; i<=limit; i++)); do
+  exec {fd}>"$slots/slot$i.lock"
+  if flock -n "$fd"; then
+    echo "Using shared Clippy slot $i/$limit" >&2
+    if [[ ${1:-} == --check ]]; then exit 0; fi
+    RCH_ENABLED=0 RCH_CARGO_WRAPPER_BYPASS=1 nice -n 15 ionice -c3 \
+      "$cargo_bin" clippy --locked --workspace --all-targets -j3 -- -D warnings {fd}>&-
+    exit $?
+  fi
+  exec {fd}>&-
+done
+echo 'Shared slots busy. Use scripts/rch-mairc clippy.' >&2
+exit 3

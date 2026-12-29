@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Submit one Cargo job to the shared worker. Pass RCH overlay flags before --.
+set -euo pipefail
+overlay=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --base|--overlay-path) overlay+=("$1" "${2:?missing value}"); shift 2 ;;
+    --clean-overlay|--no-overlay|--source-content-receipt) overlay+=("$1"); shift ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+case "${1:-}" in
+  check|clippy|test|bench) ;;
+  build)
+    [[ " $* " == *" --bin mairc "* ]] || { echo 'Specify --bin mairc' >&2; exit 2; }
+    ;;
+  *) echo 'Usage: scripts/rch-mairc [overlay options --] check|clippy|test|bench|build --bin mairc ...' >&2; exit 2 ;;
+esac
+if [[ -f /data/tmp/fable-window.on ]]; then
+  if [[ " $* " == *" --workspace "* || " $* " == *" --release "* || " $* " == *" --test "* || "$1" == bench || " $* " != *" --lib "* ]]; then
+    echo 'Only focused library jobs during this window' >&2
+    exit 2
+  fi
+fi
+unset CARGO_TARGET_DIR KACHE_CACHE_DIR
+export RCH_REQUIRE_REMOTE=1 RCH_VISIBILITY=summary
+export RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS="${RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS:-7300}"
+export RCH_TIMING_SCALE="${RCH_TIMING_SCALE:-4}"
+export RUSTC_WRAPPER="${MAIRC_KACHE:-$HOME/.local/bin/kache}"
+export KACHE_CONFIG="${KACHE_CONFIG:-$HOME/.config/kache/config.toml}"
+export RCH_ENV_ALLOWLIST=RUSTC_WRAPPER,KACHE_CONFIG,CARGO_INCREMENTAL
+if [[ " $* " == *" --release "* || ${MAIRC_COLD:-0} == 1 ]]; then
+  export CARGO_INCREMENTAL=0
+fi
+exec rch exec --require-remote "${overlay[@]}" -- cargo "$@"

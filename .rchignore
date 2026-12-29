@@ -1,0 +1,11 @@
+.git
+.beads
+target
+bin
+dist
+node_modules
+__pycache__
+.ruff_cache
+*.db
+*.db-wal
+*.db-shm
