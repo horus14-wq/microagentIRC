@@ -267,6 +267,11 @@ class _Application(proof_endpoint._Endpoint):
         )
         self.agent_name = name
 
+    def app_measure(self, request):
+        """Measure the two sender events without an intervening SSH round trip."""
+        queued = self.app_queue(request)
+        return {**queued, **self.app_accepted(request)}
+
     def app_queue(self, request):
         """Queue a fixed test message without disclosing its identifier or contents."""
         target = request.get("target")
@@ -274,6 +279,7 @@ class _Application(proof_endpoint._Endpoint):
             target in ("Alice", "Bob") and self.agent is not None,
             "application_state_invalid",
         )
+        self.queue_start_ns = time.monotonic_ns()
         text = self._tool(
             "irc_send",
             {"to": f"{target}@peer", "text": "federation proof"},
@@ -281,6 +287,7 @@ class _Application(proof_endpoint._Endpoint):
         )
         _require(re.fullmatch(r"queued [0-9a-f]{32}", text), "application_tool_failed")
         self.message = text.removeprefix("queued ")
+        return {"queued_us": (time.monotonic_ns() - self.queue_start_ns) // 1000}
 
     def app_accepted(self, request):
         """Wait for the durable acceptance result, returning no message identifier."""
@@ -292,7 +299,7 @@ class _Application(proof_endpoint._Endpoint):
         while True:
             status = self._tool("irc_dm_status", {"id": self.message}, deadline)
             if status == "accepted":
-                return
+                return {"accepted_us": (time.monotonic_ns() - self.queue_start_ns) // 1000}
             _require(status == "queued", "application_delivery_failed")
             select.select([], [], [], min(0.2, _remaining(deadline)))
 
@@ -344,6 +351,7 @@ _OPERATIONS = {
     "app_start": (set(), {"timeout"}),
     "app_pair": ({"hub"}, set()),
     "app_agent": ({"name"}, {"timeout"}),
+    "app_measure": ({"target"}, {"timeout"}),
     "app_queue": ({"target"}, {"timeout"}),
     "app_accepted": (set(), {"timeout"}),
     "app_receive": ({"sender", "handle"}, {"timeout"}),

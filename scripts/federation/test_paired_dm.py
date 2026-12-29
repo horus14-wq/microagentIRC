@@ -42,6 +42,10 @@ class FakeEndpoint:
             }
         if op == "verify":
             return {"facts": self.facts}
+        if op == "app_measure":
+            return {"queued_us": 150, "accepted_us": 123456}
+        if op == "app_accepted":
+            return {"accepted_us": 123456}
         if op == "app_start":
             return {"hub": self.hub}
         return {}
@@ -65,12 +69,14 @@ class Controller(unittest.TestCase):
                 },
                 True,
             )
+        self.assertEqual(output.getvalue().count('"queued_us": 150'), 2)
+        self.assertEqual(output.getvalue().count('"accepted_us": 123456'), 2)
         for node in (a, b):
             operations = [op for op, _ in node.calls]
             self.assertLess(operations.index("approve"), operations.index("start"))
-            self.assertLess(operations.index("app_pair"), operations.index("app_queue"))
+            self.assertLess(operations.index("app_pair"), operations.index("app_measure"))
             self.assertLess(
-                operations.index("app_accepted"), operations.index("app_stop")
+                operations.index("app_measure"), operations.index("app_stop")
             )
             self.assertEqual(operations.count("app_start"), 2)
             self.assertIn("app_empty", operations)

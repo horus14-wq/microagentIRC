@@ -66,6 +66,17 @@ def _command(directory, host=None, identity=None):
     ]
 
 
+def _delivery(node, target, label):
+    """Measure sender-local queue reply and first observed acceptance from the same start."""
+    elapsed = node.call("app_measure", target=target, timeout=240)
+    queued, accepted = elapsed["queued_us"], elapsed["accepted_us"]
+    _require(
+        type(queued) is int and type(accepted) is int and 0 <= queued <= accepted,
+        "invalid timing",
+    )
+    _event(label, queued_us=queued, accepted_us=accepted)
+
+
 def _exercise(nodes, digests, online):
     """Verify facts offline, then run a protected two-way application exchange."""
     prepared = paired_proof._both(nodes, "prepare")
@@ -85,11 +96,9 @@ def _exercise(nodes, digests, online):
     b.call("app_pair", hub=hubs[0])
     a.call("app_agent", name="Alice")
     b.call("app_agent", name="Bob")
-    a.call("app_queue", target="Bob")
-    a.call("app_accepted", timeout=240)
+    _delivery(a, "Bob", "forward")
     b.call("app_receive", sender="Alice", handle=hubs[0]["handle"], timeout=240)
-    b.call("app_queue", target="Alice")
-    b.call("app_accepted", timeout=240)
+    _delivery(b, "Alice", "reverse")
     a.call("app_receive", sender="Bob", handle=hubs[1]["handle"], timeout=240)
     _event("bidirectional delivery accepted")
     paired_proof._both(nodes, "app_stop")
