@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2a938ae0f05af215436b736456d398d25a5e1f0a
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -13,6 +13,7 @@ sources:
   - { id: task, resource: ../../Taskfile.yml, title: "Taskfile.yml" }
   - { id: ci, resource: ../../.github/workflows/ci.yml, title: "CI workflow" }
   - { id: release, resource: ../../.github/workflows/release.yml, title: "Release workflow" }
+  - { id: gate, resource: ../../scripts/release_gate.py, title: "Release job verification" }
   - { id: app, resource: ../../scripts/test_app.py, title: "Process suite" }
   - { id: clients, resource: ../../scripts/test_clients.py, title: "Hooks and stdio checks" }
   - { id: profiles, resource: ../../scripts/test_install.py, title: "Installer checks" }
@@ -92,12 +93,16 @@ the reviewed crate list, bundled SQLite and registry checksums.[^deps]
 ## Releases
 
 CI installs `cargo-about` with the `cli` feature to generate dependency notices.
-It stages six archives, a Python wheel, an npm package and one checksum file. It tests
+It normally stages six archives, a Python wheel, an npm package and one checksum file. It tests
 the archives on Linux, macOS and Windows, each on amd64 and arm64. The Windows arm64
 binary is built on x64 and checked on an arm64 runner. Each native smoke test compares
 CLI output, daemon status and MCP discovery with the release version.[^ci][^verify]
-CI checks typed callers against both installed SDK packages.[^ci] Only
-`.github/workflows/release.yml` publishes the resulting assets on a version tag.[^release]
+CI checks typed callers against both installed SDK packages.[^ci] The release workflow
+calls CI with the version tag. Only the tagged publish job has write access.[^release][^ci]
+CI accepts an unstarted Mac job when skipped or when GitHub confirms there was no
+runner. A missed Mac test leaves all archives eligible. A missed packaging job
+omits just that Mac target from the checksums and flags it in the release notes.
+Failed jobs and other cancellations still block publication.[^gate][^ci]
 
 ## Install on each OS
 
@@ -110,6 +115,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^task]: [Taskfile.yml](../../Taskfile.yml)
 [^ci]: [CI workflow](../../.github/workflows/ci.yml)
 [^release]: [Release workflow](../../.github/workflows/release.yml)
+[^gate]: [Release job verification](../../scripts/release_gate.py)
 [^app]: [Process suite](../../scripts/test_app.py)
 [^clients]: [Hooks and stdio checks](../../scripts/test_clients.py)
 [^profiles]: [Installer checks](../../scripts/test_install.py)

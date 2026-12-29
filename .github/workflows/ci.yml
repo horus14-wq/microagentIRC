@@ -50,7 +50,7 @@ jobs:
           python scripts/check-dependencies.py
           python scripts/check-release-version.py ''
           python scripts/parity.py ledger --verify
-          python -m unittest scripts.test_notify_checks
+          python -m unittest scripts.test_notify_checks scripts.test_release_gate
           suffix=""
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           binary="$GITHUB_WORKSPACE/target/debug/mairc$suffix"
@@ -160,7 +160,9 @@ jobs:
 
   verify-windows-arm:
     name: Verify Windows ARM64 archive natively
-    needs: archive
+    needs: [notices, archive]
+    # A missing Mac runner must not suppress checks of the other archives.
+    if: ${{ !cancelled() && needs.notices.result == 'success' }}
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
@@ -183,7 +185,8 @@ jobs:
 
   sdk:
     name: SDK tests and installed packages
-    needs: archive
+    needs: [notices, archive]
+    if: ${{ !cancelled() && needs.notices.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -248,7 +251,19 @@ jobs:
 
   stage:
     name: Validate release assets
-    needs: [check, archive, verify-windows-arm, sdk]
+    needs: [notices, check, archive, verify-windows-arm, sdk]
+    # Check each matrix job separately below, including jobs skipped before startup.
+    if: >-
+      ${{ !cancelled() && needs.notices.result == 'success' &&
+          needs.verify-windows-arm.result == 'success' && needs.sdk.result == 'success' }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.verify.outputs.manifest_sha256 }}
+      omitted_mac: ${{ steps.gate.outputs.omitted }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -256,21 +271,31 @@ jobs:
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: '3.12'
+      - name: Check matrix results and identify unstarted Mac jobs
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release_gate.py
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           pattern: dist-*
           path: dist
           merge-multiple: true
-      - name: Check tag and all eight assets
+      - name: Check tag and exact set of available assets
+        id: verify
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          OMITTED_MAC: ${{ steps.gate.outputs.omitted }}
         run: |
           python scripts/check-release-version.py "$RELEASE_TAG"
           cd dist
           cat SHA256SUMS.* | sort -k2 > SHA256SUMS
-          python ../scripts/check-release-assets.py SHA256SUMS
+          read -ra omitted <<< "$OMITTED_MAC"
+          python ../scripts/check-release-assets.py SHA256SUMS --omit-mac "${omitted[@]}"
           sha256sum --check --strict SHA256SUMS
+          echo "manifest_sha256=$(sha256sum SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: bundle
         with:
           name: release-assets
           path: |
@@ -281,3 +306,44 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: Publish verified assets
+    needs: stage
+    # Depend directly on validation. A reusable workflow's aggregate conclusion
+    # can be failure when a macOS runner was never acquired.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+          inputs.release_tag == github.ref_name && needs.stage.result == 'success' &&
+          needs.stage.outputs.artifact_id != '' && needs.stage.outputs.manifest_sha256 != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact_id }}
+          merge-multiple: true
+          path: dist
+      - name: Publish binaries, SDKs and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MANIFEST_SHA256: ${{ needs.stage.outputs.manifest_sha256 }}
+          OMITTED_MAC: ${{ needs.stage.outputs.omitted_mac }}
+        run: |
+          cd dist
+          printf '%s  SHA256SUMS\n' "$MANIFEST_SHA256" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          cut -c 67- SHA256SUMS > "$RUNNER_TEMP/assets"
+          mapfile -t assets < "$RUNNER_TEMP/assets"
+          test "${#assets[@]}" -eq "$(wc -l < SHA256SUMS)"
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
+          notes='The mairc executable now uses Rust with bundled SQLite. Existing clients and database files remain compatible. Verify your archive against SHA256SUMS, stop the old daemon, back up the full profile and replace the binary in place. Restart the daemon, preview changes with `mairc install --dry-run` and run `mairc doctor`. The README covers upgrades and rollback to v0.1.0-rc11.'
+          if [[ -n "$OMITTED_MAC" ]]; then
+            notes="Mac archives unavailable for $OMITTED_MAC because the packaging jobs did not start."$'\n\n'"$notes"
+          fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS \
+            --verify-tag "${flags[@]}" --title "$GITHUB_REF_NAME" --notes "$notes"

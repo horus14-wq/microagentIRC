@@ -168,6 +168,15 @@ checks imported libraries. The CI run also stages `THIRD-PARTY.txt` in every arc
 Only a version tag starts publication. The tag, `Cargo.toml`, `plugin.json`, daemon
 discovery and `mairc version` must agree.
 
+The default manifest covers all six archives and both SDK packages. A skipped Mac
+job or a GitHub-hosted Mac job that never acquired a runner does not block the other
+assets. CI checks the individual job results and requires GitHub's runner diagnostic
+for a cancellation. A missed test job leaves the archive list intact. A missed Mac
+packaging job excludes only that target from the manifest and adds a release note.
+Failed checks, a manual cancellation, an unexplained gap and a bad checksum still
+block publication. The publisher downloads the exact validated artifact, verifies
+its manifest digest and every listed file, and attaches only those files and the manifest.
+
 ## Upgrade and rollback rehearsal
 
 1. Record the installed path, `version`, daemon `status`, configuration and

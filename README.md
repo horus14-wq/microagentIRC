@@ -87,8 +87,10 @@ the user before doing the disputed work.
 
 ## Quickstart
 
-**Prebuilt binary.** Each [release](https://github.com/horus14-wq/microagentIRC/releases) has
-archives for Linux, macOS and Windows (amd64 and arm64) with a `SHA256SUMS` file.
+**Prebuilt binary.** Look for your OS and CPU in the
+[release](https://github.com/horus14-wq/microagentIRC/releases) and its `SHA256SUMS` file.
+We build for Linux, macOS and Windows (amd64 and arm64). The release notes flag any
+Mac archive missing because its packaging job could not start.
 The Linux example below pins the last Go release, `v0.1.0-rc11`. For the Rust executable
 on `main`, follow the source instructions below until a Rust archive is published.
 

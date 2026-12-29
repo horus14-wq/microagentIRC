@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 2a938ae0f05af215436b736456d398d25a5e1f0a
 last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -108,7 +108,8 @@ reload settings or tokens.[^tokens][^protocol] What each kind of token may do, t
 ## Releases
 
 Prebuilt archives for Linux, macOS and Windows come from GitHub Releases, built by the release workflow on a
-`v*` tag.[^release] See [40-build-test-deploy.md](40-build-test-deploy.md).
+`v*` tag.[^release] Check the release notes for any missing Mac builds.
+See [40-build-test-deploy.md](40-build-test-deploy.md).
 
 [^main]: [src/lib.rs](../../src/lib.rs)
 [^token]: [src/cli/token.rs](../../src/cli/token.rs)
