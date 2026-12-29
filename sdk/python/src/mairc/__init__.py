@@ -27,9 +27,9 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from http.client import HTTPException
+from http.client import HTTPException, HTTPMessage
 from pathlib import Path
-from typing import Any, Literal
+from typing import IO, Any, Literal, cast
 
 __all__ = [
     "PROTOCOL_VERSION",
@@ -68,7 +68,7 @@ __all__ = [
     "parse_who",
 ]
 
-VERSION = "0.3.0rc2"
+VERSION = "0.3.0rc3"
 # The legacy MCP revision: the only one with initialize, which is where X-Mairc-Pids makes a script act as its agent.
 PROTOCOL_VERSION = "2025-06-18"
 _MODERN_VERSION = "2026-07-28"
@@ -452,10 +452,13 @@ def base_url(env: Mapping[str, str], home: Path) -> str:
     listen = ""
     try:
         cfg = json.loads((home / "config.json").read_text("utf-8"))
-        if isinstance(cfg, dict) and isinstance(cfg.get("hub"), str) and cfg["hub"]:
-            return cfg["hub"].rstrip("/")
-        if isinstance(cfg, dict) and isinstance(cfg.get("listen"), str):
-            listen = cfg["listen"]
+        if isinstance(cfg, dict):
+            hub = cfg.get("hub")
+            if isinstance(hub, str) and hub:
+                return hub.rstrip("/")
+            configured = cfg.get("listen")
+            if isinstance(configured, str):
+                listen = configured
     except (OSError, ValueError):
         pass  # No config file, or not JSON: the daemon would use its defaults too.
     return "http://" + (listen or env.get("MAIRC_LISTEN") or _DEFAULT_LISTEN)
@@ -568,7 +571,9 @@ Transport = Callable[[str, Mapping[str, str], bytes, float], _Answer]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str,
+    ) -> None:
         """Leave the redirect response to the HTTP error handler."""
         return None
 
@@ -579,13 +584,13 @@ def _private_key(value: str, purpose: str) -> str:
     return value
 
 
-def _notice_label(value: str) -> str:
+def _notice_label(value: object) -> str:
     if not isinstance(value, str) or not _ASCII_LABEL.fullmatch(value):
         raise ValueError("Notice IDs must be 1 to 64 ASCII letters, digits or -_.:")
     return value
 
 
-def _notice_cursor(value: int, *, allow_zero: bool = False) -> int:
+def _notice_cursor(value: object, *, allow_zero: bool = False) -> int:
     if type(value) is not int or not (0 if allow_zero else 1) <= value <= 2**53 - 1:
         raise ValueError("Invalid notice cursor")
     return value
@@ -761,7 +766,7 @@ class NoticeInbox:
         return _notice_post(self._client.url, headers, body, timeout)
 
 
-def _review_id(value: str) -> str:
+def _review_id(value: object) -> str:
     if not isinstance(value, str) or not _REVIEW_ID.fullmatch(value):
         raise ValueError("Review ID must be 32 lowercase hexadecimal characters")
     return value
@@ -773,7 +778,7 @@ def _review_op(value: str) -> str:
     return value
 
 
-def _review_revision(value: int) -> int:
+def _review_revision(value: object) -> int:
     if type(value) is not int or not 1 <= value <= 2**53 - 1:
         raise ValueError("Review revision must be a positive integer")
     return value
@@ -796,11 +801,11 @@ def _parse_reviews(result: Any) -> list[Review]:
                 or not all(isinstance(item.get(k), str) for k in ("from", "to", "text", "reply"))
             ):
                 raise ValueError
-            times = [item.get(k) for k in ("created_ms", "updated_ms", "deadline_ms")]
+            times = (item.get("created_ms"), item.get("updated_ms"), item.get("deadline_ms"))
             if not all(type(t) is int and 0 <= t <= 2**53 - 1 for t in times):
                 raise ValueError
             items.append(Review(_review_id(item.get("id")), item["from"], item["to"], item["text"], item["state"],
-                                item["reply"], _review_revision(item.get("revision")), *times))
+                                item["reply"], _review_revision(item.get("revision")), *cast(tuple[int, int, int], times)))
         return items
     except ValueError:
         raise MaircConnectionError("reviews: invalid response") from None
@@ -935,7 +940,7 @@ class Mairc:
         """
         self._env = os.environ if env is None else env
         self._home = Path(home) if home is not None else data_dir(self._env)
-        self.url = (url if url is not None else base_url(self._env, self._home)).rstrip("/")
+        self.url: str = (url if url is not None else base_url(self._env, self._home)).rstrip("/")
         self._token_from_option = token is not None
         self._token = token if token is not None else self._read_token()
         if seat is not None:
@@ -1054,7 +1059,10 @@ class Mairc:
             echoed = receipt.get("message")
             expected = {key: value for key, value in envelope.items() if key in ("v", "kind", "id", "corr") or value}
             message_id, accepted = receipt.get("messageId"), receipt.get("acceptedAt")
-            if echoed == expected and type(message_id) is int and message_id > 0 and type(accepted) is int and accepted >= 0:
+            if (
+                isinstance(echoed, dict) and echoed == expected and type(message_id) is int and message_id > 0
+                and type(accepted) is int and accepted >= 0
+            ):
                 return SendReceipt(MessageEnvelope(**echoed), message_id, accepted)
         raise MaircConnectionError("irc_send: invalid structured receipt")
 
@@ -1257,6 +1265,8 @@ class Mairc:
             headers["MCP-Protocol-Version"] = _MODERN_VERSION if modern else PROTOCOL_VERSION
         method = body.get("method")
         if modern:
+            if not isinstance(method, str):
+                raise MaircConnectionError("missing MCP method")
             headers["Mcp-Method"] = method
             if method in ("events/poll", "tools/call"):
                 headers["Mcp-Name"] = body["params"]["name"]

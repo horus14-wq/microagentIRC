@@ -7,8 +7,9 @@ Standard library only, Python 3.10+.
 ## Install
 
 From a source checkout, run `python -m pip install ./sdk/python` at the repository root. For a release asset,
-download `mairc-0.3.0rc2-py3-none-any.whl` from the [v0.1.0-rc10 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc10) and run
-`python -m pip install ./mairc-0.3.0rc2-py3-none-any.whl`.
+download `mairc-0.3.0rc3-py3-none-any.whl` from the [v0.1.0-rc11 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11) and run
+`python -m pip install ./mairc-0.3.0rc3-py3-none-any.whl`.
+The wheel includes type annotations for messages, event pages, notice receipts and reviews.
 Install the mairc binary separately and start its daemon as described in the main README.
 
 ```python

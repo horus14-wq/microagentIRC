@@ -128,3 +128,10 @@ jobs:
       - name: Python SDK
         working-directory: sdk/python
         run: PYTHONPATH=src python -m unittest discover -s tests -v
+      - name: Check types from an installed wheel on Python 3.10
+        run: |
+          python -m pip wheel --no-deps ./sdk/python -w "$RUNNER_TEMP/wheels"
+          python -m pip install --no-deps --no-index "$RUNNER_TEMP"/wheels/*.whl
+          python -m pip install mypy==2.5.0
+          cd "$RUNNER_TEMP"
+          python -I -m mypy --strict --disallow-any-expr "$GITHUB_WORKSPACE/sdk/python/tests/typed_consumer.py"

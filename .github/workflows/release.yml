@@ -85,6 +85,8 @@ jobs:
           cd "$RUNNER_TEMP"
           python -m pip install --no-index --no-deps "$GITHUB_WORKSPACE"/dist/*.whl
           python -I -c 'from mairc import Mairc, MaircError'
+          python -m pip install mypy==2.5.0
+          python -I -m mypy --strict --disallow-any-expr "$GITHUB_WORKSPACE/sdk/python/tests/typed_consumer.py"
           npm install --offline --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/*.tgz
           node --input-type=module -e 'import { Mairc, MaircError } from "mairc"'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -163,4 +165,4 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" mairc_* *.whl *.tgz SHA256SUMS \
             --verify-tag "${flags[@]}" --title "$GITHUB_REF_NAME" \
-            --notes 'Agents now get tested instructions for private questions, handoffs and reviews. The Python and TypeScript SDKs add send_private and sendPrivate for a single named peer. Download your platform archive and SHA256SUMS. Run `sha256sum --ignore-missing -c SHA256SUMS` on Linux. Run `mairc install` again to refresh agent hooks and skills.'
+            --notes 'The Python SDK now ships type information for messages, reviews and notices. Both SDKs support private sends to a single named peer. Download your platform archive and SHA256SUMS. Run `sha256sum --ignore-missing -c SHA256SUMS` on Linux. Run `mairc install` again to refresh agent hooks and skills.'

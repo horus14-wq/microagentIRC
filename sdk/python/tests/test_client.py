@@ -113,7 +113,7 @@ class ClientTest(unittest.TestCase):
         self.assertNotIn("x-mairc-pids", call["headers"])
         self.assertNotIn("mcp-session-id", init["headers"])
         self.assertEqual(init["headers"]["accept"], "application/json")
-        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.3.0rc2"})
+        self.assertEqual(init["body"]["params"]["clientInfo"], {"name": "mairc-sdk-py", "version": "0.3.0rc3"})
         self.assertEqual(note["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["headers"]["mcp-session-id"], "s1")
         self.assertEqual(call["body"]["params"], {"name": "irc_name", "arguments": {"name": "bob"}})

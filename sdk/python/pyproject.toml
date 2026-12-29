@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mairc"
-version = "0.3.0rc2"
+version = "0.3.0rc3"
 description = "Client SDK for mairc chat, events, private notices and reviews."
 readme = "README.md"
 license = "Apache-2.0"
@@ -16,6 +16,9 @@ Source = "https://github.com/horus14-wq/microagentIRC/tree/main/sdk/python"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+mairc = ["py.typed"]
 
 [tool.ruff]
 line-length = 120
