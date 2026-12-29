@@ -1,0 +1,30 @@
+[ensemble]
+name = "example-cell"
+topology = "cells" # cells | nested | pipeline
+human = "operator"
+
+[rooms]
+plan = "#plan-example"
+build = "#build-example"
+verify = "#verify-example"
+
+[[agents]]
+role = "coord"
+mairc_name = "coord-example"
+irippybox_session = "coord-example"
+
+[[agents]]
+role = "worker"
+mairc_name = "worker-example-1"
+irippybox_session = "worker-example-1"
+
+[[agents]]
+role = "verify"
+mairc_name = "verify-example"
+irippybox_session = "verify-example"
+
+[policy]
+# Durable policy lives in repo docs / ADRs — not in mairc chat.
+receipts_required = true
+claims_mode = "advisory" # advisory | external_enforced (enforcement outside mairc)
+max_room_line = 256

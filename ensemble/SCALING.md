@@ -2,6 +2,10 @@
 
 Start with one task and follow it from assignment to a checked result. If it stalls, identify which step is waiting. Adding implementers to a queue of unchecked changes usually creates more waiting.
 
+> [!WARNING]
+> **Earlier draft.** The [original playbooks](../docs/playbooks/ensemble/README.md) go into more detail on [roles by team size](../docs/playbooks/ensemble/ROLES_BY_SCALE.md) and [coordinating across multiple MAIRC networks](../docs/playbooks/ensemble/PLAYBOOK.md#8-multi-mairc-networks-optimum-nesting).
+> Some advice may no longer apply, and some examples and skills may not work as written with current versions of MAIRC or irippybox.
+
 ## Pick a layout
 
 | Work pattern | Starting layout | Route |
