@@ -128,6 +128,48 @@ one newline-terminated onion host and port on stdin. Both commands require
 the approved peer's ID, enforce a 120-second deadline, and negotiate
 `/mairc/proof/1` twice in each direction. The proof grants no chat rights.
 
+## Repeat the paired run
+
+Use the paired driver when one operator controls both isolated hosts. The driver
+requires Python 3.11 or later on the first host. Verify the SSH host key over
+a trusted channel in advance. The second host must be independently reachable
+and explicitly approved. Copy the following files to matching private staging
+directories under the operator's control. Verify their digests before launching.
+
+| File in each staging directory | Source |
+| --- | --- |
+| `app/usr/bin/tor` | The same verified distribution package on both hosts, extracted with its runtime dependencies available |
+| `mairc-net` | The same reviewed optimized build, executable by its owner |
+| `proof_endpoint.py`, `tor_stage.py` | The two endpoint helpers from `scripts/federation/` at the tested revision |
+
+Use short absolute paths, each with mode `0700`. The driver creates a fresh
+`session` directory on each end. It compares both executable hashes, reloads
+the public keys over the private control channels and checks the remote facts
+against those independently verified values. SSH carries operator requests.
+Only the proof streams use the onion services. The first command below leaves
+Tor networking disabled. The second explicitly approves a newly generated pair
+for the duration of this run, including one address change. Neither operation
+changes a previously configured hub.
+
+```bash
+proof=(python3 -I scripts/federation/paired_proof.py
+  --local-dir "$LOCAL_STAGE" --remote-dir "$REMOTE_STAGE"
+  --ssh-host "$APPROVED_HOST" --identity "$SSH_IDENTITY")
+"${proof[@]}"
+"${proof[@]}" --online
+```
+
+The report contains stage names, attempt counts and timings. `connect_us`
+measures SOCKS connection setup. `first_us` measures Noise, pin verification,
+Yamux and the first bidirectional exchange. `warm_us` measures local completion
+of the second exchange over fresh streams on that connection. Final connection
+shutdown is outside these measurements. A retry before descriptor availability
+counts as a separate attempt. Keep the operator's bootstrap time separate from
+the connection and stream timings.
+
+Check both controllers exited and the two `session` directories disappeared.
+Remove the disposable staging directories after the evidence has been collected.
+
 ## Failed provisioning and revocation
 
 A failed process launch, control command or deadline closes that attempt's Tor
@@ -151,7 +193,7 @@ style. Requests that change the approved service require it to be stopped first.
 Run the fixtures from the repository root with the same Python dependency.
 
 ```sh
-python3 -m unittest scripts.federation.test_tor_stage scripts.federation.test_proof_endpoint
+python3 -m unittest scripts.federation.test_tor_stage scripts.federation.test_proof_endpoint scripts.federation.test_paired_proof
 uvx --offline ruff check --select D1 scripts/federation/
 ```
 
