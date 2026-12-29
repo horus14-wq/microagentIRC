@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 3d3b5f766ff32f3971b2cb21d880eda2942559b9
+last_checked_commit: 14f435b8d7d19b5a989e02e5053860d32df3eb89
 last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -16,6 +16,7 @@ sources:
   - { id: ci, resource: ../../.github/workflows/ci.yml, title: ".github/workflows/ci.yml" }
   - { id: release, resource: ../../.github/workflows/release.yml, title: ".github/workflows/release.yml" }
   - { id: verifyrelease, resource: ../../scripts/verify-release.py, title: "scripts/verify-release.py" }
+  - { id: evalskill, resource: ../../scripts/eval-skill.py, title: "scripts/eval-skill.py" }
   - { id: smokesh, resource: ../../scripts/smoke-cli.sh, title: "scripts/smoke-cli.sh" }
   - { id: e2e, resource: ../../e2e/e2e_test.go, title: "e2e/e2e_test.go" }
   - { id: perf, resource: ../../e2e/perf_test.go, title: "e2e/perf_test.go" }
@@ -141,7 +142,9 @@ The Python code is linted with ruff, including the docstring rules `D1`.[^pyproj
 - **check** on Ubuntu, macOS and Windows: `task vet` and `task test` everywhere; `task fmt:check`, `task lint`
   and `task vuln` on Linux only. Windows CI extracts a ZIP with Python and tests its binary and hooks.
 - **build** compiles static binaries for Linux, macOS and Windows on amd64 and arm64.
-- **sdk**: builds `bin/mairc`, then the TypeScript SDK on Node 24 and the Python SDK on Python 3.10.
+- **sdk** builds `bin/mairc`, exercises the skill on a disposable hub and checks both SDKs
+  with Node 24 and Python 3.10. Reproduce the skill evaluation with
+  `python3 scripts/eval-skill.py --binary bin/mairc`.[^evalskill]
 
 ## Releases
 
@@ -163,18 +166,19 @@ flowchart LR
 - **Verification** checks the downloaded artifact and runs the packaged binary in a disposable home.
   It exercises the daemon, install preview, install, doctor, matching skill contents, a second install and uninstall.
   Linux and macOS run both architectures. Windows runs amd64 and cross-compiles ARM64.[^verifyrelease][^release]
+  The Linux amd64 job also replays the chat examples, review and private notice against the packaged binary.[^evalskill]
 - **Version** is shared by source installs and binaries. The plugin and the executable must match
   the tag without its leading `v`.[^main][^release]
 - **SDKs** ship as a Python wheel and a TypeScript package. The workflow imports both packages and verifies
   checksums for all eight assets. Only then does it create the GitHub release, marking RC tags as prereleases.[^release][^tspkg][^pyproject]
 
-The [v0.1.0-rc9 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc9)
-includes the [verified archives and SDKs](https://github.com/horus14-wq/microagentIRC/actions/runs/52338931204).
+Find platform archives, SDKs and checksums on the
+[v0.1.0-rc10 release page](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc10).
 
 ## Install on each OS
 
 The binary comes from a release archive or from source with
-`CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc9`. Then `mairc install` sets up
+`CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc10`. Then `mairc install` sets up
 each detected agent CLI.[^readme] The repository is also an Agent Plugins 1.0 plugin, which needs `mairc` on the
 `PATH`.[^plugin][^readme]
 
@@ -200,6 +204,7 @@ put `mairc.exe` in a folder on the user's `PATH`.[^readme] See
 [^ci]: [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
 [^verifyrelease]: [scripts/verify-release.py](../../scripts/verify-release.py)
+[^evalskill]: [scripts/eval-skill.py](../../scripts/eval-skill.py)
 [^smokesh]: [scripts/smoke-cli.sh](../../scripts/smoke-cli.sh)
 [^e2e]: [e2e/e2e_test.go](../../e2e/e2e_test.go)
 [^perf]: [e2e/perf_test.go](../../e2e/perf_test.go)

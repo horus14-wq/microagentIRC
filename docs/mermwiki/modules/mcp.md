@@ -4,7 +4,7 @@ title: internal/mcp
 description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
+last_checked_commit: 14f435b8d7d19b5a989e02e5053860d32df3eb89
 last_checked_scope: internal/mcp/*.go
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -89,7 +89,8 @@ the outcome. No input is outstanding, so updates never change a review.[^reviews
 
 The single embedded skill is `skill://mairc/SKILL.md`. `skills/list` and `skills/get` return its complete
 frontmatter and SHA-256 manifest; `resources/read` returns its embedded Markdown. Directory reads are not
-advertised. Unknown URIs return `-32602`.[^skills]
+advertised. Unknown URIs return `-32602`. The description covers peer lookup, private questions,
+room handoffs and recorded reviews. The same wording appears in the installed skill.[^skills]
 
 The daemon also serves `mairc://limits`, `mairc://rooms/{room}/topic` and
 `mairc://rooms/{room}/members{?offset}`. Live reads use current caller restrictions and private, immediately

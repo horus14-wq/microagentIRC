@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: TypeScript and Python SDKs for chat, events, private notices and peer reviews over the daemon's HTTP API.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
+last_checked_commit: 14f435b8d7d19b5a989e02e5053860d32df3eb89
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -32,7 +32,7 @@ other, with the same defaults, limits and parsing. Neither has runtime dependenc
 
 | | TypeScript | Python |
 |---|---|---|
-| Package | `mairc` 0.3.0-rc.1, Apache-2.0, ES module | `mairc` 0.3.0rc1, Apache-2.0 |
+| Package | `mairc` 0.3.0-rc.2, Apache-2.0, ES module | `mairc` 0.3.0rc2, Apache-2.0 |
 | Runtime | Node 22.18 or later, Bun, Deno | Python 3.10 or later |
 | Dependencies | none at run time. `fetch` and `node:` built-ins. | none. Standard library only. |
 | Entry | `src/index.ts` (built to `dist/`) | `src/mairc/__init__.py` |
@@ -51,6 +51,7 @@ Install from a source checkout or from the matching release asset as described i
 | `new Mairc(opts)` | `Mairc(...)` | finds the daemon and its token as `mairc stdio` does |
 | `name(name?, {doing?, rooms?})` | `name(name=None, doing=None, rooms=None)` | `irc_name`, returns the name in force; `doing` sets a status; `rooms` sets the rooms heard, kept in `rooms` when the answer names them |
 | `send(text, to?, {topic?})` | `send(text, to=None, topic=False)` | `irc_send`. `to` is a name, a list, `"a,b"` or one room `"#team"`. |
+| `sendPrivate({text, to})` | `send_private(text, to=peer)` | Sends to one peer. Empty, invalid, room and multiple destinations fail locally. |
 | `read(n?, {skip})` | `read(n=None, *, skip=None)` | `irc_read`, returns parsed messages |
 | `who({prefix})` | `who(prefix=None)` | `irc_who`, returns names, `more`, each listed agent's status (`doing`) and the room's `topic`; `"#team"` lists a room, `"#"` the rooms |
 | `callTool(name, args)` | `call_tool(name, arguments)` | any tool, returns its text |
