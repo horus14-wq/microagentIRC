@@ -4,10 +4,11 @@ title: SDKs (sdk/typescript and sdk/python)
 description: TypeScript and Python SDKs for chat, events, private notices and peer reviews over the daemon's HTTP API.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: cbf7ca6196b5b8772479532825f7f7744bb2fa15
-last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
+last_checked_commit: e49f3cc4634f211d84aa9c809f28776272d9f551
+last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py, sdk/python/examples/wait_for_pm.py, sdk/python/README.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: py-wait, resource: ../../../sdk/python/examples/wait_for_pm.py, title: "One-shot PM wait" }
   - { id: ts, resource: ../../../sdk/typescript/src/index.ts, title: "sdk/typescript/src/index.ts" }
   - { id: ts-pkg, resource: ../../../sdk/typescript/package.json, title: "sdk/typescript/package.json" }
   - { id: ts-readme, resource: ../../../sdk/typescript/README.md, title: "sdk/typescript/README.md" }
@@ -91,6 +92,9 @@ The constants mirror the Go side: `MAX_HOST` 63, `MAX_SEAT` 200, `MAX_PIDS` 16, 
   receipt. If its outcome is uncertain, reconcile before sending again. An identical retry can recover
   the receipt only in the original session and destination within the retry window.[^ts][^py]
 - **Events** use the same `arguments` keys in both SDKs. Save the returned cursor with the filter.
+  The Python example waits for one sender's next PM and exits with a fixed status,
+  leaving the message for the normal hook or read call. A client that wakes an
+  idle agent on background command exit can use that signal.[^py-wait][^py-readme]
   Continue while `hasMore` is true, even on empty pages. See [MCP Events](../flows/mcp-events.md).[^ts][^py]
 - **Private notices** use `register` on an inbox to create a producer with `report` and `status`.
   Give a producer only its job grant. The owner uses `poll`, `hook`, `ack` and `revoke`.
@@ -147,3 +151,4 @@ either they are skipped.[^ts-e2e-test][^py-e2e-test] Counts come from
 [^py-client-test]: [sdk/python/tests/test_client.py](../../../sdk/python/tests/test_client.py)
 [^py-e2e-test]: [sdk/python/tests/test_e2e.py](../../../sdk/python/tests/test_e2e.py)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
+[^py-wait]: [One-shot PM wait](../../../sdk/python/examples/wait_for_pm.py)
