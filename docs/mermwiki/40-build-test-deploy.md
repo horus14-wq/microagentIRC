@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go and Rust toolchains and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 38fe91fcb62f0b012e47b0c3a01d932ce39e94ce
+last_checked_commit: b65aa6112bdf201cf5784e55af6f7fbbe61d1953
 last_checked_scope: rust-toolchain.toml, scripts/verify-release.py, scripts/check-dependencies.py, scripts/test_install.py, scripts/test_clients.py, scripts/test_recovery.py, scripts/test_spoke.py, scripts/test_plugins.py, scripts/test_app.py, scripts/check_wiki.py, scripts/measure.py, src/doctor/smoke.rs, Cargo.toml, .github/workflows/rust.yml, scripts/parity.py, scripts/check-migration, docs/rust-migration.md, go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -99,6 +99,9 @@ The tagged Go binary remains the comparison reference until the migration gates 
 Rust candidates use the existing SQL, vectors and agent skill. Never point a comparison run
 at a live daemon. Use temporary OS homes for client files as well as a temporary
 `MAIRC_HOME` for daemon data.[^migration][^parity]
+The roster comparison registers names in reverse alphabetical order so members with the
+same timestamp land in the same order on both builds. It verifies all 52 names on pages
+of 50 and 2, including the default page and offset zero.[^parity]
 
 Run `python3 scripts/test_app.py --binary /absolute/path/to/mairc` to check the CLI, hook,
 stdio and HTTP on either binary. The suite starts loopback daemons, restarts them and

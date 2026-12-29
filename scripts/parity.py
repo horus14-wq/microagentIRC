@@ -863,15 +863,25 @@ def sc_members_page(run):
     expect(status == 200 and sid, f"reader initialize: {status}")
     text, is_error = run.http_tool(sid, "irc_name", {"name": "reader"})
     expect(not is_error, f"reader irc_name: {text!r}")
-    for i in range(51):
+    # The roster sorts by latest activity, then ascending name within a millisecond.
+    # Reverse the join order so tied and distinct timestamps give the same pages.
+    names = [f"member{i:02d}" for i in range(51)]
+    for i, name in enumerate(reversed(names)):
         status, sid, _ = run.mcp_initialize(seat=f"member-seat-{i:02d}", pid=4200 + i)
         expect(status == 200 and sid, f"member {i} initialize: {status}")
-        text, is_error = run.http_tool(sid, "irc_name", {"name": f"member{i:02d}"})
-        expect(not is_error, f"member {i} irc_name: {text!r}")
+        text, is_error = run.http_tool(sid, "irc_name", {"name": name})
+        expect(not is_error and text == f"you are {name}", f"{name} irc_name: {text!r}")
+    names.append("reader")
+    for query, offset in (("", 0), ("?offset=0", 0), ("?offset=50", 50)):
+        uri = "mairc://rooms/all/members" + query
+        status, _, raw = run.modern_call("resources/read", {"uri": uri})
+        expect(status == 200, f"{uri} returned HTTP {status}")
+        page = json.loads(json.loads(raw)["result"]["contents"][0]["text"])
+        actual = [entry["name"] for entry in page["members"]]
+        expect(actual == names[offset:offset + 50], f"{uri} roster order: {actual}")
+        expected = (2, 50) if offset == 0 else (0, None)
+        expect((page["more"], page["next_offset"]) == expected, f"{uri} pagination")
     for uri in (
-        "mairc://rooms/all/members",
-        "mairc://rooms/all/members?offset=0",
-        "mairc://rooms/all/members?offset=50",
         "mairc://rooms/all/members?offset=-1",
         "mairc://rooms/all/members?offset=1&offset=2",
         "mairc://rooms/all/topic",
