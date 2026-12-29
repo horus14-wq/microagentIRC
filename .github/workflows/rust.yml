@@ -72,7 +72,8 @@ jobs:
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: cargo install --locked cargo-audit@0.22.2 cargo-about@0.9.3
+      - run: cargo install --locked cargo-audit@0.22.2
+      - run: cargo install --locked --features cli cargo-about@0.9.3
       - run: cargo audit
       - run: cargo fetch --locked
       - run: cargo about generate --locked --offline --fail scripts/licenses.hbs --output-file THIRD-PARTY.txt

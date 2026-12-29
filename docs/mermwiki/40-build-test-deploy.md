@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go and Rust toolchains and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 6d3cf878721f68152441373f1389b8f5606c356e
+last_checked_commit: fd1f5ba3e5b9eadf700752f0cfc41220030a5d51
 last_checked_scope: rust-toolchain.toml, scripts/verify-release.py, scripts/check-dependencies.py, scripts/test_install.py, scripts/test_clients.py, scripts/test_recovery.py, scripts/test_spoke.py, scripts/test_plugins.py, scripts/test_app.py, scripts/check_wiki.py, scripts/measure.py, src/doctor/smoke.rs, Cargo.toml, .github/workflows/rust.yml, scripts/parity.py, scripts/check-migration, docs/rust-migration.md, go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -202,7 +202,8 @@ The Python code is linted with ruff, including the docstring rules `D1`.[^pyproj
 ## Continuous integration
 
 The Rust candidate workflow checks formatting, Clippy, Rust and process tests,
-dependency advisories and notices. It packages six unpublished archives and
+dependency advisories and notices. CI installs `cargo-about` with its `cli` feature
+so the license generator is available. It packages six unpublished archives and
 tests five during packaging. A native Windows ARM64 runner checks the sixth archive.
 Linux amd64 also runs the comparison, handoff, SDK and timing checks.[^rustci][^mixed]
 
