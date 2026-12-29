@@ -1129,59 +1129,83 @@ mod tests {
         req.ttl = 3600;
         let page = h1.apply_review(&req, Allow::Custom(&allow_all)).unwrap();
         let id = page.items[0].id.clone();
-        let mut h2 = file_hub(&path);
-        h2.now = 1_000_000;
-
         let mut respond = review_cmd("respond", "owl-owner");
         respond.id = id.clone();
         respond.revision = 1;
-        respond.state = "failed".into();
-        respond.op = "r1".into();
+        respond.state = "accepted".into();
+        respond.op = "accept".into();
+        let accepted = h1
+            .apply_review(&respond, Allow::Custom(&allow_all))
+            .unwrap();
+        respond.revision = accepted.items[0].revision;
+        respond.state = "completed".into();
+        respond.op = "done".into();
         let mut cancel = review_cmd("task_cancel", "fox-owner");
         cancel.id = id.clone();
 
-        let barrier = std::sync::Barrier::new(2);
-        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-        let done = |r: Result<ReviewPage, CoordError>| r.map(|_| ()).map_err(|e| e.to_string());
-        std::thread::scope(|s| {
-            let (tx1, tx2, b) = (tx.clone(), tx.clone(), &barrier);
-            s.spawn(move || {
-                b.wait();
-                tx1.send(done(h1.apply_review(&respond, Allow::Custom(&allow_all))))
-                    .unwrap();
-            });
-            s.spawn(move || {
-                b.wait();
-                tx2.send(done(h2.apply_review(&cancel, Allow::Custom(&allow_all))))
-                    .unwrap();
-            });
-        });
-        drop(tx);
-        let results: Vec<_> = rx.iter().collect();
-        assert_eq!(results.len(), 2);
-        assert!(results.iter().any(|r| r.is_ok()));
-
-        // The stored review is in exactly one post-race state.
-        let h3 = file_hub(&path);
-        let (state, revision): (String, i64) = h3
-            .db
-            .query_row(
-                "SELECT state,revision FROM review_request WHERE id=?",
-                rusqlite::params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+        let mut h2 = file_hub(&path);
+        let mut h3 = file_hub(&path);
+        let barrier = std::sync::Barrier::new(3);
+        let race = |hub: &mut Hub, cmd: &ReviewCommand| {
+            barrier.wait();
+            hub.apply_review(cmd, Allow::Custom(&allow_all))
+        };
+        let (done, stopped, replay) = std::thread::scope(|s| {
+            let done = s.spawn(|| race(&mut h1, &respond));
+            let stopped = s.spawn(|| race(&mut h2, &cancel));
+            let replay = s.spawn(|| race(&mut h3, &cancel));
+            (
+                done.join().unwrap(),
+                stopped.join().unwrap(),
+                replay.join().unwrap(),
             )
+        });
+
+        let mut status = review_cmd("task_status", "fox-owner");
+        status.id = id;
+        let current = file_hub(&path)
+            .apply_review(&status, Allow::Denied)
             .unwrap();
-        assert!(
-            matches!(
-                state.as_str(),
-                "accepted" | "cancelled" | "declined" | "failed"
-            ),
-            "unexpected post-race state {state} rev {revision}"
+        assert_eq!(current.items.len(), 1);
+        assert_eq!(stopped.unwrap(), current);
+        assert_eq!(replay.unwrap(), current);
+        assert_eq!(current.items[0].revision, respond.revision + 1);
+        match current.items[0].state.as_str() {
+            "completed" => assert_eq!(done.unwrap(), current),
+            "cancelled" => assert_eq!(done.unwrap_err(), CoordError::Conflict),
+            state => panic!("review stayed active after the race: {state}"),
+        }
+    }
+
+    #[test]
+    fn failed_commit_rolls_back_and_leaves_the_connection_usable() {
+        let mut h = hub();
+        agent(&mut h, "fox", "seat-fox");
+        // A deferred constraint fails only after the binding has been written.
+        h.db.execute_batch(
+            "CREATE TABLE fail_commit (name TEXT REFERENCES agent(name) DEFERRABLE INITIALLY DEFERRED);
+             CREATE TRIGGER fail_binding AFTER INSERT ON review_binding BEGIN
+                 INSERT INTO fail_commit VALUES ('missing');
+             END;",
+        ).unwrap();
+        let mut bind = review_cmd("bind", "fox-owner");
+        bind.name = "fox".into();
+        bind.seat = "seat-fox".into();
+        assert!(matches!(
+            h.apply_review(&bind, Allow::Denied),
+            Err(CoordError::Db(_))
+        ));
+        assert!(h.db.is_autocommit());
+        assert_eq!(
+            h.db.query_row("SELECT count(*) FROM review_binding", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
         );
-        assert!(
-            revision >= 2,
-            "race must have landed a transition: {state} {revision}"
-        );
+        h.db.execute_batch("DROP TRIGGER fail_binding").unwrap();
+        h.apply_review(&bind, Allow::Denied).unwrap();
+        h.apply_review(&review_cmd("bound", "fox-owner"), Allow::Denied)
+            .unwrap();
     }
 
     #[test]

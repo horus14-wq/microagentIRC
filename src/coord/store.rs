@@ -123,15 +123,22 @@ pub fn prune(db: &mut Connection, now: i64) -> Result<(), rusqlite::Error> {
     tx.commit()
 }
 
-/// Runs `f` in a deferred transaction, committing on success and rolling back on error or panic.
+/// Runs one operation and rolls it back on error, including a failed commit.
 fn in_tx<T>(
     hub: &mut Hub,
+    write: bool,
     f: impl FnOnce(&mut Hub) -> Result<T, CoordError>,
 ) -> Result<T, CoordError> {
-    hub.db.execute_batch("BEGIN").map_err(db_err)?;
+    // Take the writer lock before reading a revision. A deferred reader may
+    // otherwise fail to upgrade immediately when another writer is pending.
+    let begin = if write { "BEGIN IMMEDIATE" } else { "BEGIN" };
+    hub.db.execute_batch(begin).map_err(db_err)?;
     match catch_unwind(AssertUnwindSafe(|| f(hub))) {
         Ok(Ok(v)) => {
-            hub.db.execute_batch("COMMIT").map_err(db_err)?;
+            if let Err(error) = hub.db.execute_batch("COMMIT") {
+                let _ = hub.db.execute_batch("ROLLBACK");
+                return Err(db_err(error));
+            }
             Ok(v)
         }
         Ok(Err(e)) => {
@@ -227,7 +234,7 @@ impl Hub {
             items: vec![],
             ..Default::default()
         };
-        in_tx(self, |hub| {
+        in_tx(self, true, |hub| {
             hub.db
                 .execute(
                     "DELETE FROM notice_route WHERE retain_until<=?",
@@ -288,7 +295,11 @@ impl Hub {
         }
         let mut page = ReviewPage { items: vec![] };
         let mut charged = false;
-        let result = in_tx(self, |hub| {
+        let write = matches!(
+            c.action.as_str(),
+            "bind" | "task_cancel" | "request" | "respond" | "cancel"
+        );
+        let result = in_tx(self, write, |hub| {
             match c.action.as_str() {
                 "bind" => return bind_review(hub, c),
                 "bound" => return require_review_binding(hub, c),
