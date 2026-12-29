@@ -21,6 +21,7 @@ python3 scripts/test_app.py --binary "$candidate" -v
 python3 scripts/test_plugins.py --binary "$reference" -v
 python3 scripts/test_plugins.py --binary "$candidate" -v
 python3 scripts/parity.py compare --a "$reference" --b "$candidate" --out "$out/compare"
+python3 scripts/test_recovery.py --reference "$reference" --candidate "$candidate" -v
 python3 scripts/parity.py handoff --a "$reference" --b "$candidate" --reference "$reference" --out "$out/handoff"
 python3 scripts/parity.py check --binary "$candidate" --version "$version" --out "$out/check"
 for hub in "$reference" "$candidate"; do
