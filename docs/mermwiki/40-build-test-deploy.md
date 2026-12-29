@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: The Go and Rust toolchains and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 1815469bd021d6e0ed56b0076399cce6c816d853
+last_checked_commit: 6d3cf878721f68152441373f1389b8f5606c356e
 last_checked_scope: rust-toolchain.toml, scripts/verify-release.py, scripts/check-dependencies.py, scripts/test_install.py, scripts/test_clients.py, scripts/test_recovery.py, scripts/test_spoke.py, scripts/test_plugins.py, scripts/test_app.py, scripts/check_wiki.py, scripts/measure.py, src/doctor/smoke.rs, Cargo.toml, .github/workflows/rust.yml, scripts/parity.py, scripts/check-migration, docs/rust-migration.md, go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -159,7 +159,8 @@ The installer check refreshes an existing nine-client installation with each bin
 It verifies that the preview leaves the profile unchanged and that removal restores the original
 files and keeps later edits.[^installcheck] The recovery check reopens the same home with the
 old binary and verifies that writes made after the upgrade survive rollback. Review retries
-must return their original result even after a newer revision.[^recovery] On Linux a temporary CA signs a
+must return their original result even after a newer revision. An abrupt stop leaves a committed PM
+only in the SQLite write-ahead log for the other daemon to recover.[^recovery] On Linux a temporary CA signs a
 loopback HTTPS certificate. The hook must stay silent without trust and both the
 hook and the shim must work with the temporary root.[^spoke]
 Each test gets

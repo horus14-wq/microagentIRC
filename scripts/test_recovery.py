@@ -31,7 +31,13 @@ class Recovery(unittest.TestCase):
         """Ensure the reference can open a database originally created by the candidate."""
         self._cycle(self.candidate, self.reference)
 
-    def _cycle(self, first, middle):
+    def test_committed_wal(self):
+        """Reopen committed writes that exist only in each generation's SQLite write-ahead log."""
+        for first, middle in ((self.reference, self.candidate), (self.candidate, self.reference)):
+            with self.subTest(writer=middle, reader=first):
+                self._cycle(first, middle, interrupt=True)
+
+    def _cycle(self, first, middle, interrupt=False):
         if not first or not middle:
             self.skipTest("specify both binaries")
         scratch = tempfile.TemporaryDirectory(prefix="mairc-recovery-")
@@ -125,8 +131,20 @@ class Recovery(unittest.TestCase):
         self.assertGreater(final.cursor, initial.cursor)
         author.send_private("after replacement", to="reviewer")
         author.send("two", to="#team", topic=True)
-        stop()
-        self.assertNotEqual(inspect(w.home), baseline)
+        if interrupt:
+            # Stop only the disposable child, after its send succeeded but before a clean checkpoint.
+            w.daemon.kill()
+            self.assertNotEqual(w.daemon.wait(timeout=10), 0)
+            w.stop_daemon()
+            # Do not open the original database with Python before the other daemon recovers it.
+            after = shutil.copytree(w.home, w.dir / "interrupted")
+            marker = b"after replacement"
+            self.assertTrue(marker in (after / "mairc.db-wal").read_bytes())
+            self.assertFalse(marker in (after / "mairc.db").read_bytes())
+        else:
+            stop()
+            after = w.home
+        self.assertNotEqual(inspect(after), baseline)
         self.assertEqual(inspect(snapshot), baseline)
 
         w.use(original, "rollback")
