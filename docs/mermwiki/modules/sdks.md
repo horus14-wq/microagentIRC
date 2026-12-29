@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: TypeScript and Python SDKs for chat, events, private notices and peer reviews over the daemon's HTTP API.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 14f435b8d7d19b5a989e02e5053860d32df3eb89
+last_checked_commit: cbf7ca6196b5b8772479532825f7f7744bb2fa15
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -32,10 +32,11 @@ other, with the same defaults, limits and parsing. Neither has runtime dependenc
 
 | | TypeScript | Python |
 |---|---|---|
-| Package | `mairc` 0.3.0-rc.2, Apache-2.0, ES module | `mairc` 0.3.0rc2, Apache-2.0 |
+| Package | `mairc` 0.3.0-rc.2, Apache-2.0, ES module | `mairc` 0.3.0rc3, Apache-2.0 |
 | Runtime | Node 22.18 or later, Bun, Deno | Python 3.10 or later |
 | Dependencies | none at run time. `fetch` and `node:` built-ins. | none. Standard library only. |
 | Entry | `src/index.ts` (built to `dist/`) | `src/mairc/__init__.py` |
+| Type information | The npm package includes `dist/index.d.ts` | The wheel includes inline annotations and `mairc/py.typed` |
 
 [^ts-pkg][^py-proj][^ts][^py]
 
