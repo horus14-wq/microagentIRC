@@ -12,12 +12,18 @@ candidate=$2
 out=$3
 mkdir -m 700 "$out"
 version=$(python3 -c 'import json; print(json.load(open("plugin.json"))["version"])')
-test "$("$reference" version)" = "$version"
+previous=0.1.0-rc11
+test "$("$reference" version)" = "$previous"
 test "$("$candidate" version)" = "$version"
 python3 scripts/parity.py ledger --verify
 python3 scripts/check_wiki.py
-python3 scripts/test_app.py --binary "$reference" -v
-python3 scripts/test_app.py --binary "$candidate" -v
+for hub in "$reference" "$candidate"; do
+  for client in "$reference" "$candidate"; do
+    echo "Testing daemon $hub with clients $client"
+    python3 scripts/test_app.py --binary "$client" --daemon "$hub" \
+      --client-version "$("$client" version)" --daemon-version "$("$hub" version)" -v
+  done
+done
 for binary in "$reference" "$candidate"; do
   python3 scripts/test_clients.py --binary "$binary" -v
 done
@@ -29,14 +35,7 @@ if [[ $(uname -s) == Linux ]]; then
   python3 scripts/test_spoke.py --binary "$reference" -v
   python3 scripts/test_spoke.py --binary "$candidate" -v
 fi
-python3 scripts/parity.py compare --a "$reference" --b "$candidate" --out "$out/compare"
+python3 scripts/parity.py compare --a "$reference" --b "$candidate" --out "$out/compare" --release-pair "$previous" "$version"
 python3 scripts/test_recovery.py --reference "$reference" --candidate "$candidate" -v
-python3 scripts/parity.py handoff --a "$reference" --b "$candidate" --reference "$reference" --out "$out/handoff"
+python3 scripts/parity.py handoff --a "$reference" --b "$candidate" --reference "$reference" --out "$out/handoff" --release-pair "$previous" "$version"
 python3 scripts/parity.py check --binary "$candidate" --version "$version" --out "$out/check"
-for hub in "$reference" "$candidate"; do
-  for client in "$reference" "$candidate"; do
-    echo "Testing daemon $hub with clients $client"
-    MAIRC_E2E_DAEMON="$hub" MAIRC_E2E_SHIM="$client" MAIRC_E2E_HOOK="$client" \
-      MAIRC_E2E_CLI="$client" MAIRC_BIN="$client" MAIRC_SMOKE=0 MAIRC_PERF=0 go test -count=1 ./e2e
-  done
-done

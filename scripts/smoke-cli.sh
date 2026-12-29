@@ -17,7 +17,4 @@ case "$answer" in
 y | Y | yes | YES) ;;
 *) exit 1 ;;
 esac
-if [ "${1:-}" = --rust ]; then
-    MAIRC_SMOKE=1 exec cargo test --locked --lib doctor::smoke::installed_clients -- --ignored --exact --nocapture
-fi
-CGO_ENABLED=0 exec go test -tags smoke -run TestSmokeEachInstalledCLI -count=1 -timeout 40m -v ./e2e
+MAIRC_SMOKE=1 exec cargo test --locked --lib doctor::smoke::installed_clients -- --ignored --exact --nocapture

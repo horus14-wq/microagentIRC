@@ -1,373 +1,137 @@
-# Rewriting mairc in Rust and retiring Go
+# Rust migration and Go rollback
 
-**Implementation in progress · 29 December 2026 · `mairc-k83`**
+`mairc` on `main` is built with Rust. The [original migration plan](https://github.com/horus14-wq/microagentIRC/blob/de5bd416c85695e2fa600af3d22e2341f9a0a214/docs/rust-migration.md)
+describes the work order and acceptance criteria. The project keeps one source implementation
+and one release workflow. Switching the repository to Rust does not replace an installed
+executable, restart a daemon or publish a tag.
 
-Ship one Rust executable named `mairc`. Existing installations should be able to
-replace the executable, restart the daemon and keep their names, unread messages,
-settings and clients. Keep Go as the shipping implementation and comparison
-reference while Rust is under development. Switch all six release archives
-together. After testing an untagged Rust candidate and rehearsing rollback,
-remove Go from the active tree and keep the final Go release available by tag.
+## Reference
 
-| Milestone | What must work | Shipping binary |
-| --- | --- | --- |
-| Reference | Go agrees with a second Go run on isolated inputs | Go |
-| Client | Rust hook and shim work with an existing hub | Go |
-| Hub | Both client generations work with Rust and the database reopens in Go | Go |
-| Candidate | Six archives, SDKs, isolated upgrade and rollback pass | Last Go release |
-| Retirement | A clean machine without Go can reproduce the release | Rust only |
+The last Go release is [v0.1.0-rc11](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11).
+The [comparison instructions](porting-ledger-baseline.md) identify the tag, binary digests
+and checksums. The [coexistence tree](https://github.com/horus14-wq/microagentIRC/tree/48244c748ae5e9ea506c0551dc34ebc214e32479)
+contains both implementations, the original Go tests and their four-way integration harness.
 
-First, run the Rust hook and stdio client against the Go daemon in
-a temporary home. This exercises the most frequently invoked code, measures
-startup cost and proves the protocol boundary before Rust touches anyone's data.
-Never mirror live traffic to two daemons. Reading a PM or invoking a hook can
-consume it.
+The [ledger](porting-ledger.md) covers 456 test functions, six benchmarks, one fuzz target
+and a test harness in 70 files. Its Go inventory in `porting-ledger.json` is frozen.
+Update `porting-ledger-status.json` when renaming a replacement test. Run
+`python3 scripts/parity.py ledger` to refresh the table and add `--verify` to check it.
+Mappings record test intent. They do not prove that every input was tried on every platform.
 
-## 1. Establish the reference
+## Implementation
 
-This plan uses `main` at `16a0948`. The implementation matches `v0.1.0-rc11`
-there. The two later commits add Ensemble and related documentation. At the
-start of the port, record the actual Go reference commit and artifact hashes.
-If a Go fix ships during the port, add its regression case to both suites and
-refresh the reference explicitly.
+- The shared contract lives in `src/core.rs`, [the protocol](protocol.md) and
+  `testdata/vectors/`. The database owner serializes changes to sessions, chat,
+  receipts, notices and reviews. Long polls and response streams wait outside it.
+- SQLite is bundled with the binary. `assets/sql/` contains the original schema and
+  named queries. A rollback can reopen the same compatible database after Rust writes.
+- The installer embeds the same skill and JavaScript integrations. The profile tests
+  verify the managed edits, idempotence, backups and uninstall behavior. A temporary
+  `MAIRC_HOME` alone does not isolate client settings.
+- Python and TypeScript remain independent SDKs. Their integration suites drive a
+  named executable. The release jobs also install the built wheel and npm package.
 
-The starting inventory is 62 Go source files and 70 Go test files, with
-456 `Test…(t *testing.T)` functions across build tags, six benchmarks, one
-fuzz target and 51 files under `testdata/vectors/`. These are source counts.
-Platform guards, subtests and opt-in runs need separate accounting.
+## Acceptance
 
-- Start with [the original design](../plan.md) §§9–11, `internal/core/*.go`,
-  [the protocol](protocol.md), [security](security.md) and the Go tests. The
-  contract includes `envelope.go`, `policy.go`, `notices.go` and `reviews.go`.
-  Where they disagree, capture the shipping behavior in a reproducer and
-  record the discrepancy before deciding on any change.
-- The first implementation bead must amend the port exclusion in `plan.md` §1,
-  §§9–12 and [AGENTS.md](../AGENTS.md) together. Define the temporary two-language
-  gates, Rust dependencies and ownership of the contract. Keep the Go contract
-  in force through the transition. At retirement, make the Rust core and the
-  shared vectors authoritative in the same commit that removes Go. Keep `main`, the `mairc` bead prefix and this
-  repository's commit conventions.
-- Keep the protocol revisions, defaults, SQLite layout, plugin, SDK APIs and
-  support matrix fixed. Defer unrelated fixes, storage redesign, new tools,
-  a Rust SDK and new distribution channels. The Python and TypeScript SDKs,
-  JavaScript integrations, skills and Ensemble remain independent consumers.
+The owner chose disposable acceptance tests for the single-user installation on
+29 December 2026. There is no timed live pilot. Preserve the last release and
+exercise the following checks before a new version tag.
 
-## 2. Build the comparison harness first
-
-1. Allow the Go `e2e` runner to use an explicit absolute executable path.
-   Its `TestMain` currently builds `../cmd/mairc`. Keep that default for Go,
-   fail on a missing explicit path, and allow separate paths for daemon, shim
-   and hook. Replace the Go store writes in `TestSkillOverStdioAndHTTP` with
-   client-created members. Keep the 50+2 pagination assertion.
-2. Give each run its own home, port, synthetic credentials, working directory
-   and controlled CLI environment. Run the same scenario against two Go copies
-   first to identify nondeterminism. Capture raw stdin/stdout/stderr, exit codes,
-   HTTP status, meaningful headers and bodies, stream order, resulting files
-   and logical database state. Keep private test material out of logs.
-3. Reuse all existing vectors unchanged, including LF endings. The MCP fixtures
-   use fake tools and a fixed server version. Recreate that harness separately
-   from checks of the actual catalogue. Add missing examples from Go for
-   policy, reviews, notices, receipts, malformed input and upgrade paths.
-   Compare specified bytes directly. For generated IDs, times, names and paths,
-   verify shape, relationships and ordering before substituting stable labels.
-   Never normalize away whitespace, omitted fields, error strings or ordering.
-4. Start a porting ledger keyed by Go package and test name. For each slice,
-   map the public contract and port its tests before its implementation. Track
-   subcases, race scenarios, benchmarks, `FuzzHandle` seeds, platform coverage
-   and opt-in tests. Record the Rust test or independent executable check and
-   any reviewed difference. A skipped test cannot establish parity.
-
-Run the following matrix as each side becomes available. Continue running
-the Go suite with its race detector throughout coexistence.
-
-| Client | Daemon | Evidence required |
-| --- | --- | --- |
-| Go | Go | Reproducible baseline and comparison fixtures |
-| Rust | Go | Existing hubs accept the new shim, hook and CLI |
-| Go | Rust | Installed hooks, running shims and older clients survive a hub upgrade |
-| Rust | Rust | Full suite, restart, failure and concurrency cases |
-| Both existing SDKs | Each | Real HTTP, acting sessions, events, reviews, notices and typed sends |
-
-Set `MAIRC_BIN` explicitly for both SDK suites and check that daemon tests ran.
-Both suites can skip them if the binary is absent. Reuse `scripts/eval-skill.py`
-and `scripts/verify-release.py`. Keep paid live CLI checks opt-in and separate
-from offline CI.
-
-## 3. Proposed Rust design
-
-Use one unpublished Cargo package at the repository root, edition 2024, with a thin
-`src/main.rs`, a library for application modules and tests, and one
-`[[bin]]` named `mairc`. Keep helpers private. Expose only the entry points
-needed by the executable. Commit `Cargo.lock`. During coexistence, stage the
-two builds in separate directories under their real filename. Some installer
-checks depend on that name.
-
-| Rust modules | Responsibility and design |
+| Surface | Check |
 | --- | --- |
-| `core`, `names`, `config` | Typed names, room keys, IDs, durations, error variants with exact display text, settings and policy. Inject clock, randomness and OS probes. Preserve absent, empty and null where the protocol distinguishes them. |
-| `chat`, `store` | Keep chat rules separate from SQL. Use narrow interfaces for clocks, storage, bindings, feeds and coordination. Keep the daemon as the sole production database owner. |
-| `mcp`, `tools` | Pure request handling and ordered output shared by HTTP and stdio paths. Preserve raw JSON-RPC IDs, duplicate-key detection, field case, escaping and exact schemas. |
-| `daemon` | Loopback HTTP, sessions, credentials, audit, policy, retention, streams and the Prime Agent bridge. Pass caller identity and permissions explicitly. |
-| `identity`, `shim`, `hook` | Isolate OS probes and process management. Dispatch hooks before initializing daemon services. Keep a single writer for concurrent stdio replies and events. |
-| `cli`, `install`, `doctor` | Preserve argument handling, prompts, exit codes, display modes, safe file edits and per-client detection. Embed the existing skill and both JavaScript files from their original sources. |
+| Wire compatibility | Run each client generation against each daemon, compare normalized transcripts, and keep the raw evidence private. |
+| Recovery | Swap daemons with a connected shim. Preserve unread PMs, completed deliveries, active review tasks, machine limits and notice grants. Write under Rust, reopen under Go and check database integrity. |
+| Isolation | Reject invalid credentials before requesting a body. Recheck permissions after a stalled upload or stream. Keep job and review secrets scoped to their owner. |
+| Local integrations | Use disposable homes, a private loopback listener and synthetic credentials. Run the plugin harnesses and the trusted and untrusted HTTPS tests. |
+| Performance | Follow the [measurement procedure](performance.md). Compare optimized executables in alternating order and report load and any missed goals. |
+| Packaging | Run the untagged CI rehearsal. Require six checked native archives, both installed SDKs, dependency notices and the eight-entry checksum file. |
 
-**Concurrency.** Start with a single owner for synchronous chat state and the
-SQLite connection. Serialize short state transitions, including budget
-reservation, commit and cache updates. Keep HTTP, watch, long poll, SSE, tail,
-subprocess and stdout waits outside that owner. Use bounded internal requests
-and wake waiting readers after commit. Register interest before checking the
-cursor to avoid missed events. Recheck authorization before emission. Cancel
-waiters on disconnect, revocation or shutdown. Measure queue delay under load
-before adding parallelism.
+Paid checks against installed model clients remain opt-in. They can consume tokens and
+unread messages. The offline suite never polls live traffic or mirrors a user's mailbox.
 
-**Dependency budget.** Prefer the standard library for CLI parsing, file
-operations and domain logic. Evaluate `rusqlite` with bundled SQLite,
-`serde`/`serde_json` with explicit wire serializers, a small Tokio/Hyper
-HTTP/1 stack with rustls and system trust for HTTPS spokes, and maintained
-libraries for random bytes, SHA-256, constant-time comparison and platform
-calls. Keep runtime setup local to commands that need it. No ORM, generated
-protocol, global runtime or mutable globals. Isolate any unavoidable OS FFI
-behind documented safe functions. Review the locked dependency tree, licences,
-advisories, native build requirements and binary size before adopting it.
-Bundled SQLite introduces a C build step even though users should need no
-separate SQLite installation.
+### Linux comparison with the published Go release
 
-## 4. Work order and acceptance criteria
+On 29 December 2026 we compared the Linux amd64 executable from `v0.1.0-rc11`
+with the optimized Rust build of [b3588a5](https://github.com/horus14-wq/microagentIRC/commit/b3588a5f95d7fc8b5041acc3ef4f30aae7f68405).
+Both advertised `0.1.0-rc11` for comparison. We ran the checks on the static
+musl build and the remote worker's glibc build.
 
-These are proposed work packages. Split each into self-contained beads with
-owned paths, prerequisite IDs, exact fixtures and named acceptance tests when
-implementation begins. Land the comparison harness and build setup first.
-After A, start B and C in parallel. E can start with installer fixtures
-and finish once B and D are available. Integrate the daemon only after the store and chat checks pass.
+- The Go process suite passed all four client and daemon combinations. Chat,
+  roster pagination, limits, CLI output, database reopen and client handoff
+  produced matching normalized transcripts.
+- The recovery tests made writes in each generation and reopened the same
+  database under the other. They included committed changes still in the
+  SQLite write-ahead log. The installer tests replaced each executable with
+  the other and checked repeat installation, backups and user edits.
+- All 46 Python and 72 TypeScript tests passed against each generation with
+  daemon tests enabled. In a separate trial, seven SDK clients waited for
+  messages from one sender across six rounds. All 42 waits woke only for
+  that sender. The clients read all 84 test messages once, in order, and
+  recovered 28 unread messages across daemon replacements.
+- We also kept eight independent stdio clients open, four of each generation.
+  Each client sent a private message to the next client in a ring. We checked
+  reads, hooks and messages left unread across each replacement. In each Linux
+  comparison all 128 messages arrived at the intended seat exactly once and
+  all names survived four daemon swaps.
+- Additional comparisons found no differences in 359 CLI cases or 700
+  JSON-RPC requests spanning both protocol generations. These samples include
+  configuration boundaries, invalid flags, request IDs, Unicode and invalid
+  tool arguments. They complement the checked-in vectors.
 
-### A. Toolchain and packaging feasibility
+### Final coexistence checks
 
-Prove the locked dependencies, embedded assets, process handling and HTTPS
-client can build for every release target early. Run the hook against an
-isolated Go hub. Check executable dependencies on clean machines. A missing
-target, required external SQLite library or unacceptable cold start should
-trigger a dependency review before porting the server.
+At [48244c7](https://github.com/horus14-wq/microagentIRC/commit/48244c748ae5e9ea506c0551dc34ebc214e32479),
+all ten [Go checks](https://github.com/horus14-wq/microagentIRC/actions/runs/52503275486)
+and all twelve [Rust checks](https://github.com/horus14-wq/microagentIRC/actions/runs/52503275559)
+passed. Both suites ran on Linux, macOS and Windows. The comparison ran all
+four client and daemon combinations and both SDK suites. The Linux Rust
+archive contained the same executable as the earlier static build.
+The final [timing comparison](performance.md#final-comparison-before-retirement)
+repeated the four runs on one runner.
 
-### B. Client and identity
+The roster test now registers fixture names in reverse alphabetical order.
+This preserves the expected order even when two registrations share a
+millisecond. The test checks every name, the remaining counts and both
+page boundaries. The two implementations agreed with distinct timestamps,
+a tied pair, a tie at the page boundary and all timestamps equal.
 
-- Port the 16 settings, sparse config writes, path resolution, token files and
-  reload behavior. Preserve `MAIRC_HOME`, platform defaults, Unix 0700/0600
-  permissions and Windows profile ACLs. Check non-ASCII paths and spaces.
-- Preserve machine-qualified seats, environment/tmux/TTY/cwd priority, Linux
-  `/proc`, macOS `/bin/ps`, Windows console/process snapshots and reused PID
-  detection. Exercise ambiguous parents, nested agents, SDK acting sessions,
-  simultaneous agents in one place, moved seats and reverse reconnect order.
-- Verify plain, Claude, Antigravity and Gemini hook output, host-specific event
-  filters, stdin limits, terminal handling, claims and session precedence.
-  An idle or failed hook must exit 0 with empty stdout and stderr. Suppressed
-  events must leave unread messages untouched. Hooks never start a daemon.
-- Verify local stdio auto-start, the HTTPS hub exception, watch lifetime,
-  hidden legacy initialization for modern clients, changed-token retry on
-  401 and session recovery on 404. **Never replay a structured send across
-  a session change.** Return the existing unavailable error for that case.
-  Test EOF, cancellation and ordinary requests during a stream.
+All six untagged archives passed native smoke tests. We verified their
+checksums and examined the executable headers, bundled license notices,
+skill contents and static Linux linkage after downloading the archives.
+The archived Go release remains available for rollback. The Rust tree
+uses `0.1.0-rc12` for the next release rehearsal.
 
-Exit with Rust clients passing the applicable Go daemon scenarios, including
-`TestNothingNewCostsNothing`, `TestADaemonRestartIsSurvived` and the
-ported `TestStructuredSendDoesNotReplayAcrossSessions`.
+## Rust workflow on the shared VPS
 
-### C. SQLite compatibility and chat
-
-Embed the existing `internal/store/sql/{schema,queries}.sql` directly via
-`include_str!`. Inventory the additional SQL in `store.go`, `receipts.go`,
-`notices.go` and `reviews.go`. The two SQL files alone do not describe all
-12 tables, triggers or migrations.
-
-- Match the single connection, WAL, synchronous NORMAL, foreign keys ON and
-  2,000 ms busy timeout. Check required SQLite features including `json_each`
-  and `RETURNING`. Preserve NOCASE, NULL seats, Unix milliseconds, indexes,
-  cascades, monotonic IDs and `sqlite_sequence` after pruning.
-- Reproduce startup order from `open` in `internal/store/store.go`. Apply the schema, move
-  one-room data **before** the case-insensitive rebuild, add columns and room
-  index, apply notice schema and origin upgrade, then reviews. Exercise fresh,
-  historical, current, interrupted and repeated opens. Preserve the current
-  schema throughout the rollback window.
-- Port name generation and collision retries, Unicode character limits,
-  per-recipient cooldowns, group delivery, subscriptions, topic ordering,
-  urgent demotion, mentions, pagination, skipped lines and retention.
-  Preserve the 20-PM hook batch, the 500-unread ceiling per recipient and
-  dropped counts. Race two readers and verify one consumption. Polling
-  events and tailing rooms must leave delivery state alone.
-- Preserve atomic sends and receipts, normalized destinations, one-hour replay
-  scope, quotas and conflicting retries. A post-commit prune failure cannot
-  turn an accepted send into a reported failure.
-
-Exit with independent Go → Rust → Go and Rust → Go → Rust reopen tests on
-synthetic stores. Check logical rows, sequence values, next observable results,
-`integrity_check` and `foreign_key_check` at each handoff. Include committed
-WAL recovery and a failure during migration. Compare via isolated copies with
-only one daemon active per home.
-
-### D. Daemon, protocol and authorization
-
-Bring up a private loopback daemon. First demonstrate name → send → hook →
-silent second hook → restart using the Go client. Then cover every endpoint.
-
-| Boundary | Required cases |
-| --- | --- |
-| Lifecycle and controls | `/healthz`, `/v1/status`, `/v1/reload`, `/v1/release`, `/v1/watch`, `/v1/hook`, `/v1/tail`. Check port races, stale PID, 64 KiB request cap, timeouts, disconnects, signals, minute maintenance, log flush and shutdown with open watches. |
-| `/mcp` | Legacy `2025-06-18` and modern `2026-07-28`. Check sessionful and request-only calls, headers, Origin refusals, notifications, invalid input, response codes, four default tools, typed results, discovery, skills, resource digests and roster pages. |
-| Events | Poll and SSE filters, gap detection, empty advancing pages, heartbeats, wake on send, slow readers, cancellation and revocation. Preserve visibility boundaries and cursors across pruning. |
-| Authority | Hub and machine tokens, grace and immediate rotation, read and restricted PM modes, optional roles, hidden rooms, budgets, redacted audit and last use. A broken policy reload must retain restrictions while allowing token revocation. |
-| Private coordination | `/v1/reviews`, capability-gated `irc_review` and tasks, `/v1/notices`. Check binding, issuer and key isolation, revision races, terminal states, expiry, quotas, replay, resume before rename, release, hook offers versus acknowledgements and redirect refusal. |
-
-Test persisted retry records **across languages**. For example, Go hashes the
-JSON encoding of ordered review fields and stores the original result.
-An escaping difference for `<`, `>` or `&` could make a valid retry conflict.
-Have Go create an operation, Rust retry it after a later transition and Go
-read a Rust-created result in the reverse test. Include pending notices and
-restarted review tasks. Distinguish durable bindings from memory-only MCP
-sessions and budgets.
-
-Exit with `TestMessageReceipts`, `TestRoomStreamEndsOnRoleChange`,
-`TestReviewTaskSurvivesRestart`, `TestNoticesSurviveReverseSeatReconnect`
-and the rest of the applicable comparison matrix green.
-
-### E. Commands, installation and host integrations
-
-Use the dispatch table in `cmd/mairc/main.go` to cover all 14 commands.
-Include `notify`, `inbox`, `review`, `doctor --notices`, token administration
-and `tail --human` with digest and quiet hours alongside plain and screen
-modes. Test usage errors, stdin credentials, private key files, terminal
-restoration and exit codes. Tail must never expose PMs.
-
-Exercise Claude Code, Codex, Grok, Devin, OpenCode, Prime Agent,
-Antigravity, Pi and Gemini in synthetic user and project homes. Preserve
-ordered JSON edits, TOML and Markdown blocks, JSONC refusals, symlinks,
-shell quoting, stable binary paths and first-write backups. Test the Pi
-extension and OpenCode plugin with Node and the Prime Agent bridge with a
-controlled executable. Keep prompts and trust steps intact.
-
-Exit when Go install → Rust dry run → Rust reinstall twice → Rust uninstall
-and the reverse preserve unrelated bytes, recover originals and respect
-post-install user edits. Include Windows open-executable handling, partial
-failures, paths with spaces and offline doctor results. Preserve the coverage
-distinctions in [CLI compatibility](compat.md).
-
-## 5. Rust workflow on the shared VPS
-
-Adapt the VPS workflow to this small package. The local reference at
-`56872beb7` documents it in `AGENTS.md`, `ops/README.md`, `.cargo/config.toml`
-and `scripts/{rch_isolated,rch_kache,rch_artifact_guard,local_clippy,prepush_check}.sh`.
-That checkout uses `master`, dedicated build lanes, a large workspace and database-specific
-scripts. Keep this repository self-contained and use `origin/main` as its
-shared baseline. Ordinary CI and source builds must work without RCH, kache,
-a particular home directory or a private checkout.
-
-- Pin a tested stable Rust toolchain with rustfmt and Clippy on CI, host and
-  worker. The VPS reference uses `nightly-2026-11-01` for `-Z threads=4`.
-  Start with stable language features and LLVM. If needed, use the matched
-  dated toolchain on the VPS while maintaining a stable CI build. Keep mold,
-  parallel frontend flags and experimental Cranelift out of portable defaults.
-- Add a small project wrapper for VPS use. Require remote execution, clear an
-  inherited `CARGO_TARGET_DIR`, and forward `RUSTC_WRAPPER` and `KACHE_CONFIG`
-  for the installed kache on each machine. Use `CARGO_INCREMENTAL=0` for cold
-  builds and release binaries. Allowlist only the intended build variables.
-  Keep separate targets per checkout. Do not copy another project's lanes,
-  credentials, database setup or global cache paths.
-- Exclude build output, `.beads`, dependency directories and private state
-  from sync. Confirm that SQL, vectors, skill, JS, manifests and wiki sources
-  actually reach the worker. Keep mixed Go/Rust process tests in CI or run
-  them against explicitly staged binaries. Never depend on an ignored
-  `bin/mairc` being present remotely.
-- Check `rch check` and `rch queue` before long work. Submit one long job
-  at a time in the background. Record the remote worker, base, overlay,
-  actual exit status and tests exercised. For detached jobs preserve the
-  host's queue wait and timing settings. Respect focused-only windows.
-
-Use `scripts/rch-mairc` to issue RCH commands one at a time. These examples show the underlying commands.
-The overlay example assumes the crate already exists and only one file changed.
-`idle_hook` is a proposed test name.
+Check `rch check` and `rch queue` before long builds. Run one command at a time. Keep
+Cargo build and test work on the remote worker. The shared host allows local Clippy
+only through its managed slots. On an ordinary development machine use the
+[Taskfile](../Taskfile.yml) or run the Cargo commands directly.
 
 ```sh
-rch exec --require-remote -- cargo check --locked -p mairc --lib
-rch exec --require-remote -- cargo test --locked -p mairc --lib
-rch exec --require-remote -- cargo test --locked -p mairc --test parity idle_hook -- --exact
-rch exec --require-remote --base origin/main --clean-overlay --overlay-path src/chat.rs -- cargo clippy --locked --workspace --all-targets -- -D warnings
-rch exec --require-remote --base HEAD --clean-overlay --no-overlay -- cargo build --release --locked --bin mairc
+cargo fmt --check
+scripts/clippy-mairc
+scripts/rch-mairc test --locked --workspace
+scripts/rch-mairc test --locked --lib daemon::http::tests::private_delivery_and_hook_binding_survive_restart -- --exact
+scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- build --locked --release --bin mairc
 ```
 
-For a pre-push result, pin the refreshed base SHA and name **every** owned
-addition, change and deletion in the overlay, including manifests and fixtures.
-Include unpublished prerequisite commits in the base or overlay. Reject stale
-paths that would overwrite upstream edits. Use a clean committed SHA with
-`--no-overlay` for release evidence.
+The committed `rust-toolchain.toml` selects the stable compiler for clean RCH builds.
+CI pins Rust 1.100.1. Use remote Clippy when local slots are unavailable. For a working-tree check against a
+Git base, include every changed input with `--overlay-path`, including deletions and new
+fixtures. Use a committed SHA and no overlay for release evidence. Keep the queue wait
+settings and leave accepted jobs running. The worker wrappers are optional outside the VPS.
 
-Keep `cargo` immediately after `--`. Through RCH, avoid shell wrappers, bare
-`rustc`, unnamed builds, `run`, `doc`, `rustdoc`, `package` and `publish`.
-These can trigger a full target transfer. Never kill or time out a running
-RCH client. On ordinary admission exit 103, back off 30–60 seconds and retry
-a bounded number of times. Escalate persistent failures or unconfirmed
-source ownership to the coordinator. Leave worker state and locks alone.
+## Releases
 
-The reference setup has a managed local Clippy slot and a limited fallback
-for queues over five minutes. Use remote checks here until a project wrapper
-can honor those host controls. For an enabled fallback, use one low-priority
-job per agent, `nice -n 15`, the slot's job cap and a private target under
-`/data/btrfs/targets` when mounted and writable. Keep full suites, database
-stress and release builds off the shared VPS.
+CI cross-builds Windows arm64 on x64 and verifies the archive on an arm64 Windows
+runner. Other archives run their smoke tests on their native packaging runner.
+Linux uses static musl binaries. Darwin checks system library linkage and Windows
+checks imported libraries. The CI run also stages `THIRD-PARTY.txt` in every archive.
+Only a version tag starts publication. The tag, `Cargo.toml`, `plugin.json`, daemon
+discovery and `mairc version` must agree.
 
-**Push checks.** Retain the four current Go gates until retirement.
-For Rust changes add workspace Clippy with warnings denied, `cargo fmt --check`,
-library tests and one focused regression test by exact name. Clippy includes
-the compiler check. CI runs the wider matrix, including the Go race suite,
-offline SDK and packaging checks, Rust concurrency tests and dependency
-audits. Use fake time, barriers, temporary SQLite files and loopback.
-Replace timing sleeps with observable readiness and bounded deadlines.
-
-## 6. Switch releases, then retire Go
-
-### Evidence before the first Rust candidate
-
-- Close every gap in the ledger for the shipping surface. Exercise real
-  processes on Linux, macOS and Windows. Include concurrent session claims,
-  simultaneous PM reads, receipt retries, budget exhaustion, a stalled stream
-  during revocation and shutdown during a long poll. Require zero unexplained
-  differences in delivery, authority, stored state, wire output or installation.
-- Repeat the [performance procedure](performance.md) with paired, optimized
-  Go and Rust binaries on the same quiet host. Alternate runs and record
-  machine load, versions, binary size, 500 hook launches, 2,000 sends and
-  resident memory after a minute idle with 1,000 messages retained. Use
-  `mairc version` as the process startup control. Time HTTPS spokes separately.
-- Keep the original targets visible. Idle hook p50 ≤ 15 ms and p99 ≤ 50 ms,
-  warm handler ≤ 100 µs with no SQL when resolved from memory, send p50
-  ≤ 2 ms, idle RSS ≤ 20 MB and legacy catalogue ≤ 1,200 bytes (currently
-  990). Count the seat lookup separately. Go has missed some targets on busy
-  runs. Repeat misses on a quiet host and require a documented decision on
-  any remaining miss or repeatable regression before switching.
-
-### Packaging and rollout
-
-1. Keep the existing Go publisher active while building Rust archives in
-   nonpublishing CI. Use the same `mairc_<os>_<arch>` names, `amd64` and
-   `arm64` for each OS. Prove static Linux musl builds, native Darwin builds
-   and Windows MSVC builds with bundled SQLite and no extra runtime to
-   install. Use target-appropriate runners and C toolchains. Check Linux
-   linkage and platform imports directly.
-2. Keep tar.gz for Linux and Darwin and ZIP with `mairc.exe` for Windows.
-   Include LICENSE, NOTICE and the exact embedded `skills/mairc/SKILL.md`.
-   Verify the tag, Cargo version, `mairc version`, discovery and
-   `plugin.json` agree. Preserve the wheel, npm tarball, installed SDK
-   import/type checks and eight entries in `SHA256SUMS`. Run the existing
-   five native archive checks. Download the cross-built Windows ARM64
-   archive onto an ARM64 runner for a sixth native smoke test.
-3. Preserve the final Go tag and checksums. Switch the one release workflow
-   to Rust for the next unused `vX.Y.Z-rcN` tag. The `v*` trigger publishes,
-   so test the cutover on an untagged commit and keep the old release immutable.
-   Document upgrade, rollback and source installation.
-4. On 29 December the owner chose a local acceptance run for this single-user
-   installation. Exercise both client generations, restarts, reconnects,
-   installation and rollback on disposable hubs. Advance the test clock through
-   the retention and expiry boundaries. A live pilot and a public prerelease
-   are optional. Resolve any loss, duplicate delivery, access leak or installer
-   damage before removing Go from the active tree.
-
-### Upgrade and rollback rehearsal
+## Upgrade and rollback rehearsal
 
 1. Record the installed path, `version`, daemon `status`, configuration and
    pending work. Pause auto-starting shims and service restarts. Drain writes,
@@ -387,29 +151,3 @@ Replace timing sleeps with observable readiness and bounded deadlines.
    changed integration files as needed. If integrity or compatibility fails,
    keep writes paused, retain both copies and reconcile newer data before
    restoring a snapshot. A blind restore would lose accepted work.
-
-### Final retirement commit
-
-Before deleting Go, finish moving all remaining Go-based checks to Rust or
-the existing Python harness. Run the replacements alongside the originals
-and compare results. Include the wiki source, footnote and link
-validator, the optional live smoke runner, performance probes and fuzz
-coverage. Retain portable fixtures and the comparison baseline. Routine
-verification must work with Go absent.
-
-Remove the Go command, packages, test harness, `skills/skills.go`, module
-files, Go lint configuration and Go setup steps. Preserve the SQL, JS,
-skills, SDKs and vectors before removing directories. Replace Go-based
-Taskfile actions, including the CI installation of Task through `go install`.
-Update the README, source build path, contributor gates, original plan,
-dependency notices, release notes and affected wiki pages with valid
-sources and `last_checked_commit`.
-
-Make the retirement change independently revertible. Run a clean release
-rehearsal on that commit before tagging the Rust release.
-
-**Done** means a clean checkout without Go can build, check, package and
-install the Rust release. All six binaries and both SDK packages pass their
-declared checks. Existing clients can upgrade in place, the final Go tag
-remains recoverable, and no normal build, test, installation or release step
-invokes Go.

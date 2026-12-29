@@ -1,31 +1,54 @@
 # Go reference for the Rust migration
 
-On 29 December 2026 we built the Go executable at `71ff123` on Linux amd64
-with Go 1.27.5. The application code, embedded skill and Go dependencies
-match `v0.1.0-rc11`. The local executable had SHA-256
-`01335d7d6c827171cde4d2d020632ec9388f724c931254c35e5cf5023c73d2f1`.
+The final [Go release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11)
+is `v0.1.0-rc11` at `07f9ab4216949853e191935b833f6b440c2a85b3`. On 29 December
+2026 the release manifest verified all six archives, the wheel and the npm package.
+Keep the original release immutable so existing installations can roll back.
 
-## Reproduce the comparison
+| File | SHA-256 |
+| --- | --- |
+| SHA256SUMS | `1155b924142bedd1acba611ebcf74d22c271d18e7cb618150cbde287425edd52` |
+| mairc_linux_amd64.tar.gz | `b4eabd9eae39bb323b3389e5d341095cd41b9033fa2e3829b4ae4effa05aadd5` |
+| Extracted Linux amd64 executable | `3642e3412326a995e6da846fb256f8703e81f68763b85eecd669bae99d82af50` |
 
-Run from the repository root with Python 3.12 or later. Keep the evidence
-directory private. It includes the synthetic credentials, SQLite databases
-and raw requests from the disposable test runs.
+## Compare two executables
+
+On Linux amd64, use the archived binary and a release-mode Rust binary built
+from the checkout. The commands below require Python 3.12 or later, Node.js 24,
+OpenSSL and the Rust build prerequisites. Keep the evidence directory private.
+It contains synthetic credentials, logical SQLite dumps and raw requests.
 
 ```sh
+set -eu
+umask 077
 scratch=$(mktemp -d)
-CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o "$scratch/mairc" ./cmd/mairc
-cp "$scratch/mairc" "$scratch/copy"
-python3 scripts/parity.py compare --a "$scratch/mairc" --b "$scratch/copy" \
-    --out "$scratch/compare"
-python3 scripts/parity.py handoff --a "$scratch/mairc" --b "$scratch/copy" \
-    --reference "$scratch/mairc" --out "$scratch/handoff"
-python3 scripts/parity.py check --binary "$scratch/copy" --version 0.1.0-rc11 \
-    --out "$scratch/check"
+release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc11
+(
+  cd "$scratch"
+  curl -fLO "$release/SHA256SUMS"
+  printf '%s  SHA256SUMS\n' 1155b924142bedd1acba611ebcf74d22c271d18e7cb618150cbde287425edd52 | sha256sum -c -
+  curl -fLO "$release/mairc_linux_amd64.tar.gz"
+  grep -F '  mairc_linux_amd64.tar.gz' SHA256SUMS | sha256sum -c -
+  tar -xzf mairc_linux_amd64.tar.gz
+)
+cargo build --locked --release --bin mairc
+scripts/check-migration "$scratch/mairc" "$PWD/target/release/mairc" "$scratch/evidence"
 ```
 
-The two copies use the same bytes. Agreement establishes that the harness
-can reproduce the baseline. For a migration run, substitute the Rust binary
-for the copy and keep the Go binary as the reference.
+The runner verifies the reference version and the current manifest, then runs
+the process cases for each client and hub pairing. It checks CLI and discovery
+versions against the chosen binaries. The comparison permits the two declared
+release versions in metadata only. It keeps the original transcript files.
+To compare the same version byte for byte after normalizing volatile fields,
+run `python3 scripts/parity.py compare` without `--release-pair`.
+
+## Initial comparison control
+
+On 29 December 2026 we also built the Go executable at `71ff123` on Linux
+amd64 using Go 1.27.5. Its application code, embedded skill and dependencies
+match the last Go release. The locally built executable had SHA-256
+`01335d7d6c827171cde4d2d020632ec9388f724c931254c35e5cf5023c73d2f1`.
+The following results came from comparing two copies of that local build.
 
 | Check | Go result |
 | --- | --- |
@@ -41,5 +64,5 @@ for the copy and keep the Go binary as the reference.
 Use `*.events.norm.jsonl` for comparison and the raw files to investigate
 differences. The comparator labels generated names, identifiers, paths, ports
 and timestamps. It compares SQLite rows and ordering, independently of file
-size and WAL layout. See the [test ledger](porting-ledger.md) for remaining
+size and WAL layout. See the [test ledger](porting-ledger.md) for
 coverage and [the migration plan](rust-migration.md) for release criteria.

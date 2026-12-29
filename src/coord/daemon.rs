@@ -1,8 +1,5 @@
-//! Daemon-side boundary for `/v1/notices` and `/v1/reviews`, plus the MCP review-task adapter.
-//!
-//! Ports `internal/daemon/{notices,reviews}.go` validation and credential helpers. The HTTP
-//! layer (root) performs auth, sessions and long-poll waits; these functions return parsed
-//! commands and permission checks for it to call.
+//! Parse coordination requests and validate their job, inbox and review credentials.
+//! The HTTP dispatcher resolves the caller and manages long polls outside the database owner.
 
 use super::store::Allow;
 use super::types::{CoordError, NoticeCommand, ReviewCommand, ReviewPage, de_i64, de_string};
@@ -52,7 +49,7 @@ pub fn notice_origin(session: &str) -> String {
     notice_digest(&format!("notice:{session}"))
 }
 
-/// `noticeInput` from `internal/daemon/notices.go`.
+/// Fields accepted by the notice endpoint before resolving the credential owner.
 #[derive(Clone, Debug, Default)]
 pub struct NoticeInput {
     pub action: String,
@@ -156,7 +153,7 @@ impl NoticeInput {
     }
 }
 
-/// `reviewInput` from `internal/daemon/reviews.go`.
+/// Review request fields supplied by a client before the hub checks its binding.
 #[derive(Clone, Debug, Default)]
 pub struct ReviewInput {
     pub action: String,

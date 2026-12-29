@@ -4,20 +4,21 @@ title: MCP Events
 description: A modern MCP client polls or streams mairc.pm and mairc.room events by cursor, over HTTP or through mairc stdio, woken by every irc_send and never marking anything read.
 tags: [mcp, events, sse, poll, stream, modern]
 status: draft
-last_checked_commit: 98530da4dcd9023e3f00ab536d7659c5184c5861
-last_checked_scope: internal/mcp/events.go, internal/mcp/mcp.go (Inspect, Handle, checkModern), internal/daemon/handler.go (serveMCP, stream, headersMatch, requestSession), internal/core/envelope.go (ParseEnvelope), internal/chat/chat.go (After, FilteredAfter, parseCursor), internal/store/sql/queries.sql (PMsAfter, RoomAfter, EventWindow, MessageIDs), internal/shim/shim.go (forward, stream, cancelStream, initialize), docs/protocol.md
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/mcp, src/daemon, src/core.rs, src/chat.rs, src/shim.rs, assets/sql/queries.sql, scripts/test_app.py, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
-  - { id: events, resource: ../../../internal/mcp/events.go, title: "internal/mcp/events.go" }
-  - { id: envelope, resource: ../../../internal/core/envelope.go, title: "internal/core/envelope.go" }
-  - { id: mcp, resource: ../../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
-  - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
-  - { id: chat, resource: ../../../internal/chat/chat.go, title: "internal/chat/chat.go" }
-  - { id: queries, resource: ../../../internal/store/sql/queries.sql, title: "internal/store/sql/queries.sql" }
-  - { id: shim, resource: ../../../internal/shim/shim.go, title: "internal/shim/shim.go" }
+  - { id: events, resource: ../../../src/mcp/events.rs, title: "src/mcp/events.rs" }
+  - { id: envelope, resource: ../../../src/core.rs, title: "src/core.rs" }
+  - { id: mcp, resource: ../../../src/mcp.rs, title: "src/mcp.rs" }
+  - { id: handler, resource: ../../../src/daemon/http.rs, title: "src/daemon/http.rs" }
+  - { id: streams, resource: ../../../src/daemon/streams.rs, title: "src/daemon/streams.rs" }
+  - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
+  - { id: queries, resource: ../../../assets/sql/queries.sql, title: "assets/sql/queries.sql" }
+  - { id: shim, resource: ../../../src/shim.rs, title: "src/shim.rs" }
   - { id: protocol, resource: ../../../docs/protocol.md, title: "docs/protocol.md" }
-  - { id: e2eevents, resource: ../../../e2e/events_test.go, title: "e2e/events_test.go" }
-  - { id: daemonevents, resource: ../../../internal/daemon/events_test.go, title: "internal/daemon/events_test.go" }
+  - { id: e2eevents, resource: ../../../scripts/test_app.py, title: "scripts/test_app.py" }
+  - { id: daemonevents, resource: ../../../src/daemon/http/tests/concurrency.rs, title: "src/daemon/http/tests/concurrency.rs" }
 ---
 
 # MCP Events
@@ -41,15 +42,15 @@ sequenceDiagram
     S->>D: POST /mcp with MCP-Protocol-Version, Mcp-Method, Mcp-Name
     D->>D: headers match the body, find the session
     D->>M: Stream
-    M->>C: After or FilteredAfter cursor
+    M->>C: read events after cursor
     C-->>M: backlog, truncated, cursor
     M-->>D: notifications/events/active, then the backlog
     D-->>S: data frames, text/event-stream
     S-->>R: one JSON line per frame
     A->>D: tools/call irc_send to the runtime's agent
     D->>D: ring the bell
-    D->>M: Wait returns
-    M->>C: After or FilteredAfter cursor
+    D->>M: wait returns
+    M->>C: read events after cursor
     M-->>R: notifications/events/event
     Note over M: quiet for heartbeatMs
     M-->>R: notifications/events/heartbeat
@@ -60,46 +61,41 @@ sequenceDiagram
 ## Steps
 
 1. **A modern request.** A request is modern when `params._meta` has `io.modelcontextprotocol/protocolVersion`.
-   The version must be `2026-07-28`, else `-32022` `unsupported protocol version` with HTTP `400`.[^mcp] (Inspect,
-   checkModern)[^protocol]
+   The version must be `2026-07-28`, else `-32022` `unsupported protocol version` with HTTP `400`.[^mcp][^protocol]
 2. **Headers repeat the body.** `MCP-Protocol-Version`, `Mcp-Method`, and for `tools/call`, `events/poll` and
    `events/stream` also `Mcp-Name`, must match. Otherwise HTTP `400` with `-32020` `header mismatch`.[^handler]
-   (serveMCP, headersMatch)
 3. **Whose events.** With `Mcp-Session-Id`, that session's name. Without one, a session made for this request
-   only, from `X-Mairc-Seat` and `X-Mairc-Pids`, never stored.[^handler] (serveMCP, requestSession) No name answers
-   `-32024` `no name: call irc_name`.[^events] (noName)
+   only, from `X-Mairc-Seat` and `X-Mairc-Pids`, never stored.[^handler] No name answers
+   `-32024` `no name: call irc_name`.[^events]
 4. **Through the shim.** An agent on stdio never sends `initialize` in the modern era. On its first modern request
    the shim opens a daemon session itself with a `2025-06-18` `initialize` of its own, then sets the three headers
-   on each request.[^shim] (forward, initialize, modernHeaders) A modern `events/stream` with an id runs beside the
-   line loop. Each `data: ` frame is written to the agent as one JSON line.[^shim] (stream)
+   on each request.[^shim] A modern `events/stream` with an id runs beside the
+   line loop. Each `data: ` frame is written to the agent as one JSON line.[^shim]
 5. **events/list.** Two events: `mairc.pm` and `mairc.room`, both with delivery `poll` and `push`. The payload has
    `from`, `text` and `line` (`pm fox: hi`, `room fox: hi`, `room #team fox: hi`), and `machine` after `from` when
    the sender was on another machine than the caller (`pm owl@spoke1: hi`). `mairc.room` also has `room` first,
    the room's key (`"all"` for `#all`).[^events][^protocol]
 6. **The cursor.** It is the decimal id of the newest message considered. Absent or `null` means "from now": the
-   first call returns no events and the newest id.[^chat] (After) A cursor that is not one mairc issued starts from
+   first call returns no events and the newest id.[^chat] A cursor that is not one mairc issued starts from
    now with `truncated` true. `truncated` is also true when retention already removed messages after the
-   cursor.[^chat] (After, parseCursor)
+   cursor.[^chat]
 7. **What is read.** `mairc.pm` reads the caller's delivery rows by message id. `mairc.room` reads the lines of
-   the caller's rooms that the caller did not send. Lines older than `maxAgeMs` are passed over.[^queries] (PMsAfter, RoomAfter)[^chat]
-   (After)
+   the caller's rooms that the caller did not send. Lines older than `maxAgeMs` are passed over.[^queries][^chat]
 8. **events/poll.** The default and maximum page size is 100. An unfiltered poll asks for `maxEvents` + 1
    to learn `hasMore`. A filtered poll also limits how many IDs it examines. The answer is
    `{"resultType":"complete","events":[...],"cursor":...,"truncated":...,"hasMore":...,"nextPollMs":2000}`.[^events]
-   (poll)
 9. **events/stream.** The daemon sets `Content-Type: text/event-stream`, `Cache-Control: no-cache` and
-   `X-Accel-Buffering: no`. It clears the read deadline and gives each write 5 seconds. Each notification is one
-   `data: <json>` frame.[^handler] (stream)
+   `X-Accel-Buffering: no`. A stream send has a five-second timeout.[^streams] Each notification is one
+   `data: <json>` frame.[^handler]
 10. **Stream order.** First `notifications/events/active` with `cursor`, `truncated` and `heartbeatMs`. Then the
     backlog after the cursor. Then each new event as `notifications/events/event`, which also carries its own
     `cursor`. Then `notifications/events/heartbeat` with the cursor whenever the stream was quiet for
-    `heartbeatMs`.[^events] (run, events, writeOccurrence) Every notification carries the request id as
+    `heartbeatMs`.[^events] Every notification carries the request id as
     `_meta["io.modelcontextprotocol/subscriptionId"]`.[^protocol]
-11. **Waking up.** Every `irc_send` through `/mcp` rings the daemon's bell. A stream waiting in `Wait` wakes and
-    reads after its cursor. No polling.[^handler] (serveMCP, stream)
+11. **Waking up.** Every `irc_send` through `/mcp` rings the daemon's bell. A waiting stream wakes and
+    reads after its cursor. No polling.[^handler]
 12. **Ending.** The stream ends when the client goes away or the daemon stops. Over stdio it ends on a
-    `notifications/cancelled` whose `requestId` is the stream id, or when stdin ends.[^handler] (stream)[^shim]
-    (cancelStream)
+    `notifications/cancelled` whose `requestId` is the stream id, or when stdin ends.[^handler][^shim]
 
 ## Filtering a poll or stream
 
@@ -127,31 +123,26 @@ a fresh `notifications/events/active` with `truncated: true` before the next eve
 
 ## Limits and failure cases
 
-- **Legacy clients.** A legacy `events/*` request answers `-32601` `method not found`.[^mcp] (Handle)
+- **Legacy clients.** A legacy `events/*` request answers `-32601` `method not found`.[^mcp]
 - **Unknown event.** `-32023` `not found` with `data {"kind":"event"}`.[^events][^protocol]
 - **Bad params.** Unknown filters, invalid values and room-only filters on private messages return
-  `-32602` `invalid params`.[^events] (readEventParams, readEventFilter)
+  `-32602` `invalid params`.[^events]
 - **No subscriptions.** `events/subscribe` and `events/unsubscribe` answer `-32026` `unsupported`. There are no
   webhooks.[^events][^protocol]
-- **Heartbeat bounds.** `heartbeatMs` is granted between 5000 and 60000, default 30000.[^events] (readEventParams)
-- **A stream that cannot start** (no name, unknown event) is answered as plain JSON, not SSE.[^events]
-  (Stream)[^handler] (stream)
-- **The daemon goes away.** The shim answers the open stream with `-32000` `mairc daemon unavailable`.[^shim]
-  (stream)[^protocol]
-- **Only irc_send rings.** The bell is rung in `serveMCP` after every `irc_send` call, even one that was
-  refused.[^handler] (serveMCP, toolCalled) That covers every new message: messages are stored only in
-  `chat.Send`, and only the `irc_send` tool calls it.[^chat] (Send) A refused send only wakes the streams, which
-  then find nothing new.
-- **Tests.** `TestAModernClientPollsAndStreamsEvents` runs both through the real binary.[^e2eevents]
-  `TestEventsPollOverHTTP` and `TestEventsStreamOverHTTP` run them against the handler.[^daemonevents]
+- **Heartbeat bounds.** `heartbeatMs` is granted between 5000 and 60000, default 30000.[^events]
+- **A stream that cannot start** (no name, unknown event) is answered as plain JSON, not SSE.[^events][^handler]
+- **The daemon goes away.** The shim answers the open stream with `-32000` `mairc daemon unavailable`.[^shim][^protocol]
+- **Wakeups.** An `irc_send` call wakes waiting streams. A refused send can wake them without adding a message.[^handler]
+- **Tests.** The standalone process suite and daemon HTTP tests exercise polling and streaming.[^e2eevents][^daemonevents]
 
-[^events]: [internal/mcp/events.go](../../../internal/mcp/events.go)
-[^envelope]: [internal/core/envelope.go](../../../internal/core/envelope.go)
-[^mcp]: [internal/mcp/mcp.go](../../../internal/mcp/mcp.go)
-[^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
-[^chat]: [internal/chat/chat.go](../../../internal/chat/chat.go)
-[^queries]: [internal/store/sql/queries.sql](../../../internal/store/sql/queries.sql)
-[^shim]: [internal/shim/shim.go](../../../internal/shim/shim.go)
+[^events]: [src/mcp/events.rs](../../../src/mcp/events.rs)
+[^envelope]: [src/core.rs](../../../src/core.rs)
+[^mcp]: [src/mcp.rs](../../../src/mcp.rs)
+[^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
+[^streams]: [src/daemon/streams.rs](../../../src/daemon/streams.rs)
+[^chat]: [src/chat.rs](../../../src/chat.rs)
+[^queries]: [assets/sql/queries.sql](../../../assets/sql/queries.sql)
+[^shim]: [src/shim.rs](../../../src/shim.rs)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
-[^e2eevents]: [e2e/events_test.go](../../../e2e/events_test.go)
-[^daemonevents]: [internal/daemon/events_test.go](../../../internal/daemon/events_test.go)
+[^e2eevents]: [scripts/test_app.py](../../../scripts/test_app.py)
+[^daemonevents]: [src/daemon/http/tests/concurrency.rs](../../../src/daemon/http/tests/concurrency.rs)

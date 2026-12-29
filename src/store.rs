@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
-const SCHEMA_SQL: &str = include_str!("../internal/store/sql/schema.sql");
-const QUERIES_SQL: &str = include_str!("../internal/store/sql/queries.sql");
+const SCHEMA_SQL: &str = include_str!("../assets/sql/schema.sql");
+const QUERIES_SQL: &str = include_str!("../assets/sql/queries.sql");
 const NAME_MARKER: &str = "-- name:";
 const MAX_UNREAD_PER_RECIPIENT: i64 = 500;
 const RETRY_WINDOW_MS: i64 = 60 * 60 * 1000;

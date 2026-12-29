@@ -1,10 +1,5 @@
-//! An order-preserving JSON document that renders back the user's own bytes.
-//!
-//! Port of Go `internal/install/ordered.go`. A `Node` keeps every member's
-//! original text and the whitespace around it, so install inserts only its own
-//! entry and uninstall restores the file byte for byte. Numbers and `true`,
-//! `false`, `null` are kept as raw text; only strings are re-encoded, in Go's
-//! `encoding/json` style with HTML escaping off.
+//! Retain JSON formatting when inserting and removing client configuration entries.
+//! Keep primitive spellings and whitespace so an uninstall can restore the original bytes.
 
 /// The kind of a JSON value a `Node` holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

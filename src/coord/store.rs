@@ -1,8 +1,5 @@
-//! SQLite operations for private job notices and peer reviews.
-//!
-//! Ports `internal/store/{notices,reviews}.go`: same tables, triggers, queries, limits and
-//! error mapping. Runs inside `BEGIN`/`COMMIT` on the shared connection; `charge` stands in
-//! for Go's `core.ReserveSend` and is released by clearing `charged` when the transaction fails.
+//! Persist notices, grants and reviews through the hub's SQLite connection.
+//! Release the reserved send charge when a transaction fails.
 
 use super::types::{
     CoordError, JobNotice, NoticeCommand, NoticePage, Review, ReviewCommand, ReviewPage, go_quote,

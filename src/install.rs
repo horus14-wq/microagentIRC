@@ -1,10 +1,6 @@
-//! `mairc install`: registers mairc's MCP server, and its hook, plugin or
-//! extension where the CLI has one, with each supported agent CLI detected on
-//! the machine (or named with --only), merging into the user's or the
-//! project's files without overwriting anything else; at user scope it also
-//! writes mairc's skill into the CLI's skills folder. --uninstall removes what
-//! it added; --print changes nothing and prints the snippets instead. Port of
-//! Go `internal/install` (install.go) plus the cmd/mairc install wiring.
+//! Install and remove the mairc server, hooks, plugins and skills for supported clients.
+//! An installation merges managed entries with existing files and keeps recovery data.
+//! The print and dry-run modes leave managed files untouched.
 
 use std::io::Write;
 use std::path::Path;
@@ -25,9 +21,9 @@ use self::target::Target;
 /// A file's format selects its one writer (Go's fileSpec.format).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Format {
-    /// writer_json.go: entries inside a JSON document.
+    /// Managed entries inside a JSON document.
     Json,
-    /// writer_block.go: TOML and instruction files.
+    /// Managed blocks in TOML and instruction files.
     Block,
     /// The whole file is mairc's (a skill).
     File,
@@ -872,7 +868,7 @@ pub(crate) fn backup(path: &Path, raw: &[u8], mode: u32) -> std::io::Result<()> 
 }
 
 // ---------------------------------------------------------------------------
-// cmd/mairc install wiring (runInstall and its helpers)
+// Install command and prompts
 
 /// installUsage is `mairc install`'s usage line.
 pub(crate) const INSTALL_USAGE: &str = "usage: mairc install [--only cli,...] [--user|--project] [--dry-run] [--yes] [--uninstall] [--print]";
@@ -1592,7 +1588,6 @@ mod tests {
         assert!(!is_our_hook(&mk("echo hi", None)));
     }
 
-    /// platform_test.go TestHookOwnershipForms, verbatim table.
     #[test]
     fn hook_ownership_forms() {
         let mk = |command: &str, args: Option<&[&str]>| {
@@ -1849,7 +1844,6 @@ mod tests {
     }
 }
 
-/// cmd/mairc TestAskAcceptsOnlyYes through install's ask (same yes/no rule).
 #[test]
 fn ask_accepts_only_yes() {
     for (input, want) in [
@@ -1873,8 +1867,7 @@ fn ask_accepts_only_yes() {
     }
 }
 
-/// platform_test.go TestPlatformHookPathsAndMerge: the hook command's
-/// quoting for every binary shape, plus merge/uninstall byte-restore.
+/// Check command quoting and byte-for-byte restoration after uninstall.
 #[test]
 fn platform_hook_paths_and_merge() {
     for (name, binary, command) in [
@@ -1961,7 +1954,7 @@ mod acceptance {
     const SKILL_MD: &str = include_str!("../skills/mairc/SKILL.md");
 
     /// otherMCP is a user config with another server, another top-level key
-    /// and a non-trivial array, verbatim from install_test.go.
+    /// and a non-trivial array.
     const OTHER_MCP: &str = r#"{
   "theme": "dark",
   "mcpServers": {
@@ -1980,7 +1973,7 @@ mod acceptance {
 "#;
 
     /// otherSettings is a user settings file with other hooks on the same
-    /// events mairc writes to, verbatim from install_test.go.
+    /// events mairc writes to.
     const OTHER_SETTINGS: &str = r#"{
   "model": "opus",
   "hooks": {
@@ -2484,9 +2477,7 @@ mod acceptance {
         }
     }
 
-    /// backup_test.go TestUninstallLeavesNoBackupsAndNoStubs: several CLIs,
-    /// user files that must survive, no backup beside a config, the backup
-    /// tree gone afterwards.
+    /// Keep user files intact and remove only the installer's backups and stubs.
     #[test]
     fn uninstall_leaves_no_backups_and_no_stubs() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2540,7 +2531,6 @@ mod acceptance {
         assert_eq!(read(&mcp), OTHER_MCP.as_bytes());
     }
 
-    /// backup_test.go TestUninstallKeepsACreatedFileTheUserFilledIn.
     #[test]
     fn uninstall_keeps_a_created_file_the_user_filled_in() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2581,7 +2571,6 @@ mod acceptance {
         assert!(!tree(&home).iter().any(|p| p.contains("install-backup")));
     }
 
-    /// install_test.go TestUsageErrorsReturnTwo, the flag half.
     #[test]
     fn usage_errors_return_two() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2610,7 +2599,6 @@ mod acceptance {
         assert!(tree(&home).is_empty());
         assert!(tree(&project).is_empty());
     }
-    /// cmd/mairc TestUninstallSaysTheProgramStays.
     #[test]
     fn binary_stays_says_the_program_stays() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2634,7 +2622,6 @@ mod acceptance {
         assert!(out.is_empty());
     }
 
-    /// platform_test.go TestHookOwnershipDoesNotRemoveUnrelatedCommands.
     #[test]
     fn is_our_hook_rejects_unrelated_commands() {
         for command in [
@@ -2665,9 +2652,7 @@ mod acceptance {
         assert!(is_our_hook(&h2));
     }
 
-    /// acceptance_test.go TestInstallOnAMachineWithManyCLIs, the deterministic
-    /// core: every supported CLI detected, installed, reported installed on a
-    /// second run and fully uninstalled back to the seeded tree.
+    /// Exercise every supported CLI twice and restore the seeded tree on uninstall.
     #[test]
     fn install_on_a_machine_with_many_clis() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2701,7 +2686,6 @@ mod acceptance {
         assert_eq!(code, 0, "{out}");
         assert_eq!(tree(&home), before, "uninstall left: {:?}", tree(&home));
     }
-    /// clis_test.go TestOpenCodeInstallMovesTheLegacyEntry.
     #[test]
     fn opencode_install_moves_the_legacy_entry() {
         for (name, legacy_command, keeps_legacy) in [
@@ -2768,7 +2752,6 @@ mod acceptance {
         }
     }
 
-    /// gemini_test.go TestGeminiInstallMergeStatusAndUninstall, both scopes.
     #[test]
     fn gemini_install_merge_status_and_uninstall() {
         for project_scope in [false, true] {

@@ -21,6 +21,7 @@ from parity import Bins, Run, check_binary, child_env, parse_tool_result
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "2026-07-28"
+RELEASE = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))["version"]
 TASKS = "io.modelcontextprotocol/tasks"
 
 
@@ -36,6 +37,9 @@ class App(unittest.TestCase):
     """Start a private loopback instance for each case and clean up every child."""
 
     binary = os.environ.get("MAIRC_BIN", "")
+    daemon = None
+    client_version = RELEASE
+    daemon_version = RELEASE
 
     def setUp(self):
         """Register shutdown and cleanup handlers before the first daemon launch."""
@@ -43,7 +47,7 @@ class App(unittest.TestCase):
             self.skipTest("run scripts/test_app.py --binary /absolute/path/to/mairc")
         out = tempfile.TemporaryDirectory(prefix="mairc-check-")
         self.addCleanup(out.cleanup)
-        self.w = Run(Bins(*(self.binary,) * 4), "process", out.name)
+        self.w = Run(Bins(self.daemon or self.binary, self.binary, self.binary, self.binary), "process", out.name)
         self.addCleanup(shutil.rmtree, self.w.dir)
         self.addCleanup(self.w.stop_daemon)
         self.w.start_daemon()
@@ -203,8 +207,7 @@ class App(unittest.TestCase):
         """Compare command usage, output channels and immediate settings reloads."""
         usage = "usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version"
         install = "usage: mairc install [--only cli,...] [--user|--project] [--dry-run] [--yes] [--uninstall] [--print]"
-        version = json.loads((ROOT / "plugin.json").read_text())["version"]
-        self.assertEqual(self.cli("version"), version + "\n")
+        self.assertEqual(self.cli("version"), self.client_version + "\n")
         for args, message in [
             ([], usage), (["chat"], usage), (["version", "x"], "usage: mairc version"),
             (["daemon", "--fast"], "usage: mairc daemon"), (["stdio", "x"], "usage: mairc stdio"),
@@ -668,7 +671,7 @@ class App(unittest.TestCase):
 
                 discovery = request("server/discover")["result"]
                 self.assertEqual(discovery["_meta"]["io.modelcontextprotocol/serverInfo"]["version"],
-                                 json.loads((ROOT / "plugin.json").read_text())["version"])
+                                 self.daemon_version)
                 caps = discovery["capabilities"]
                 self.assertIn("resources", caps)
                 for ext in ("skills", "events"):
@@ -943,6 +946,12 @@ class PrivateCLI(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, help="absolute path to a local mairc build")
+    parser.add_argument("--daemon", help="alternate daemon for cross-generation checks")
+    parser.add_argument("--client-version", default=RELEASE)
+    parser.add_argument("--daemon-version", default=RELEASE)
     args, remaining = parser.parse_known_args()
     App.binary = check_binary(args.binary, "--binary")
+    App.daemon = check_binary(args.daemon, "--daemon") if args.daemon else App.binary
+    App.client_version = args.client_version
+    App.daemon_version = args.daemon_version
     unittest.main(argv=[__file__, *remaining])

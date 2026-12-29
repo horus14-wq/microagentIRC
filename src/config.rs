@@ -1,8 +1,5 @@
-//! Configuration paths, the settings file, machine policy and tokens, and the `mairc config` command.
-//!
-//! Mirrors Go `internal/config`: `Paths`, `ResolvePaths`, `Load`, `Save`, `Get`, `Set`, `Validate`,
-//! `BaseURL`, `ReadToken`, `Run`, plus the policy and token files. Errors are `String`s with the same
-//! texts the Go code prints; times are `i64` Unix milliseconds.
+//! Resolve the mairc home, load settings and validate changes before persisting them.
+//! Paths follow the host OS. Machine credentials and role policies live beside the hub token.
 
 pub(crate) mod policy;
 pub(crate) mod tokens;

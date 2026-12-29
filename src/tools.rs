@@ -1,4 +1,4 @@
-//! The four agent-facing MCP tools, byte-compatible with the Go implementation.
+//! Expose the four chat tools and translate hub outcomes to stable MCP result text.
 
 use crate::core::{
     EventFilter, Hub, Message, SendReceipt, Session, Settings, Topic, check_doing, room_key,

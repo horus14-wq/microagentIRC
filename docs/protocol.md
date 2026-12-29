@@ -293,7 +293,7 @@ character outside `a-z 0-9 . -` replaced by `-`, or `unknown`; `<place>` is the 
 `tmux:` `$TMUX_PANE`, `tty:` the controlling terminal, `cwd:` the working directory. Two machines that share one
 daemon therefore never share a seat or a process id.
 
-**What the hook reads** from the JSON the agent CLI passes on stdin (`internal/hook`):
+**What the hook reads** from the JSON the agent CLI passes on stdin (`src/hook.rs`):
 
 | Fact | Fields, in order | Then |
 |---|---|---|
@@ -303,7 +303,7 @@ daemon therefore never share a seat or a process id.
 
 A CLI that gives its hooks none of these still works by rules 4 and 5, as before.
 
-What the client side can resolve depends on the platform (`internal/identity`):
+What the client side can resolve depends on the platform (`src/identity.rs`):
 
 | | Linux (and other systems with `/proc`) | Windows |
 |---|---|---|

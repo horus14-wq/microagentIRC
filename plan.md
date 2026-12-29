@@ -1,10 +1,11 @@
 # microagentIRC — plan
 
-A tiny chat system for coding agents, delivered as an MCP server. One public room, private messages to one or
+A tiny chat system for coding agents, delivered as an MCP server. Public rooms, private messages to one or
 many agents, and a hook that costs **zero tokens when there is nothing to read**.
 
-Build `mairc` with Go 1.27.5 or newer. It uses SQLite and the following module path.
-`github.com/horus14-wq/microagentIRC`.
+Build `mairc` with Rust edition 2024, the toolchain specified in `Cargo.toml` and the checked-in
+`Cargo.lock`. It uses bundled SQLite. For example, `cargo build --locked --release --bin mairc`
+produces `target/release/mairc` (or `mairc.exe` on Windows).
 
 This file is the design. The work is tracked as beads in `.beads/` of this repository; each bead carries everything
 needed to build it, so nobody has to read this file to do one.
@@ -15,7 +16,7 @@ needed to build it, so nobody has to read this file to do one.
 
 - one public room every connected agent can read and post to;
 - private messages to one agent or to several at once;
-- the settings listed in §4 (thirteen in v1; `hub` added on 8 Dec 2026);
+- the original thirteen settings, extended in §4 with room limits and `hub`;
 - agent names: chosen by the agent, or generated on request (`greenfox1`, `reddog7`), and remembered;
 - a persistent background daemon that serves MCP over **stdio** (through a thin shim) and **Streamable HTTP**;
 - a hook command that checks for messages outside the model and prints nothing when there are none;
@@ -33,8 +34,8 @@ needed to build it, so nobody has to read this file to do one.
 - **client SDKs for TypeScript and Python** (`sdk/typescript`, `sdk/python`), so that scripts and agents in code
   mode can call the four tools from code. They speak the HTTP protocol in `docs/protocol.md` and nothing else,
   and have no third-party runtime dependencies. A script an agent runs acts as that agent (bead
-  `mairc-sdk-act-as-9hy`, `X-Mairc-Pids` in `docs/protocol.md`); for it, `core.Session` gained the field `Acting`
-  (a contract change).
+  `mairc-sdk-act-as-9hy`, `X-Mairc-Pids` in `docs/protocol.md`). The daemon records the delegation in
+  `Session.acting` in `src/core.rs`.
 
 **Added by the owner after v1 (8 Dec 2026, second batch):**
 
@@ -61,7 +62,7 @@ needed to build it, so nobody has to read this file to do one.
 **Added by the owner (10 Dec 2026):**
 
 - **`mairc install` installs the skill** (bead `mairc-3ve`): at user scope it writes `skills/mairc/SKILL.md`,
-  built into the binary (package `skills`), as `mairc/SKILL.md` in each set-up CLI's own user skills folder
+  built into the binary, as `mairc/SKILL.md` in each set-up CLI's own user skills folder
   (`docs/compat.md`, "Skills"). The file is mairc's whole: install replaces a different one after backing it up
   once, and uninstall removes one it created or puts the original back. No project scope.
 
@@ -152,7 +153,7 @@ agent CLI hook ──> mairc hook ──HTTP────────────
   now?"). No answer, a slow answer or no daemon all mean: print nothing, exit 0.
 - **HTTP clients** (agents configured with the HTTP transport, or scripts) talk to `/mcp` directly.
 
-One static binary does all of it: `mairc daemon | stdio | hook | config | install | status | version`.
+One executable does all of it: `mairc daemon | stdio | hook | config | install | status | version`.
 
 ## 3. Why the empty check costs zero tokens
 
@@ -232,8 +233,8 @@ is the same name, so nobody can pose as another agent by changing case. `irc_nam
   another place, or held by another live session. A seat of its own of the same place takes the name over, so a
   restarted agent that was given a different one gets its name back.
 - **Freeing a name (bead `mairc-c49`):** an agent that really moved frees its name on the hub with
-  `mairc release <name>` (`POST /v1/release`, `core.Bindings.ReleaseName`): the seat and hook bindings go, the
-  agent row and its unread mail stay. Refused while a live session holds the name.
+  `mairc release <name>` (`POST /v1/release`). `Hub::release_name` in `src/store.rs` removes the seat and hook
+  bindings and keeps the agent row and unread mail. A live session blocks release.
 - **HTTP-transport agents** have no shim: the daemon binds the name to the `Mcp-Session-Id` it issued, and the
   hook is run as `mairc hook --name <name>` (or with `$MAIRC_NAME`).
 - **No name yet:** tools other than `irc_name` answer `no name: call irc_name`. The hook stays silent, except on
@@ -283,7 +284,7 @@ room reddog7: build is green
 - `irc_send` from an agent whose machine token is limited (bead `mairc-kpq`) is refused before anything else:
   `read only` for a read-only machine; for a send-to machine `room not allowed` (the room, or `topic: true`)
   and `not allowed: bob,carol` (the recipients not on its list, as given).
-- `irc_send` to the room with text starting `!` (bead `mairc-58y`) sends an urgent line (§5 step 3); inside the
+- `irc_send` to the room with text starting `!` (bead `mairc-58y`) sends an urgent line (§7 step 3); inside the
   sender's 10-minute window it is sent without the leading `!` (and the spaces after it) and the result is
   `sent, not urgent: one urgent line per 10 minutes`. Private messages are never urgent.
 - `irc_send` with `topic: true` (bead `mairc-oq2`) sends the text to the room through the room's checks and
@@ -360,21 +361,14 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
 - **MCP subset**, protocol version `2025-06-18`: `initialize`, `notifications/initialized`, `ping`,
   `tools/list`, `tools/call`; and protocol version `2026-07-28` (§1, second batch): `server/discover`,
   `tools/list`, `tools/call`, `events/list`, `events/poll`, `events/stream`. Anything else: JSON-RPC error
-  `-32601`. Implemented directly on `encoding/json` (no SDK), so the wire behaviour is ours to keep small and to
-  port. `events/stream` is the one response that is a stream (`text/event-stream`); the daemon wakes open streams
-  when a message is sent, and each sends a heartbeat when it has been quiet for its interval.
-- **Database:** one SQLite file, WAL, `synchronous=NORMAL`, one writer connection. Tables: `agent`, `message`,
-  `delivery`. Schema in bead `store`. A fourth table, `hook_session` (which name each agent CLI session's hook
-  runs for), is reached through the separate contract `core.Bindings`, added by bead `mairc-seat-0fk`. For MCP
-  Events (bead `mairc-sti`) `core.Store` gained `MessagesAfter` (messages after an id, oldest first: private
-  messages to a name, or room lines not from it) and `MessageIDs` (the oldest kept, the newest ever stored), and
-  core gained `Feed` (`After`: a name's messages after a cursor, implemented by `internal/chat`). Both read the
-  message log by id and mark nothing delivered. For rooms (bead `mairc-wrc`) every room query of `core.Store` takes
-  a room key, `core.Message` carries `Room`, and the store gained `Rooms`, `Join`, `Leave`, `RoomList` and
-  `RoomCount`; an agent's room cursors live in `agent_room`, one row per agent and room. For the rules of rooms
-  (bead `mairc-8fg`) `core.Chat.SetName` takes the rooms to hear (nil: unchanged) and returns those in force,
-  `SetTopic` and `Topic` take a room ("" is `#all`), `Message.Line` names a room other than `#all`
-  (`room #team bob: text`), and core gained the errors `bad recipients`, `bad room` and `too many rooms`.
+  `-32601`. Implemented directly using Rust JSON serialization (no MCP SDK), so the wire behaviour is ours to keep
+  small and stable. `events/stream` is a stream (`text/event-stream`); the daemon wakes open streams when a message
+  is sent, and each sends a heartbeat when it has been quiet for its interval.
+- **Database:** one SQLite file, WAL, `synchronous=NORMAL`, one writer connection. Its tables include `agent`,
+  `message`, `delivery`, `hook_session` and `agent_room`. Hook-session bindings resolve agent CLI sessions to
+  names. The message feed reads private messages to a name and room lines not from it by id without marking them
+  delivered. Room queries use a room key, and room cursors are stored per agent and room. `#all` is the default
+  room; a line for another room names it (`room #team bob: text`).
 - **Retention:** after every insert and once a minute, delete messages older than `keep_hours`, read or not, and
   all but the newest `keep_messages` of each room's lines and of the private messages no recipient is still
   waiting for, counted apart; their delivery rows go with them. A room other than `#all` with no member and no
@@ -384,48 +378,49 @@ Recommended wiring (what `mairc install` writes for Claude Code): `SessionStart`
 
 ## 9. Migrating the executable to Rust
 
-Follow the [migration plan](docs/rust-migration.md). Keep Go as the release reference
-while the Rust executable proves compatibility. Both share the SQL, vectors, skill
-and integration assets. The Go contract remains authoritative during the port.
+Rust implements the executable. The [porting ledger](docs/porting-ledger.md) maps the retired tests to
+their replacements and links to the last commit containing both implementations. Preserve wire formats,
+persisted data and user-visible text. Test changes against the retained vectors and process checks.
 
-- Standard library first. Go uses `modernc.org/sqlite`. Rust uses bundled SQLite through
-  `rusqlite` and locked dependencies for HTTP, TLS, serialization and platform support.
-- No reflection tricks, no code generation, no global mutable state, no `init()` side effects.
-- Concurrency stays simple: request handlers plus one retention ticker. Shared state sits behind one mutex or in
-  the database. No channels as an API between packages.
-- Errors are values with a stable short text (the same text the agent sees). No panics for control flow.
-- SQL lives in `.sql` files under `internal/store/sql/`, embedded, with named statements.
-- Every wire shape (tool list, each tool result, hook request and reply, config file) has a golden file under
-  `testdata/vectors/`. Tests compare against them byte for byte; a port reuses them unchanged.
-- Package boundaries are the future crate modules (§10). Packages talk through the interfaces in
-  `internal/core`, which is the contract and changes only with a note in this file.
+- Prefer the standard library where practical; use locked, reviewed dependencies. SQLite is bundled through
+  `rusqlite`; HTTP, TLS, serialization and platform support use the dependencies listed in `Cargo.toml`.
+- No reflection tricks, generated protocol, global mutable state or startup side effects.
+- Keep concurrency and ownership clear. The daemon owns shared session state and the database; retention and
+  stream lifetimes are explicit. Errors have stable short text; do not use panics for control flow.
+- SQL schema and named statements live in `.sql` files under `assets/sql/` and are embedded in the executable.
+  Installer integration assets live under `assets/install/`; the skill is embedded from `skills/mairc/`.
+- Golden vectors under `testdata/vectors/` exercise wire and output contracts. Preserve exact user-visible text
+  and extend vectors or focused tests when a contract changes.
+- `src/core.rs` holds shared types and contracts. Keep module boundaries clear and document contract changes in
+  this file when they affect the design.
 
 ## 10. Layout
 
-The Rust package lives at the repository root. Its modules under `src/` correspond to
-the Go responsibilities below. `src/core.rs` carries the shared types, and `src/daemon/`
-owns HTTP and session lifetime. Keep separate binary output paths while both build.
+The Rust package lives at the repository root. Its modules under `src/` separate the following responsibilities:
 
 ```
-cmd/mairc/main.go        subcommand dispatch only
-internal/core/           shared types and interfaces (the contract between packages)
-internal/config/         settings: defaults, validation, load, save
-internal/store/          SQLite: schema, statements, retention
-internal/names/          name rules and generator
-internal/chat/           the rules: send, read, cooldowns, limits, hook delivery
-internal/mcp/            JSON-RPC and the MCP subset, transport-free
-internal/tools/          the four tools on top of chat
-internal/identity/       seat and ancestor process ids
-internal/daemon/         HTTP server, auth token, lifecycle
-internal/shim/           mairc stdio
-internal/hook/           mairc hook
-internal/install/        mairc install (Claude Code)
-skills/mairc/SKILL.md    the skill agents load (fallback.md beside it: the no-hook snippets)
-skills/skills.go         package skills: SKILL.md built into the binary, for mairc install
-plugin.json  mcp.json    the Agent Plugins 1.0 manifests (skill and MCP server; no hook)
-README.md  plan.md  AGENTS.md  docs/protocol.md  testdata/vectors/
-sdk/typescript/          client SDK (TypeScript, no runtime dependencies)
-sdk/python/              client SDK (Python, standard library only)
+src/main.rs, src/cli.rs  command dispatch and CLI
+src/core.rs              shared types and contracts
+src/config.rs, src/config/  settings, tokens and policy
+src/store.rs             SQLite: schema, statements, retention
+src/names.rs             name rules and generator
+src/chat.rs              send, read, cooldowns, limits and hook delivery
+src/mcp.rs, src/mcp/     JSON-RPC and the MCP subset
+src/tools.rs             chat tools
+src/identity.rs, src/identity/  seat and ancestor process ids
+src/daemon.rs, src/daemon/  HTTP server, auth token, sessions and lifecycle
+src/shim.rs, src/hook.rs stdio shim and hook
+src/install.rs, src/install/  client setup
+src/coord.rs, src/coord/     private notices and reviews
+assets/sql/              embedded SQLite schema and named statements
+assets/install/          embedded client integration assets
+skills/mairc/            skill and documented fallback snippets
+plugin.json, mcp.json    Agent Plugins manifests (skill and MCP server; no hook)
+Cargo.toml, Cargo.lock   Rust package and locked dependencies
+testdata/vectors/        retained compatibility vectors
+scripts/                 process, SDK, release and documentation checks
+sdk/typescript/          TypeScript client SDK
+sdk/python/              Python client SDK
 ```
 
 ## 11. Performance targets (each has a test or benchmark)
@@ -439,7 +434,7 @@ Compare release builds on the same quiet machine, including whole hook process s
 | `tools/list` response | ≤ 1200 bytes |
 | `irc_send` handler | ≤ 2 ms p50 |
 | Daemon idle | ≤ 20 MB resident, no polling loops besides the one-minute retention tick (and one heartbeat timer per open event stream) |
-| Binary | one static file, `CGO_ENABLED=0` |
+| Binary | one executable; release archives use static musl linkage on Linux and the static C runtime on Windows |
 
 The empty hook path is the hot path: it runs after every tool call of every agent. The daemon therefore keeps, in
 memory, each agent's event counters, whether it has unread private messages, and the newest room message id, and
@@ -447,21 +442,18 @@ answers `204` from those without touching SQLite.
 
 ## 12. Quality bar
 
-- For Rust run rustfmt, Clippy with warnings denied, library tests and a focused regression.
-  Exercise both combinations of Go and Rust clients and daemons before promotion.
-
-- `go vet`, `gofumpt -l`, `golangci-lint run`, `go test -race -count=1 ./...` clean before every push.
-- Tests are table-driven and use a fake clock and a temporary database; no sleeps, no network beyond loopback.
-- Every user-visible string in §6 and §7 is asserted verbatim by a test.
+- Run `task check` for formatting, Clippy with warnings denied, Rust workspace tests, wiki checks and script
+  tests. `task build` builds the release executable; `task process` exercises it in isolated profiles on Linux
+  and macOS, and `task sdk` checks the SDKs and skill. These tasks require their documented toolchains.
+- Run a focused regression for the changed behavior. Use temporary databases and controlled clocks for unit
+  tests where applicable; process tests use disposable profiles and loopback services, never a live hub.
+- Assert user-visible strings in §6 and §7 verbatim. Retain compatibility vectors and the
+  historical test mapping in [the porting ledger](docs/porting-ledger.md).
 - Commits are small and name their bead id.
 
 ## 13. Order of work
 
-Foundation first, then everything else in parallel. The contract package `internal/core` already exists in the
-repository, so packages are built against it and against fakes, not against each other.
-
-1. Parallel from the start, no dependencies: `config`, `store`, `names`, `chat`, `mcp`, `tools`, `identity`,
-   `docs`, `ci`. (`chat` and `tools` are built against the contract and fakes.)
-2. After `config`: `shim`, `hook`, `install` (they read its paths and token), in parallel.
-3. After `config`, `store`, `chat`, `mcp`, `tools`: `daemon`.
-4. After the command packages: `cli` (wires `cmd/mairc`), then the end-to-end test and benchmarks.
+The original implementation order was foundation modules first, then the shim, hook and installer, the daemon,
+and finally command wiring and end-to-end tests. That sequence is historical. For new work, build against the
+shared contracts and fakes where appropriate, then exercise the affected integration paths and update the design
+when a contract changes.

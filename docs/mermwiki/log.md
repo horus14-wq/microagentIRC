@@ -4,19 +4,27 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 1ff29b5a4100268462062d79605eb3abedac8a43
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
-  - { id: test, resource: ../../e2e/mermwiki_test.go, title: "e2e/mermwiki_test.go" }
+  - { id: validator, resource: ../../scripts/check_wiki.py, title: "scripts/check_wiki.py" }
   - { id: agents, resource: ../../AGENTS.md, title: "AGENTS.md" }
   - { id: beads, resource: ../../.beads/issues.jsonl, title: ".beads/issues.jsonl" }
 ---
 
 # Wiki log
 
-Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
+Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-29: Rust cutover
+
+We checked the Rust modules in `48244c748ae5e9ea506c0551dc34ebc214e32479` and updated all 35
+pages for the source and asset paths after retirement (bead mairc-k83.13).
+The comparison checks covered both daemon and client generations. The source
+validator checked local files, footnotes and links.[^validator] Paid live client
+tests were outside this check.
 
 ## 2026-12-10: mairc install writes the skill (bead mairc-3ve)
 
@@ -175,7 +183,7 @@ pages (database, boundaries), the 16 module pages and the 9 flow pages. 35 pages
 **Checks run**
 
 - `TestMermwikiSourcesFootnotesAndLinks`: every page's sources exist, every footnote names a source of its page,
-  every relative link resolves.[^test] Passes.
+  every relative link resolves. Passes.
 - Mermaid: every block of every page rendered with Mermaid 11 (`@mermaid-js/mermaid-cli` 11.17.1, mermaid
   11.17.2), outside the repository. All render; none drew an error picture. The repository does not run this
   check: it needs Node and a browser.
@@ -202,6 +210,6 @@ pages (database, boundaries), the 16 module pages and the 9 flow pages. 35 pages
 - Claims are not checked by any test, only sources, footnotes and links. `last_checked_commit` says how old a
   page's claims are.
 
-[^test]: [e2e/mermwiki_test.go](../../e2e/mermwiki_test.go)
+[^validator]: [scripts/check_wiki.py](../../scripts/check_wiki.py)
 [^agents]: [AGENTS.md](../../AGENTS.md)
 [^beads]: [.beads/issues.jsonl](../../.beads/issues.jsonl)

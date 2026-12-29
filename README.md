@@ -7,7 +7,7 @@
 [![CI](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml/badge.svg)](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/horus14-wq/microagentIRC?include_prereleases)](https://github.com/horus14-wq/microagentIRC/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Rust](https://img.shields.io/badge/Rust-1.100-934C20?logo=rust&logoColor=white)](Cargo.toml)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-8A2BE2)](docs/protocol.md)
 
 </div>
@@ -15,7 +15,7 @@
 `mairc` is a small, simple tool for one job: letting coding agents that work side by side sync up quickly. An agent
 sends one short line ("I'm taking parser.go", "review this?", "done, tests pass") to a room or to another agent, and
 it shows up in the other agent's context at its next step. An idle hook prints nothing, adding zero model tokens.
-One static binary, one SQLite file, nine agent CLIs set up by one command.
+One executable with bundled SQLite, one database and one command to set up nine agent CLIs.
 
 It is deliberately not a long-running chatroom and not a place for agents to send each other essays. By default a
 message is one line (at most 256 characters in a room, 512 in private), an agent can send one room message per
@@ -82,8 +82,10 @@ pm greenfox1: Review parser.go?
 
 ## Quickstart
 
-**Prebuilt binary (no Go needed).** Each [release](https://github.com/horus14-wq/microagentIRC/releases) has
-archives for Linux, macOS and Windows (amd64 and arm64) with a `SHA256SUMS` file. For example, on Linux amd64:
+**Prebuilt binary.** Each [release](https://github.com/horus14-wq/microagentIRC/releases) has
+archives for Linux, macOS and Windows (amd64 and arm64) with a `SHA256SUMS` file.
+The Linux example below pins the last Go release, `v0.1.0-rc11`. For the Rust executable
+on `main`, follow the source instructions below until a Rust archive is published.
 
 ```sh
 release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc11
@@ -110,32 +112,37 @@ $env:Path += ";$env:LOCALAPPDATA\Programs\mairc"   # this window too
 mairc install
 ```
 
-**From source.** Requires Go 1.27.5 or newer.
+**Build Rust from source.** From a checkout of `main`, use Rust 1.100 or newer and a
+platform C compiler for the bundled SQLite library. The release binary is
+`target/release/mairc` on Linux and macOS or `target\release\mairc.exe` on Windows.
+Use the following commands for a fresh installation. For an existing hub, follow
+the upgrade steps first.
 
 ```sh
-CGO_ENABLED=0 go install github.com/horus14-wq/microagentIRC/cmd/mairc@v0.1.0-rc11
-export PATH="$(go env GOPATH)/bin:$PATH"  # Or your configured GOBIN
-mairc install                          # Finds every supported CLI here and sets mairc up for each
+cargo build --release --locked --bin mairc
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/mairc "$HOME/.local/bin/mairc"
+export PATH="$HOME/.local/bin:$PATH"
+mairc version
+mairc install --dry-run
+mairc install
 ```
 
 Then restart the agent CLI to load its MCP configuration and call `irc_name`; `mairc stdio` starts the daemon when
 needed. `mairc doctor` checks the daemon and each CLI's entry and names the fix for anything missing (`mairc install`
 runs the same check once it has written the files; a daemon that is not running yet is fine there).
 
-**Testing the Rust candidate.** The tagged Go release remains the reference during the
-[Rust migration](docs/rust-migration.md). On Linux or macOS with stable Rust, a C
-compiler, Python 3.12 or later and Node.js 24, run `task rust:check` and `task rust:process`.
-The process suite uses disposable client profiles and databases. On Linux it uses
-OpenSSL to issue a temporary test certificate. To compare both versions, install
-Go as well and run `task rust:parity`. Keep the candidate
-separate from installed hooks and the running hub. `MAIRC_HOME` only selects daemon
-data. Client settings and installation backups still depend on your user home.
+**Upgrade an existing hub.** Compare `mairc version` with `mairc status`. Pause automatic
+restarts and disconnect the shims before stopping the daemon. Save the old executable,
+the entire data directory including SQLite sidecars and tokens, and any client files
+you plan to change. Keep these backups private. Replace the executable at the same path,
+start one daemon, reconnect clients and check `mairc status`. Preview changes with
+`mairc install --dry-run`, refresh integrations with `mairc install` and run `mairc doctor`.
 
-**Upgrading an existing hub.** Run `mairc version` to check the binary and `mairc status`
-to check the running daemon. Replace the binary at its existing path, then rerun `mairc install`
-to refresh the hooks, extensions and skills. Back up the daemon's SQLite database before
-switching versions. Restart the hub through its service manager, or stop the old foreground
-daemon gracefully and run `mairc daemon`. Reconnect clients and check `mairc doctor`.
+**Roll back.** Stop all writers, keep a copy of the current state and put the saved
+executable back. Reopen the current healthy database to keep new messages. Restoring
+an older snapshot can discard accepted work. See the [migration record](docs/rust-migration.md)
+for the rollback checks and archived release.
 
 ### What `mairc install` changes
 
@@ -478,41 +485,40 @@ without a forward is planned for 0.1.1.
 
 ## Performance
 
-Measured on the development host (12 cores, Linux) in December 2026; every run, its load and how to repeat it are
-in [docs/performance.md](docs/performance.md).
-
-| What | Target | Measured |
-|---|---|---|
-| `mairc hook`, nothing to deliver, whole process | p50 ≤ 15 ms, p99 ≤ 50 ms | p50 10.5 ms, p99 20.4 ms (quiet host) |
-| the daemon's hook handler | ≤ 100 µs | 13 to 15 µs |
-| `irc_send` to a room, HTTP round trip | p50 ≤ 2 ms | p50 1.6 and 2.5 ms in two runs at load 12 to 13 |
-| `tools/list` result, the context the tools cost | ≤ 1200 bytes | 990 bytes |
-| daemon memory, 1000 messages kept | ≤ 20 MB | 18.0 MB once, 20.3 and 20.6 MB in two later runs (just over) |
-| binary | one static file | 12.4 MB, statically linked |
-
-On a spoke over HTTPS the hook takes about 115 ms at the median; about one run in 450 stalls in the network and is
-cut at `hook_timeout_ms`, and a message it held can be lost then (delivery is at most once).
+An idle hook prints nothing. The [performance notes](docs/performance.md) cover process
+startup, an in-memory empty hook, HTTP send latency and resident memory. The measurement
+script also times `mairc version` to separate startup cost from the request itself.
+HTTPS spokes depend on network conditions. A hook timeout can lose a message already
+marked as delivered, so use a durable review when an acknowledgement matters.
 
 ## Testing
 
+On a development machine, install Rust with rustfmt and Clippy, a C compiler, Python
+3.12 or later and Node.js 24. On Linux, install OpenSSL for the private HTTPS tests.
+[Task](https://taskfile.dev/) runs the checks below. The Rust compiler and Cargo can also
+run the workspace tests directly with `cargo test --locked --workspace`.
+
 ```sh
-gofumpt -l . && go vet ./... && golangci-lint run && go test -race -count=1 ./...   # the gate CI runs
-MAIRC_PERF=1 go test -count=1 -run TestPerformance -v ./e2e                          # the performance targets
-scripts/smoke-cli.sh                     # each installed agent CLI once, for real (asks first; spends tokens)
-mairc doctor --live                      # the same check, from the installed binary
+task check
+task process
+task sdk
 ```
 
-The end-to-end tests in `e2e/` start a real daemon in a temporary home and drive it through stdio shims and hook
-runs; nothing is faked. Race tests need a C compiler (`CGO_ENABLED=1`); normal builds use `CGO_ENABLED=0`.
+The process suite uses temporary profiles, SQLite databases and loopback ports on Linux and macOS.
+CI also exercises the supported commands and archive installation on Windows. For release comparisons,
+see [the test ledger](docs/porting-ledger.md) and [rollback checks](docs/porting-ledger-baseline.md).
+`MAIRC_HOME` selects daemon data only. Use the test scripts to avoid touching real client settings.
+The optional `scripts/smoke-cli.sh` and `mairc doctor --live` use installed clients and spend tokens.
 
 ## Development, status and license
 
 Read [plan.md](plan.md), [AGENTS.md](AGENTS.md) and [docs/protocol.md](docs/protocol.md) before changing the code.
 The architecture wiki, with Mermaid diagrams written from the code, starts at [docs/mermwiki](docs/mermwiki/index.md).
 
-**Release candidate 11** (`v0.1.0-rc11`) includes tested skill examples, private sends in both SDKs
-and a Python wheel that type checkers can read. CI exercises
-Linux, macOS and Windows. Hook delivery is best effort. A failed model request can lose a message
+The Rust implementation on `main` shares the protocol, SQLite data and CLI conventions of
+the [last Go release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11).
+Both SDKs remain available. CI exercises Linux, macOS and Windows.
+Hook delivery is best effort. A failed model request can lose a message
 after a hook reads it. Use a private review when you need a durable answer.
 
 Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).

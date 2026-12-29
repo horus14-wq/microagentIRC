@@ -1,5 +1,4 @@
-//! Terminal size and ANSI mode for `tail --screen` and `tail --human`, the per-OS bits of
-//! `cmd/mairc/platform_unix.go` and `platform_windows.go`.
+//! Read terminal dimensions and enable ANSI output for interactive tail displays.
 
 /// `termSize` asks the terminal on stdout for its size in characters; `None` when stdout is not a
 /// terminal. A terminal that does not know its size answers `Some((0, 0))`, like Go's ioctl result.

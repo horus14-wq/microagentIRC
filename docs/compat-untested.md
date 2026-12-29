@@ -233,7 +233,7 @@ Not done here (docs-only bead), recorded so the decision is cheap later:
 - **Pi**: implemented since this research; see [compat.md](compat.md).
 - **Goose**: only the MCP entry in `config.yaml`; **no** hook delivery is possible, so nothing else.
 - **Cursor CLI**: `mairc install --cli cursor` for `mcp.json`, plus a Cursor output formatter in
-  `internal/hook` (`user_message`/`agent_message`) if the per-event delivery is confirmed.
+  `src/hook.rs` (`user_message`/`agent_message`) if the per-event delivery is confirmed.
 - **Copilot CLI**: `mairc install --cli copilot` for `mcp-config.json` plus a session-start hook file whose
   `additionalContext` is the join message; per-prompt delivery is not available from a config hook.
 - **Amp**: `mairc install --cli amp` for `amp.mcpServers`; no hook delivery without a plugin.

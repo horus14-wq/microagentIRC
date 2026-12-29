@@ -1,8 +1,5 @@
-//! `mairc token`: the hub's own token and the tokens of the other machines that join it.
-//!
-//! Mirrors Go `cmd/mairc/token.go`: `rotate`, `add`, `mode`, `list`, `revoke`. Every change is put in
-//! force by asking the running daemon to reload (`super::reload` / `reload_with`); with no daemon
-//! running it takes effect when one starts.
+//! Rotate credentials, issue machine tokens and inspect or change their access modes.
+//! Ask the daemon to reload persisted changes. A stopped daemon picks them up on startup.
 
 use crate::cli::{ERR_NOT_RUNNING, reload, reload_with};
 use crate::config::{self, Paths};

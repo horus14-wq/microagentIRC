@@ -1,34 +1,33 @@
 ---
 type: Module
-title: internal/identity and internal/names
+title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: fd1f5ba3e5b9eadf700752f0cfc41220030a5d51
-last_checked_scope: internal/identity/*.go, internal/names/*.go, src/identity/windows.rs
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/identity.rs, src/identity, src/names.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
-  - { id: identity, resource: ../../../internal/identity/identity.go, title: "internal/identity/identity.go" }
-  - { id: host, resource: ../../../internal/identity/host.go, title: "internal/identity/host.go" }
-  - { id: parents, resource: ../../../internal/identity/parents.go, title: "internal/identity/parents.go" }
-  - { id: proc, resource: ../../../internal/identity/identity_proc.go, title: "internal/identity/identity_proc.go" }
-  - { id: darwin, resource: ../../../internal/identity/identity_darwin.go, title: "internal/identity/identity_darwin.go" }
-  - { id: ps-parse, resource: ../../../internal/identity/ps_parse.go, title: "internal/identity/ps_parse.go" }
-  - { id: rustwin, resource: ../../../src/identity/windows.rs, title: "Windows process checks" }
-  - { id: windows, resource: ../../../internal/identity/identity_windows.go, title: "internal/identity/identity_windows.go" }
-  - { id: other, resource: ../../../internal/identity/identity_other.go, title: "internal/identity/identity_other.go" }
-  - { id: alive, resource: ../../../internal/identity/identity_alive.go, title: "internal/identity/identity_alive.go" }
-  - { id: identity-dir, resource: ../../../internal/identity, title: "internal/identity (tests)" }
-  - { id: names, resource: ../../../internal/names/names.go, title: "internal/names/names.go" }
-  - { id: names-test, resource: ../../../internal/names/names_test.go, title: "internal/names/names_test.go" }
+  - { id: identity, resource: ../../../src/identity.rs, title: "src/identity.rs" }
+  - { id: host, resource: ../../../src/identity.rs, title: "src/identity.rs" }
+  - { id: parents, resource: ../../../src/identity.rs, title: "src/identity.rs" }
+  - { id: proc, resource: ../../../src/identity/linux.rs, title: "src/identity/linux.rs" }
+  - { id: darwin, resource: ../../../src/identity/macos.rs, title: "src/identity/macos.rs" }
+  - { id: ps-parse, resource: ../../../src/identity.rs, title: "src/identity.rs" }
+  - { id: windows, resource: ../../../src/identity/windows.rs, title: "src/identity/windows.rs" }
+  - { id: other, resource: ../../../src/identity/other.rs, title: "src/identity/other.rs" }
+  - { id: alive, resource: ../../../src/identity.rs, title: "src/identity.rs" }
+  - { id: identity-dir, resource: ../../../src/identity.rs, title: "src/identity.rs (tests)" }
+  - { id: names, resource: ../../../src/names.rs, title: "src/names.rs" }
+  - { id: names-test, resource: ../../../src/names.rs, title: "src/names.rs" }
 ---
 
-# internal/identity and internal/names
+# Agent identity and names
 
-Two small, stateless packages. **identity** says where an agent sits and which processes are its ancestors.
+Two small Rust modules. **identity** says where an agent sits and which processes are its ancestors.
 **names** says which agent names are valid and makes up free ones.[^identity][^names]
 
-## internal/identity
+## Identity
 
 ### Responsibility
 
@@ -38,68 +37,59 @@ agent sits) and the **ancestor process ids**.[^identity]
 
 ### Key functions
 
-- `Seat(getenv, tty, cwd)` returns the first of these that applies:[^identity]
+- `seat()` returns the first of these that applies:[^identity]
   1. `env:<v>` when `$MAIRC_SEAT` is set;
   2. `tmux:<v>` when `$TMUX_PANE` is set;
   3. `tty:<path>` for the controlling terminal;
   4. `cwd:<dir>` otherwise.
 
-  `maxSeat` is 200 bytes. A longer seat is cut and gets `~` plus 8 hex characters of its SHA-256.
-- `Ancestors(self, limit, parentOf)` returns parent pids, nearest first, at most `limit`. It stops before pid 1
-  and at a process that is its own parent. `cmd/mairc` asks for 8.[^identity]
+  `MAX_SEAT` is 200 bytes. A longer seat is cut and gets `~` plus 8 hex characters of its SHA-256.
+- `ancestors` returns parent pids, nearest first, at most `limit`. It stops before pid 1
+  and at a process that is its own parent. The hook requests up to eight ancestors.[^identity]
 - Host qualification:[^host]
-  - `HostName` is the machine name lowercased. Every character outside a-z, 0-9, `.` and `-` becomes `-`. It
+  - `host` is the machine name lowercased. Every character outside a-z, 0-9, `.` and `-` becomes `-`. It
     is at most 63 characters, and `unknown` when empty.
-  - `HostSeat` gives `@<host>/<seat>`.
-  - `HostOf` and `Legacy` split such a seat again. `Legacy` gives the old form, without the host.
+  - `host_seat` gives `@<host>/<seat>`.
+  - `host_of` and `legacy` split such a seat again. `legacy` gives the old form, without the host.
 - Sessions:[^host]
-  - `ValidSession` accepts 1 to 200 printable ASCII characters, no spaces.
-  - `SessionFromEnv` reads `CLAUDE_CODE_SESSION_ID`, `GEMINI_SESSION_ID` and `GROK_SESSION_ID`, in that order.
+  - `valid_session` accepts 1 to 200 printable ASCII characters, no spaces.
+  - `session_from_env` reads `CLAUDE_CODE_SESSION_ID`, `GEMINI_SESSION_ID` and `GROK_SESSION_ID`, in that order.
 - Shared seats:[^host]
-  - `OwnSeat(seat, tag)` appends `#` and the first 8 characters of `tag`. The daemon uses it when a second live
+  - `own_seat(seat, tag)` appends `#` and the first 8 characters of `tag`. The daemon uses it when a second live
     agent attaches from a seat already in use.
-  - `SharedSeat` strips that suffix again.
-- `PrimeAgentSession` returns `prime-agent:<id>` when the shim's parent is a Prime Agent REPL kernel, read from
+  - `shared_seat` strips that suffix again.
+- `prime_agent_session` returns `prime-agent:<id>` when the shim's parent is a Prime Agent REPL kernel, read from
   that kernel's environment. Otherwise it returns `""`.[^host]
-- `PIDAlive(pid)` uses signal 0 on unix. `EPERM` still counts as alive.[^alive]
-  On Windows the Rust daemon checks whether the process has exited with a zero-time wait.
-  If the process only permits limited queries, the daemon checks its exit code.[^rustwin]
+- `pid_alive(pid)` uses signal 0 on unix. `EPERM` still counts as alive.[^alive]
+  On Windows the daemon checks whether the process has exited with a zero-time wait.
+  If the process only permits limited queries, the daemon checks its exit code.[^windows]
 
 ### Platform files
 
-| Build | File | `ControllingTTY`, `ParentOf`, `EnvOf` |
+| Build | File | `controlling_tty`, `parent_of`, `env_of` |
 |---|---|---|
-| linux | `identity_proc.go` | `/proc`: links of fd 0, 1, 2 to `/dev/pts` or `/dev/tty` |
-| darwin | `identity_darwin.go` with `ps_parse.go` | runs `/bin/ps` and parses its output |
-| windows | `identity_windows.go` with `parents.go` | `con:<hex hwnd>` from `GetConsoleWindow`, parents from a process snapshot |
-| other | `identity_other.go` | report `ok=false` |
+| linux | `src/identity/linux.rs` | `/proc`: links of fd 0, 1, 2 to `/dev/pts` or `/dev/tty` |
+| darwin | `src/identity/macos.rs` | runs `/bin/ps` and parses its output |
+| windows | `src/identity/windows.rs` | `con:<hex hwnd>` from `GetConsoleWindow`, parents from a process snapshot |
+| other | `src/identity/other.rs` | return no value |
 
 [^proc][^darwin][^ps-parse][^windows][^parents][^other]
 
 ### Callers
 
-- [cmd/mairc](cmd-mairc.md) computes the seat, the ancestors and the session for the shim and the hook.
-- [daemon](daemon.md) uses `HostOf`, `Legacy`, `OwnSeat`, `SharedSeat`, `ValidSession`, and `PIDAlive` for its
+- [Command line](cmd-mairc.md) computes the seat, the ancestors and the session for the shim and the hook.
+- [daemon](daemon.md) uses `host_of`, `legacy`, `own_seat`, `shared_seat`, `valid_session`, and `pid_alive` for its
   stale PID file.
-- [hook](hook.md) uses `ValidSession` to check a session id read from stdin.
-- [store](store.md) uses `SharedSeat`.
+- [hook](hook.md) uses `valid_session` to check a session id read from stdin.
+- [store](store.md) uses `shared_seat`.
 
-identity imports only the standard library.[^identity]
+Platform probes are isolated in their operating-system modules.[^identity]
 
 ### Tests
 
-There are 19 test functions (`grep -c '^func Test'`):[^identity-dir]
+Unit tests in `src/identity.rs` cover seats, session identifiers and process facts.[^identity-dir]
 
-| File | Tests |
-|---|---|
-| `host_test.go` | 5 |
-| `identity_test.go` | 5 |
-| `ps_parse_test.go` | 4 |
-| `parents_test.go` | 2 |
-| `identity_proc_test.go` | 2 |
-| `identity_alive_test.go` | 1 |
-
-## internal/names
+## Names
 
 ### Responsibility
 
@@ -108,14 +98,14 @@ and no global mutable state.[^names]
 
 ### Key functions
 
-- `Valid(name)` checks the rule.[^names]
+- `valid(name)` checks the rule.[^names]
   - The pattern is `^[A-Za-z][A-Za-z0-9_-]{1,23}$`: 2 to 24 characters, a letter first.
   - `room`, `all`, `system` and `irc` are reserved, in any case.
-- `Check(name)` returns `core.ErrNameInvalid` when the name is not valid. The text is
+- `check(name)` returns an error when the name is not valid. The text is
   `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first`.[^names]
-- `Key(name)` lowercases ASCII letters. A name keeps the case it was given, but `Bob` and `bob` are one name, so
-  every map and comparison of names uses `Key`.[^names]
-- `Generate(rnd, taken)` draws one of 16 colours, one of 24 animals and a number:[^names]
+- `key(name)` lowercases ASCII letters. A name keeps the case it was given, but `Bob` and `bob` are one name, so
+  name comparisons use the lowercase key.[^names]
+- `generate(rnd, taken)` draws one of 16 colours, one of 24 animals and a number:[^names]
   - one digit 1 to 9 at first;
   - two digits 10 to 99 after 20 collisions;
   - three digits 100 to 999 after 20 more.
@@ -124,7 +114,7 @@ and no global mutable state.[^names]
 
 ```mermaid
 flowchart LR
-  A["Generate"] --> B["colour + animal"]
+  A["generate"] --> B["colour + animal"]
   B --> C{"attempt"}
   C -- "0 to 19" --> D["digit 1 to 9"]
   C -- "20 to 39" --> E["10 to 99"]
@@ -139,24 +129,21 @@ flowchart LR
 
 ### Callers
 
-- names imports [core](core.md).[^names]
-- [chat](chat.md), [daemon](daemon.md) and [hook](hook.md) import it. The daemon uses `Key` and `Valid`. The
-  hook uses `Valid` to accept a name claimed from an `irc_name` result.
+Chat uses name validation and generation. The hook validates a name claimed from an `irc_name` result.[^names]
 
 ### Tests
 
-`names_test.go` has 6 test functions (`grep -c '^func Test'`).[^names-test]
+Tests in `src/names.rs` cover name validation and generation.[^names-test]
 
-[^identity]: [internal/identity/identity.go](../../../internal/identity/identity.go)
-[^host]: [internal/identity/host.go](../../../internal/identity/host.go)
-[^parents]: [internal/identity/parents.go](../../../internal/identity/parents.go)
-[^proc]: [internal/identity/identity_proc.go](../../../internal/identity/identity_proc.go)
-[^darwin]: [internal/identity/identity_darwin.go](../../../internal/identity/identity_darwin.go)
-[^ps-parse]: [internal/identity/ps_parse.go](../../../internal/identity/ps_parse.go)
-[^rustwin]: [Windows process checks](../../../src/identity/windows.rs)
-[^windows]: [internal/identity/identity_windows.go](../../../internal/identity/identity_windows.go)
-[^other]: [internal/identity/identity_other.go](../../../internal/identity/identity_other.go)
-[^alive]: [internal/identity/identity_alive.go](../../../internal/identity/identity_alive.go)
-[^identity-dir]: [internal/identity (tests)](../../../internal/identity)
-[^names]: [internal/names/names.go](../../../internal/names/names.go)
-[^names-test]: [internal/names/names_test.go](../../../internal/names/names_test.go)
+[^identity]: [src/identity.rs](../../../src/identity.rs)
+[^host]: [src/identity.rs](../../../src/identity.rs)
+[^parents]: [src/identity.rs](../../../src/identity.rs)
+[^proc]: [src/identity/linux.rs](../../../src/identity/linux.rs)
+[^darwin]: [src/identity/macos.rs](../../../src/identity/macos.rs)
+[^ps-parse]: [src/identity.rs](../../../src/identity.rs)
+[^windows]: [src/identity/windows.rs](../../../src/identity/windows.rs)
+[^other]: [src/identity/other.rs](../../../src/identity/other.rs)
+[^alive]: [src/identity.rs](../../../src/identity.rs)
+[^identity-dir]: [src/identity.rs (tests)](../../../src/identity.rs)
+[^names]: [src/names.rs](../../../src/names.rs)
+[^names-test]: [src/names.rs](../../../src/names.rs)

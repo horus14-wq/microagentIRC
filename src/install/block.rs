@@ -1,11 +1,5 @@
-//! The block writer: the one writer for text configuration (TOML) and
-//! instruction files. It never re-encodes the user's content. mairc owns
-//! exactly the lines between a begin and an end marker: install appends the
-//! block (or replaces it on a re-run, in place), uninstall removes it together
-//! with the one blank line install put before it. A file that already holds
-//! one of the block's own headers outside the block (a user wrote
-//! [mcp_servers.mairc] by hand) is refused rather than guessed at. Port of Go
-//! `internal/install/writer_block.go`.
+//! Merge managed text blocks into TOML and instruction files while preserving unrelated tables.
+//! Reject conflicting headers outside the block and refuse edits when an end marker is missing.
 
 use super::BlockSpec;
 

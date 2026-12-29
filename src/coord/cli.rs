@@ -1,8 +1,6 @@
-//! `mairc notify`, `mairc inbox`, `mairc review` and the doctor `--notices` probe.
-//!
-//! Ports `cmd/mairc/{notices,reviews}.go`: identical usage strings, flag semantics (Go's flag
-//! package stops at the first positional), stdin credential rules, exit codes and stderr text.
-//! HTTP uses reqwest with no proxy, no redirects and a 5-second timeout.
+//! Send notice and review commands using scoped credentials from the requested source.
+//! Stop parsing flags at the first positional argument. Requests bypass proxies and
+//! redirects and use a five-second timeout.
 
 use super::daemon::review_hex;
 use super::types::{NoticePage, ReviewPage};
@@ -721,7 +719,6 @@ mod tests {
 
     #[test]
     fn fail_exit_maps_status_to_go_codes() {
-        // Go cmd/mairc: 404->3, 409->4, 429->5, transport/408/5xx->75, other 4xx->6.
         for (status, code) in [
             (404u16, 3),
             (409, 4),

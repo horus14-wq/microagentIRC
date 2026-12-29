@@ -1,7 +1,5 @@
-//! Notice and review values, commands and errors shared by the store, daemon and CLI ports.
-//!
-//! Field order and JSON names match `internal/core/{notices,reviews}.go`; `to_go_json`
-//! reproduces Go's `encoding/json` output byte for byte, including HTML escaping.
+//! Define the public wire fields for notice and review operations.
+//! Preserve field order and HTML escaping for compatibility with existing clients.
 
 use serde::{Deserialize, Deserializer, Serialize};
 

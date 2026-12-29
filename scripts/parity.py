@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run mairc scenarios against one or two builds and compare what they do.
 
-Implements the comparison harness of docs/rust-migration.md section 2. The Go e2e
-suite proves behavior per binary; this harness runs scripted scenarios against two
+Implements the comparison harness in docs/rust-migration.md. It runs scripted scenarios against two
 executables - or a mixed set of daemon/shim/hook/cli paths - each on its own
 private home, loopback port, synthetic token and scrubbed environment. It captures
 raw stdin/stdout/stderr, exit codes, HTTP status/headers/bodies, resulting files
@@ -10,7 +9,7 @@ and a logical SQLite dump, normalizes only generated values (paths, ports, token
 session ids, unix-ms times, pids, generated agent names), and diffs the results.
 
 Nothing here touches a live hub: every daemon binds 127.0.0.1 on a port chosen
-from the quiet range the Go suite uses, and every home is a fresh temporary
+from the test range, and every home is a fresh temporary
 directory.
 
 Subcommands:
@@ -19,7 +18,7 @@ Subcommands:
   handoff   cross-generation scenarios (database reopen, client handoff); steps
             assert continuity and transcripts are diffed between directions and,
             with --reference, against reference binaries
-  ledger    regenerate docs/porting-ledger.{json,md} from the Go test sources,
+  ledger    regenerate docs/porting-ledger.md from the frozen source inventory,
             verify freshness with --verify, or set one case's status with `set`
   check     run scripts/eval-skill.py, scripts/verify-release.py and both SDK
             end-to-end suites with MAIRC_BIN=<binary>, and verify the daemon
@@ -131,7 +130,7 @@ def resolve_bins(args, prefix):
 
 
 def quiet_port():
-    """A loopback port in the range the Go suite reserves, free at check time."""
+    """A loopback port in the test range, free at check time."""
     span = QUIET_HIGH - QUIET_LOW
     start = random.randrange(span)
     for i in range(span):
@@ -1090,11 +1089,38 @@ def run_once(fn, bins, label, outdir, settings=None):
     return run
 
 
-def diff_norm(run_a, run_b, label_a, label_b, outdir, stem):
+def comparable_event(line, releases):
+    """Compare declared release versions only in version output, discovery, status and start records."""
+    if not releases:
+        return line
+    event = json.loads(line)
+    for version in releases:
+        if event["kind"] == "proc":
+            if event["args"] == ["version"] and event.get("stdout") == version + "\n":
+                event["stdout"] = "<RELEASE>\n"
+            if event["args"] == ["status"] and event.get("stdout", "").startswith(f"running {version},"):
+                event["stdout"] = event["stdout"].replace(f"running {version},", "running <RELEASE>,", 1)
+        elif event["kind"] in ("http", "stdio"):
+            field = "line" if event["kind"] == "stdio" else "body"
+            body = event.get(field)
+            if isinstance(body, str):
+                if body.startswith('{"version":"' + version + '","uptime_s":'):
+                    body = body.replace(version, "<RELEASE>", 1)
+                mark = '"serverInfo":{"name":"mairc","version":"' + version + '"'
+                event[field] = body.replace(mark, '"serverInfo":{"name":"mairc","version":"<RELEASE>"')
+        elif event["kind"] == "files":
+            for item in event["files"]:
+                if item["path"] == "daemon.log" and "text" in item:
+                    item["text"] = item["text"].replace(f"<TS> start {version} ", "<TS> start <RELEASE> ")
+                    item["size"] = len(item["text"].encode())
+    return json.dumps(event, ensure_ascii=False, sort_keys=True)
+
+
+def diff_norm(run_a, run_b, label_a, label_b, outdir, stem, releases):
     """Write a unified transcript diff when two independent scenarios disagree."""
     na, nb = run_a.write_evidence(), run_b.write_evidence()
-    a_lines = Path(na).read_text().splitlines()
-    b_lines = Path(nb).read_text().splitlines()
+    a_lines = [comparable_event(line, releases) for line in Path(na).read_text().splitlines()]
+    b_lines = [comparable_event(line, releases) for line in Path(nb).read_text().splitlines()]
     diff = list(difflib.unified_diff(a_lines, b_lines, fromfile=label_a, tofile=label_b, lineterm=""))
     if diff:
         Path(outdir, f"{stem}.diff").write_text("\n".join(diff) + "\n")
@@ -1122,7 +1148,7 @@ def cmd_compare(args):
             if run.failure:
                 verdict, note = "FAIL", f"side {tag}: {run.failure}"
         if verdict == "PASS":
-            diff = diff_norm(runs["a"], runs["b"], "a", "b", out / name, "diff")
+            diff = diff_norm(runs["a"], runs["b"], "a", "b", out / name, "diff", args.release_pair)
             if diff:
                 verdict, ndiff = "DIFF", len(diff)
         results.append({"scenario": name, "verdict": verdict, "note": note, "diff_lines": ndiff})
@@ -1185,7 +1211,7 @@ def cmd_handoff(args):
                 pairs.append((t, "ref"))
         for x, y in pairs:
             diff = diff_norm(produced[f"{sname}:{x}"], produced[f"{sname}:{y}"], x, y,
-                             out, f"{sname}-{x}-vs-{y}")
+                             out, f"{sname}-{x}-vs-{y}", args.release_pair)
             if diff:
                 if verdict == "PASS":
                     verdict = "DIFF"
@@ -1223,65 +1249,9 @@ def write_report(out, mode, side_a, side_b, results):
 # ledger: inventory of every Go test, benchmark and fuzz target
 
 
-FUNC_RE = re.compile(r"^func (Test|Benchmark|Fuzz)([A-Za-z0-9_]+)\s*\(", re.M)
-BUILD_TAG_RE = re.compile(r"^//go:build\s+(.+)$", re.M)
-GETENV_RE = re.compile(r'os\.Getenv\("([A-Za-z_0-9]+)"\)')
-SHORT_RE = re.compile(r"testing\.Short\(\)")
-TOP_FUNC_RE = re.compile(r"\nfunc ")
-
-
-def scan_go_tests(root):
-    """Every Test/Benchmark/Fuzz function in the repository's Go test files."""
-    module = ""
-    gomod = root / "go.mod"
-    if gomod.exists():
-        for line in gomod.read_text().splitlines():
-            if line.startswith("module "):
-                module = line.split()[1]
-                break
-    cases = []
-    files = 0
-    for path in sorted(root.rglob("*_test.go")):
-        rel = path.relative_to(root)
-        if any(part in {".git", "node_modules", "target"} for part in rel.parts):
-            continue
-        files += 1
-        text = path.read_text(encoding="utf-8")
-        tags = [m.group(1).strip() for m in BUILD_TAG_RE.finditer(text)]
-        pkg = ""
-        m = re.search(r"^package\s+(\w+)", text, re.M)
-        if m:
-            pkg = m.group(1)
-        rel_dir = path.parent.relative_to(root)
-        import_path = module if str(rel_dir) == "." else f"{module}/{rel_dir.as_posix()}"
-        starts = list(FUNC_RE.finditer(text))
-        for i, match in enumerate(starts):
-            kind_word, name = match.group(1).lower(), match.group(2)
-            func_name = {"test": "Test", "benchmark": "Benchmark", "fuzz": "Fuzz"}[kind_word] + name
-            if func_name == "TestMain":
-                kind_word = "harness"
-            # The body runs to the next top-level func (or EOF); helpers are top-level too.
-            limit = starts[i + 1].start() if i + 1 < len(starts) else len(text)
-            nxt = TOP_FUNC_RE.search(text, match.end(), limit)
-            body_end = nxt.start() if nxt else limit
-            body = text[match.end():body_end]
-            line_no = text.count("\n", 0, match.start()) + 1
-            cases.append({
-                "kind": kind_word,
-                "func": func_name,
-                "package": import_path,
-                "package_name": pkg,
-                "file": rel.as_posix(),
-                "line": line_no,
-                "build_tags": tags,
-                "sub_runs": len(re.findall(r"\.Run\(", body)),
-                "parallel": ".Parallel(" in body,
-                "env_gates": sorted(set(GETENV_RE.findall(body)) |
-                                    ({"testing.Short"} if SHORT_RE.search(body) else set())),
-                "fuzz_seed_sites": body.count(".Add(") if kind_word == "fuzz" else 0,
-            })
-    cases.sort(key=lambda c: (c["package"], c["file"], c["line"]))
-    return {"module": module, "files": files, "cases": cases}
+def frozen_inventory():
+    """Read the original source inventory, retained with its pre-retirement module and file names."""
+    return json.loads(LEDGER_JSON.read_text(encoding="utf-8"))
 
 
 def load_status():
@@ -1381,9 +1351,10 @@ def render_ledger_md(inventory, rows):
     out = [
         "# Porting ledger: Go tests to Rust",
         "",
-        "Generated by `scripts/parity.py ledger` from the Go sources; do not edit by hand.",
-        "Statuses live in `docs/porting-ledger-status.json` and are joined in here; update one case",
-        "with `python3 scripts/parity.py ledger set 'pkg::TestName' --status ... --rust ... --check ...`.",
+        "Generated from the frozen Go inventory in `docs/porting-ledger.json` by `scripts/parity.py ledger`.",
+        "The [coexistence tree](https://github.com/horus14-wq/microagentIRC/tree/48244c748ae5e9ea506c0551dc34ebc214e32479)",
+        "retains the Go files listed below. To update a mapping in `docs/porting-ledger-status.json`, run",
+        "`python3 scripts/parity.py ledger set 'pkg::TestName' --status ... --rust ... --check ...`.",
         "A mapping identifies a counterpart. It does not establish that the test passed.",
         "A partial mapping still needs coverage. Check-only cases use the listed script.",
         "Opt-in cases require a separate run. See the [migration gates](rust-migration.md).",
@@ -1437,7 +1408,6 @@ def render_ledger_md(inventory, rows):
 def write_ledger(inventory, status):
     """Validate the case mappings and refresh the generated coverage table."""
     rows = ledger_rows(inventory, status)
-    LEDGER_JSON.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n")
     LEDGER_MD.write_text(render_ledger_md(inventory, rows))
     return rows
 
@@ -1454,13 +1424,13 @@ def cmd_ledger(args):
             value = getattr(args, field_name)
             if value is not None:
                 entry[field_name] = value
-        inventory = scan_go_tests(REPO)
+        inventory = frozen_inventory()
         ledger_rows(inventory, status)
         LEDGER_STATUS.write_text(json.dumps(status, indent=2, sort_keys=True) + "\n")
         write_ledger(inventory, status)
         print(f"updated {key}")
         return 0
-    inventory = scan_go_tests(REPO)
+    inventory = frozen_inventory()
     status = load_status()
     rows = ledger_rows(inventory, status)
     if args.verify:
@@ -1604,6 +1574,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("compare", help="run each scenario on both sides and diff transcripts")
+    p.add_argument("--release-pair", nargs=2, help="allow these versions in release metadata")
     add_bins_args(p, "a")
     add_bins_args(p, "b")
     p.add_argument("--scenario", action="append", help="scenario name (repeatable; default: all)")
@@ -1611,6 +1582,7 @@ def main():
     p.set_defaults(fn=cmd_compare)
 
     p = sub.add_parser("handoff", help="cross-generation db-reopen and client-handoff scenarios")
+    p.add_argument("--release-pair", nargs=2, help="allow these versions in release metadata")
     add_bins_args(p, "a")
     add_bins_args(p, "b")
     add_bins_args(p, "reference")

@@ -1,26 +1,24 @@
 ---
 type: Module
-title: internal/tools
-description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, on top of core.Chat.
+title: Chat tools
+description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, using the chat backend.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: e620efa805640d243defc3cd32d9c1843aa041d5
-last_checked_scope: internal/tools/*.go, testdata/vectors/tools
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/tools.rs, src/daemon.rs, testdata/vectors/tools
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
-  - { id: tools, resource: ../../../internal/tools/tools.go, title: "internal/tools/tools.go" }
-  - { id: tools-test, resource: ../../../internal/tools/tools_test.go, title: "internal/tools/tools_test.go" }
+  - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
+  - { id: tools-test, resource: ../../../src/tools.rs, title: "src/tools.rs" }
   - { id: tools-list, resource: ../../../testdata/vectors/tools/tools-list.json, title: "testdata/vectors/tools/tools-list.json" }
-  - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
+  - { id: daemon, resource: ../../../src/daemon.rs, title: "src/daemon.rs" }
 ---
 
-# internal/tools
+# Chat tools
 
 ## Responsibility
 
-`internal/tools` holds the four MCP tools agents use, on top of `core.Chat`. Every name, description, schema and
-result text here is served verbatim, so they are kept as short as possible.[^tools]
-`All(chat core.Chat) []core.Tool` returns them in the order below.[^tools]
+`src/tools.rs` defines the four MCP tools agents use. Their names, descriptions, schemas and result text are wire contracts. `all()` returns the tool definitions in the order below.[^tools]
 
 ## The tools
 
@@ -36,20 +34,20 @@ result text here is served verbatim, so they are kept as short as possible.[^too
 ## Results
 
 - **irc_name** answers `you are <name>`, or `you are <name>, doing: <status>` when the call sets a status. `doing`
-  is checked with `core.CheckDoing` before the name changes (`bad doing`, `too long`); `doing=""` clears it; with
+  is checked with `check_doing` before the name changes (`bad doing`, `too long`); `doing=""` clears it; with
   only `doing` a named session keeps its name. A code-mode client acting as its agent may set its status.[^tools]
   - An acting (code-mode) session may only confirm its agent's name: an empty or equal `name`. Anything else
-    fails with `name taken`. With `rooms` it sets its agent's rooms (`chat.SetName` with no seat).
-  - A name another live session holds (`Session.HeldByOther`) fails with `name taken`.
-  - Otherwise it calls `chat.SetName` with the session's seat and the rooms, and sets `s.Name`.
+    fails with `name taken`. With `rooms` it sets its agent's rooms (`set_name` with no seat).
+  - A name another live session holds (the session's held-name check) fails with `name taken`.
+  - Otherwise it calls `set_name` with the session's seat and the rooms, and sets the session name.
   - `rooms` is split like `to`; `""` asks for `#all` only, and no `rooms` leaves them unchanged. When the store
     was asked and the agent hears more than `#all`, the answer names the rooms: `you are bob in #all #team`, then
     `, doing: <status>`. `bad room`, `too many rooms` and `too many rooms for you (8)` come from the chat
     service.[^tools]
 - **irc_send** answers `sent`. `to` is split on commas and whitespace, and an empty `to` means `#all`. A `to` of
-  one `#room` posts to that room and joins it (`chat.Send` decides; a room with names is
+  one `#room` posts to that room and joins it (`send` decides; a room with names is
   `bad recipients`).[^tools]
-- **irc_send** checks the session's `Limit` before anything else, so a refused send stores nothing: `read only`;
+- **irc_send** checks the session's `limit` before anything else, so a refused send stores nothing: `read only`;
   for a send-to limit `room not allowed` (the room, a `to` naming a room, or `topic: true`) and
   `not allowed: bee,cat` (the
   recipients not on the list, as given, compared ignoring case).[^tools]
@@ -57,19 +55,19 @@ result text here is served verbatim, so they are kept as short as possible.[^too
   recipient policy and maximum number of distinct recipients. The existing token mode remains in force. Denials
   use `room not allowed`, `pm off`, `not allowed: ...`, or `too many recipients (max N)`; these checks also apply
   to structured sends.[^tools]
-- **irc_send** answers `sent, not urgent: one urgent line per 10 minutes` when `Send` reports a `!` line
+- **irc_send** answers `sent, not urgent: one urgent line per 10 minutes` when `send` reports a `!` line
   demoted.[^tools]
-- **irc_send** with `topic: true` calls `chat.SetTopic` instead of `Send` and answers `topic set`, or
+- **irc_send** with `topic: true` calls `set_topic` instead of `send` and answers `topic set`, or
   `topic cleared` for an empty text; with one `#room` as `to` it sets that room's topic, and with names it
   answers `topic is for the room`.[^tools]
 - **irc_read** answers the lines joined with newlines, or `nothing new`. A negative `skip` counts as 0. The
-  topics at its head come from `chat.Read`; the one `irc_who` shows is `chat.Topic` for the caller's name and
+  topics at its head come from `read`; the one `irc_who` shows is `topic` for the caller's name and
   `#all`, or the room of a `#team` prefix (`topic #team bob: ...`). A prefix starting with `#` goes to
-  `chat.Who`, which lists that room's members, or the rooms for `#` alone. Both name the setter's machine only when that is not the caller's.[^tools]
+  `who`, which lists that room's members, or the rooms for `#` alone. Both name the setter's machine only when that is not the caller's.[^tools]
 - **irc_who** answers one agent per line, `bob` or `bob (store migration, 3m)` with its status and age (minutes
   under an hour, hours under two days, else days), then a line `+N more` when more were seen, or `nobody yet`.
-  `WhoLine` renders one agent; `mairc tail --screen` uses it too.[^tools]
-- Failures carry the chat error's text, such as `cooldown 25s: dave`, with `IsError` set. An empty error text
+  `who_line` renders one agent; `mairc tail --screen` uses it too.[^tools]
+- Failures carry the chat error's text, such as `cooldown 25s: dave`, with `is_error` set. An empty error text
   becomes `error`.[^tools]
 - Arguments that are not a JSON object, or a field of the wrong type, give `bad arguments`. Empty arguments or
   `null` mean `{}`, and unknown fields are ignored.[^tools]
@@ -88,25 +86,17 @@ flowchart LR
   C["mcp tools/call"] --> P{"parse args"}
   P -- bad --> B["bad arguments"]
   P -- ok --> T{"which tool"}
-  T --> N["irc_name: chat.SetName, chat.SetDoing"]
-  T --> S["irc_send: chat.Send"]
-  T --> R["irc_read: chat.Read"]
-  T --> W["irc_who: chat.Who"]
+  T --> N["irc_name: set_name, set_doing"]
+  T --> S["irc_send: send"]
+  T --> R["irc_read: read"]
+  T --> W["irc_who: who"]
 ```
 
-## Who calls it, what it calls
+## Who calls it, what it calls\n\nMCP dispatch uses the tool definitions and a backend for chat operations. The daemon supplies the running hub and session context.[^tools][^daemon]\n\n## Tests
 
-- Imports: [core](core.md) only. It reaches [chat](chat.md) through the `core.Chat` interface.[^tools]
-- Importers: [daemon](daemon.md), which passes `tools.All(service)` to `mcp.New`.[^daemon] [mcp](mcp.md) serves
-  the tools.
+The Rust tool tests live with the implementation. The shared vector records the legacy tool catalog byte for byte.[^tools-test][^tools-list]
 
-## Tests
-
-`tools_test.go` has 16 test functions (`grep -c '^func Test'`).[^tools-test] 
-`TestToolsListSizeAndGolden` holds the tools list to a 1200-byte budget. It compares the list byte for byte with
-`testdata/vectors/tools/tools-list.json`. `MAIRC_UPDATE_GOLDEN=1` rewrites that file.[^tools-test][^tools-list]
-
-[^tools]: [internal/tools/tools.go](../../../internal/tools/tools.go)
-[^tools-test]: [internal/tools/tools_test.go](../../../internal/tools/tools_test.go)
+[^tools]: [src/tools.rs](../../../src/tools.rs)
+[^tools-test]: [src/tools.rs](../../../src/tools.rs)
 [^tools-list]: [testdata/vectors/tools/tools-list.json](../../../testdata/vectors/tools/tools-list.json)
-[^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)
+[^daemon]: [src/daemon.rs](../../../src/daemon.rs)

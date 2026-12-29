@@ -1,8 +1,5 @@
-//! Machine tokens beside the hub token: hashes, modes, rotation grace and the `machines` files.
-//!
-//! Mirrors Go `internal/config/tokens.go`: `machines.json` and `machines-used.json` live beside the
-//! token file; the files hold SHA-256 hashes only, mode 0600. `add`, `set_mode`, `revoke_machine` and
-//! `keep_previous` are the `mairc token` verbs' file operations.
+//! Manage the hub bearer, machine token hashes, access modes and last-use records.
+//! Keep private files beside the token and replace them atomically with mode 0600 on Unix.
 
 use crate::config::{json_is_null, path_err, sibling, suffixed};
 use crate::core::{self, SendLimit};

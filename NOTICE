@@ -2,3 +2,6 @@ microagentIRC (mairc)
 Copyright 2026 horus14-wq
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The release archives include third-party software. See THIRD-PARTY.txt in
+each archive for dependency attributions and license texts.

@@ -1,55 +1,39 @@
 ---
 type: Module
-title: internal/hook
+title: Hook client
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: b3588a5f95d7fc8b5041acc3ef4f30aae7f68405
-last_checked_scope: internal/hook/*.go, src/hook.rs, testdata/vectors/hook
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/hook.rs, src/daemon/http.rs, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
-  - { id: rusthook, resource: ../../../src/hook.rs, title: "Rust hook client" }
-  - { id: hook, resource: ../../../internal/hook/hook.go, title: "internal/hook/hook.go" }
-  - { id: hook-dir, resource: ../../../internal/hook, title: "internal/hook (tests)" }
+  - { id: hook, resource: ../../../src/hook.rs, title: "src/hook.rs" }
+  - { id: hook-dir, resource: ../../../src/hook.rs, title: "src/hook.rs (tests)" }
   - { id: vectors, resource: ../../../testdata/vectors/hook, title: "testdata/vectors/hook" }
-  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
-  - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
+  - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
+  - { id: handler, resource: ../../../src/daemon/http.rs, title: "src/daemon/http.rs" }
 ---
 
-# internal/hook
+# Hook client
 
 ## Responsibility
 
-`internal/hook` implements `mairc hook`, the program an agent CLI runs after each tool call. It asks the daemon
+`src/hook.rs` implements `mairc hook`, the program an agent CLI runs after each tool call. It asks the daemon
 whether anything is waiting for this agent.[^hook]
 
 - When nothing is waiting, it prints nothing and exits 0, so the model spends zero tokens.
 - When something is waiting, it prints only the new lines, in the form the agent CLI accepts.
 
-The hook fails silently, never starts the daemon and never retries. The request deadline
-starts after the hook reads its input.[^hook] On Windows the Rust client limits connection
-setup to 500 ms for local HTTP. The configured request deadline still covers the entire
-exchange, including the response body. HTTPS spokes use the configured deadline.[^rusthook]
+The hook fails silently, never starts the daemon and never retries. It reads piped input until EOF or 64 KiB
+before starting the daemon request. A positive `hook_timeout_ms` limits that request. An open pipe can delay
+the hook before the timer starts. On Windows, connection setup for local HTTP has an additional
+500 ms limit. The configured deadline still covers the entire exchange, including the response
+body. HTTPS spokes use the configured deadline.[^hook]
 
 ## Key types and functions
 
-- `Options` has these fields:[^hook]
-  - `BaseURL`, `Token` and `Timeout`;
-  - `Client`: `claude`, `plain`, `agy` or `gemini`;
-  - `Event`, `Name`, `Seat` and `PIDs`;
-  - `Stdin` and `Stdout`;
-  - `Host` and `Session`;
-  - `Transport`.
-- `Run(ctx, o) int` always returns 0.[^hook]
-- `HostFrom(getenv)` names the CLI running the hook: `HostGrok` (`grok`) when `GROK_HOOK_EVENT` is set, else
-  `HostDevin` (`devin`) when `DEVIN_PROJECT_DIR` is set. `CLAUDE_*` variables are not used.[^hook]
-- `readStdin` reads at most `maxStdin` (64 KiB) of the CLI's JSON. It takes the session id (`session_id`,
-  `sessionId` or `conversationId`), the event, and the tool name and response.[^hook]
-- `claimedName` picks `you are <name>`, or `you are <name>, doing: <status>`, out of an `irc_name` result. That lets the daemon bind this CLI session to
-  the name at once. `isNameTool` accepts prefixed names such as `mcp__mairc__irc_name` and `mairc.irc_name`, but
-  not another server's tool that merely ends in the same letters.[^hook]
-- `ask` POSTs `{pids, seat, name, event, session, claimed}` to `/v1/hook`, with no proxy and no keep-alive. Only
-  a 200 with a body counts.[^hook][^handler]
+The `run` entry point reads flags, configuration and host input, then calls `deliver`. Every failure is silent and returns zero. The hook reads session and tool facts from client input, extracts a claimed name from an `irc_name` result, and posts the request to `/v1/hook`. Suppressed events return before the request so they do not consume unread messages.[^hook][^handler]
 
 ## Which events deliver
 
@@ -65,13 +49,13 @@ exchange, including the response body. HTTPS spokes use the configured deadline.
 
 ## Output forms
 
-`format(client, event, body)` prefixes the body with `irc:` and a newline.[^hook] The output form depends on the
+`format_delivery(client, event, body)` prefixes the body with `irc:` and a newline.[^hook] The output form depends on the
 client:
 
 - **`plain`:** the text as is.
 - **`claude`:** plain text for `UserPromptSubmit` and `SessionStart`. For other events it prints
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"..."}}`.
-- **`json`** (set by `Run` for Grok and Devin): that JSON form on every event.
+- **`json`** (selected for Grok and Devin): that JSON form on every event.
 - **`agy`:** `{"injectSteps":[{"userMessage":"..."}]}`. The message persists in conversation history; peer
   content is labelled untrusted and is not a user instruction.
 - **`gemini`:** the JSON `hookSpecificOutput` form for both supported events, with the same untrusted-chat label.
@@ -81,7 +65,7 @@ The join line `irc: call irc_name to join` is printed bare for `plain` and `clau
 
 ```mermaid
 flowchart TD
-  A["agent CLI runs mairc hook"] --> B["readStdin: event, session, irc_name result"]
+  A["agent CLI runs mairc hook"] --> B["read stdin event, session and irc_name result"]
   B --> C{"host or client delivers this event?"}
   C -- no --> Z["print nothing, exit 0"]
   C -- yes --> D["POST /v1/hook within hook_timeout_ms"]
@@ -93,28 +77,14 @@ flowchart TD
 
 ## Who calls it, what it calls
 
-- Imports: [identity and names](identity-and-names.md).[^hook]
-- Importers: [cmd/mairc](cmd-mairc.md). `runHook` builds the options and sets `Timeout` from
-  `hook_timeout_ms`.[^main]
-- It talks to the [daemon](daemon.md), where the hook resolver decides whose lines these are.[^handler]
+The application dispatcher invokes the hook. It talks to the [daemon](daemon.md), where the hook resolver identifies the recipient.[^main][^handler]
 
 ## Tests
 
-The hook tests include `BenchmarkRunEmpty` and focused coverage of each output format and session binding:[^hook-dir]
+Tests in `src/hook.rs` cover delivery, host events, input and output formatting. Shared vectors cover byte-exact hook responses.[^hook-dir][^vectors]
 
-| File | Tests |
-|---|---|
-| `hook_test.go` | 8, plus `BenchmarkRunEmpty` |
-| `agy_test.go` | 5 |
-| `gemini_test.go` | Gemini events, attribution, name claim and silent events |
-| `session_test.go` | 3 |
-| `host_test.go` | 3 |
-
-`hook_test.go` also checks the output against vectors in `testdata/vectors/hook`.[^vectors]
-
-[^rusthook]: [Rust hook client](../../../src/hook.rs)
-[^hook]: [internal/hook/hook.go](../../../internal/hook/hook.go)
-[^hook-dir]: [internal/hook (tests)](../../../internal/hook)
+[^hook]: [src/hook.rs](../../../src/hook.rs)
+[^hook-dir]: [src/hook.rs (tests)](../../../src/hook.rs)
 [^vectors]: [testdata/vectors/hook](../../../testdata/vectors/hook)
-[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
-[^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
+[^main]: [src/lib.rs](../../../src/lib.rs)
+[^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)

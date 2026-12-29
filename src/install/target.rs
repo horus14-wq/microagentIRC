@@ -1,6 +1,5 @@
-//! One file the installer may change: load, apply the format writer, and
-//! store atomically with backups so uninstall restores the file byte for byte.
-//! Port of Go install.go's target type and its backup helpers.
+//! Manage one installation target and its original contents across updates and removal.
+//! Write beside the resolved destination and rename to preserve symbolic links.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

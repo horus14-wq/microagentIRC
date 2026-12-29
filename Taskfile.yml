@@ -1,73 +1,43 @@
 version: '3'
 
 tasks:
-  fmt:
-    cmds:
-      - gofumpt -l -w .
-  fmt:check:
-    cmds:
-      - |
-        files="$(gofumpt -l .)" || exit 1
-        test -z "$files" || { printf '%s\n' "$files"; exit 1; }
-  vet:
-    cmds:
-      - go vet ./...
-  lint:
-    cmds:
-      - golangci-lint run
-  test:
-    env:
-      CGO_ENABLED: '1'
-    cmds:
-      - go test -race -count=1 ./...
-  build:
-    env:
-      CGO_ENABLED: '0'
-    cmds:
-      - go build -trimpath -ldflags "-s -w" -o bin/mairc ./cmd/mairc
-  vuln:
-    cmds:
-      - govulncheck ./...
   check:
-    cmds:
-      - task: fmt:check
-      - task: vet
-      - task: lint
-      - task: test
-      - task: build
-  sdk:
-    deps: [build]
-    cmds:
-      - cd sdk/typescript && npm ci --no-audit --no-fund && npm run typecheck && npm test
-      - cd sdk/python && PYTHONPATH=src python3 -m unittest discover -s tests
-  rust:build:
-    desc: Build the candidate under target/release
-    cmds:
-      - cargo build --locked --release --bin mairc
-  rust:check:
-    desc: Check the Rust port on a development machine
+    desc: Check formatting, lint, tests and documentation
     cmds:
       - cargo fmt --check
       - cargo clippy --locked --workspace --all-targets -- -D warnings
-      - cargo test --locked --workspace
-      - cargo test --locked --lib daemon::http::tests::private_delivery_and_hook_binding_survive_restart -- --exact
-      - python3 scripts/check-dependencies.py
-      - python3 scripts/parity.py ledger --verify
+      - task: test
       - python3 scripts/check_wiki.py
-  rust:process:
-    desc: Test the Rust executable with isolated profiles on Linux and macOS
-    deps: ['rust:build']
+      - python3 scripts/check-dependencies.py
+      - python3 scripts/check-release-version.py ''
+      - python3 scripts/parity.py ledger --verify
+      - python3 -m unittest scripts.test_notify_checks
+  build:
+    desc: Build the release executable
+    cmds:
+      - cargo build --locked --release --bin mairc
+  test:
+    desc: Run the Rust workspace tests
+    cmds:
+      - cargo test --locked --workspace
+  process:
+    desc: Test the executable in isolated profiles on Linux and macOS
+    deps: [build]
     platforms: [linux, darwin]
     cmds:
       - python3 scripts/test_app.py --binary "$PWD/target/release/mairc" -v
       - python3 scripts/test_clients.py --binary "$PWD/target/release/mairc" -v
       - python3 scripts/test_install.py --binary "$PWD/target/release/mairc" -v
       - python3 scripts/test_plugins.py --binary "$PWD/target/release/mairc" -v
+      - python3 scripts/test_recovery.py --reference "$PWD/target/release/mairc" --candidate "$PWD/target/release/mairc" -v
       - cmd: python3 scripts/test_spoke.py --binary "$PWD/target/release/mairc" -v
         platforms: [linux]
-  rust:parity:
-    desc: Compare both generations on an isolated development machine
-    deps: [build, 'rust:build']
+  sdk:
+    desc: Exercise the skill and SDKs with an isolated profile
+    deps: [build]
     platforms: [linux, darwin]
     cmds:
-      - scripts/check-migration "$PWD/bin/mairc" "$PWD/target/release/mairc" "$(mktemp -d)/evidence"
+      - cd sdk/typescript && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run build
+      - |
+        version=$(python3 -c 'import json; print(json.load(open("plugin.json"))["version"])')
+        python3 scripts/parity.py check --binary "$PWD/target/release/mairc" --version "$version" --out "$(mktemp -d)/checks"

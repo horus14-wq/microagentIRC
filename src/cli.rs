@@ -1,9 +1,5 @@
-//! The `mairc` commands this slice owns: `config`, `token`, `status`, `release` and `tail`.
-//!
-//! Mirrors Go `cmd/mairc`: `main.go` (dispatch, status, release, control calls, usage), `token.go`,
-//! `tail.go`, `human.go`, `screen.go` and the per-OS terminal bits. Everything is async; the process
-//! exit code is the return value of [`run`]. Commands the root dispatcher routes elsewhere never
-//! reach here; anything unrecognized is a usage error (2), like Go's `default` arm.
+//! Dispatch administrative commands and choose the display mode for live room traffic.
+//! The process receives the exit status returned by run. Invalid command syntax returns two.
 
 mod human;
 mod screen;

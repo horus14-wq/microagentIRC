@@ -1,30 +1,30 @@
 ---
 type: Module
-title: internal/config
+title: Configuration
 description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
 tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: 986a8f80a3f100c5e9f03cb222cc5f94c8a00f9f
-last_checked_scope: internal/config/*.go, testdata/vectors/config.default.json
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/config.rs, src/config, src/cli, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
-  - { id: config, resource: ../../../internal/config/config.go, title: "internal/config/config.go" }
-  - { id: osdata, resource: ../../../internal/config/osdata.go, title: "internal/config/osdata.go" }
-  - { id: tokens, resource: ../../../internal/config/tokens.go, title: "internal/config/tokens.go" }
-  - { id: policy, resource: ../../../internal/config/policy.go, title: "internal/config/policy.go" }
-  - { id: config-test, resource: ../../../internal/config/config_test.go, title: "internal/config/config_test.go" }
-  - { id: tokens-test, resource: ../../../internal/config/tokens_test.go, title: "internal/config/tokens_test.go" }
-  - { id: policy-test, resource: ../../../internal/config/policy_test.go, title: "internal/config/policy_test.go" }
+  - { id: config, resource: ../../../src/config.rs, title: "src/config.rs" }
+  - { id: osdata, resource: ../../../src/config.rs, title: "src/config.rs" }
+  - { id: tokens, resource: ../../../src/config/tokens.rs, title: "src/config/tokens.rs" }
+  - { id: policy, resource: ../../../src/config/policy.rs, title: "src/config/policy.rs" }
+  - { id: config-test, resource: ../../../src/config.rs, title: "src/config.rs" }
+  - { id: tokens-test, resource: ../../../src/config/tokens.rs, title: "src/config/tokens.rs" }
+  - { id: policy-test, resource: ../../../src/config/policy.rs, title: "src/config/policy.rs" }
   - { id: default-json, resource: ../../../testdata/vectors/config.default.json, title: "testdata/vectors/config.default.json" }
-  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
-  - { id: token-cmd, resource: ../../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
+  - { id: main, resource: ../../../src/cli.rs, title: "src/cli.rs" }
+  - { id: token-cmd, resource: ../../../src/cli/token.rs, title: "src/cli/token.rs" }
 ---
 
-# internal/config
+# Configuration
 
 ## Responsibility
 
-`internal/config` covers these files and settings.[^config][^osdata][^tokens][^policy]
+The configuration modules cover these files and settings.[^config][^osdata][^tokens][^policy]
 
 - where mairc keeps its files;
 - the `config.json` settings, with their validation and the `mairc config` command;
@@ -34,10 +34,10 @@ sources:
 
 ## Paths
 
-`Paths` has `Home`, `Config`, `DB`, `Token`, `Log` and `PID`. The files are `config.json`, `mairc.db`, `token`,
+`Paths` holds the home, configuration, database, token, log and PID paths. The files are `config.json`, `mairc.db`, `token`,
 `daemon.log` and `daemon.pid`.[^config]
 
-`ResolvePaths(getenv)` uses `$MAIRC_HOME` when set. Otherwise it uses the per-OS data directory:[^osdata]
+`resolve_paths()` uses `$MAIRC_HOME` when set. Otherwise it uses the per-OS data directory:[^osdata]
 
 | OS | Directory |
 |---|---|
@@ -46,23 +46,23 @@ sources:
 | others | `$XDG_DATA_HOME/mairc`, else `~/.local/share/mairc` |
 
 With no usable home it fails with texts such as `no home: set MAIRC_HOME, XDG_DATA_HOME or HOME`.[^osdata]
-`EnsureHome` creates the directory with mode 0700.[^config]
+`ensure_home` creates the directory with mode 0700.[^config]
 
 ## Settings
 
-- `Load(path)`:[^config]
-  - a missing file gives `core.DefaultSettings()`;
+- `load(path)`:[^config]
+  - a missing file gives `Settings::default()`;
   - an unknown key fails with `unknown setting: X`;
-  - the result is checked with `Validate`.
-- `Save(path, s, keys)` writes only the named keys, in `Keys` order. It writes atomically: a temporary file, fsync,
-  then rename, with mode 0600. A key not in the file takes its default on `Load`, so a default changed in a later
+  - the result is checked with `validate`.
+- `save(path, s, keys)` writes only the named keys, in `keys` order. It writes atomically: a temporary file, fsync,
+  then rename, with mode 0600. A key not in the file takes its default on `load`, so a default changed in a later
   release reaches it.[^config]
-- `Get`, `Set` and `Keys` back `mairc config`. `Keys` follows the order of the settings table. `Set` accepts
+- `get`, `set` and `keys` back `mairc config`. `keys` follows the order of the settings table. `set` accepts
   `true`/`on`/`1` and `false`/`off`/`0` for booleans.[^config]
-- `BaseURL(s)` is where clients find the daemon: the hub when one is set, else `http://<listen>`.[^config]
-- `ReadToken(path)` reads the token file.[^config]
+- `base_url(s)` is where clients find the daemon: the hub when one is set, else `http://<listen>`.[^config]
+- `read_token(path)` reads the token file.[^config]
 
-Ranges enforced by `Set` and `Validate`:[^config]
+Ranges enforced by `set` and `validate`:[^config]
 
 | Key | Range |
 |---|---|
@@ -82,7 +82,7 @@ A value out of range fails with `<key>: must be between N and M`.[^config]
 
 ## The mairc config command
 
-`Run(args, p, out, errOut, reload)` implements `mairc config`, `mairc config get <key>`,
+The async `run` function implements `mairc config`, `mairc config get <key>`,
 `mairc config set <key> <value>` and `mairc config unset <key>`.[^config]
 
 - Exit codes are 0, 1 and 2. The usage line is
@@ -91,28 +91,13 @@ A value out of range fails with `<key>: must be between N and M`.[^config]
   its default, and prints `key = <default>`.[^config]
 - After a save it asks the running daemon to reload. If the reload fails it prints
   `saved; daemon not reloaded: <err>` and still exits 0.
-- [cmd/mairc](cmd-mairc.md) supplies the reload function, which POSTs to `/v1/reload`.[^main]
+- [Command line](cmd-mairc.md) supplies the reload function, which POSTs to `/v1/reload`.[^main]
 
 ## Tokens
 
-`tokens.go` keeps the tokens of machines that join a hub. A machine token exists only on the machine it was
-made for. The hub keeps only its SHA-256, in `machines.json` beside the token file.[^tokens]
+The token module manages machine tokens. The hub stores each machine token's SHA-256 in `machines.json`. A token is created as 32 random bytes encoded as 64 hexadecimal characters. The stored mode controls whether a machine can send to rooms or selected private recipients.[^tokens]
 
-- `Machine{SHA256, Created, Until, Mode}`, with `Live(now)` and `Limit()`.
-- `Mode` is what the machine's agents may send: none (`full`), `read`, or `pm:` and comma-separated names.
-  `ParseMode` checks one and returns the stored form and the `core.SendLimit`; an unknown mode is
-  `mode: full, read or send-to <names>`, a recipient that cannot be a name `bad name: ...: <name>`.
-  `Limit()` fails on a mode that does not parse, so a hand-edited file never loosens a limit.[^tokens]
-- `NewToken()` makes 32 random bytes as 64 hex characters. `HashToken` hashes one.
-- `WriteToken` writes `<path>.new`, then renames it, with mode 0600.
-- `ValidMachine`, `LoadMachines`, `SaveMachines` (sorted), `AddMachine` (with a mode), `SetMode` and
-  `RevokeMachine` manage the file.
-  `AddMachine` refuses a machine that already has one: `machine X already has a token: revoke it first`.
-- `KeepPrevious` lets a rotated hub token keep working for this machine's own agents until a given time.
-- `UsedPath`, `LoadUsed` and `SaveUsed` keep each machine token's last use, `Use{SHA256, At}` by machine, in
-  `machines-used.json`. Only the daemon writes it, so it never races the CLI's writes to `machines.json`; a
-  missing file means no use yet.[^tokens]
-  [cmd/mairc](cmd-mairc.md) uses 24 h.[^token-cmd]
+Token operations add, revoke and change machine modes. Rotation can retain a previous hub token temporarily for local agents. `machines-used.json` records the last use of each machine token.[^tokens][^token-cmd]
 
 ## Machine policy
 
@@ -156,22 +141,21 @@ keys, null values and wildcards are rejected.[^policy][^tokens]
 
 ## Who calls it, what it calls
 
-- Imports: [core](core.md).[^config]
-- Importers: [cmd/mairc](cmd-mairc.md) and [daemon](daemon.md).[^main]
+The [CLI](cmd-mairc.md), [daemon](daemon.md), shim and hook use configuration paths and settings.[^main][^config]
 
 ## Tests
 
-`config_test.go` checks the default settings against `testdata/vectors/config.default.json`.
+Tests in `src/config.rs` check the default settings against `testdata/vectors/config.default.json`.
 Token tests cover the token file operations. Policy tests distinguish missing and empty files,
 verify defaults and normalized names, and reject malformed policies.[^config-test][^tokens-test][^policy-test][^default-json]
 
-[^config]: [internal/config/config.go](../../../internal/config/config.go)
-[^osdata]: [internal/config/osdata.go](../../../internal/config/osdata.go)
-[^tokens]: [internal/config/tokens.go](../../../internal/config/tokens.go)
-[^policy]: [internal/config/policy.go](../../../internal/config/policy.go)
-[^config-test]: [internal/config/config_test.go](../../../internal/config/config_test.go)
-[^tokens-test]: [internal/config/tokens_test.go](../../../internal/config/tokens_test.go)
-[^policy-test]: [internal/config/policy_test.go](../../../internal/config/policy_test.go)
+[^config]: [src/config.rs](../../../src/config.rs)
+[^osdata]: [src/config.rs](../../../src/config.rs)
+[^tokens]: [src/config/tokens.rs](../../../src/config/tokens.rs)
+[^policy]: [src/config/policy.rs](../../../src/config/policy.rs)
+[^config-test]: [src/config.rs](../../../src/config.rs)
+[^tokens-test]: [src/config/tokens.rs](../../../src/config/tokens.rs)
+[^policy-test]: [src/config/policy.rs](../../../src/config/policy.rs)
 [^default-json]: [testdata/vectors/config.default.json](../../../testdata/vectors/config.default.json)
-[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
-[^token-cmd]: [cmd/mairc/token.go](../../../cmd/mairc/token.go)
+[^main]: [src/cli.rs](../../../src/cli.rs)
+[^token-cmd]: [src/cli/token.rs](../../../src/cli/token.rs)

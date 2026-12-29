@@ -4,21 +4,21 @@ title: Hub over HTTPS
 description: A spoke machine sets hub to an https address, keeps a machine token made on the hub, and its shim, hook and CLI talk to the hub's loopback daemon through a TLS proxy such as tailscale serve.
 tags: [hub, spoke, https, machine-token, multi-machine]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
-last_checked_scope: docs/multi-machine.md, docs/protocol.md (HTTP, Auth), internal/config/config.go (hubValue, BaseURL), cmd/mairc/main.go (runStdio, runHook, runConfig, checkSetup), cmd/mairc/token.go, internal/daemon/daemon.go (run, loadTokens), internal/daemon/handler.go (ServeHTTP, authorize, setTokens, serveMCP, serveHook, nameOnMachine, machineSeat), internal/identity/host.go (HostName, HostSeat), internal/shim/shim.go, internal/hook/hook.go (ask)
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: docs/multi-machine.md, docs/protocol.md, src/config.rs, src/cli, src/daemon, src/identity.rs, src/shim.rs, src/hook.rs, scripts/test_spoke.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
   - { id: multi, resource: ../../../docs/multi-machine.md, title: "docs/multi-machine.md" }
   - { id: protocol, resource: ../../../docs/protocol.md, title: "docs/protocol.md" }
-  - { id: config, resource: ../../../internal/config/config.go, title: "internal/config/config.go" }
-  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
-  - { id: token, resource: ../../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
-  - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
-  - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
-  - { id: host, resource: ../../../internal/identity/host.go, title: "internal/identity/host.go" }
-  - { id: shim, resource: ../../../internal/shim/shim.go, title: "internal/shim/shim.go" }
-  - { id: hook, resource: ../../../internal/hook/hook.go, title: "internal/hook/hook.go" }
-  - { id: shimtest, resource: ../../../internal/shim/shim_test.go, title: "internal/shim/shim_test.go" }
+  - { id: config, resource: ../../../src/config.rs, title: "src/config.rs" }
+  - { id: main, resource: ../../../src/cli.rs, title: "src/cli.rs" }
+  - { id: token, resource: ../../../src/cli/token.rs, title: "src/cli/token.rs" }
+  - { id: daemon, resource: ../../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: handler, resource: ../../../src/daemon/http.rs, title: "src/daemon/http.rs" }
+  - { id: host, resource: ../../../src/identity.rs, title: "src/identity.rs" }
+  - { id: shim, resource: ../../../src/shim.rs, title: "src/shim.rs" }
+  - { id: hook, resource: ../../../src/hook.rs, title: "src/hook.rs" }
+  - { id: shimtest, resource: ../../../scripts/test_spoke.py, title: "scripts/test_spoke.py" }
 ---
 
 # Hub over HTTPS
@@ -63,65 +63,57 @@ sequenceDiagram
 
 1. **Serve the hub over HTTPS.** On the hub, `tailscale serve --bg 4747` serves `https://<hub>.<tailnet>.ts.net`
    to the tailnet only and passes each request to `127.0.0.1:4747`.[^multi] The daemon only accepts a loopback
-   `listen` address.[^config] (loopback)
+   `listen` address.[^config]
 2. **A token per spoke.** On the hub, `mairc token add <machine>` prints
    `token for machine <machine> (shown once; the hub keeps only its hash):` and the token. The machine name is the
    spoke's host name, lowercased.[^token][^multi] The hub then asks its daemon to reload and prints
    `in force: the running daemon has reloaded its tokens` or
-   `no daemon is running: the change takes effect when one starts`.[^token] (applied)
+   `no daemon is running: the change takes effect when one starts`.[^token]
 3. **The daemon loads tokens.** It reads the hub token and each machine's SHA-256 from `machines.json`, keeping
-   only valid, unexpired entries. It does this at start, on `POST /v1/reload` and once a minute.[^daemon]
-   (loadTokens, run)[^handler] (serveReload)
+   only valid, unexpired entries. It does this at start, on `POST /v1/reload` and once a minute.[^daemon][^handler]
 4. **Set up the spoke.** Put the token into the file `token` in the spoke's data directory, mode `0600`. Then run
    `mairc config set hub https://<hub>.<tailnet>.ts.net`.[^multi]
 5. **The hub value.** `hub` must be `https://host[:port]` or empty. Otherwise the error is
-   `hub: must be https://host[:port] or empty`.[^config] (hubValue) After a set, `mairc config` normally asks the
-   daemon to reload. On a spoke it skips that, because the settings in force are the hub's.[^main] (runConfig)
-6. **One base URL.** With `hub` set, the base URL is the hub. Otherwise it is `http://` plus `listen`.[^config]
-   (BaseURL) `mairc stdio`, `mairc hook`, `mairc status`, `mairc doctor` and the SDKs use it.[^multi]
+   `hub: must be https://host[:port] or empty`.[^config] After a set, `mairc config` normally asks the
+   daemon to reload. On a spoke it skips that, because the settings in force are the hub's.[^main]
+6. **One base URL.** With `hub` set, the base URL is the hub. Otherwise it is `http://` plus `listen`.[^config] `mairc stdio`, `mairc hook`, `mairc status`, `mairc doctor` and the SDKs use it.[^multi]
 7. **No local daemon.** On a spoke `mairc stdio` passes no start function to the shim, so it never starts a
-   daemon.[^main] (runStdio) `mairc daemon` on a spoke refuses with
-   `hub is set: this machine uses the daemon at <hub>; unset hub to run one here`.[^daemon] (run)
+   daemon.[^main] `mairc daemon` on a spoke refuses with
+   `hub is set: this machine uses the daemon at <hub>; unset hub to run one here`.[^daemon]
 8. **The seat names the machine.** Every seat starts with `@<machine>/`. The machine is the host name, lowercased,
-   with characters outside `a-z 0-9 . -` replaced by `-`, at most 63 characters, or `unknown`.[^host] (HostName,
-   HostSeat)
+   with characters outside `a-z 0-9 . -` replaced by `-`, at most 63 characters, or `unknown`.[^host]
 9. **Authorization.** The hub token is compared in constant time. Any other bearer token is looked up by its
-   SHA-256. A hit names the machine.[^handler] (authorize)
+   SHA-256. A hit names the machine.[^handler]
 10. **What a machine token may do.** `initialize` must carry a seat on that machine, else `403`. A session answers
     only to the token that opened it: to any other token it is `404`. `POST /v1/hook` must carry a seat on that
     machine and no `name`, else `403`, and only names whose seat is on that machine get messages. `/v1/reload` and
-    `/v1/release` answer `403`. `/v1/status` is allowed.[^handler] (ServeHTTP, serveMCP, machineSeat, serveHook,
-    nameOnMachine)[^protocol]
+    `/v1/release` answer `403`. `/v1/status` is allowed.[^handler][^protocol]
 11. **The rest is the same.** The shim and the hook speak the same requests as on one machine. The shim holds
-    `/v1/watch` open through the proxy.[^shim] (watch)[^multi] The test `TestForwardsOverHTTPS` runs the shim
-    against an HTTPS server.[^shimtest]
+    `/v1/watch` open through the proxy.[^shim][^multi] The spoke process test exercises an HTTPS server.[^shimtest]
 
 ## Limits and failure cases
 
 - **An unreachable hub.** Tools answer `mairc daemon unavailable` and the hook prints nothing. Messages wait on
-  the hub.[^multi][^shim] (errUnavailable)[^hook] (ask) The test `TestUnreachableHubIsAnUnavailableDaemon` covers
-  the shim.[^shimtest]
+  the hub.[^multi][^shim][^hook]
 - **A wrong token.** It looks exactly like no daemon: `mairc status` says `not running`.[^multi]
 - **A token made for another machine name.** Status works, but tools fail and the hook is silent.[^multi]
-- **Revoke.** `mairc token revoke <machine>` drops the token and, through `setTokens`, every session it opened.
-  It prints `revoked the token of machine <machine>`.[^token][^handler] (setTokens)
+- **Revoke.** `mairc token revoke <machine>` drops the token and, invalidates the sessions it opened.
+  It prints `revoked the token of machine <machine>`.[^token][^handler]
 - **Rotate the hub token.** `mairc token rotate` writes a new hub token. The old one keeps working for 24 hours,
   only for seats on the hub machine and without reload rights. `--now` refuses it at once.[^token][^protocol]
 - **The proxy must not buffer.** `/v1/watch` is one long request per session.[^multi]
 - **Private CAs.** A certificate from a private CA must be trusted by each client: the system store for `mairc`
   and Python, `NODE_EXTRA_CA_CERTS` for Node.[^multi]
-- **Not yet run for real.** `tailscale serve` between two machines has not been run. The shim, the hook and the
-  address handling were checked against a test HTTPS server.[^multi]
 - **One hub.** If the hub is off, nobody can chat.[^multi]
 
 [^multi]: [docs/multi-machine.md](../../../docs/multi-machine.md)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
-[^config]: [internal/config/config.go](../../../internal/config/config.go)
-[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
-[^token]: [cmd/mairc/token.go](../../../cmd/mairc/token.go)
-[^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)
-[^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
-[^host]: [internal/identity/host.go](../../../internal/identity/host.go)
-[^shim]: [internal/shim/shim.go](../../../internal/shim/shim.go)
-[^hook]: [internal/hook/hook.go](../../../internal/hook/hook.go)
-[^shimtest]: [internal/shim/shim_test.go](../../../internal/shim/shim_test.go)
+[^config]: [src/config.rs](../../../src/config.rs)
+[^main]: [src/cli.rs](../../../src/cli.rs)
+[^token]: [src/cli/token.rs](../../../src/cli/token.rs)
+[^daemon]: [src/daemon.rs](../../../src/daemon.rs)
+[^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
+[^host]: [src/identity.rs](../../../src/identity.rs)
+[^shim]: [src/shim.rs](../../../src/shim.rs)
+[^hook]: [src/hook.rs](../../../src/hook.rs)
+[^shimtest]: [scripts/test_spoke.py](../../../scripts/test_spoke.py)

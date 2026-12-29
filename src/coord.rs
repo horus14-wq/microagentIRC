@@ -1,9 +1,6 @@
-//! Private job notices and peer reviews: storage, daemon boundary and CLI.
-//!
-//! Ports `internal/store/{notices,reviews}.go`, `internal/daemon/{notices,reviews}.go` and
-//! `cmd/mairc/{notices,reviews}.go` for mairc-k83.6. The HTTP layer, session lifetime, token
-//! auth and notice long-poll waits stay in `crate::daemon`; the MCP tasks adapter calls
-//! [`Hub::review_task`]. Times are Unix milliseconds; `ttl` fields are seconds where Go says so.
+//! Handle private notices, reviews and durable tasks for the daemon, CLI and MCP tools.
+//! The daemon owns authentication, session lifetimes and long polling. Stored timestamps
+//! use Unix milliseconds and wire TTL values use seconds.
 
 mod cli;
 mod daemon;
@@ -32,7 +29,7 @@ mod tests {
     use rusqlite::Connection;
     use serde_json::{Map, Value};
 
-    const SCHEMA: &str = include_str!("../internal/store/sql/schema.sql");
+    const SCHEMA: &str = include_str!("../assets/sql/schema.sql");
 
     fn hub() -> Hub {
         let db = Connection::open_in_memory().unwrap();

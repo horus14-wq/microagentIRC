@@ -1,8 +1,6 @@
-//! `mairc doctor`: checks what `mairc install` set up — the daemon, each
-//! configured CLI's MCP entry and hook — and prints one line per check with a
-//! plain-language fix. `--live` additionally runs a CLI once headless. Port of
-//! Go `internal/doctor` (doctor.go + live.go); the probes stay injectable so
-//! every failure message is testable without a daemon, a CLI or a network.
+//! Check daemon access, detect configured clients and suggest a specific fix for each problem.
+//! The optional live check can launch an installed CLI and use its paid credentials.
+//! Injectable probes keep offline tests independent of real installations.
 
 #[cfg(test)]
 mod smoke;
@@ -13,9 +11,7 @@ use std::sync::Arc;
 
 use super::install::status::Status;
 
-/// Probes are the four things the doctor asks the outside world. Production
-/// fills them in cmd/mairc (checkSetup in main.rs).
-/// HealthProbe asks the daemon for /healthz; Ok means it answers.
+/// Test whether the configured daemon answers its health endpoint.
 pub(crate) type HealthProbe = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 /// StatusProbe asks /v1/status with the token; returns (sessions, agents).
 pub(crate) type StatusProbe = Arc<dyn Fn() -> Result<(i32, i32), String> + Send + Sync>;
@@ -512,7 +508,7 @@ pub(crate) fn live_command(cli: &str, prompt: &str) -> Option<Vec<String>> {
 }
 
 // ---------------------------------------------------------------------------
-// cmd/mairc doctor wiring (runDoctor, checkSetup and its probes)
+// Doctor command and setup checks
 
 /// setupCheck is what one doctor check covers: the install scope, the CLIs
 /// (all when only is empty), whether to run each CLI live (asking first
@@ -526,10 +522,8 @@ pub(crate) struct SetupCheck {
     pub after_install: bool,
 }
 
-/// checkSetup runs the doctor's checks and prints one line each; it returns
-/// the doctor's exit code. After an install on a machine that runs its own
-/// daemon (not a hub's spoke), a daemon that is not running yet is not a
-/// problem — Go's checkSetup in cmd/mairc/main.go.
+/// Print the checks and return the doctor exit code.
+/// A local daemon may still be stopped immediately after installation.
 pub(crate) fn check_setup(c: SetupCheck) -> i32 {
     use std::io::Write;
     let p = match crate::config::resolve_paths() {
@@ -1160,8 +1154,7 @@ mod tests {
 
 #[cfg(test)]
 mod live_vectors {
-    //! Ports of internal/doctor/doctor_test.go's live and per-line cases.
-    //! Every probe is injected; no CLI is ever run.
+    //! Exercise live-mode output with injected probes so no installed client runs.
     use super::super::install::status::Status;
     use super::*;
     use std::path::Path;

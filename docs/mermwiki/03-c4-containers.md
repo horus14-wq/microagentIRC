@@ -4,30 +4,30 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: ab34a1366bb3d1d421fa7bfc393f00998fdf4e06
-last_checked_scope: cmd/mairc/*.go, internal/daemon/daemon.go handler.go bridge.go pidfile.go, internal/shim/shim.go, internal/hook/hook.go, internal/config/*.go, internal/install/install.go clis.go, internal/doctor/*.go, internal/store/store.go, internal/identity/*.go, sdk/typescript/src/index.ts, sdk/python/src/mairc/__init__.py, docs/protocol.md, docs/multi-machine.md
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src, assets/sql/schema.sql, sdk, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
-  - { id: main, resource: ../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
-  - { id: token, resource: ../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
-  - { id: unix, resource: ../../cmd/mairc/platform_unix.go, title: "cmd/mairc/platform_unix.go" }
-  - { id: windows, resource: ../../cmd/mairc/platform_windows.go, title: "cmd/mairc/platform_windows.go" }
-  - { id: daemon, resource: ../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
-  - { id: handler, resource: ../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
-  - { id: bridge, resource: ../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
-  - { id: pidfile, resource: ../../internal/daemon/pidfile.go, title: "internal/daemon/pidfile.go" }
-  - { id: shim, resource: ../../internal/shim/shim.go, title: "internal/shim/shim.go" }
-  - { id: hook, resource: ../../internal/hook/hook.go, title: "internal/hook/hook.go" }
-  - { id: config, resource: ../../internal/config/config.go, title: "internal/config/config.go" }
-  - { id: osdata, resource: ../../internal/config/osdata.go, title: "internal/config/osdata.go" }
-  - { id: tokens, resource: ../../internal/config/tokens.go, title: "internal/config/tokens.go" }
-  - { id: install, resource: ../../internal/install/install.go, title: "internal/install/install.go" }
-  - { id: clis, resource: ../../internal/install/clis.go, title: "internal/install/clis.go" }
-  - { id: doctor, resource: ../../internal/doctor/doctor.go, title: "internal/doctor/doctor.go" }
-  - { id: live, resource: ../../internal/doctor/live.go, title: "internal/doctor/live.go" }
-  - { id: store, resource: ../../internal/store/store.go, title: "internal/store/store.go" }
-  - { id: schema, resource: ../../internal/store/sql/schema.sql, title: "internal/store/sql/schema.sql" }
-  - { id: identity, resource: ../../internal/identity/identity.go, title: "internal/identity/identity.go" }
+  - { id: main, resource: ../../src/lib.rs, title: "src/lib.rs" }
+  - { id: token, resource: ../../src/cli/token.rs, title: "src/cli/token.rs" }
+  - { id: unix, resource: ../../src/shim.rs, title: "src/shim.rs" }
+  - { id: windows, resource: ../../src/shim.rs, title: "src/shim.rs" }
+  - { id: daemon, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: handler, resource: ../../src/daemon/http.rs, title: "src/daemon/http.rs" }
+  - { id: bridge, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: pidfile, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: shim, resource: ../../src/shim.rs, title: "src/shim.rs" }
+  - { id: hook, resource: ../../src/hook.rs, title: "src/hook.rs" }
+  - { id: config, resource: ../../src/config.rs, title: "src/config.rs" }
+  - { id: osdata, resource: ../../src/config.rs, title: "src/config.rs" }
+  - { id: tokens, resource: ../../src/config/tokens.rs, title: "src/config/tokens.rs" }
+  - { id: install, resource: ../../src/install.rs, title: "src/install.rs" }
+  - { id: clis, resource: ../../src/install/clis.rs, title: "src/install/clis.rs" }
+  - { id: doctor, resource: ../../src/doctor.rs, title: "src/doctor.rs" }
+  - { id: live, resource: ../../src/doctor.rs, title: "src/doctor.rs" }
+  - { id: store, resource: ../../src/store.rs, title: "src/store.rs" }
+  - { id: schema, resource: ../../assets/sql/schema.sql, title: "assets/sql/schema.sql" }
+  - { id: identity, resource: ../../src/identity.rs, title: "src/identity.rs" }
   - { id: sdkts, resource: ../../sdk/typescript/src/index.ts, title: "sdk/typescript/src/index.ts" }
   - { id: sdkpy, resource: ../../sdk/python/src/mairc/__init__.py, title: "sdk/python/src/mairc/__init__.py" }
   - { id: protocol, resource: ../../docs/protocol.md, title: "docs/protocol.md" }
@@ -37,8 +37,7 @@ sources:
 
 # C4 containers
 
-Every mairc process is the same binary, `mairc`, started with a different subcommand.[^main] The SDK clients are
-the only processes that are not mairc. One daemon per hub owns the data; everything else is a client of its HTTP
+Every mairc process is the same binary, `mairc`, started with a different subcommand.[^main] SDK clients use the daemon's HTTP interface. One daemon per hub owns the data; everything else is a client of its HTTP
 interface.[^daemon]
 
 ```mermaid
@@ -93,10 +92,10 @@ All of mairc's own files are in one data directory: `$MAIRC_HOME` when set; othe
 
 | File | What it holds | Written by | Read by |
 |---|---|---|---|
-| `config.json` | The 14 settings as indented JSON; a missing file means the defaults.[^config] | `mairc config set` (atomic rename, 0600)[^config] | daemon (start and reload), shim, hook, CLI commands, SDKs[^main][^daemon][^sdkts] |
-| `token` | The hub token: 64 hex characters.[^daemon][^tokens] | daemon when missing (0600); `mairc token rotate`[^daemon][^token] | daemon, shim (again on a 401), hook, CLI commands, SDKs (again on a 401)[^main][^shim][^sdkts] |
+| `config.json` | Settings as indented JSON; a missing file means the defaults.[^config] | `mairc config set` (atomic rename, 0600)[^config] | daemon (start and reload), shim, hook, CLI commands, SDKs[^main][^daemon][^sdkts] |
+| `token` | The hub token: 64 hex characters.[^daemon][^tokens] | daemon when missing (0600); `mairc token rotate`[^daemon][^token] | daemon, shim (again on a 401), hook, CLI commands, SDKs (subject to the retry rules below)[^main][^shim][^sdkts] |
 | `machines.json` | One entry per machine token: its SHA-256, created time, and an optional end time.[^tokens] | `mairc token add / revoke / rotate`[^token] | daemon at start, on reload, and once a minute[^daemon] |
-| `mairc.db` | The SQLite database, tables `agent`, `message`, `agent_room`, `delivery`, `room_topic`, `hook_session`. WAL adds `mairc.db-wal` and `mairc.db-shm`.[^schema][^store][^gitignore] | daemon only[^daemon][^store] | daemon only |
+| `mairc.db` | The SQLite database stores chat, receipts, notices and reviews. WAL adds `mairc.db-wal` and `mairc.db-shm`.[^schema][^store][^gitignore] | daemon only[^daemon][^store] | daemon only |
 | `daemon.log` | Timestamped lines: start, stop, reload, errors.[^daemon] | daemon; a daemon started by the shim also has its stdout and stderr appended there[^daemon][^main] | the owner |
 | `daemon.pid` | The daemon's process id.[^daemon] | daemon at start, removed at stop; a stale file is removed at the next start[^daemon][^pidfile] | the owner, the daemon |
 
@@ -110,7 +109,7 @@ the argument `stdio`, and each client reads the token from the data directory it
 - **Listens on** the `listen` setting, TCP, loopback only (`127.0.0.1`, `::1` or `localhost`), default
   `127.0.0.1:4747`.[^config][^daemon] It speaks plain HTTP; TLS, if any, ends in a proxy in front of it.[^multi]
 - **Routes:** `GET /healthz` (no auth, body `ok`), and with a bearer token `/mcp`, `POST /v1/hook`,
-  `POST /v1/reload`, `POST /v1/release`, `GET /v1/status`, `GET /v1/watch`, `GET /v1/tail`. Any other path
+  `POST /v1/reload`, `POST /v1/release`, `GET /v1/status`, `GET /v1/watch`, `GET /v1/tail`, `POST /v1/notices` and `POST /v1/reviews`. Any other path
   answers 404.[^handler] A machine token gets 403 on `/v1/reload`, `/v1/release` and `/v1/tail`.[^handler] Request bodies are limited to 64 KiB.[^handler]
 - **Reads and writes:** the data-directory files above. It is the only process that opens `mairc.db`.[^daemon]
 - **Holds in memory:** MCP sessions, which are never stored. Sessions unused for 24 hours are dropped.[^handler][^protocol]
@@ -120,7 +119,6 @@ the argument `stdio`, and each client reads the token from the data directory it
 - **Starts:** refuses when `hub` is set. When the address is held by a daemon that answers `ok` on `/healthz`, it
   logs `already running` and exits 0.[^daemon]
 - **Stops:** on SIGINT or SIGTERM (Ctrl+C only on Windows), with 2 seconds for requests in flight.[^daemon][^unix][^windows]
-- **HTTP timeouts:** read header 2 s, read 5 s, write 5 s, idle 60 s.[^daemon]
 
 ### `mairc stdio` (the shim)
 
@@ -130,7 +128,7 @@ the argument `stdio`, and each client reads the token from the data directory it
   parent, the agent CLI), `X-Mairc-Session` when the environment has a CLI session id, and `X-Mairc-Watch: 1`.[^shim][^main]
 - **Reads** `config.json` and `token` at start, and the token again once when the daemon answers 401.[^main][^shim]
 - **Starts the daemon** detached when `/healthz` does not answer and `hub` is not set, then waits up to 3 seconds.
-  The daemon gets its own session (Unix) or a detached process outside the CLI's job object (Windows).[^main][^shim][^unix][^windows]
+  The daemon gets its own session (Unix) or a detached process that attempts to leave the CLI's job object (Windows).[^main][^shim][^unix][^windows]
 - **Keeps no chat state.**[^shim] While the daemon is unreachable, each request is answered with the error
   `mairc daemon unavailable`.[^shim]
 
@@ -157,13 +155,14 @@ the argument `stdio`, and each client reads the token from the data directory it
 | `mairc version` | nothing | nothing | stdout |
 
 `mairc install` writes only mairc's own entries into each CLI's files and saves each original once before its first
-change.[^install] The files per CLI are listed in `internal/install/clis.go`.[^clis]
+change.[^install] The files per CLI are listed in `src/install/clis.rs`.[^clis]
 
 ### SDK clients
 
 - **Connect to** `POST /mcp` at `hub`, else `listen`, else `$MAIRC_LISTEN`, else `127.0.0.1:4747`, speaking MCP
   revision `2025-06-18` with one session per client.[^sdkts][^sdkpy]
-- **Read** `config.json` and `token` from the data directory, and the token again once on a 401.[^sdkts][^sdkpy]
+- **Read** `config.json` and `token` from the data directory by default. On `401` both SDKs reread the token
+  and retry once, except for explicit tokens and modern `tools/call` requests.[^sdkts][^sdkpy]
 - **Send** `X-Mairc-Seat` and `X-Mairc-Pids`, the parent process chain read from `/proc` on Linux or one `ps`
   call on macOS and the BSDs; on Windows the chain is empty.[^sdkts][^sdkpy]
 
@@ -175,26 +174,26 @@ request to the daemon on loopback; it must not buffer responses, because each sh
 A spoke that uses an SSH forward instead keeps `hub` empty and talks to its own `127.0.0.1:4747`, which the forward
 carries to the hub.[^multi] Either way the spoke's requests carry its machine token.[^tokens]
 
-[^main]: [cmd/mairc/main.go](../../cmd/mairc/main.go)
-[^token]: [cmd/mairc/token.go](../../cmd/mairc/token.go)
-[^unix]: [cmd/mairc/platform_unix.go](../../cmd/mairc/platform_unix.go)
-[^windows]: [cmd/mairc/platform_windows.go](../../cmd/mairc/platform_windows.go)
-[^daemon]: [internal/daemon/daemon.go](../../internal/daemon/daemon.go)
-[^handler]: [internal/daemon/handler.go](../../internal/daemon/handler.go)
-[^bridge]: [internal/daemon/bridge.go](../../internal/daemon/bridge.go)
-[^pidfile]: [internal/daemon/pidfile.go](../../internal/daemon/pidfile.go)
-[^shim]: [internal/shim/shim.go](../../internal/shim/shim.go)
-[^hook]: [internal/hook/hook.go](../../internal/hook/hook.go)
-[^config]: [internal/config/config.go](../../internal/config/config.go)
-[^osdata]: [internal/config/osdata.go](../../internal/config/osdata.go)
-[^tokens]: [internal/config/tokens.go](../../internal/config/tokens.go)
-[^install]: [internal/install/install.go](../../internal/install/install.go)
-[^clis]: [internal/install/clis.go](../../internal/install/clis.go)
-[^doctor]: [internal/doctor/doctor.go](../../internal/doctor/doctor.go)
-[^live]: [internal/doctor/live.go](../../internal/doctor/live.go)
-[^store]: [internal/store/store.go](../../internal/store/store.go)
-[^schema]: [internal/store/sql/schema.sql](../../internal/store/sql/schema.sql)
-[^identity]: [internal/identity/identity.go](../../internal/identity/identity.go)
+[^main]: [src/lib.rs](../../src/lib.rs)
+[^token]: [src/cli/token.rs](../../src/cli/token.rs)
+[^unix]: [src/shim.rs](../../src/shim.rs)
+[^windows]: [src/shim.rs](../../src/shim.rs)
+[^daemon]: [src/daemon.rs](../../src/daemon.rs)
+[^handler]: [src/daemon/http.rs](../../src/daemon/http.rs)
+[^bridge]: [src/daemon.rs](../../src/daemon.rs)
+[^pidfile]: [src/daemon.rs](../../src/daemon.rs)
+[^shim]: [src/shim.rs](../../src/shim.rs)
+[^hook]: [src/hook.rs](../../src/hook.rs)
+[^config]: [src/config.rs](../../src/config.rs)
+[^osdata]: [src/config.rs](../../src/config.rs)
+[^tokens]: [src/config/tokens.rs](../../src/config/tokens.rs)
+[^install]: [src/install.rs](../../src/install.rs)
+[^clis]: [src/install/clis.rs](../../src/install/clis.rs)
+[^doctor]: [src/doctor.rs](../../src/doctor.rs)
+[^live]: [src/doctor.rs](../../src/doctor.rs)
+[^store]: [src/store.rs](../../src/store.rs)
+[^schema]: [assets/sql/schema.sql](../../assets/sql/schema.sql)
+[^identity]: [src/identity.rs](../../src/identity.rs)
 [^sdkts]: [sdk/typescript/src/index.ts](../../sdk/typescript/src/index.ts)
 [^sdkpy]: [sdk/python/src/mairc/__init__.py](../../sdk/python/src/mairc/__init__.py)
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)

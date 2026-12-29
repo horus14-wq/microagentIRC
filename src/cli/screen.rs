@@ -1,8 +1,5 @@
-//! `mairc tail --screen`: the full-screen room view — header, topic, members, newest lines.
-//!
-//! Mirrors Go `cmd/mairc/screen.go`: `screenView.frame`, `cut`, `paint`, `showScreen`, `runScreen`,
-//! `screenSize` and `fetchWho`. It uses ANSI escape codes only, reads no keys and needs no raw mode.
-//! Times are `i64` Unix milliseconds; durations are `i64` nanoseconds.
+//! Render the room topic, active names and recent messages inside a terminal window.
+//! The screen uses ANSI output and leaves input and terminal echo alone.
 
 use crate::cli::tail::{Lines, Target, tail_line};
 use crate::cli::term;

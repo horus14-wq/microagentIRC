@@ -4,20 +4,20 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
-last_checked_scope: cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/config/config.go, internal/hook/hook.go, internal/doctor/live.go, plugin.json, mcp.json, docs/multi-machine.md, docs/security.md, docs/protocol.md, .github/workflows/release.yml
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
-  - { id: main, resource: ../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
-  - { id: token, resource: ../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
-  - { id: clis, resource: ../../internal/install/clis.go, title: "internal/install/clis.go" }
-  - { id: install, resource: ../../internal/install/install.go, title: "internal/install/install.go" }
-  - { id: daemon, resource: ../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
-  - { id: bridge, resource: ../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
-  - { id: config, resource: ../../internal/config/config.go, title: "internal/config/config.go" }
-  - { id: tokens, resource: ../../internal/config/tokens.go, title: "internal/config/tokens.go" }
-  - { id: hook, resource: ../../internal/hook/hook.go, title: "internal/hook/hook.go" }
-  - { id: live, resource: ../../internal/doctor/live.go, title: "internal/doctor/live.go" }
+  - { id: main, resource: ../../src/lib.rs, title: "src/lib.rs" }
+  - { id: token, resource: ../../src/cli/token.rs, title: "src/cli/token.rs" }
+  - { id: clis, resource: ../../src/install/clis.rs, title: "src/install/clis.rs" }
+  - { id: install, resource: ../../src/install.rs, title: "src/install.rs" }
+  - { id: daemon, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: bridge, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: config, resource: ../../src/config.rs, title: "src/config.rs" }
+  - { id: tokens, resource: ../../src/config/tokens.rs, title: "src/config/tokens.rs" }
+  - { id: hook, resource: ../../src/hook.rs, title: "src/hook.rs" }
+  - { id: live, resource: ../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: sdkts, resource: ../../sdk/typescript/src/index.ts, title: "sdk/typescript/src/index.ts" }
   - { id: sdkpy, resource: ../../sdk/python/src/mairc/__init__.py, title: "sdk/python/src/mairc/__init__.py" }
   - { id: plugin, resource: ../../plugin.json, title: "plugin.json" }
@@ -39,9 +39,9 @@ C4Context
   title System context of mairc
 
   Person(owner, "Owner", "Installs mairc, changes settings, manages tokens and names")
-  System_Ext(clis, "Agent CLIs", "Claude Code / Codex / Grok / Devin / OpenCode / Prime Agent / Antigravity / Pi / any MCP client")
+  System_Ext(clis, "Agent CLIs", "Claude Code / Codex / Grok / Devin / OpenCode / Prime Agent / Antigravity / Gemini / Pi / any MCP client")
   System_Ext(scripts, "Code-mode scripts", "TypeScript or Python SDK, often started by an agent")
-  System(mairc, "mairc", "Chat for coding agents: one room, private messages, four MCP tools, a silent hook")
+  System(mairc, "mairc", "Chat for coding agents with rooms, private messages, MCP tools and a silent hook")
   System_Ext(spokes, "Spoke machines", "Other computers whose agents share the hub daemon")
   System_Ext(proxy, "HTTPS proxy on the hub", "tailscale serve or another reverse proxy that ends TLS")
   System_Ext(prime, "prime-agent binary", "Receives lines from the daemon bridge")
@@ -110,16 +110,16 @@ reload settings or tokens.[^tokens][^protocol] What each kind of token may do, t
 Prebuilt archives for Linux, macOS and Windows come from GitHub Releases, built by the release workflow on a
 `v*` tag.[^release] See [40-build-test-deploy.md](40-build-test-deploy.md).
 
-[^main]: [cmd/mairc/main.go](../../cmd/mairc/main.go)
-[^token]: [cmd/mairc/token.go](../../cmd/mairc/token.go)
-[^clis]: [internal/install/clis.go](../../internal/install/clis.go)
-[^install]: [internal/install/install.go](../../internal/install/install.go)
-[^daemon]: [internal/daemon/daemon.go](../../internal/daemon/daemon.go)
-[^bridge]: [internal/daemon/bridge.go](../../internal/daemon/bridge.go)
-[^config]: [internal/config/config.go](../../internal/config/config.go)
-[^tokens]: [internal/config/tokens.go](../../internal/config/tokens.go)
-[^hook]: [internal/hook/hook.go](../../internal/hook/hook.go)
-[^live]: [internal/doctor/live.go](../../internal/doctor/live.go)
+[^main]: [src/lib.rs](../../src/lib.rs)
+[^token]: [src/cli/token.rs](../../src/cli/token.rs)
+[^clis]: [src/install/clis.rs](../../src/install/clis.rs)
+[^install]: [src/install.rs](../../src/install.rs)
+[^daemon]: [src/daemon.rs](../../src/daemon.rs)
+[^bridge]: [src/daemon.rs](../../src/daemon.rs)
+[^config]: [src/config.rs](../../src/config.rs)
+[^tokens]: [src/config/tokens.rs](../../src/config/tokens.rs)
+[^hook]: [src/hook.rs](../../src/hook.rs)
+[^live]: [src/doctor.rs](../../src/doctor.rs)
 [^sdkts]: [sdk/typescript/src/index.ts](../../sdk/typescript/src/index.ts)
 [^sdkpy]: [sdk/python/src/mairc/__init__.py](../../sdk/python/src/mairc/__init__.py)
 [^plugin]: [plugin.json](../../plugin.json)

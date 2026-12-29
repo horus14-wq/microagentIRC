@@ -1,8 +1,5 @@
-//! `mairc tail --human`: the attention digest — open reports grouped by room and correlation.
-//!
-//! Mirrors Go `cmd/mairc/human.go`: `quietHours`, `attentionView` (`apply`, `expire`, `frame`) and
-//! `runHuman`. Times are `i64` Unix milliseconds; ages print like `time.Duration.String` for whole
-//! seconds and minutes.
+//! Group outstanding structured messages for the human tail view.
+//! Expire reports before drawing and honor quiet hours in local wall time.
 
 use crate::cli::go_duration_secs;
 use crate::cli::screen;
@@ -17,7 +14,6 @@ use std::io::Write;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// `screenKeep` is how many attention items the view keeps (shared with `screen.go`).
 use super::screen::SCREEN_KEEP;
 
 /// `quietHours` compares local wall minutes so both occurrences of a repeated hour are quiet.
@@ -389,7 +385,7 @@ mod tests {
         assert!(ok && q.start == 7 * 60 && q.end == 22 * 60);
     }
 
-    /// `attentionLine` builds the tail-line JSON of Go's human_test.go.
+    /// Build one synthetic tail event for the attention view.
     fn attention_line(room: &str, sender: &str, body: &str) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
             "room": room,

@@ -11,36 +11,30 @@ Work items: beads in `.beads/` (prefix `mairc`). **Each bead is self-contained: 
 ## Hard rules
 
 1. **No scope creep.** Build what the bead says. `plan.md` §1 lists what is out of scope; do not add it.
-2. **`internal/core/core.go` is the contract.** Build against its types and interfaces and against fakes, not
-   against another package's concrete types. Change it only if your bead says so, together with `plan.md`, and
-   say so in the commit message.
-3. **Rust migration** ([plan](docs/rust-migration.md)). Keep the Go reference working until the
-   cutover gates pass. Go uses only `modernc.org/sqlite` outside the standard library. Rust uses
-   reviewed, locked dependencies in Cargo.toml. Keep wire formats and public text identical.
-   Use module docs, document public Rust items and keep platform-specific calls isolated.
-   No generated protocol, global mutable state or startup side effects.
+2. **The contract lives in `src/core.rs`, [the protocol](docs/protocol.md) and `testdata/vectors/`.**
+   Change it only when the bead requires that change. Update `plan.md`, the protocol and affected
+   vectors together and describe the contract change in the commit message.
+3. **Rust.** Use reviewed dependencies in `Cargo.toml` and commit `Cargo.lock`. Keep bundled SQLite
+   compatible with existing installations. Review changes to the direct dependency list in
+   `scripts/check-dependencies.py`, licenses and platform imports. Keep OS calls isolated and
+   avoid generated protocols, global mutable state and startup side effects.
 4. **User-visible strings are exact.** Tool names, descriptions, result lines and error texts are given verbatim
    in the beads. Tests assert them byte for byte.
 5. **Stay in your package.** A bead names the files it owns. Touch other packages only where the bead says.
 6. Never delete another agent's work, never force-push, never rewrite history. Branch `main` only.
-7. **Comments.** Every package or module has a doc comment (Go `// Package x` or `// Command mairc`; TypeScript a
-   `/** ... @packageDocumentation */` block atop the entry file; Python a module docstring). Every exported or
-   public item has one too: Go starting with its name, TSDoc on each export and public member (constructors
-   included), Python docstrings on names without a leading `_`. The first sentence is a one-line summary of about
-   fifteen words. Then say what the signature cannot: preconditions, side effects, ownership, concurrency, units,
-   limits and how it fails (Go: the sentinel errors; TypeScript: "Throws `MaircError` when ..."; Python: a
-   `Raises:` section). Never restate the name or type. Comments in bodies explain why, not what: no history,
-   design journals or rule tables. Cite a bead id or `plan.md §n` only while it still points at what the comment
-   says; `TODO` only as `TODO(mairc-xxx):` naming an open bead. Plain English; never name other private projects.
-   Checked by golangci-lint (revive `exported`, `package-comments`) and ruff (`D1`); TypeScript is checked by hand.
+7. **Comments.** Add module docs and document public items. Use Rust `//!` and `///`, TSDoc on each export
+   and public member including constructors, and Python docstrings on public names. Write a short one-line
+   summary, then explain preconditions, side effects, ownership, concurrency, units, limits and failure modes
+   as needed. Keep a `@packageDocumentation` block on the TypeScript entry file. Use Ruff D1 for Python.
+   Explain decisions in body comments. Keep references current and use `TODO(mairc-xxx):` only for open beads.
+   Use plain English and keep unrelated private projects out of comments.
 8. **The wiki.** A bead that changes the subject of a page in `docs/mermwiki/` updates that page and its
-   `last_checked_commit` (`TestMermwikiSourcesFootnotesAndLinks` checks its sources, footnotes and links).
+   `last_checked_commit`. Run `python3 scripts/check_wiki.py` to check sources, footnotes and links.
 
 ## Toolchain
 
-Use Go 1.27.5 or newer. With `GOTOOLCHAIN=auto`, `go.mod` selects the minimum version.
-Build with `CGO_ENABLED=0`.
-Use Rust edition 2024 with the checked-in lockfile. On the shared VPS use
+Use Rust edition 2024, Rust 1.100 or newer, a C compiler for bundled SQLite and the checked-in lockfile.
+On the shared VPS use
 `scripts/rch-mairc` for compilation and tests. Only `scripts/clippy-mairc` uses local Clippy slots.
 Never point a candidate at the live hub. Run installer checks through `scripts/verify-release.py`
 or `scripts/parity.py check` with disposable HOME, USERPROFILE, application data and daemon paths.
@@ -49,12 +43,21 @@ or `scripts/parity.py check` with disposable HOME, USERPROFILE, application data
 ## Before every push
 
 ```sh
-gofumpt -l . && go vet ./... && golangci-lint run && go test -race -count=1 ./...
+cargo fmt --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo test --locked --lib daemon::http::tests::private_delivery_and_hook_binding_survive_restart -- --exact
+python3 scripts/check-dependencies.py
+python3 scripts/check_wiki.py
+python3 scripts/parity.py ledger --verify
+python3 -m unittest scripts.test_notify_checks
 ```
 
-All four clean. Rust changes also require rustfmt, workspace Clippy on all targets with
-warnings denied, library tests and a focused regression check. Run mixed-binary checks
-in disposable homes. Tests are table-driven, use a fake clock and a temporary database, and never sleep.
+Use the VPS wrappers above on the shared host. Run one remote Cargo command at a time. For release
+evidence use a clean Git SHA with `--base HEAD --clean-overlay --no-overlay --` before the Cargo arguments.
+Run process and SDK checks on a staged release binary. Keep mixed-binary checks in disposable homes.
+Use table-driven tests, fake clocks, barriers and temporary databases. Never sleep to synchronize tests.
+See [the migration record](docs/rust-migration.md) for the last Go baseline and rollback procedure.
 
 ## Beads
 

@@ -14,7 +14,7 @@ import unittest
 from parity import check_binary, child_env, quiet_port
 
 ROOT = Path(__file__).resolve().parents[1]
-HARNESS = ROOT / "internal/install/testdata"
+HARNESS = ROOT / "assets/install/testdata"
 JOIN = "irc: call irc_name to join"
 
 

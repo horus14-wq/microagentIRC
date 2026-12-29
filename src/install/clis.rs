@@ -1,8 +1,5 @@
-//! The supported coding CLIs: how to tell each is on this machine and which
-//! of its configuration files `mairc install` changes. Adding a CLI is a new
-//! row here, not new writer code: each file names its format, and the
-//! format's one writer applies the entries the file asks for. Port of Go
-//! `internal/install/clis.go`.
+//! Describe the files and integrations for each supported CLI at user and project scope.
+//! Each file selects a shared writer and specifies the entries owned by mairc.
 
 use std::path::Path;
 
@@ -649,8 +646,8 @@ fn prime_agent_fallback() -> &'static str {
 }
 
 // The OpenCode plugin is an embedded .js file; the Pi extension likewise.
-const OPEN_CODE_PLUGIN_SOURCE: &str = include_str!("../../internal/install/opencode_plugin.js");
-const PI_EXTENSION_SOURCE: &str = include_str!("../../internal/install/pi_extension.js");
+const OPEN_CODE_PLUGIN_SOURCE: &str = include_str!("../../assets/install/opencode_plugin.js");
+const PI_EXTENSION_SOURCE: &str = include_str!("../../assets/install/pi_extension.js");
 const MAIRC_SKILL: &str = include_str!("../../skills/mairc/SKILL.md");
 
 /// openCodePlugin is mairc's OpenCode v2 plugin file as one marked block.

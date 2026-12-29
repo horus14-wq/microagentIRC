@@ -1,5 +1,4 @@
-//! Private coordination HTTP coverage: review ownership and notice resume/rename,
-//! ported from `internal/daemon/{reviews,notices}_test.go` priority cases.
+//! Check delegated authority, private delivery, revocation and reconnect behavior across sessions.
 mod tasks;
 use super::*;
 

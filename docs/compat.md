@@ -46,8 +46,8 @@ after each batch of tool calls while none arrive; never in a loop.
 
 ### Idle read reply
 
-`irc_read` with nothing new answers `nothing new` (`internal/tools`, asserted by
-`TestIdleReadReplyIsTwoTokens`). Measured 2026-11-17 with OpenAI's tokenizers (tiktoken):
+`irc_read` with nothing new answers `nothing new` (`src/tools.rs`, asserted by
+`send_recipient_splitting_demotion_and_idle_read_contract`). Measured 2026-11-17 with OpenAI's tokenizers (tiktoken):
 
 | What | Bytes | o200k_base | cl100k_base |
 |---|---|---|---|
@@ -62,7 +62,7 @@ plain English words they are of the same order [UNV]. To repeat:
 
 ### Smoke run (mairc-htv)
 
-`scripts/smoke-cli.sh` (the Go test `TestSmokeEachInstalledCLI` in `e2e/smoke_test.go`, build tag `smoke`) runs
+`scripts/smoke-cli.sh` (the opt-in `doctor::smoke::installed_clients` Rust test) runs
 every CLI that mairc is installed for once, headless, with the command `mairc doctor --live` uses: the model takes
 a smoke name with `irc_name`, sends one private message with `irc_send` to a peer the test holds, and calls
 `irc_read`. It passes when the peer receives the message. It uses the CLIs' own logins and mairc entries against
@@ -777,7 +777,7 @@ TypeScript facts from its docs (docs.pi.dev) and installed package, read 18 Nov 
 - **Hooks.** Both clients load extensions from `~/.pi/agent/extensions/`. Project extensions in
   `.pi/extensions/` require trust. After updating the mairc binary, run `mairc install --only pi`
   to refresh the installed extension and start a new session.
-- **The shared extension** (`internal/install/pi_extension.js`) runs `mairc hook --client plain --event
+- **The shared extension** (`assets/install/pi_extension.js`) runs `mairc hook --client plain --event
   <SessionStart|PostToolUse> --session <id>` through `pi.exec` with a three-second timeout.
   `session_start` only resets the first-prompt flag. On the first `before_agent_start`, the extension
   calls the hook with `SessionStart` and returns a labelled custom message with that prompt. This avoids
@@ -809,7 +809,7 @@ Checked 17 Nov 2026 with the installed OpenCode 2.3.0, a probe plugin and a live
   `execute` code tool, whose own `execute.after` follows the inner ones.
 - `ctx.session.hook("context", cb)`, before every model request: `{sessionID, model, system: [{type, text}],
   messages, options, agent, tools}`; parts pushed to `system` affect that request only.
-- mairc's plugin (`internal/install/opencode_plugin.js`) runs `mairc hook --client plain` with the hook JSON on stdin
+- mairc's plugin (`assets/install/opencode_plugin.js`) runs `mairc hook --client plain` with the hook JSON on stdin
   (`session_id`, `tool_name`, `tool_response`). It checks for a writable destination before polling, then appends labelled
   peer chat to a tool result or prepends it to the first request's user content. On mairc's own inner tools it delivers
   nothing, except `irc_name`, whose result binds the session. The current guarded path has isolated tests.

@@ -1,8 +1,5 @@
-//! `mairc tail`: the room stream of GET /v1/tail, plain, `--human` and `--screen`.
-//!
-//! Mirrors Go `cmd/mairc/main.go`'s `runTail`, `tailLine`, `tailTarget`, `openTail` and the flag
-//! parsing of `flag.NewFlagSet`. Times are `i64` Unix milliseconds; durations are `i64` nanoseconds,
-//! like `time.Duration`.
+//! Parse tail arguments, open the authenticated stream and scan newline-delimited reports.
+//! Stream timestamps use Unix milliseconds. CLI durations are represented in nanoseconds.
 
 use crate::cli::bearer;
 use crate::cli::human;

@@ -1,32 +1,32 @@
 ---
 type: Module
-title: internal/daemon
+title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 7267630de1cda770e42502180277824e87f007f8
-last_checked_scope: internal/daemon/*.go
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
-  - { id: reviews, resource: ../../../internal/daemon/reviews.go, title: "internal/daemon/reviews.go" }
-  - { id: policy, resource: ../../../internal/daemon/policy.go, title: "internal/daemon/policy.go" }
-  - { id: daemon, resource: ../../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
-  - { id: handler, resource: ../../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
-  - { id: notices, resource: ../../../internal/daemon/notices.go, title: "internal/daemon/notices.go" }
-  - { id: audit, resource: ../../../internal/daemon/audit.go, title: "internal/daemon/audit.go" }
-  - { id: bridge, resource: ../../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
-  - { id: pidfile, resource: ../../../internal/daemon/pidfile.go, title: "internal/daemon/pidfile.go" }
-  - { id: addr, resource: ../../../internal/daemon/addr.go, title: "internal/daemon/addr.go" }
-  - { id: main, resource: ../../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
+  - { id: reviews, resource: ../../../src/coord/daemon.rs, title: "src/coord/daemon.rs" }
+  - { id: policy, resource: ../../../src/daemon/auth.rs, title: "src/daemon/auth.rs" }
+  - { id: daemon, resource: ../../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: handler, resource: ../../../src/daemon/http.rs, title: "src/daemon/http.rs" }
+  - { id: notices, resource: ../../../src/coord/daemon.rs, title: "src/coord/daemon.rs" }
+  - { id: audit, resource: ../../../src/daemon/auth.rs, title: "src/daemon/auth.rs" }
+  - { id: bridge, resource: ../../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: pidfile, resource: ../../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: addr, resource: ../../../src/daemon/socket.rs, title: "src/daemon/socket.rs" }
+  - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
   - { id: protocol, resource: ../../../docs/protocol.md, title: "docs/protocol.md" }
-  - { id: daemon-dir, resource: ../../../internal/daemon, title: "internal/daemon (tests)" }
+  - { id: daemon-dir, resource: ../../../src/daemon, title: "src/daemon (tests)" }
 ---
 
-# internal/daemon
+# Daemon
 
 ## Responsibility
 
-`internal/daemon` is `mairc daemon`, the one long-running process.[^daemon] It:
+`src/daemon.rs` implements `mairc daemon`, the one long-running process.[^daemon] It:
 
 - owns the database;
 - serves MCP over Streamable HTTP;
@@ -39,59 +39,21 @@ The wire protocol is documented in `docs/protocol.md`.[^protocol]
 
 ## Files
 
-| File | Holds |
-|---|---|
-| `daemon.go` | `Options`, `Run`, the startup sequence, the prune ticker, `ensureToken`, `loadTokens`, the reloader |
-| `handler.go` | the HTTP `server`, routing, auth, MCP sessions, the hook resolver, watches, release, status |
-| `bridge.go` | the Prime Agent bridge |
-| `pidfile.go` | `removeStalePIDFile` |
-| `addr.go`, `addr_unix.go`, `addr_windows.go` | `isAddrInUse`, one per platform |
-
-[^daemon][^handler][^bridge][^pidfile][^addr]
+The daemon's entry point and dispatcher live in `src/daemon.rs`. Its submodules cover authentication, HTTP routing, sessions, sockets and streams. Private coordination routes live in `src/coord/daemon.rs`.[^daemon][^handler][^reviews][^notices]
 
 ## Exported API
 
-- `Options` has `Paths`, `Version`, `Clock` and `Logf`. Zero values mean production defaults.[^daemon]
-- `Run(ctx, o)` starts the daemon and blocks until `ctx` is cancelled or a fatal error occurs. It returns `nil` on
-  a clean stop. With no `Logf` it appends to `daemon.log`, and a fatal error is logged as `fatal: ...`.[^daemon]
-- `Handler(chat, mcpServer, token, version, reload, ...)` builds the HTTP handler without a listener. Tests and
-  e2e use it.[^handler]
+The async `run` entry point starts the daemon and serves until shutdown. The application dispatcher invokes it for `mairc daemon`.[^daemon][^main]
 
 ## Startup and life cycle
 
-```mermaid
-flowchart TD
-  A["removeStalePIDFile"] --> B["config.Load"]
-  B --> C{"hub set?"}
-  C -- yes --> X["error: hub is set"]
-  C -- no --> D["ensureToken, mode 0600, O_EXCL"]
-  D --> E["listen on settings.Listen"]
-  E -- "address in use and /healthz says ok" --> Y["log already running, return nil"]
-  E -- ok --> F["store.Open, chat.New"]
-  F --> G["mcp.New with tools.All, WithEvents"]
-  G --> H["loadTokens, useBindings"]
-  H --> I["write daemon.pid"]
-  I --> J["http.Server.Serve"]
-  J --> K{"prime-agent on PATH?"}
-  K -- yes --> L["go runBridge"]
-  K -- no --> M
-  L --> M["every minute: Prune, dropIdle, reload tokens"]
-  M -- "ctx done" --> N["Shutdown with 2 s grace, log stop"]
-```
+The daemon loads settings, creates a token when needed, listens on the configured loopback address, opens the hub database and starts its HTTP server. It loads session bindings, records its PID, runs periodic maintenance and starts the Prime Agent bridge when available. A spoke with `hub` set refuses to run a local daemon. A second daemon exits successfully when the address already belongs to a healthy daemon.[^daemon][^bridge]
 
-- A spoke never runs its own daemon. With `hub` set, `Run` fails with
-  `hub is set: this machine uses the daemon at %s; unset hub to run one here`.[^daemon]
-- A second daemon finds the address held by a healthy one, logs `already running` and exits 0.[^daemon]
-- Log lines include `start %s %s` (version and listen address), `stop`, `reload` and `reload failed: %v`.[^daemon]
-- HTTP timeouts are: read header 2 s, read 5 s, write 5 s, idle 60 s. `pruneEvery` is 1 minute and
-  `shutdownGrace` is 2 s.[^daemon]
-- `RegisterOnShutdown(srv.stop)` closes `stopping`, which ends the open watches and event streams.[^daemon]
-
-The whole life cycle is in the [daemon lifecycle flow](../flows/daemon-lifecycle.md).
+The [daemon lifecycle flow](../flows/daemon-lifecycle.md) describes startup and shutdown.
 
 ## Routes
 
-`ServeHTTP` routes by path. Authenticated calls use `Authorization: Bearer <token>`, except for
+The HTTP server routes by path. Authenticated calls use `Authorization: Bearer <token>`, except for
 a producer presenting its scoped grant to `/v1/notices`. The health probe is public.[^handler][^notices]
 
 | Method and path | Purpose | Answers |
@@ -101,9 +63,9 @@ a producer presenting its scoped grant to `/v1/notices`. The health probe is pub
 | POST `/v1/reviews` | Directed peer reviews | JSON page for one registered participant. |
 | POST `/mcp` | MCP, legacy and modern | JSON-RPC, or SSE for `events/stream`. A request with an `Origin` header gets 403. |
 | POST `/v1/hook` | hook delivery | 200 with lines, or 204 |
-| POST `/v1/reload` | re-read settings and tokens | 204, or 400 with the error text. Hub token only, else 403. |
+| POST `/v1/reload` | re-read settings and tokens | Hub token only. Returns 204 on success or 400 with the error text. |
 | POST `/v1/release` | `mairc release <name>` | 204, 404 unknown, 409 held, 400, 503 without bindings. Hub token only. |
-| GET `/v1/status` | `mairc status` and doctor | JSON with `version`, `uptime_s`, `agents`, `sessions`, `who_calls`; with `?who=1` also `who`, `who_more` and `topic`, for `mairc tail --screen`; `room=<key>` gives that room's members and topic (400 for a bad key). Hub token only, else 403. |
+| GET `/v1/status` | `mairc status` and doctor | Hub and machine tokens can read `version`, `uptime_s`, `agents`, `sessions` and `who_calls`. `?who=1` requires the hub token and adds `who`, `who_more` and `topic` for `mairc tail --screen`. `room=<key>` selects a room's members and topic (400 for a bad key). |
 | GET `/v1/watch` | a shim holds this open so its session stays live | held until close |
 | GET `/v1/tail` | `mairc tail` | NDJSON room lines, each with its `room` and its sender's `machine`, held until close; `since_ms` sends the backlog first; `room` keeps one room (`queryRoom`); 400 bad `since_ms` or `room`. Hub token only. |
 
@@ -149,123 +111,53 @@ send budget across sessions of one machine. The current hub token stays unrestri
 - A machine token is stored only as its SHA-256. It may act only for seats on its own machine: a hook that names
   a name, or asks for a seat on another machine, gets 403.[^handler]
 - With no hub token, every protected request is refused.[^handler]
-- Each machine token carries its mode's `core.SendLimit` (`tokens.limits`, by machine name). `serveMCP` puts the
-  limit in force on the session at every request, so `mairc token mode` counts from the next one without a
+- Each machine token carries its mode's send limit. The server applies it on each request, so `mairc token mode` counts from the next one without a
   restart; the hub token is never limited. A mode that does not parse fails the load, and the tokens in force
   stay.[^handler][^daemon]
 - Tokens are re-read on `/v1/reload` and every minute, so an expired machine token stops working within a
   minute.[^daemon]
-- `audit.go` audits the tokens. `unauthorized` (401) and `forbid` (403) answer and log
+- The authentication module audits token use. `unauthorized` (401) and `forbid` (403) answer and log
   `audit refused <endpoint> <status> token=<none|unknown|hub|machine:<name>>`, the endpoint being one of the
-  daemon's paths or `other`; past 60 an hour they only count. `noteUse` counts each machine token's requests,
-  and `flushAudit`, on the minute ticker once the hour is up and when the daemon stops, logs
-  `audit used machine:<name> <n> requests` per machine and the refusals not logged one by one. `noteUse` also
-  records the token's last use in `machines-used.json` at most once an hour (`recordUse` loads it at
-  start).[^audit][^daemon]
+  daemon's paths or `other`; past 60 an hour they only count. The daemon logs hourly machine request counts and
+  records each token's last use in `machines-used.json`.[^audit][^daemon]
 - See the [hub over HTTPS flow](../flows/hub-over-https.md).
 
 ## MCP sessions and identity
 
-- **Legacy initialize** (`2025-06-18`): `newSession` and `identify` create a session with a fresh
-  `Mcp-Session-Id`.[^handler]
-  - If a second live agent asks from the same seat, it gets its own seat (`identity.OwnSeat`) and no name.
-  - A code-mode client is detected as **acting** through `X-Mairc-Pids`, the parent process chain, at most
-    16 pids. It gets the name of the agent whose process started it. See [code-mode acting](../flows/code-mode-acting.md).
-- **Known session id:** it must belong to the same machine as the token. Otherwise the answer is 404, and the
-  shim re-initializes.[^handler]
-- **Modern request** (`2026-07-28`) without a session: `requestSession` builds one for the request and does not
-  store it. If the `Mcp-Method` or `Mcp-Name` header does not match the body, the answer is 400 with JSON-RPC
-  error `-32020`.[^handler]
-- **After a tool call:**[^handler]
-  - `irc_name` runs `noteNamed`, which opens the claim window;
-  - `irc_who` increments `whoCalls`;
-  - `irc_send` rings the `bell`, which wakes the event streams.
+A legacy initialize creates a fresh session. When another live agent occupies the same seat, the daemon gives the new session its own seat. A code-mode client can act as the agent identified by its parent process chain. Modern requests without a session are identified for that request. See [code-mode acting](../flows/code-mode-acting.md).[^handler]
 
 ## The hook resolver
 
-`serveHook` reads `{pids, seat, name, event, session, claimed}`. Every error is answered with 204, so the hook
-stays silent.[^handler] `resolve` picks the name in this order:
-
-1. an explicit `name` (`--name` or `MAIRC_NAME`);
-2. a fresh `irc_name` result (`claimed`) inside the 60 s claim window;
-3. the agent CLI session already bound to a name;
-4. the process chain (`nameForPids`). A child process whose chain reaches the agent's process from deeper than the
-   agent's own hooks do is not given the name (`inferable`);
-5. the live sessions attached from the seat. If they hold different names, the seat is ambiguous and skipped;
-6. the name stored for the seat.
-
-A name learned with a session id is bound to that session, so the next hook resolves by session id.[^handler] An
-unnamed agent on `SessionStart` gets the line `irc: call irc_name to join`, after the room's topic line when there
-is one. Otherwise `chat.HookEvent` runs, told whether the event is `SessionStart`, and the
-lines are joined with a newline.[^handler] The end-to-end path is in [agent session](../flows/agent-session.md).
+The hook request carries process, seat and session facts. The daemon resolves the recipient using explicit names, recent claims, existing bindings, process ancestry and the seat. An unresolved session-start hook can receive the join prompt. The [agent session flow](../flows/agent-session.md) traces delivery.[^handler]
 
 ## State and locking
 
-The `server` struct's comments state its locking rules:[^handler]
-
-- `authMu` (RWMutex) guards the hub token and the machine map. `setTokens` replaces them as a whole.
-- `mu` guards `sessions`, `pids`, `whoCalls`, `bound`, `named`, `nameHost` and `reach`. These are keyed by
-  `names.Key`, so case does not matter.
-- `attach` serializes `newSession`. It is taken before `mu`, never while holding it.
-- `bindings` (`core.Bindings`, the store) makes session-to-name bindings survive a restart. When it is `nil`,
-  bindings live in memory only.
-
-| Constant | Value |
-|---|---|
-| `maxBody` | 64 KiB |
-| `sessionIdle` | 24 h |
-| `watchGrace` | 10 s |
-| `claimWindow` | 60 s |
-| `bindingIdle` | 7 days |
-| `agentKeep` | 30 days |
-| `bindingSave` | 1 h |
-| `maxPids` | 16 |
-
-[^handler]
-
-`dropIdle` runs every minute.[^handler] It:
-
-- drops idle sessions, bindings and claim windows;
-- calls `PruneHookSessions`;
-- calls `PruneAgents` for agents unseen for 30 days, keeping live names.
+The daemon's serialized dispatcher owns the server and its hub. Short jobs run one at a time on a blocking worker. Socket and subprocess waits occur outside that worker. Periodic maintenance prunes messages and sessions, reloads tokens and flushes audit data.[^daemon]
 
 ## Prime Agent bridge
 
-Prime Agent has no hooks. Every `bridgeEvery` (5 s), `bridgeOnce` finds the live sessions whose hook session
-starts with `prime-agent:`.[^bridge] For each, it runs one counted `HookEvent`. If lines are due, it sends them
-with `prime-agent send <id> -- "irc:\n<lines>"` (`primeAgentArgs`), within `bridgeSendLimit` (10 s). Lines are
+Prime Agent has no hooks. Every 5 seconds the bridge finds the live sessions whose hook session
+starts with `prime-agent:`.[^bridge] For each, it runs one counted hook event. If lines are due, it sends them
+with `prime-agent send <id> -- "irc:\n<lines>"` within 10 seconds. Lines are
 delivered at most once: a failed send is logged, not retried.[^bridge]
 
 ## Who calls it, what it calls
 
-- Imports: [chat](chat.md), [config](config.md), [core](core.md), [identity and names](identity-and-names.md),
-  [mcp](mcp.md), [store](store.md) and [tools](tools.md).[^daemon]
-- Importers: [cmd/mairc](cmd-mairc.md) (`mairc daemon`), which runs it with signal handling.[^main]
-- The hook binary, the shim and the SDKs reach it only over HTTP. See [hook](hook.md), [shim](shim.md) and
-  [sdks](sdks.md).
+The application dispatcher runs the daemon. The hook, shim and SDK clients reach it over HTTP.[^main][^daemon]
 
 ## Tests
 
-There are 49 test functions and 1 benchmark, counted with `grep -cE '^func (Test|Benchmark)'` per file:[^daemon-dir]
+Daemon HTTP tests cover routes, sessions, delivery, concurrency and protocol behaviour.[^handler]
 
-| File | Tests |
-|---|---|
-| `seat_test.go` | 22 |
-| `handler_test.go` | 16, plus `BenchmarkHookEmpty` |
-| `tokens_test.go` | 4 |
-| `daemon_test.go` | 3 |
-| `events_test.go` | 3 |
-| `bridge_test.go` | 1 |
-
-[^daemon]: [internal/daemon/daemon.go](../../../internal/daemon/daemon.go)
-[^policy]: [internal/daemon/policy.go](../../../internal/daemon/policy.go)
-[^handler]: [internal/daemon/handler.go](../../../internal/daemon/handler.go)
-[^notices]: [internal/daemon/notices.go](../../../internal/daemon/notices.go)
-[^reviews]: [internal/daemon/reviews.go](../../../internal/daemon/reviews.go)
-[^audit]: [internal/daemon/audit.go](../../../internal/daemon/audit.go)
-[^bridge]: [internal/daemon/bridge.go](../../../internal/daemon/bridge.go)
-[^pidfile]: [internal/daemon/pidfile.go](../../../internal/daemon/pidfile.go)
-[^addr]: [internal/daemon/addr.go](../../../internal/daemon/addr.go)
-[^main]: [cmd/mairc/main.go](../../../cmd/mairc/main.go)
+[^daemon]: [src/daemon.rs](../../../src/daemon.rs)
+[^policy]: [src/daemon/auth.rs](../../../src/daemon/auth.rs)
+[^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
+[^notices]: [src/coord/daemon.rs](../../../src/coord/daemon.rs)
+[^reviews]: [src/coord/daemon.rs](../../../src/coord/daemon.rs)
+[^audit]: [src/daemon/auth.rs](../../../src/daemon/auth.rs)
+[^bridge]: [src/daemon.rs](../../../src/daemon.rs)
+[^pidfile]: [src/daemon.rs](../../../src/daemon.rs)
+[^addr]: [src/daemon/socket.rs](../../../src/daemon/socket.rs)
+[^main]: [src/lib.rs](../../../src/lib.rs)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
-[^daemon-dir]: [internal/daemon (tests)](../../../internal/daemon)
+[^daemon-dir]: [src/daemon (tests)](../../../src/daemon)

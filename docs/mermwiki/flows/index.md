@@ -4,19 +4,18 @@ title: Flows
 description: Every flow page of the wiki, each a sequence diagram of one path through mairc as the code runs it, with numbered steps and its limits.
 tags: [flows, index]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
 last_checked_scope: docs/mermwiki/flows/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
-  - { id: cmd, resource: ../../../cmd/mairc, title: "cmd/mairc" }
-  - { id: internal, resource: ../../../internal, title: "internal" }
+  - { id: cmd, resource: ../../../src/lib.rs, title: "src/lib.rs" }
+  - { id: src, resource: ../../../src, title: "src" }
 ---
 
 # Flows
 
 Each page follows one path through mairc: a Mermaid sequence diagram, numbered steps with footnotes to the
-code, then the limits and failure cases. User-visible strings are quoted exactly. The code lives in `cmd/mairc`
-and `internal`.[^cmd][^internal]
+code, then the limits and failure cases. User-visible strings are quoted exactly. The code lives in `src`.[^cmd][^src]
 
 Read them in this order the first time:
 
@@ -34,5 +33,5 @@ Read them in this order the first time:
 The wiki's start page is [the index](../index.md). The parts these flows pass through are described one by one
 in [the module pages](../modules/index.md).
 
-[^cmd]: [cmd/mairc](../../../cmd/mairc)
-[^internal]: [internal](../../../internal)
+[^cmd]: [src/lib.rs](../../../src/lib.rs)
+[^src]: [src](../../../src)

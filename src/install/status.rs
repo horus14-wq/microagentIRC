@@ -1,7 +1,4 @@
-//! Status is one supported CLI as `mairc doctor` finds it on this machine:
-//! what the installer would have written, and what is actually there now.
-//! Everything in it is read-only; nothing is created, changed or installed.
-//! Port of Go `internal/install/status.go`.
+//! Inspect client installations without writing files or changing registered commands.
 
 use super::block::{marker_prefix, toml_unquote};
 use super::clis::{CliSpec, clis, detect};
@@ -11,7 +8,7 @@ use super::{HookSpec, Options};
 /// Status is one supported CLI as `mairc doctor` finds it (Go's install.Status).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Status {
-    /// The CLI's name in the table (clis.go).
+    /// The CLI's name in the table (`clis.rs`).
     pub name: String,
     /// Its binary is on PATH, or its configuration directory exists under home.
     pub detected: bool,
@@ -499,7 +496,7 @@ mod tests {
 
 #[cfg(test)]
 mod go_vectors {
-    //! Ports of the Go status_test.go cases that need no subprocess.
+    //! Check installation status from synthetic configuration files.
     use super::super::block::{toml_string, toml_unquote};
     use super::super::ordered;
     use super::super::{Options, check_names};

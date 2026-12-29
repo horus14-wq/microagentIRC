@@ -1,8 +1,5 @@
-//! The optional machine policy file beside the token: strict, small, role-based permissions.
-//!
-//! Mirrors Go `internal/config/policy.go`: `policy.json` holds `version`, `roles` (name → permission
-//! spec) and `machines` (name → role). The parser is a hand port of `json.Decoder.Token`/`Decode`
-//! strictness: exact unique keys, no nulls, no trailing data, 64 KiB cap.
+//! Decode the versioned machine policy and resolve each machine's role.
+//! Reject duplicate or unknown fields, nulls, trailing data and documents over 64 KiB.
 
 use crate::config::{is_not_found, path_err, sibling};
 use crate::core::{self, MachinePolicy};

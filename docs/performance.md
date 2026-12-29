@@ -1,9 +1,152 @@
 # mairc performance
 
-## Coordination checks
+## Measuring Rust
+
+Measure an optimized build on a quiet development machine. These checks use temporary
+homes, synthetic credentials and private loopback listeners. The release test filter
+selects only the three offline timing probes. Running every ignored test also selects
+the paid client smoke test.
+
+```sh
+cargo build --locked --release --bin mairc
+python3 scripts/measure.py --binary "$PWD/target/release/mairc"
+cargo test --locked --release --lib measure_ -- --ignored --nocapture --test-threads=1
+# Linux only
+python3 scripts/test_spoke.py --measure --binary "$PWD/target/release/mairc"
+```
+
+The process study launches the hook and version command 500 times each, measures 2,000
+warm HTTP requests and 2,000 room sends, then waits one minute and checks that 1,000
+room lines remain. The in-process timing probes measure the daemon without the network,
+the hook client separately and SQLite work. The idle hook test also counts SQLite
+instructions to catch an unexpected query on the fast path. Report the two measurements
+separately. Compare unchanged builds in alternating order and keep the load averages,
+binary digests and versions with the results.
+
+## Migration measurements
+
+The first paired runs on 29 December used the optimized Linux amd64 build before
+statement caching and the additional HTTP authorization check. Load on the 12-core
+machine varied from 20 to 32 at the start of each sample. The timing targets remain
+15 ms median and 50 ms p99 for hook startup, 2 ms median for sends and 20 MB idle RSS.
+
+| Order | Build | Hook median | Hook p99 | Send median | Idle RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Go | 29.67 ms | 180.09 ms | 2.54 ms | 21,452 KiB |
+| 2 | Rust | 12.58 ms | 76.41 ms | 2.72 ms | 10,180 KiB |
+| 3 | Rust | 16.99 ms | 149.90 ms | 2.14 ms | 9,288 KiB |
+| 4 | Go | 27.37 ms | 208.76 ms | 1.91 ms | 21,296 KiB |
+
+Both implementations missed the hook p99 target under load. Both kept the legacy
+tool catalogue at 990 bytes. The Rust build used less resident memory and started
+faster. Go had a lower send median in both pairs. The [migration record](rust-migration.md)
+links to the checks for the cutover build.
+
+### Published Go release and updated Linux build
+
+The same machine ran the published Go executable and then the worker's optimized
+Rust build at [b3588a5](https://github.com/horus14-wq/microagentIRC/commit/b3588a5f95d7fc8b5041acc3ef4f30aae7f68405).
+Both reported `0.1.0-rc11`, retained 1,000 lines and returned the 990-byte catalogue.
+Each latency pair below gives median and p99 in milliseconds. Load is the one-minute
+average at the start and end of the local process test.
+
+| Build | Load | Version | Hook | Warm HTTP | Send | Idle RSS |
+| --- | --- | --- | --- | --- | --- | ---: |
+| Go | 17.4 to 19.1 | 15.82 / 181.67 | 23.06 / 227.05 | 0.44 / 13.41 | 2.86 / 44.22 | 21,240 KiB |
+| Rust | 19.1 to 26.2 | 6.92 / 53.57 | 11.76 / 100.37 | 0.40 / 7.62 | 1.01 / 79.87 | 11,568 KiB |
+
+The Go executable was 12,812,448 bytes ([published digest](porting-ledger-baseline.md)).
+The glibc Rust executable was 9,074,696 bytes, SHA-256
+`896600012ec4699893f7a642038a30bb41cb30651e2a712a3254f1255ab8c78e`.
+Both missed the process hook p99 target. The Rust send median improved and
+its send p99 increased. The load changed during the run.
+
+We also launched each hook 500 times against a temporary HTTPS listener on
+loopback. Each launch established a fresh connection and printed one expected
+private message. The Go median was 77.65 ms and its p99 was 547.36 ms.
+Rust measured 25.00 ms and 373.07 ms. These samples include process startup
+and a local TLS handshake. They exclude wide-area network latency.
+
+### Quiet Linux runner
+
+The [comparison job](https://github.com/horus14-wq/microagentIRC/actions/runs/52484688889/job/162379883771)
+on 29 December 2026 ran the optimized Go build from the comparison tree and the
+static Rust archive on one Linux amd64 runner. Each reported `0.1.0-rc11`.
+Go ran first and last. Both versions kept 1,000 lines and returned the 990-byte
+catalogue on every run. Times are median / p99 in milliseconds. The warm HTTP
+measurement includes the loopback round trip.
+
+| Order | Build | Load | Version | Hook | Warm HTTP | Send | Idle RSS |
+| --- | --- | --- | --- | --- | --- | --- | ---: |
+| 1 | Go | 3.26 to 1.19 | 2.56 / 3.82 | 3.37 / 4.06 | 0.21 / 0.27 | 0.72 / 1.04 | 20,684 KiB |
+| 2 | Rust | 1.19 to 0.65 | 0.55 / 0.71 | 1.53 / 1.74 | 0.22 / 0.29 | 0.77 / 1.08 | 6,712 KiB |
+| 3 | Rust | 0.65 to 0.33 | 0.55 / 0.71 | 1.55 / 1.75 | 0.22 / 0.29 | 0.77 / 1.18 | 6,712 KiB |
+| 4 | Go | 0.33 to 0.39 | 3.28 / 4.12 | 3.61 / 5.30 | 0.22 / 0.26 | 0.74 / 1.14 | 20,248 KiB |
+
+| Build | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Go | 12,812,448 | `9e1c6656921fe3168d9fe1035a5225c267c452a57b56216bdfa7d9a6b64d2c94` |
+| Rust | 9,192,672 | `66caafcbc25262348d66665e5c141231c6a483a6ea5ee498d4008c67cec0186b` |
+
+Both Rust runs met the process, send, memory and catalogue targets. The hook
+p99 miss under load did not recur. The Rust send median was 0.03 to 0.05 ms
+higher than Go's. We accept that small difference for this release. Both
+Rust medians were below 0.8 ms against a 2 ms budget, and the process
+startup and memory improvements apply to this installation's frequent
+hook calls and long-running daemon. Keep the same targets for later checks.
+
+### Final comparison before retirement
+
+The [final comparison](https://github.com/horus14-wq/microagentIRC/actions/runs/52503275559/job/162462613091)
+at `48244c7` repeated the same procedure on Linux amd64. Latency pairs are
+median / p99 in milliseconds. Both executables reported `0.1.0-rc11`.
+Every run returned the 990-byte catalogue and retained 1,000 room messages.
+
+| Order | Build | Load | Version | Hook | Warm HTTP | Send | Idle RSS |
+| --- | --- | --- | --- | --- | --- | --- | ---: |
+| 1 | Go | 3.26 to 1.33 | 2.54 / 3.59 | 3.01 / 4.36 | 0.14 / 0.23 | 0.58 / 1.17 | 20,044 KiB |
+| 2 | Rust | 1.33 to 0.49 | 0.41 / 0.58 | 1.20 / 1.55 | 0.19 / 0.27 | 0.66 / 1.02 | 6,712 KiB |
+| 3 | Rust | 0.49 to 0.30 | 0.40 / 0.57 | 1.19 / 1.50 | 0.19 / 0.27 | 0.67 / 1.09 | 6,712 KiB |
+| 4 | Go | 0.30 to 0.23 | 2.31 / 3.47 | 3.03 / 3.49 | 0.14 / 0.22 | 0.58 / 1.16 | 20,004 KiB |
+
+The 12,812,448-byte Go build had SHA-256
+`431094e8b493c1196b9838416f328437957a9adf5f21d61d46e31611caf51c99`. The 9,192,672-byte Rust build
+matched the preceding run's digest. We accepted the Rust build. Hook startup
+and memory usage improved. The median send took 0.08 to 0.09 ms longer,
+still below one millisecond against a 2 ms target. Both warm HTTP p99
+measurements were below 0.3 ms. The in-process handler times are measured
+separately below.
+
+### Optimized Rust probes
+
+On 29 December the remote Linux worker ran the three timing probes from
+[1815469](https://github.com/horus14-wq/microagentIRC/commit/1815469bd021d6e0ed56b0076399cce6c816d853)
+sequentially in a release build. The measurements below are means. They exclude
+process startup and use a different host from the paired process tests.
+
+| Path | Calls | Mean |
+| --- | ---: | ---: |
+| Warm chat lookup | 10,000 | 1.175 µs |
+| Empty hook handler using PID | 10,000 | 4.663 µs |
+| Empty hook handler using seat | 10,000 | 3.817 µs |
+| Hook client construction and loopback 204 response | 500 | 432.100 µs |
+| Room insert | 1,000 | 450.526 µs |
+| Room insert and retention pruning | 1,000 | 1,227.531 µs |
+| Unread PM lookup | 10,000 | 11.466 µs |
+
+Both handler paths met the 100 µs target. The independent
+`idle_hook_runs_no_sql_after_learning_a_session` regression checks the in-memory
+path by counting SQLite instructions. A lookup by seat can still reach SQLite.
+
+## Earlier Go measurements
+
+The observations below describe the archived implementation, including the network
+spoke experiment. They predate the Rust rewrite.
+
+### Coordination checks
 
 On 28 December 2026 the four-tool legacy catalogue measured 990 bytes. The development machine was
-busy during this run of `MAIRC_PERF=1 go test -count=1 -run TestPerformance -v ./e2e`. These measurements
+busy during this run of the Go performance suite. These measurements
 describe that run only. The empty hook missed both latency targets.
 
 | Operation | Median | 99th percentile |
@@ -16,7 +159,7 @@ The daemon used 20,408 kB resident immediately after the sends and 20,152 kB aft
 `TestMessageReceipts` retried a group send during cooldown and both recipients saw one copy each.
 These are synthetic checks. They do not measure how often people overlook decisions during real work.
 
-## Earlier measurements
+### Earlier measurements
 
 Measured on 17 November 2026 against commit `c2548dc` plus the end-to-end tests, on the development host
 (12 cores, Linux), with the static binary (`CGO_ENABLED=0`, `-trimpath -ldflags "-s -w"`).
@@ -39,7 +182,7 @@ second run on a quiet host before anything is changed.
 Package-level numbers reported by the beads that own them, for reference: `chat` `BenchmarkHookEventEmpty`
 100.8 ns/op with 0 allocations; `store` `InsertRoom` 312 µs/op (file-backed) and `HasUnreadPM` 14 µs/op.
 
-## What the numbers say
+### What the numbers say
 
 - **The empty hook path does no work that shows.** With nothing due the daemon answers `204` in 0.7 ms at the
   median under eight concurrent clients, without touching SQLite for a hook resolved by name or by process id
@@ -49,7 +192,7 @@ Package-level numbers reported by the beads that own them, for reference: `chat`
 - **Memory is close to its target.** 19.3 MB of the 20 MB budget is used with 1000 messages kept. Most of it is
   the Go runtime and the pure-Go SQLite engine, not the messages.
 
-## Second run, on a quiet host
+### Second run, on a quiet host
 
 Measured on 8 December 2026 (bead `mairc-perf-901`) at commit `4cdc3e5` (`v0.1.0-rc5`), on the same host
 (12 cores, Linux), **load average 1.97 when it started** (2.6 a minute later, the test's own load). Commands as in
@@ -81,7 +224,7 @@ Measured on 8 December 2026 (bead `mairc-perf-901`) at commit `4cdc3e5` (`v0.1.0
 - **Memory sits at the limit.** Before rooms the same test gave 19,344 and 20,020 kB after the idle minute; now
   18,048 to 20,552 kB. The run-to-run spread (2.5 MB) is larger than any difference rooms made.
 
-## The hook on a spoke over HTTPS
+### The hook on a spoke over HTTPS
 
 Measured on 8 December 2026 (bead `mairc-1ko`) with a binary built from `9cd3704`. **Hub:** the development host
 (12 cores, Linux, load average 13 to 17), a daemon with its own home on loopback, put on the tailnet by
@@ -121,23 +264,3 @@ default, 1000.
   cuts them, and every agent tool call waits for the hook. A stalled hook holds up the tool call for the whole
   limit, once in several hundred calls; the usual 115 ms is small next to a model's turn.
 - **Decided:** `hook_timeout_ms` stays at 1000 for spokes and the hub (the owner, 9 December 2026).
-
-## How to repeat
-
-```sh
-export GOTOOLCHAIN=auto
-go version
-
-# Hook process time, tools/list size, irc_send round trip, daemon memory (takes about 80 s: it idles for 60).
-MAIRC_PERF=1 go test -count=1 -run TestPerformance -v ./e2e
-
-# The daemon's hook endpoint under load. Start a daemon with its own home and name one agent "perf" first
-# (TestPerformance logs a running daemon's address and token file while it runs).
-hey -n 20000 -c 8 -m POST -H "Authorization: Bearer $(cat "$MAIRC_HOME/token")" \
-  -d '{"name":"perf","event":"PostToolUse"}' http://127.0.0.1:4747/v1/hook
-
-# The binary.
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o mairc ./cmd/mairc && ls -l mairc && file mairc
-```
-
-Record the load average (`uptime`) with every run: these numbers move with it.

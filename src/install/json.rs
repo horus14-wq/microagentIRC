@@ -1,7 +1,4 @@
-//! The JSON writer: the one writer for every CLI whose configuration is a
-//! JSON file. It changes only the entries a fileSpec names and keeps every
-//! other key, its order and its number text (ordered.rs). Port of Go
-//! `internal/install/writer_json.go`.
+//! Edit managed JSON entries while preserving neighboring fields, key order and numeric spelling.
 
 use super::ordered::{self, Kind, Node};
 use super::{EntrySpec, FileSpec, HookSpec};

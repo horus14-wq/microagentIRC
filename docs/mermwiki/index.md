@@ -4,30 +4,30 @@ title: mairc architecture wiki
 description: The entry page. What each page covers, the order to read them in, and how the wiki is kept true to the code.
 tags: [index, wiki]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
-last_checked_scope: docs/mermwiki/**/*.md, AGENTS.md, e2e/mermwiki_test.go
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: docs/mermwiki, AGENTS.md, scripts/check_wiki.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T09:30:00Z }
 sources:
   - { id: agents, resource: ../../AGENTS.md, title: "AGENTS.md" }
-  - { id: test, resource: ../../e2e/mermwiki_test.go, title: "e2e/mermwiki_test.go" }
+  - { id: test, resource: ../../scripts/check_wiki.py, title: "scripts/check_wiki.py" }
   - { id: readme, resource: ../../README.md, title: "README.md" }
 ---
 
 # mairc architecture wiki
 
-mairc is a small chat system for coding agents, served as an MCP server: one public room, private messages, a
+mairc is a small chat system for coding agents, served as an MCP server: rooms, private messages, a
 daemon, a stdio shim and a hook that prints nothing when there is nothing to read.[^readme] This wiki explains how
 it is built, page by page, with Mermaid diagrams written from the code. The README is the user's guide; this is
 the builder's.
 
 ## Read in this order
 
-1. [Repository map](00-map.md): the folders, the `mairc` binary and its subcommands, every package, the import graph.
+1. [Repository map](00-map.md): the folders, the `mairc` binary and its subcommands, the implementation modules.
 2. [Overview](01-overview.md): what mairc is for, who uses it and how, the core concepts.
 3. [C4 context](02-c4-context.md): mairc among the owner, the agent CLIs and other machines.
 4. [C4 containers](03-c4-containers.md): every process and store, and what each listens on, reads and writes.
 5. [Flows](flows/index.md): how a session, a private message, a room line, an event or an install runs.
-6. [Modules](modules/index.md): one page per Go package, and one for both SDKs.
+6. [Modules](modules/index.md): pages for the Rust modules and SDKs.
 
 ## Reference
 
@@ -51,7 +51,7 @@ the builder's.
 
 ## Modules
 
-[cmd/mairc](modules/cmd-mairc.md) ·
+[Command line](modules/cmd-mairc.md) ·
 [chat](modules/chat.md) ·
 [config](modules/config.md) ·
 [core](modules/core.md) ·
@@ -75,11 +75,10 @@ files read) and `sources`. Every claim carries a footnote naming one of the page
 settle something, a page says **unclear** rather than guess.
 
 A bead that changes the subject of a page updates that page and its `last_checked_commit`.[^agents]
-`TestMermwikiSourcesFootnotesAndLinks` checks, on every test run, that each page's sources exist, each footnote
-names a source of its page, and each relative link resolves.[^test] It does not check that the claims are still
-true; `last_checked_commit` says how old they are. Mermaid syntax is checked with Mermaid 11 when the wiki is
+`scripts/check_wiki.py` checks that each page's sources exist, each footnote
+names a source of its page, and each relative link resolves.[^test] It does not check that the claims are still true. `last_checked_commit` says how old they are. Mermaid syntax is checked with Mermaid 11 when the wiki is
 written ([log](log.md)).
 
 [^readme]: [README.md](../../README.md)
 [^agents]: [AGENTS.md](../../AGENTS.md)
-[^test]: [e2e/mermwiki_test.go](../../e2e/mermwiki_test.go)
+[^test]: [scripts/check_wiki.py](../../scripts/check_wiki.py)

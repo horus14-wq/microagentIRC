@@ -4,43 +4,43 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
-last_checked_scope: internal/daemon/handler.go, internal/daemon/daemon.go, internal/daemon/bridge.go, internal/mcp/*.go, internal/tools/tools.go, internal/core/core.go, internal/chat/chat.go, internal/hook/hook.go, internal/shim/shim.go, internal/identity/host.go, internal/config/config.go, cmd/mairc/main.go, cmd/mairc/token.go, internal/install/clis.go, internal/install/install.go, internal/install/writer_block.go, internal/install/opencode_plugin.js, internal/install/pi_extension.js, sdk/typescript/src/index.ts, docs/protocol.md, docs/compat.md
+last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_scope: src, assets/install, sdk/typescript, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
-  - { id: handler, resource: ../../internal/daemon/handler.go, title: "internal/daemon/handler.go" }
-  - { id: daemon, resource: ../../internal/daemon/daemon.go, title: "internal/daemon/daemon.go" }
-  - { id: bridge, resource: ../../internal/daemon/bridge.go, title: "internal/daemon/bridge.go" }
+  - { id: handler, resource: ../../src/daemon/http.rs, title: "src/daemon/http.rs" }
+  - { id: daemon, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
+  - { id: bridge, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
   - { id: protocol, resource: ../../docs/protocol.md, title: "docs/protocol.md" }
-  - { id: mcp, resource: ../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
-  - { id: reviews, resource: ../../internal/mcp/reviews.go, title: "internal/mcp/reviews.go" }
-  - { id: events, resource: ../../internal/mcp/events.go, title: "internal/mcp/events.go" }
-  - { id: notices, resource: ../../internal/daemon/notices.go, title: "internal/daemon/notices.go" }
-  - { id: resources, resource: ../../internal/mcp/resources.go, title: "internal/mcp/resources.go" }
-  - { id: skills, resource: ../../internal/mcp/skills.go, title: "internal/mcp/skills.go" }
-  - { id: noticecli, resource: ../../cmd/mairc/notices.go, title: "cmd/mairc/notices.go" }
-  - { id: human, resource: ../../cmd/mairc/human.go, title: "cmd/mairc/human.go" }
-  - { id: tools, resource: ../../internal/tools/tools.go, title: "internal/tools/tools.go" }
-  - { id: core, resource: ../../internal/core/core.go, title: "internal/core/core.go" }
-  - { id: chat, resource: ../../internal/chat/chat.go, title: "internal/chat/chat.go" }
-  - { id: hook, resource: ../../internal/hook/hook.go, title: "internal/hook/hook.go" }
-  - { id: shim, resource: ../../internal/shim/shim.go, title: "internal/shim/shim.go" }
-  - { id: identity, resource: ../../internal/identity/host.go, title: "internal/identity/host.go" }
-  - { id: config, resource: ../../internal/config/config.go, title: "internal/config/config.go" }
-  - { id: main, resource: ../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
-  - { id: token, resource: ../../cmd/mairc/token.go, title: "cmd/mairc/token.go" }
-  - { id: clis, resource: ../../internal/install/clis.go, title: "internal/install/clis.go" }
-  - { id: install, resource: ../../internal/install/install.go, title: "internal/install/install.go" }
-  - { id: block, resource: ../../internal/install/writer_block.go, title: "internal/install/writer_block.go" }
-  - { id: ocplugin, resource: ../../internal/install/opencode_plugin.js, title: "internal/install/opencode_plugin.js" }
-  - { id: piext, resource: ../../internal/install/pi_extension.js, title: "internal/install/pi_extension.js" }
+  - { id: mcp, resource: ../../src/mcp.rs, title: "src/mcp.rs" }
+  - { id: reviews, resource: ../../src/mcp/reviews.rs, title: "src/mcp/reviews.rs" }
+  - { id: events, resource: ../../src/mcp/events.rs, title: "src/mcp/events.rs" }
+  - { id: notices, resource: ../../src/coord/daemon.rs, title: "src/coord/daemon.rs" }
+  - { id: resources, resource: ../../src/mcp/resources.rs, title: "src/mcp/resources.rs" }
+  - { id: skills, resource: ../../src/mcp/skills.rs, title: "src/mcp/skills.rs" }
+  - { id: noticecli, resource: ../../src/coord/cli.rs, title: "src/coord/cli.rs" }
+  - { id: human, resource: ../../src/cli/human.rs, title: "src/cli/human.rs" }
+  - { id: tools, resource: ../../src/tools.rs, title: "src/tools.rs" }
+  - { id: core, resource: ../../src/core.rs, title: "src/core.rs" }
+  - { id: chat, resource: ../../src/chat.rs, title: "src/chat.rs" }
+  - { id: hook, resource: ../../src/hook.rs, title: "src/hook.rs" }
+  - { id: shim, resource: ../../src/shim.rs, title: "src/shim.rs" }
+  - { id: identity, resource: ../../src/identity.rs, title: "src/identity.rs" }
+  - { id: config, resource: ../../src/config.rs, title: "src/config.rs" }
+  - { id: main, resource: ../../src/lib.rs, title: "src/lib.rs" }
+  - { id: token, resource: ../../src/cli/token.rs, title: "src/cli/token.rs" }
+  - { id: clis, resource: ../../src/install/clis.rs, title: "src/install/clis.rs" }
+  - { id: install, resource: ../../src/install.rs, title: "src/install.rs" }
+  - { id: block, resource: ../../src/install/block.rs, title: "src/install/block.rs" }
+  - { id: ocplugin, resource: ../../assets/install/opencode_plugin.js, title: "assets/install/opencode_plugin.js" }
+  - { id: piext, resource: ../../assets/install/pi_extension.js, title: "assets/install/pi_extension.js" }
   - { id: sdkts, resource: ../../sdk/typescript/src/index.ts, title: "sdk/typescript/src/index.ts" }
   - { id: compat, resource: ../../docs/compat.md, title: "docs/compat.md" }
 ---
 
 # Boundary interfaces
 
-This page lists every place where mairc talks to something outside one Go process, and how each is
+This page lists every place where mairc talks to something outside one process, and how each is
 authenticated. The wire details are in `docs/protocol.md`; this page is the map.[^protocol]
 
 ```mermaid
@@ -85,7 +85,8 @@ flowchart LR
 - Every `401` and `403` is a daemon log line `audit refused <endpoint> <status> token=<kind>`, at most 60 an hour;
   machine tokens' requests are summed hourly, `audit used machine:<name> <n> requests`. No token or message text
   is logged.[^protocol]
-- The TypeScript SDK reads the same `token` file by default and reads it again once on a `401`.[^sdkts]
+- The TypeScript SDK reads the `token` file by default. On `401` it rereads the file and retries once,
+  except for explicit tokens and modern `tools/call` requests.[^sdkts]
 
 - An optional hub `policy.json` narrows machine tokens to assigned roles. Unassigned tokens
   receive `401`. Rooms, send destinations, recipient counts, machine budgets and notice access
@@ -93,7 +94,7 @@ flowchart LR
 
 ## HTTP routes
 
-`ServeHTTP` exposes the public health probe and nine authenticated routes.[^handler]
+The HTTP server exposes the public health probe and the authenticated routes below.[^handler]
 
 | Route | Method | Auth | Answers |
 |---|---|---|---|
@@ -109,8 +110,7 @@ flowchart LR
 | `/v1/reviews` | POST | bearer and `X-Mairc-Review`, plus a named session at bind time | Private review inbox, submissions, responses, status and cancellation.[^protocol] |
 
 Sources: the handler and the protocol document.[^handler][^protocol] Any other path answers `404` after auth. A known
-path with the wrong method answers `405` with an `Allow` header. A body over 64 KiB answers `413`. Server timeouts:
-read header 2 s, read 5 s, write 5 s, idle 60 s.[^protocol][^handler]
+path with the wrong method answers `405` with an `Allow` header. A body over 64 KiB answers `413`.[^protocol][^handler]
 
 Request headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Mairc-Session`,
 `X-Mairc-Watch`, `X-Mairc-Pids`, and for modern MCP `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`.[^handler]
@@ -190,7 +190,7 @@ peer. The requester can poll for progress or cancel. The peer responds through
 
 ## The four default tools
 
-`tools.All` returns exactly 4 tools, in this order.[^tools]
+`tools::all` returns exactly 4 tools, in this order.[^tools]
 
 | Name | Description (verbatim) | Input schema | Success text |
 |---|---|---|---|
@@ -273,8 +273,8 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 
 ## CLI commands
 
-`cmd/mairc` dispatches 10 commands. With none or an unknown one it prints
-`usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|version` and exits 2.[^main]
+`src/lib.rs` dispatches 14 commands. With none or an unknown one it prints
+`usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version` and exits 2.[^main]
 
 | Command | What it does | Talks to | Exact user-visible lines |
 |---|---|---|---|
@@ -292,7 +292,7 @@ hooks; the daemon hands each message over once, so a second run prints nothing.[
 | `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | checks the daemon, each CLI's MCP entry and hook; `--live` runs a CLI once | `/healthz`, `/v1/status`, the hook command | one line per check[^main] |
 | `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | manages the hub and machine tokens, and what each machine may send | the token files; `rotate`, `add`, `mode` and `revoke` then ask for `POST /v1/reload` | `new hub token written to <path>`, `no machine tokens`, `revoked the token of machine <m>`[^token] |
 | `mairc release <name>` | frees a name for an agent that moved | `POST /v1/release`, hub token | `released <name>`, `unknown: <name>`, `name in use`, `hub only`, `mairc daemon unavailable`[^main] |
-| `mairc version` | prints the version | none | `0.1.0` from source, the tag without its `v` from a release[^main] |
+| `mairc version` | prints the version | none | Cargo package version matching the release tag without its `v`[^main] |
 
 `status`, `release` and the reload use a 1 s timeout and no proxy.[^main]
 
@@ -435,31 +435,31 @@ See also: [database](04-database.md), [install and first run](flows/install-and-
 [MCP Events](flows/mcp-events.md), [hub over HTTPS](flows/hub-over-https.md), [install module](modules/install.md),
 [mcp module](modules/mcp.md), [hook module](modules/hook.md).
 
-[^handler]: [internal/daemon/handler.go](../../internal/daemon/handler.go)
-[^daemon]: [internal/daemon/daemon.go](../../internal/daemon/daemon.go)
-[^bridge]: [internal/daemon/bridge.go](../../internal/daemon/bridge.go)
+[^handler]: [src/daemon/http.rs](../../src/daemon/http.rs)
+[^daemon]: [src/daemon.rs](../../src/daemon.rs)
+[^bridge]: [src/daemon.rs](../../src/daemon.rs)
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
-[^mcp]: [internal/mcp/mcp.go](../../internal/mcp/mcp.go)
-[^reviews]: [internal/mcp/reviews.go](../../internal/mcp/reviews.go)
-[^events]: [internal/mcp/events.go](../../internal/mcp/events.go)
-[^notices]: [internal/daemon/notices.go](../../internal/daemon/notices.go)
-[^resources]: [internal/mcp/resources.go](../../internal/mcp/resources.go)
-[^skills]: [internal/mcp/skills.go](../../internal/mcp/skills.go)
-[^noticecli]: [cmd/mairc/notices.go](../../cmd/mairc/notices.go)
-[^human]: [cmd/mairc/human.go](../../cmd/mairc/human.go)
-[^tools]: [internal/tools/tools.go](../../internal/tools/tools.go)
-[^core]: [internal/core/core.go](../../internal/core/core.go)
-[^chat]: [internal/chat/chat.go](../../internal/chat/chat.go)
-[^hook]: [internal/hook/hook.go](../../internal/hook/hook.go)
-[^shim]: [internal/shim/shim.go](../../internal/shim/shim.go)
-[^identity]: [internal/identity/host.go](../../internal/identity/host.go)
-[^config]: [internal/config/config.go](../../internal/config/config.go)
-[^main]: [cmd/mairc/main.go](../../cmd/mairc/main.go)
-[^token]: [cmd/mairc/token.go](../../cmd/mairc/token.go)
-[^clis]: [internal/install/clis.go](../../internal/install/clis.go)
-[^install]: [internal/install/install.go](../../internal/install/install.go)
-[^block]: [internal/install/writer_block.go](../../internal/install/writer_block.go)
-[^ocplugin]: [internal/install/opencode_plugin.js](../../internal/install/opencode_plugin.js)
-[^piext]: [internal/install/pi_extension.js](../../internal/install/pi_extension.js)
+[^mcp]: [src/mcp.rs](../../src/mcp.rs)
+[^reviews]: [src/mcp/reviews.rs](../../src/mcp/reviews.rs)
+[^events]: [src/mcp/events.rs](../../src/mcp/events.rs)
+[^notices]: [src/coord/daemon.rs](../../src/coord/daemon.rs)
+[^resources]: [src/mcp/resources.rs](../../src/mcp/resources.rs)
+[^skills]: [src/mcp/skills.rs](../../src/mcp/skills.rs)
+[^noticecli]: [src/coord/cli.rs](../../src/coord/cli.rs)
+[^human]: [src/cli/human.rs](../../src/cli/human.rs)
+[^tools]: [src/tools.rs](../../src/tools.rs)
+[^core]: [src/core.rs](../../src/core.rs)
+[^chat]: [src/chat.rs](../../src/chat.rs)
+[^hook]: [src/hook.rs](../../src/hook.rs)
+[^shim]: [src/shim.rs](../../src/shim.rs)
+[^identity]: [src/identity.rs](../../src/identity.rs)
+[^config]: [src/config.rs](../../src/config.rs)
+[^main]: [src/lib.rs](../../src/lib.rs)
+[^token]: [src/cli/token.rs](../../src/cli/token.rs)
+[^clis]: [src/install/clis.rs](../../src/install/clis.rs)
+[^install]: [src/install.rs](../../src/install.rs)
+[^block]: [src/install/block.rs](../../src/install/block.rs)
+[^ocplugin]: [assets/install/opencode_plugin.js](../../assets/install/opencode_plugin.js)
+[^piext]: [assets/install/pi_extension.js](../../assets/install/pi_extension.js)
 [^sdkts]: [sdk/typescript/src/index.ts](../../sdk/typescript/src/index.ts)
 [^compat]: [docs/compat.md](../../docs/compat.md)
