@@ -4,8 +4,8 @@ title: internal/identity and internal/names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
-last_checked_scope: internal/identity/*.go, internal/names/*.go
+last_checked_commit: fd1f5ba3e5b9eadf700752f0cfc41220030a5d51
+last_checked_scope: internal/identity/*.go, internal/names/*.go, src/identity/windows.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: identity, resource: ../../../internal/identity/identity.go, title: "internal/identity/identity.go" }
@@ -14,6 +14,7 @@ sources:
   - { id: proc, resource: ../../../internal/identity/identity_proc.go, title: "internal/identity/identity_proc.go" }
   - { id: darwin, resource: ../../../internal/identity/identity_darwin.go, title: "internal/identity/identity_darwin.go" }
   - { id: ps-parse, resource: ../../../internal/identity/ps_parse.go, title: "internal/identity/ps_parse.go" }
+  - { id: rustwin, resource: ../../../src/identity/windows.rs, title: "Windows process checks" }
   - { id: windows, resource: ../../../internal/identity/identity_windows.go, title: "internal/identity/identity_windows.go" }
   - { id: other, resource: ../../../internal/identity/identity_other.go, title: "internal/identity/identity_other.go" }
   - { id: alive, resource: ../../../internal/identity/identity_alive.go, title: "internal/identity/identity_alive.go" }
@@ -61,6 +62,8 @@ agent sits) and the **ancestor process ids**.[^identity]
 - `PrimeAgentSession` returns `prime-agent:<id>` when the shim's parent is a Prime Agent REPL kernel, read from
   that kernel's environment. Otherwise it returns `""`.[^host]
 - `PIDAlive(pid)` uses signal 0 on unix. `EPERM` still counts as alive.[^alive]
+  On Windows the Rust daemon checks whether the process has exited with a zero-time wait.
+  If the process only permits limited queries, the daemon checks its exit code.[^rustwin]
 
 ### Platform files
 
@@ -150,6 +153,7 @@ flowchart LR
 [^proc]: [internal/identity/identity_proc.go](../../../internal/identity/identity_proc.go)
 [^darwin]: [internal/identity/identity_darwin.go](../../../internal/identity/identity_darwin.go)
 [^ps-parse]: [internal/identity/ps_parse.go](../../../internal/identity/ps_parse.go)
+[^rustwin]: [Windows process checks](../../../src/identity/windows.rs)
 [^windows]: [internal/identity/identity_windows.go](../../../internal/identity/identity_windows.go)
 [^other]: [internal/identity/identity_other.go](../../../internal/identity/identity_other.go)
 [^alive]: [internal/identity/identity_alive.go](../../../internal/identity/identity_alive.go)

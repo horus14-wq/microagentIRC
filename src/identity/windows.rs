@@ -1,12 +1,15 @@
 //! Windows console and process-table probes using the Win32 API.
 
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, FILETIME, INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::Console::GetConsoleWindow;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
 /// Returns `con:<window handle>` for the console this process is attached to.
@@ -82,18 +85,29 @@ fn started_at(pid: u32) -> u64 {
     }
 }
 
-/// Reports whether a process id exists, including processes owned by another user.
+/// Check whether the process is still running without waiting for it to exit.
 pub(crate) fn pid_alive(pid: i64) -> bool {
-    super::pid_alive_with_open(pid, |pid| {
-        // SAFETY: the process handle returned by OpenProcess is closed exactly once.
+    super::pid_alive_windows_with(pid, |pid| {
+        // A retained handle can keep an exited process open. A zero-time wait distinguishes
+        // that case even if the child returned the numeric value of STILL_ACTIVE.
+        // SAFETY: Each non-null process handle is closed once after the synchronous call.
+        // The fallback output pointer is valid for a single u32 for the duration of the call.
         unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !process.is_null() {
+                let state = WaitForSingleObject(process, 0);
+                CloseHandle(process);
+                return state == WAIT_TIMEOUT;
+            }
+            // Another account's process may grant limited queries without synchronization.
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if process.is_null() {
-                false
-            } else {
-                CloseHandle(process);
-                true
+                return false;
             }
+            let mut code = 0;
+            let ok = GetExitCodeProcess(process, &mut code);
+            CloseHandle(process);
+            ok != 0 && code == STILL_ACTIVE as u32
         }
     })
 }

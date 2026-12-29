@@ -259,11 +259,11 @@ fn pid_alive_posix_with(pid: i64, eperm: i32, probe: impl FnOnce(i32) -> Result<
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn pid_alive_with_open(pid: i64, open: impl FnOnce(u32) -> bool) -> bool {
+fn pid_alive_windows_with(pid: i64, probe: impl FnOnce(u32) -> bool) -> bool {
     if pid <= 0 || pid > i64::from(u32::MAX) {
         return false;
     }
-    open(pid as u32)
+    probe(pid as u32)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -778,8 +778,9 @@ mod tests {
             .spawn().unwrap();
         let child_pid = i64::from(child.id());
         assert!(child.wait().unwrap().success());
-        drop(child);
+        // Keep the handle open on Windows to exercise an exited process with a retained PID.
         assert!(!pid_alive(child_pid));
+        drop(child);
     }
 
     #[test]
@@ -800,14 +801,14 @@ mod tests {
         }
 
         let seen = Cell::new(0);
-        assert!(pid_alive_with_open(77, |pid| {
+        assert!(pid_alive_windows_with(77, |pid| {
             seen.set(pid);
             true
         }));
         assert_eq!(seen.get(), 77);
-        assert!(!pid_alive_with_open(77, |_| false));
+        assert!(!pid_alive_windows_with(77, |_| false));
         for pid in [0, -1, i64::from(u32::MAX) + 1] {
-            assert!(!pid_alive_with_open(pid, |_| unreachable!(
+            assert!(!pid_alive_windows_with(pid, |_| unreachable!(
                 "invalid pid reached OpenProcess"
             )));
         }
