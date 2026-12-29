@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 5a914d9852241e461fedc52b5d4773f9ddc19e6b
+last_checked_commit: a2abfb62fe1825c1b0177cc43f2e946237895b78
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -19,6 +19,7 @@ sources:
   - { id: profiles, resource: ../../scripts/test_install.py, title: "Installer checks" }
   - { id: deps, resource: ../../scripts/check-dependencies.py, title: "Runtime dependency policy" }
   - { id: net, resource: ../federation/dependencies.md, title: "Transport proof dependencies" }
+  - { id: proof, resource: ../federation/transport-proof.md, title: "Isolated Tor proof" }
   - { id: mixed, resource: ../../scripts/check-migration, title: "Cross-generation comparison" }
   - { id: parity, resource: ../../scripts/parity.py, title: "Comparison harness" }
   - { id: ledger, resource: ../porting-ledger.md, title: "Test coverage" }
@@ -46,6 +47,9 @@ clean Git tree uses this file to select the compiler.[^rust]
 The default workspace member builds the released `mairc` executable. The
 separate `mairc-net` package is a transport proof. Use `-p mairc-net --bin mairc-net`
 when building it explicitly. Local chat works without system Tor.[^cargo][^net]
+The opt-in [two-host proof](../federation/transport-proof.md) uses disposable
+client-authorized Tor services, pinned Noise peers and loopback listeners.
+The regular Rust suite uses local sockets and a SOCKS fixture.[^proof]
 
 ## The gate
 
@@ -128,6 +132,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^profiles]: [Installer checks](../../scripts/test_install.py)
 [^deps]: [Dependency checks](../../scripts/check-dependencies.py)
 [^net]: [Transport proof dependencies](../federation/dependencies.md)
+[^proof]: [Isolated Tor proof](../federation/transport-proof.md)
 [^mixed]: [Comparison](../../scripts/check-migration)
 [^parity]: [Comparison harness](../../scripts/parity.py)
 [^ledger]: [Test coverage](../porting-ledger.md)

@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 5a914d9852241e461fedc52b5d4773f9ddc19e6b
+last_checked_commit: a2abfb62fe1825c1b0177cc43f2e946237895b78
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,12 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-29: Private staging profiles
+
+For mairc-wm5.1.3 and mairc-wm5.1.4, checked the proof commands in `a2abfb62fe1825c1b0177cc43f2e946237895b78`
+against the endpoint controller and ran the offline Tor checks on two disposable
+profiles. The live transport proof is a separate gate. Verified the wiki links.[^validator]
 
 ## 2026-12-29: Separate transport proof
 
