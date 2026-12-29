@@ -35,12 +35,6 @@ pub(crate) struct Driver {
     last_prune: Option<i64>,
 }
 
-fn delay(attempt: u32) -> i64 {
-    // Independent random staggering prevents a reconnect from waking every stream together.
-    let base = 1000_i64 << attempt.min(4);
-    base + i64::from(rand::random::<u16>()) % (base / 2)
-}
-
 fn matches_route(event: &Value, route: &Pair) -> bool {
     event["hub"] == route.hub_id
         && event["peer"] == route.peer_id
@@ -192,7 +186,15 @@ impl Driver {
         } else {
             0
         };
-        let receipt = inbox::ingest(&mut hub.db, hub.now, peer, pair.generation, &dm, limit)?;
+        let receipt = inbox::ingest(
+            &mut hub.db,
+            hub.now,
+            peer,
+            pair.generation,
+            &dm,
+            limit,
+            &hub.settings,
+        )?;
         let outcome = match receipt.outcome {
             InboxOutcome::Accepted if receipt.durable && receipt.message_id.is_some() => {
                 if receipt.new_message {
@@ -266,16 +268,20 @@ impl Driver {
                 Some("unavailable") => {
                     let failed = self.unavailable.entry(route.hub_id.clone()).or_default();
                     if hub.now >= failed.1 {
-                        failed.1 = hub.now.saturating_add(delay(failed.0));
+                        failed.1 = hub.now.saturating_add(crate::config::federation::retry_ms(
+                            &hub.settings,
+                            failed.0,
+                        ));
                         failed.0 = failed.0.saturating_add(1);
                     }
                 }
                 _ => return Ok(()),
             }
         } else {
-            let next = hub
-                .now
-                .saturating_add(delay(work.attempts.saturating_sub(1).clamp(0, 4) as u32));
+            let next = hub.now.saturating_add(crate::config::federation::retry_ms(
+                &hub.settings,
+                work.attempts.saturating_sub(1).clamp(0, 4) as u32,
+            ));
             let reply = if event["result"] == "reply" {
                 event["wire"]
                     .as_str()

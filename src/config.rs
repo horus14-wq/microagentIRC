@@ -1,6 +1,7 @@
 //! Resolve the mairc home, load settings and validate changes before persisting them.
 //! Paths follow the host OS. Machine credentials and role policies live beside the hub token.
 
+pub(crate) mod federation;
 pub(crate) mod policy;
 pub(crate) mod tokens;
 
@@ -384,6 +385,27 @@ fn kind_of(key: &str) -> Option<Kind> {
         "max_rooms_per_agent" => Kind::Int { min: 1, max: 32 },
         "listen" | "hub" => Kind::Text,
         "hook_timeout_ms" => Kind::Int { min: 50, max: 5000 },
+        "federation_ttl_s" => Kind::Int { min: 1, max: 300 },
+        "federation_retry_initial_ms" => Kind::Int {
+            min: 250,
+            max: 24000,
+        },
+        "federation_retry_max_ms" => Kind::Int {
+            min: 250,
+            max: 24000,
+        },
+        "federation_queue_agent" => Kind::Int { min: 1, max: 8 },
+        "federation_queue_peer" => Kind::Int { min: 1, max: 128 },
+        "federation_queue_hub" => Kind::Int { min: 1, max: 512 },
+        "federation_peer_per_minute" => Kind::Int { min: 1, max: 30 },
+        "federation_peer_burst" => Kind::Int { min: 1, max: 10 },
+        "federation_hub_per_minute" => Kind::Int { min: 1, max: 60000 },
+        "federation_hub_burst" => Kind::Int { min: 1, max: 1000 },
+        "federation_hook_lines" => Kind::Int { min: 1, max: 5 },
+        "spoke_buffer_ms" => Kind::Int {
+            min: 1000,
+            max: 30000,
+        },
         _ => return None,
     })
 }
@@ -405,6 +427,18 @@ const KEYS: &[&str] = &[
     "listen",
     "hook_timeout_ms",
     "hub",
+    "federation_ttl_s",
+    "federation_retry_initial_ms",
+    "federation_retry_max_ms",
+    "federation_queue_agent",
+    "federation_queue_peer",
+    "federation_queue_hub",
+    "federation_peer_per_minute",
+    "federation_peer_burst",
+    "federation_hub_per_minute",
+    "federation_hub_burst",
+    "federation_hook_lines",
+    "spoke_buffer_ms",
 ];
 
 /// Lists the setting keys in the order of the plan.md §4 table.
@@ -472,7 +506,7 @@ pub(crate) fn validate(s: &Settings) -> Result<(), String> {
             _ => {}
         }
     }
-    Ok(())
+    federation::validate(s)
 }
 
 /// `listenValue` checks a listen address: it must be loopback.
@@ -626,6 +660,18 @@ pub(crate) fn get(s: &Settings, key: &str) -> Result<String, String> {
         "listen" => s.listen.clone(),
         "hook_timeout_ms" => s.hook_timeout_ms.to_string(),
         "hub" => s.hub.clone(),
+        "federation_ttl_s" => s.federation_ttl_s.to_string(),
+        "federation_retry_initial_ms" => s.federation_retry_initial_ms.to_string(),
+        "federation_retry_max_ms" => s.federation_retry_max_ms.to_string(),
+        "federation_queue_agent" => s.federation_queue_agent.to_string(),
+        "federation_queue_peer" => s.federation_queue_peer.to_string(),
+        "federation_queue_hub" => s.federation_queue_hub.to_string(),
+        "federation_peer_per_minute" => s.federation_peer_per_minute.to_string(),
+        "federation_peer_burst" => s.federation_peer_burst.to_string(),
+        "federation_hub_per_minute" => s.federation_hub_per_minute.to_string(),
+        "federation_hub_burst" => s.federation_hub_burst.to_string(),
+        "federation_hook_lines" => s.federation_hook_lines.to_string(),
+        "spoke_buffer_ms" => s.spoke_buffer_ms.to_string(),
         _ => return Err(format!("unknown setting: {key}")),
     })
 }
@@ -636,6 +682,13 @@ pub(crate) fn set(s: &mut Settings, key: &str, value: &str) -> Result<(), String
     let Some(kind) = kind_of(key) else {
         return Err(format!("unknown setting: {key}"));
     };
+    let mut candidate = s.clone();
+    apply(&mut candidate, key, value, kind)?;
+    *s = candidate;
+    Ok(())
+}
+
+fn apply(s: &mut Settings, key: &str, value: &str, kind: Kind) -> Result<(), String> {
     match kind {
         Kind::Text => {
             let stored = text_value(key, value)?;
@@ -686,6 +739,18 @@ fn set_int(s: &mut Settings, key: &str, v: i64) {
         "max_rooms" => s.max_rooms = v,
         "max_rooms_per_agent" => s.max_rooms_per_agent = v,
         "hook_timeout_ms" => s.hook_timeout_ms = v,
+        "federation_ttl_s" => s.federation_ttl_s = v,
+        "federation_retry_initial_ms" => s.federation_retry_initial_ms = v,
+        "federation_retry_max_ms" => s.federation_retry_max_ms = v,
+        "federation_queue_agent" => s.federation_queue_agent = v,
+        "federation_queue_peer" => s.federation_queue_peer = v,
+        "federation_queue_hub" => s.federation_queue_hub = v,
+        "federation_peer_per_minute" => s.federation_peer_per_minute = v,
+        "federation_peer_burst" => s.federation_peer_burst = v,
+        "federation_hub_per_minute" => s.federation_hub_per_minute = v,
+        "federation_hub_burst" => s.federation_hub_burst = v,
+        "federation_hook_lines" => s.federation_hook_lines = v,
+        "spoke_buffer_ms" => s.spoke_buffer_ms = v,
         _ => {}
     }
 }
@@ -774,6 +839,12 @@ where
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     let key = args[1].as_str();
+    if kind_of(key).is_some()
+        && let Err(error) = federation::role(p, &s, key)
+    {
+        let _ = writeln!(err_out, "{error}");
+        return 1;
+    }
     let (mut keys_in_file, mut err) = match file_keys(&p.config) {
         Ok(k) => (k, None),
         Err(e) => (Vec::new(), Some(e)),
@@ -804,7 +875,8 @@ where
     }
     let v = get(&s, key).unwrap_or_default();
     let _ = writeln!(out, "{key} = {v}");
-    if let Some(reload) = reload
+    if key != "spoke_buffer_ms"
+        && let Some(reload) = reload
         && let Err(e) = reload().await
     {
         let _ = writeln!(err_out, "saved; daemon not reloaded: {e}");
@@ -851,6 +923,18 @@ mod tests {
             ("listen", 0, 0, "127.0.0.1:4747", false),
             ("hook_timeout_ms", 50, 5000, "1000", false),
             ("hub", 0, 0, "", false),
+            ("federation_ttl_s", 1, 300, "300", false),
+            ("federation_retry_initial_ms", 250, 24000, "1000", false),
+            ("federation_retry_max_ms", 250, 24000, "24000", false),
+            ("federation_queue_agent", 1, 8, "8", false),
+            ("federation_queue_peer", 1, 128, "128", false),
+            ("federation_queue_hub", 1, 512, "512", false),
+            ("federation_peer_per_minute", 1, 30, "30", false),
+            ("federation_peer_burst", 1, 10, "10", false),
+            ("federation_hub_per_minute", 1, 60000, "60000", false),
+            ("federation_hub_burst", 1, 1000, "1000", false),
+            ("federation_hook_lines", 1, 5, "5", false),
+            ("spoke_buffer_ms", 1000, 30000, "30000", false),
         ]
     }
 
@@ -873,6 +957,19 @@ mod tests {
             }
             for v in [min, max] {
                 let mut s = Settings::default();
+                match key {
+                    "federation_queue_peer" => s.federation_queue_agent = 1,
+                    "federation_queue_hub" => {
+                        s.federation_queue_peer = 1;
+                        s.federation_queue_agent = 1;
+                    }
+                    "federation_hub_per_minute" => s.federation_peer_per_minute = 1,
+                    "federation_hub_burst" => s.federation_peer_burst = 1,
+                    "federation_retry_max_ms" | "federation_ttl_s" => {
+                        s.federation_retry_initial_ms = 250
+                    }
+                    _ => {}
+                }
                 set(&mut s, key, &v.to_string()).unwrap_or_else(|e| panic!("Set({key},{v}): {e}"));
             }
             for v in [min - 1, max + 1] {

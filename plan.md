@@ -197,6 +197,14 @@ process and private local IPC. See the [spoke contract](docs/protocol.md#enrolle
 for enrollment, routing, scoped seats, bounded delivery and user-visible
 results. Existing local and HTTPS profiles remain usable independently.
 
+### Federation controls
+
+See the [typed operator controls](docs/federation/controls.md) for defaults
+and reload behavior. An operator can reduce queue, ingress, retry and hook
+budgets within the protocol ceilings. A spoke can shorten its buffer lease.
+The hard frame size, work limits and minimum retention for delivered
+receipts stay fixed when settings change.
+
 ### Planned deployment gates
 
 1. Prove two isolated system Tor services can exchange authenticated streams across two

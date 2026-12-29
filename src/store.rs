@@ -850,7 +850,7 @@ impl Hub {
             .query_map(params![recipient, now], scan_message)
             .map_err(sql_error)?;
         let mut messages = Vec::new();
-        let mut budget = crate::chat::HookBudget::default();
+        let mut budget = crate::chat::HookBudget::new(&self.settings);
         let mut skipped = false;
         for row in rows {
             let message = row.map_err(sql_error)?;

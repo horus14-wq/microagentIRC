@@ -4,7 +4,7 @@ use super::{
     pairs::{self, DbResult, random_id, sql},
     status::{self, State},
 };
-use crate::core::FederatedDm;
+use crate::core::{FederatedDm, Settings};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 const SCHEMA: &str = include_str!("../../assets/sql/federation-outbox.sql");
@@ -56,9 +56,8 @@ pub(super) fn valid_text(text: &str) -> bool {
             .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
 }
 
-/// Queue a validated private DM from a currently owned local agent and return
-/// its stable wire ID only after commit. Cooldown and quotas charge exactly once
-/// and use the resolved full peer ID rather than its mutable alias.
+/// Fixture helper for the default policy with whole-second sender cooldowns.
+#[cfg(test)]
 pub(crate) fn enqueue(
     db: &mut Connection,
     now: i64,
@@ -68,6 +67,29 @@ pub(crate) fn enqueue(
     text: &str,
     cooldown_ms: i64,
 ) -> DbResult<String> {
+    let settings = Settings {
+        private_cooldown_s: cooldown_ms / 1000,
+        ..Settings::default()
+    };
+    enqueue_with_settings(db, now, destination, sender, recipient, text, &settings)
+}
+
+/// Charge quota and cooldown exactly once under the current hub settings.
+/// Previously queued work keeps its committed deadline when quotas shrink.
+pub(crate) fn enqueue_with_settings(
+    db: &mut Connection,
+    now: i64,
+    destination: &str,
+    sender: &str,
+    recipient: &str,
+    text: &str,
+    settings: &Settings,
+) -> DbResult<String> {
+    let horizon = settings
+        .federation_ttl_s
+        .saturating_mul(1000)
+        .min(HORIZON_MS);
+    let cooldown_ms = settings.private_cooldown_s.saturating_mul(1000);
     if !crate::names::valid(recipient) {
         return Err("bad recipients".into());
     }
@@ -109,7 +131,7 @@ pub(crate) fn enqueue(
         sender,
         recipient,
         text: text.into(),
-        remaining_ms: HORIZON_MS as u64,
+        remaining_ms: horizon as u64,
     };
     if super::wire::request(&dm).is_none() {
         return Err("invalid federation message text".into());
@@ -133,9 +155,9 @@ pub(crate) fn enqueue(
             },
         )
         .map_err(sql)?;
-    if agent_count >= MAX_AGENT_PENDING
-        || peer_count >= MAX_PEER_PENDING
-        || hub_count >= MAX_HUB_PENDING
+    if agent_count >= settings.federation_queue_agent.min(MAX_AGENT_PENDING)
+        || peer_count >= settings.federation_queue_peer.min(MAX_PEER_PENDING)
+        || hub_count >= settings.federation_queue_hub.min(MAX_HUB_PENDING)
         || peer_bytes + bytes > MAX_PEER_BYTES
         || hub_bytes + bytes > MAX_HUB_BYTES
     {
@@ -162,7 +184,7 @@ pub(crate) fn enqueue(
                     dm.text,
                     bytes,
                     now,
-                    now.saturating_add(HORIZON_MS)
+                    now.saturating_add(horizon)
                 ],
             )
             .map_err(sql)?;
@@ -391,6 +413,38 @@ mod tests {
                 enqueue(db, NOW, peer, &sender, "Bob", body, 0).unwrap()
             })
             .collect()
+    }
+
+    #[test]
+    fn quota_shrink_blocks_admission_without_rewriting_deadlines() {
+        let mut db = fixture();
+        let peer = pairs::approve(&mut db, &approval(1)).unwrap().hub_id;
+        add_agent(&db, "Alice");
+        for _ in 0..2 {
+            enqueue(&mut db, NOW, &peer, "Alice", "Bob", "one", 0).unwrap();
+        }
+        let settings = Settings {
+            federation_queue_agent: 1,
+            federation_queue_peer: 1,
+            federation_queue_hub: 1,
+            federation_ttl_s: 2,
+            private_cooldown_s: 0,
+            ..Settings::default()
+        };
+        let send = |db: &mut Connection, now| {
+            enqueue_with_settings(db, now, &peer, "Alice", "Bob", "two", &settings)
+        };
+        assert_eq!(
+            send(&mut db, NOW + 3000).unwrap_err(),
+            "outbound queue full"
+        );
+        let pending = due(&db, NOW + 3000, 10).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert!(pending.iter().all(|p| p.deadline_ms == NOW + HORIZON_MS));
+        let next = NOW + HORIZON_MS;
+        expire(&mut db, next).unwrap();
+        send(&mut db, next).unwrap();
+        assert_eq!(due(&db, next, 10).unwrap()[0].deadline_ms, next + 2000);
     }
 
     #[test]

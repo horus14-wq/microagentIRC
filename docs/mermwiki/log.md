@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-29 — Federation limits
+
+For mairc-wm5.4.5, compared defaults, validation, scope and effective bounds with the configuration table. The model and staged measurements have separate evidence records.[^validator]
 
 ## 2026-12-29 — Enrolled machines
 

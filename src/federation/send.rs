@@ -50,14 +50,14 @@ pub(crate) fn queue(
     let pair = pairs::resolve(&hub.db, alias)?.ok_or("unknown hub")?;
     let charged = hub.charged;
     hub.charge()?;
-    let result = outbox::enqueue(
+    let result = outbox::enqueue_with_settings(
         &mut hub.db,
         hub.now,
         &pair.hub_id,
         sender,
         recipient,
         text,
-        hub.settings.private_cooldown_s.saturating_mul(1000),
+        &hub.settings,
     );
     if result.is_err() {
         hub.charged = charged;

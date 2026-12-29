@@ -4,10 +4,11 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
+last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: fed-controls, resource: ../../federation/controls.md, title: "Federation limits" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: store, resource: ../../../src/store.rs, title: "src/store.rs" }
   - { id: receipts, resource: ../../../src/store.rs, title: "src/store.rs" }
@@ -23,6 +24,11 @@ sources:
 ---
 
 # SQLite store
+
+## Federation limits
+
+The configured attribution budget applies to remote lines and sender notices together. The legacy local private batch limit remains unchanged.[^fed-controls]
+
 
 ## Paired private messages
 
@@ -187,3 +193,4 @@ The store tests use temporary or in-memory databases and cover migrations, deliv
 [^daemon]: [src/daemon.rs](../../../src/daemon.rs)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^fed-controls]: [Federation limits](../../federation/controls.md)

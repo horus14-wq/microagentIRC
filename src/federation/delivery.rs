@@ -12,7 +12,10 @@ const SCHEMA: &str = include_str!("../../assets/sql/federation-delivery.sql");
 const LEASE_MS: i64 = 30_000;
 const BATCH_RETAIN_MS: i64 = 600_000;
 const NOTICE_KEEP_MS: i64 = 600_000;
-const MAX_LINES: usize = 20;
+// Keep old position acknowledgments valid while limiting new offers to the
+// five-item spoke buffer, including mixed local and federated batches.
+const MAX_ACK_IDS: usize = 20;
+const MAX_LINES: usize = 5;
 const MAX_FEDERATED_LINES: usize = 5;
 const MAX_RENDERED_BYTES: usize = 8192;
 // Leave room for the wrapper and the independent room preview in the same frame.
@@ -147,7 +150,12 @@ fn candidates(
     Ok(candidates)
 }
 
-fn fresh_batch(agent_items: Vec<Candidate>, now: i64, lease: i64) -> DbResult<(Batch, Vec<i64>)> {
+fn fresh_batch(
+    agent_items: Vec<Candidate>,
+    now: i64,
+    lease: i64,
+    limit: usize,
+) -> DbResult<(Batch, Vec<i64>)> {
     let mut batch = Batch {
         position: Some(random_id()),
         expires_in_ms: remaining(lease, now),
@@ -166,7 +174,7 @@ fn fresh_batch(agent_items: Vec<Candidate>, now: i64, lease: i64) -> DbResult<(B
             batch.more = true;
             break;
         }
-        if (federated_item && federated >= MAX_FEDERATED_LINES)
+        if (federated_item && federated >= limit.min(MAX_FEDERATED_LINES))
             || (remote_pm && skipped_federated_pm)
             || bytes + added_bytes > MAX_RENDERED_BYTES
         {
@@ -353,6 +361,7 @@ pub(crate) fn prefetch(
     generation: i64,
     local_seat: &str,
     resume: Option<&str>,
+    hook_lines: usize,
 ) -> DbResult<Batch> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -380,7 +389,8 @@ pub(crate) fn prefetch(
         .map_err(sql)?;
     }
     let lease = now.saturating_add(LEASE_MS);
-    let (mut batch, expiries) = fresh_batch(candidates(&tx, &agent, now, lease)?, now, lease)?;
+    let (mut batch, expiries) =
+        fresh_batch(candidates(&tx, &agent, now, lease)?, now, lease, hook_lines)?;
     if let Some(position) = &batch.position {
         if space(&tx, &agent, now)? {
             tx.execute(
@@ -442,7 +452,7 @@ pub(crate) fn ack(
     position: &str,
     ids: &[String],
 ) -> DbResult<usize> {
-    if ids.len() > MAX_LINES || ids.iter().any(|id| id.len() > 64) {
+    if ids.len() > MAX_ACK_IDS || ids.iter().any(|id| id.len() > 64) {
         return Err("invalid delivery acknowledgment".into());
     }
     let tx = db
@@ -557,8 +567,34 @@ mod tests {
             grant.generation,
             "primary-seat",
             resume,
+            MAX_FEDERATED_LINES,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn fresh_offer_uses_local_hub_limit_without_consuming_overflow() {
+        let mut db = fixture();
+        setup(&mut db);
+        migrate(&db).unwrap();
+        let grant = machine(&mut db, 0);
+        agent(&mut db, &grant, "primary-seat", "Bob");
+        let first = message(&db, "Bob", "first", Some(NOW + 10000));
+        message(&db, "Bob", "second", Some(NOW + 10000));
+        let batch = prefetch(
+            &mut db,
+            NOW,
+            &grant.peer,
+            grant.generation,
+            "primary-seat",
+            None,
+            1,
+        )
+        .unwrap();
+        assert!(batch.more);
+        assert_eq!(batch.items.len(), 1);
+        assert_eq!(batch.items[0].id, first);
+        assert_eq!(pending(&db, "Bob"), 2);
     }
 
     #[test]
@@ -607,7 +643,8 @@ mod tests {
                 &grant.peer,
                 grant.generation,
                 "other-seat",
-                Some(position)
+                Some(position),
+                MAX_FEDERATED_LINES
             )
             .is_err()
         );
@@ -724,7 +761,8 @@ mod tests {
                 &next.peer,
                 next.generation,
                 "primary-seat",
-                renewed.position.as_deref()
+                renewed.position.as_deref(),
+                MAX_FEDERATED_LINES
             )
             .is_err()
         );
@@ -733,6 +771,23 @@ mod tests {
             local
         );
         assert_eq!(pending(&db, "Bob"), 2);
+    }
+
+    #[test]
+    fn mixed_offer_fits_spoke_buffer() {
+        let mut db = fixture();
+        setup(&mut db);
+        migrate(&db).unwrap();
+        let grant = machine(&mut db, 0);
+        agent(&mut db, &grant, "primary-seat", "Bob");
+        message(&db, "Bob", "remote", Some(NOW + 10_000));
+        for _ in 0..5 {
+            message(&db, "Bob", "local", None);
+        }
+        let batch = read(&mut db, &grant, NOW, None);
+        assert!(batch.more);
+        assert_eq!(batch.items.len(), 5);
+        assert_eq!(pending(&db, "Bob"), 6);
     }
 
     #[test]

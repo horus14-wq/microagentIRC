@@ -66,6 +66,30 @@ pub(crate) struct Settings {
     pub listen: String,
     pub hook_timeout_ms: i64,
     pub hub: String,
+    /// Maximum lifetime of new messages in seconds.
+    pub federation_ttl_s: i64,
+    /// Initial retry delay in milliseconds.
+    pub federation_retry_initial_ms: i64,
+    /// Maximum retry delay including jitter in milliseconds.
+    pub federation_retry_max_ms: i64,
+    /// Maximum pending outbound entries per sender.
+    pub federation_queue_agent: i64,
+    /// Maximum pending outbound entries per destination.
+    pub federation_queue_peer: i64,
+    /// Maximum pending outbound entries across the hub.
+    pub federation_queue_hub: i64,
+    /// Maximum per-peer ingress refill per minute.
+    pub federation_peer_per_minute: i64,
+    /// Maximum ingress burst per peer.
+    pub federation_peer_burst: i64,
+    /// Shared ingress refill per minute.
+    pub federation_hub_per_minute: i64,
+    /// Maximum ingress burst across the hub.
+    pub federation_hub_burst: i64,
+    /// Remote PMs and failure notices per hook or fresh spoke offer.
+    pub federation_hook_lines: i64,
+    /// Local freshness limit in milliseconds, capped by the hub grant.
+    pub spoke_buffer_ms: i64,
 }
 
 impl Default for Settings {
@@ -87,6 +111,18 @@ impl Default for Settings {
             listen: "127.0.0.1:4747".into(),
             hook_timeout_ms: 1000,
             hub: String::new(),
+            federation_ttl_s: 300,
+            federation_retry_initial_ms: 1000,
+            federation_retry_max_ms: 24000,
+            federation_queue_agent: 8,
+            federation_queue_peer: 128,
+            federation_queue_hub: 512,
+            federation_peer_per_minute: 30,
+            federation_peer_burst: 10,
+            federation_hub_per_minute: 60000,
+            federation_hub_burst: 1000,
+            federation_hook_lines: 5,
+            spoke_buffer_ms: 30000,
         }
     }
 }

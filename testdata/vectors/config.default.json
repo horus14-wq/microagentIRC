@@ -14,5 +14,17 @@
   "max_rooms_per_agent": 8,
   "listen": "127.0.0.1:4747",
   "hook_timeout_ms": 1000,
-  "hub": ""
+  "hub": "",
+  "federation_ttl_s": 300,
+  "federation_retry_initial_ms": 1000,
+  "federation_retry_max_ms": 24000,
+  "federation_queue_agent": 8,
+  "federation_queue_peer": 128,
+  "federation_queue_hub": 512,
+  "federation_peer_per_minute": 30,
+  "federation_peer_burst": 10,
+  "federation_hub_per_minute": 60000,
+  "federation_hub_burst": 1000,
+  "federation_hook_lines": 5,
+  "spoke_buffer_ms": 30000
 }

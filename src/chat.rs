@@ -20,17 +20,26 @@ const MAX_TOPIC_LEN: i64 = 200;
 const MAX_RECIPIENTS: i64 = 16;
 
 /// Per-hook budget shared by attributed remote PMs and local sender notices.
-#[derive(Default)]
 pub(crate) struct HookBudget {
+    limit: usize,
     lines: usize,
     bytes: usize,
 }
 
 impl HookBudget {
+    /// Capture the current operator limit for this individual selection.
+    pub(crate) fn new(settings: &Settings) -> Self {
+        Self {
+            lines: 0,
+            bytes: 0,
+            limit: settings.federation_hook_lines.clamp(1, 5) as usize,
+        }
+    }
+
     /// Charge the UTF-8 line including its hook prefix and final newline.
     pub(crate) fn accept(&mut self, message: &Message) -> bool {
         let bytes = message.line().len() + "irc: ".len() + 1;
-        if self.lines >= 5 || self.bytes + bytes > 8192 {
+        if self.lines >= self.limit || self.bytes + bytes > 8192 {
             return false;
         }
         self.lines += 1;
@@ -1074,14 +1083,17 @@ impl Hub {
             out.extend(pms);
         }
         if private_due && self.federation_enabled {
-            let mut budget = HookBudget::default();
+            let mut budget = HookBudget::new(&self.settings);
             for message in out.iter().filter(|m| m.origin.is_some()) {
                 budget.accept(message);
             }
             let mut ids = Vec::new();
-            for item in
-                crate::federation::status::pending_notices(&self.db, now, name, 5 - budget.lines)?
-            {
+            for item in crate::federation::status::pending_notices(
+                &self.db,
+                now,
+                name,
+                budget.limit - budget.lines,
+            )? {
                 let line = notice(&format!("dm {}", item.id), item.state.as_str().into());
                 if !budget.accept(&line) {
                     break;

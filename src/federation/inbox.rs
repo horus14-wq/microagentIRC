@@ -4,11 +4,13 @@ use super::{
     outbox::{HORIZON_MS, valid_text},
     pairs::{self, DbResult, sql},
 };
-use crate::core::FederatedDm;
+use crate::core::{FederatedDm, Settings};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 const SCHEMA: &str = include_str!("../../assets/sql/federation-inbox.sql");
-pub(crate) const RECEIPT_KEEP_MS: i64 = 332_000;
+// A reload cannot shorten the supported retry horizon or the in-flight
+// application deadline. The dispatcher checks this against its own limits.
+pub(crate) const RECEIPT_KEEP_MS: i64 = HORIZON_MS + 30_000 + 2_000;
 const RECEIPTS_PER_PAIR: i64 = 4096;
 const RECEIPTS_PER_HUB: i64 = 32_768;
 const PEER_UNREAD_BYTES: i64 = 256 * 1024;
@@ -60,7 +62,14 @@ impl Ingest {
 
 /// Apply the incoming schema after the chat and federation registry migrations.
 pub(crate) fn migrate(db: &Connection) -> DbResult<()> {
-    db.execute_batch(SCHEMA).map_err(sql)
+    db.execute_batch(SCHEMA).map_err(sql)?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS federation_hub_budget (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        credit INTEGER NOT NULL CHECK(credit>=0), updated_ms INTEGER NOT NULL
+    )",
+    )
+    .map_err(sql)
 }
 
 struct InboundPair {
@@ -94,31 +103,52 @@ fn verified_pair(
     .map_err(sql)
 }
 
-fn take_token(tx: &Transaction<'_>, origin: &str, pair: &InboundPair, now: i64) -> DbResult<bool> {
-    let stored: Option<(i64, i64)> = tx
-        .query_row(
+fn take_token(
+    tx: &Transaction<'_>,
+    origin: Option<&str>,
+    rate: i64,
+    burst: i64,
+    now: i64,
+) -> DbResult<bool> {
+    let stored: Option<(i64, i64)> = if let Some(origin) = origin {
+        tx.query_row(
             "SELECT credit, updated_ms FROM federation_ingress_budget WHERE origin_hub_id = ?1",
             [origin],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .map_err(sql)?;
-    let capacity = pair.burst * TOKEN;
+        .map_err(sql)?
+    } else {
+        tx.query_row(
+            "SELECT credit, updated_ms FROM federation_hub_budget WHERE singleton=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql)?
+    };
+    let capacity = burst * TOKEN;
     let (credit, last) = stored.unwrap_or((capacity, now));
     // Fractional token credit prevents a steady stream of subinterval
     // attempts from losing the remainder of each refill.
     let elapsed = now.saturating_sub(last).max(0);
     let available = credit
-        .saturating_add(elapsed.saturating_mul(pair.rate))
+        .saturating_add(elapsed.saturating_mul(rate))
         .min(capacity);
     if available < TOKEN {
         return Ok(false);
     }
-    tx.execute(
+    if let Some(origin) = origin {
+        tx.execute(
         "INSERT INTO federation_ingress_budget(origin_hub_id, credit, updated_ms) VALUES(?1, ?2, ?3)
         ON CONFLICT(origin_hub_id) DO UPDATE SET credit = excluded.credit, updated_ms = excluded.updated_ms",
         params![origin, available - TOKEN, now.max(last)],
     ).map_err(sql)?;
+    } else {
+        tx.execute("INSERT INTO federation_hub_budget(singleton,credit,updated_ms) VALUES(1,?1,?2)
+            ON CONFLICT(singleton) DO UPDATE SET credit=excluded.credit, updated_ms=excluded.updated_ms",
+            params![available-TOKEN,now.max(last)]).map_err(sql)?;
+    }
     Ok(true)
 }
 
@@ -192,6 +222,7 @@ fn insert_message(
     handle: &str,
     now: i64,
     bytes: i64,
+    ttl_ms: i64,
 ) -> DbResult<i64> {
     tx.execute(
         "INSERT INTO message(at_ms, sender, kind, body, machine, room)
@@ -205,7 +236,7 @@ fn insert_message(
         params![message_id, recipient],
     )
     .map_err(sql)?;
-    let expires = now.saturating_add((dm.remaining_ms as i64).min(HORIZON_MS));
+    let expires = now.saturating_add((dm.remaining_ms as i64).min(ttl_ms));
     tx.execute(
         "INSERT INTO federation_message(message_id, origin_hub_id, origin_handle, expires_ms, size_bytes)
         VALUES(?1, ?2, ?3, ?4, ?5)",
@@ -224,6 +255,7 @@ pub(crate) fn ingest(
     generation: i64,
     dm: &FederatedDm,
     max_private_chars: usize,
+    settings: &Settings,
 ) -> DbResult<Ingest> {
     if !pairs::valid_id(&dm.origin)
         || !pairs::valid_id(&dm.destination)
@@ -259,7 +291,21 @@ pub(crate) fn ingest(
             Ingest::unrecorded(InboxOutcome::Conflict)
         });
     }
-    if !take_token(&tx, &dm.origin, &pair, now)? {
+    // Either both reservations commit or neither does. A depleted peer
+    // cannot spend shared credit and a full hub cannot spend peer credit.
+    if !take_token(
+        &tx,
+        Some(&dm.origin),
+        pair.rate.min(settings.federation_peer_per_minute),
+        pair.burst.min(settings.federation_peer_burst),
+        now,
+    )? || !take_token(
+        &tx,
+        None,
+        settings.federation_hub_per_minute,
+        settings.federation_hub_burst,
+        now,
+    )? {
         return Ok(Ingest::unrecorded(InboxOutcome::Retry));
     }
     if !receipt_space(&tx, &dm.origin, now)? {
@@ -280,6 +326,10 @@ pub(crate) fn ingest(
             &pair.handle,
             now,
             bytes,
+            settings
+                .federation_ttl_s
+                .saturating_mul(1000)
+                .min(HORIZON_MS),
         )?);
     }
     tx.execute(
@@ -345,7 +395,16 @@ mod tests {
 
     fn deliver(db: &mut Connection, when: i64, dm: &FederatedDm) -> Ingest {
         let pair = pairs::get(db, &dm.origin).unwrap().unwrap();
-        ingest(db, when, &pair.peer_id, pair.generation, dm, 512).unwrap()
+        ingest(
+            db,
+            when,
+            &pair.peer_id,
+            pair.generation,
+            dm,
+            512,
+            &Settings::default(),
+        )
+        .unwrap()
     }
 
     fn rows(db: &Connection, table: &str) -> i64 {
@@ -419,9 +478,17 @@ mod tests {
         let pair = pairs::approve(&mut db, &approval).unwrap();
         let mut dm = request(&db, 1);
         assert!(
-            !ingest(&mut db, NOW, "WrongPeer", pair.generation, &dm, 512)
-                .unwrap()
-                .durable
+            !ingest(
+                &mut db,
+                NOW,
+                "WrongPeer",
+                pair.generation,
+                &dm,
+                512,
+                &Settings::default()
+            )
+            .unwrap()
+            .durable
         );
         let destination = std::mem::replace(&mut dm.destination, format!("{:032x}", 999));
         assert!(!deliver(&mut db, NOW, &dm).durable);
@@ -442,12 +509,69 @@ mod tests {
         expanded.recipients.push("Carla".into());
         pairs::approve(&mut db, &expanded).unwrap();
         assert!(
-            !ingest(&mut db, NOW, &pair.peer_id, pair.generation, &dm, 512)
-                .unwrap()
-                .durable
+            !ingest(
+                &mut db,
+                NOW,
+                &pair.peer_id,
+                pair.generation,
+                &dm,
+                512,
+                &Settings::default()
+            )
+            .unwrap()
+            .durable
         );
         assert_eq!(deliver(&mut db, NOW, &dm), denied);
         assert_eq!(rows(&db, "message"), 0);
+    }
+
+    #[test]
+    fn shared_and_pair_budgets_leave_replays_intact_after_reload() {
+        let mut db = fixture();
+        add_agent(&db, "Bob");
+        for index in 1..=3 {
+            pairs::approve(&mut db, &approval(index)).unwrap();
+        }
+        let policy = Settings {
+            federation_ttl_s: 2,
+            federation_peer_burst: 1,
+            federation_hub_burst: 2,
+            federation_hub_per_minute: 60,
+            ..Settings::default()
+        };
+        let first = request(&db, 1);
+        let second = request(&db, 2);
+        let mut other = request(&db, 3);
+        other.origin = approval(2).hub_id;
+        let mut third = request(&db, 4);
+        third.origin = approval(3).hub_id;
+        let apply = |db: &mut Connection, now, dm: &FederatedDm, s: &Settings| {
+            let p = pairs::get(db, &dm.origin).unwrap().unwrap();
+            ingest(db, now, &p.peer_id, p.generation, dm, 512, s).unwrap()
+        };
+        assert!(apply(&mut db, NOW, &first, &policy).new_message);
+        assert_eq!(
+            apply(&mut db, NOW, &second, &policy).outcome,
+            InboxOutcome::Retry
+        );
+        assert!(apply(&mut db, NOW, &other, &policy).new_message);
+        assert_eq!(
+            apply(&mut db, NOW, &third, &policy).outcome,
+            InboxOutcome::Retry
+        );
+        assert!(apply(&mut db, NOW + 1000, &third, &policy).new_message);
+        let expires: i64 = db
+            .query_row(
+                "SELECT min(expires_ms) FROM federation_message",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(expires, NOW + 2000);
+        let replay = apply(&mut db, NOW + HORIZON_MS, &first, &Settings::default());
+        assert!(replay.durable && !replay.new_message);
+        assert_eq!(replay.outcome, InboxOutcome::Accepted);
+        assert_eq!(rows(&db, "federation_inbox_receipt"), 3);
     }
 
     #[test]
@@ -482,7 +606,8 @@ mod tests {
                 &pair.peer_id,
                 pair.generation,
                 &next,
-                512
+                512,
+                &Settings::default()
             )
             .is_err()
         );

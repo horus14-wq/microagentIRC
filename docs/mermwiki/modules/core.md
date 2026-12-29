@@ -4,10 +4,11 @@ title: Rust core
 description: Shared values, settings and hub state used by the daemon and chat layers.
 tags: [core, architecture, settings]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
 last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: fed-controls, resource: ../../federation/controls.md, title: "Federation limits" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: core, resource: ../../../src/core.rs, title: "Core values" }
   - { id: chat, resource: ../../../src/chat.rs, title: "Chat" }
@@ -18,6 +19,11 @@ sources:
 ---
 
 # Rust core
+
+## Federation limits
+
+Typed settings bound retention, reconnect jitter, queue admission, inbound rates and hook batches. The hard frame and live receipt ceilings remain independent of reloads.[^fed-controls]
+
 
 ## Enrolled machines
 
@@ -84,3 +90,4 @@ Unit tests are colocated with the Rust modules. Store tests use in-memory or tem
 [^coord]: [Coordination types](../../../src/coord/types.rs)
 [^config]: [Configuration](../../../src/config.rs)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^fed-controls]: [Federation limits](../../federation/controls.md)

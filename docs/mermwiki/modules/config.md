@@ -4,10 +4,11 @@ title: Configuration
 description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
 tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
 last_checked_scope: src/config.rs, src/config, src/cli, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: fed-controls, resource: ../../federation/controls.md, title: "Federation limits" }
   - { id: config, resource: ../../../src/config.rs, title: "src/config.rs" }
   - { id: osdata, resource: ../../../src/config.rs, title: "src/config.rs" }
   - { id: tokens, resource: ../../../src/config/tokens.rs, title: "src/config/tokens.rs" }
@@ -21,6 +22,11 @@ sources:
 ---
 
 # Configuration
+
+## Federation limits
+
+The local operator can reduce hub limits through the existing get, set and unset commands. Spoke homes may shorten the buffer lease. Unknown settings and invalid cross-field combinations fail before a write.[^fed-controls]
+
 
 ## Responsibility
 
@@ -159,3 +165,4 @@ verify defaults and normalized names, and reject malformed policies.[^config-tes
 [^default-json]: [testdata/vectors/config.default.json](../../../testdata/vectors/config.default.json)
 [^main]: [src/cli.rs](../../../src/cli.rs)
 [^token-cmd]: [src/cli/token.rs](../../../src/cli/token.rs)
+[^fed-controls]: [Federation limits](../../federation/controls.md)

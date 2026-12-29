@@ -267,6 +267,7 @@ impl Sessions {
                     generation,
                     &seat,
                     position.as_deref(),
+                    hub.settings.federation_hook_lines as usize,
                 )?;
                 let mut reply = json!({"ok": true, "batch": batch});
                 let base = serde_json::to_vec(&reply)

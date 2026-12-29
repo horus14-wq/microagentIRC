@@ -834,3 +834,11 @@ A shorter local buffer setting wins. Discard stale offers and invalidate
 the cache on known revocation. A crash, restart, cache eviction or lost report
 can cause repeat display. The protocol promises no exactly-once presentation.
 All limits are provisional until measured in the relevant cohort.
+
+### Operator limits
+
+Hub settings may tighten the protocol ceilings. See the
+[operator controls](federation/controls.md) for the exact keys and ranges.
+A reduced retry horizon affects new work. It cannot erase an outstanding
+receipt early. The receipt window covers the 300,000 ms maximum retry
+window, 30,000 ms in flight and 2,000 ms margin even after a reload.
