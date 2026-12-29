@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

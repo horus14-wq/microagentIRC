@@ -4,7 +4,7 @@ title: Install and first run
 description: mairc install writes an MCP entry and a hook into each agent CLI found, then the first CLI that starts mairc stdio starts the daemon in the background.
 tags: [install, doctor, stdio, daemon, first-run]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/install.rs, src/install, src/doctor.rs, src/shim.rs, src/daemon.rs, src/daemon/http.rs, src/hook.rs, README.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

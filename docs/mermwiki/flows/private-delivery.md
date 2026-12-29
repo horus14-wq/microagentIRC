@@ -4,7 +4,7 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

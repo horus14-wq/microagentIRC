@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -30,6 +30,8 @@ The executable is exercised through isolated process tests, alongside Rust unit 
 The process scripts accept a binary path and create disposable environments. `scripts/test_app.py` covers the application process. `scripts/test_plugins.py` exercises plugin and hook integration. `scripts/test_spoke.py` exercises the HTTPS spoke path, and `scripts/test_recovery.py` checks recovery scenarios.[^app][^plugins][^spoke][^recovery]
 
 Installer and release checks need disposable HOME, USERPROFILE, application-data and daemon paths. `MAIRC_HOME` alone does not isolate client settings or backup locations.
+The plugin checks write a test hook beside the temporary executable and rename it into place.
+This works even if the installer's probe still has the old executable open.[^plugins]
 
 ## Tests
 

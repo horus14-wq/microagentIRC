@@ -4,7 +4,7 @@ title: Daemon lifecycle
 description: Who starts the daemon, how the listen address acts as its lock and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
 tags: [daemon, lifecycle, start, restart, stop, pidfile]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/lib.rs, src/daemon.rs, src/daemon, src/shim.rs, src/chat.rs, src/store.rs, src/config.rs, assets/sql/schema.sql, scripts/test_app.py, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

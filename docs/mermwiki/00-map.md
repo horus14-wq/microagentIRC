@@ -4,7 +4,7 @@ title: Repository map
 description: Rust executable, implementation modules, SDKs, assets and test suites.
 tags: [map, rust, repository]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src, assets, Cargo.toml, scripts, sdk, testdata
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:

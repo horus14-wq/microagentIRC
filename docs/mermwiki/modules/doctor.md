@@ -4,7 +4,7 @@ title: Diagnostics
 description: mairc doctor - checks the daemon and each configured CLI's MCP entry and hook, one line per check with a plain fix, and with --live runs each CLI once headless.
 tags: [doctor, diagnostics, install]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/doctor.rs, src/lib.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

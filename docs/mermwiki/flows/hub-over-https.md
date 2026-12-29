@@ -4,7 +4,7 @@ title: Hub over HTTPS
 description: A spoke machine sets hub to an https address, keeps a machine token made on the hub, and its shim, hook and CLI talk to the hub's loopback daemon through a TLS proxy such as tailscale serve.
 tags: [hub, spoke, https, machine-token, multi-machine]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: docs/multi-machine.md, docs/protocol.md, src/config.rs, src/cli, src/daemon, src/identity.rs, src/shim.rs, src/hook.rs, scripts/test_spoke.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

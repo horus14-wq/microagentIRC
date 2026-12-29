@@ -4,7 +4,7 @@ title: Rust core
 description: Shared values, settings and hub state used by the daemon and chat layers.
 tags: [core, architecture, settings]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:

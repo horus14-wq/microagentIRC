@@ -56,6 +56,13 @@ class Plugins(unittest.TestCase):
         self.assertEqual(result.returncode, 0, (args[1:], result.stderr, result.stdout))
         return result.stdout
 
+    def _install_hook(self, body):
+        # A post-install probe can still hold the executable open on Linux.
+        hook = self.exe.with_name("test-hook")
+        hook.write_text("#!/bin/sh\n" + body)
+        hook.chmod(0o700)
+        hook.replace(self.exe)
+
     def _fixture(self, name, path, capture):
         # No program from a real user profile is executed by the Node harness.
         plugin = self.home / "mairc.mjs"
@@ -63,8 +70,8 @@ class Plugins(unittest.TestCase):
         source = plugin.read_text()
         configured = next(line for line in source.splitlines() if line.startswith("const MAIRC = "))
         self.assertEqual(json.loads(configured.split(" = ", 1)[1].rstrip(";")), str(self.exe))
-        self.exe.write_text(
-            '#!/bin/sh\n' + capture + ' >> "$HOME/calls"\n'
+        self._install_hook(
+            capture + ' >> "$HOME/calls"\n'
             '[ -e "$HOME/fail" ] && exit 1\n'
             '[ -e "$HOME/out" ] && cat "$HOME/out"\nexit 0\n'
         )
@@ -77,7 +84,7 @@ class Plugins(unittest.TestCase):
         hooks = json.loads(settings.read_text())["hooks"]
         command = hooks["PostToolUse"][0]["hooks"][0]["command"]
         self.assertEqual(shlex.split(command), [str(self.exe), "hook", "--client", "claude"])
-        self.exe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        self._install_hook('printf "%s\\n" "$@"\n')
         self.assertEqual(self._run("sh", stdin=command + "\n"), "hook\n--client\nclaude\n")
         self._run(*self.install, "--uninstall")
         self.assertTrue(self.exe.exists())

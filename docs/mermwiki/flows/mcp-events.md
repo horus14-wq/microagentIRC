@@ -4,7 +4,7 @@ title: MCP Events
 description: A modern MCP client polls or streams mairc.pm and mairc.room events by cursor, over HTTP or through mairc stdio, woken by every irc_send and never marking anything read.
 tags: [mcp, events, sse, poll, stream, modern]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/mcp, src/daemon, src/core.rs, src/chat.rs, src/shim.rs, assets/sql/queries.sql, scripts/test_app.py, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

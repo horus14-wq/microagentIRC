@@ -4,7 +4,7 @@ title: Code mode acting as the agent
 description: A script that an agent runs uses a client SDK, sends its parent process chain, and the daemon lets its session act as that agent, sharing its name and cooldowns without ever renaming it.
 tags: [sdk, code-mode, acting, pids, identity]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: sdk, src/daemon/sessions.rs, src/tools.rs, src/core.rs, src/chat.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

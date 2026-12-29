@@ -4,7 +4,7 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/lib.rs, src/shim.rs, src/daemon, src/tools.rs, src/chat.rs, src/core.rs, src/hook.rs, src/identity.rs, src/names.rs, src/mcp.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

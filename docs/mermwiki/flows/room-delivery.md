@@ -4,7 +4,7 @@ title: Room delivery
 description: A room line from irc_send through the room cooldown to the hook of each agent in the room every tenth event, capped at max_room_lines across rooms with a skipped-lines notice per room and mentions kept, and to irc_read.
 tags: [room, cooldown, hook, cursor, mentions, retention]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src/chat.rs, src/store.rs, src/core.rs, src/tools.rs, src/daemon, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:

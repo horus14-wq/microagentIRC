@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -20,11 +20,14 @@ done. A bead that changes the subject of a page adds a line here when it updates
 
 ## 2026-12-29: Rust cutover
 
-We checked the Rust modules in `48244c748ae5e9ea506c0551dc34ebc214e32479` and updated all 35
-pages for the source and asset paths after retirement (bead mairc-k83.13).
-The comparison checks covered both daemon and client generations. The source
-validator checked local files, footnotes and links.[^validator] Paid live client
-tests were outside this check.
+At `48244c748ae5e9ea506c0551dc34ebc214e32479` we checked both client and
+daemon generations. After retiring Go in `89f1b168b149a7673658a5156810986b3f6238ff`
+we verified all 401 source references on 35 pages against a clean checkout,
+including the new paths for SQL and JavaScript (bead mairc-k83.13).
+The wiki validator checked local files, footnotes and links.[^validator]
+The [plugin fixture](modules/e2e.md) now replaces its test hook atomically.
+We verified the replacement with the original executable running.
+Paid live client tests were outside this check.
 
 ## 2026-12-10: mairc install writes the skill (bead mairc-3ve)
 

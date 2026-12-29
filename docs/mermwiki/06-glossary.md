@@ -4,7 +4,7 @@ title: Glossary
 description: One line per mairc term, each with its source and a link to the page that explains it.
 tags: [glossary, reference, terms]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: src, assets/sql/schema.sql, skills/mairc/fallback.md, docs/protocol.md, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:

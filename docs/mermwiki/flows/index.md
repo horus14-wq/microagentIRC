@@ -4,7 +4,7 @@ title: Flows
 description: Every flow page of the wiki, each a sequence diagram of one path through mairc as the code runs it, with numbered steps and its limits.
 tags: [flows, index]
 status: draft
-last_checked_commit: 48244c748ae5e9ea506c0551dc34ebc214e32479
+last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
 last_checked_scope: docs/mermwiki/flows/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
