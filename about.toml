@@ -1,0 +1,11 @@
+# License texts shipped with the Rust executable. Include all six native targets.
+accepted = [
+  "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+  "CDLA-Permissive-2.0", "Unicode-3.0", "Zlib",
+]
+ignore-dev-dependencies = true
+targets = [
+  "aarch64-apple-darwin", "x86_64-apple-darwin",
+  "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
+  "aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc",
+]

@@ -122,6 +122,15 @@ Then restart the agent CLI to load its MCP configuration and call `irc_name`; `m
 needed. `mairc doctor` checks the daemon and each CLI's entry and names the fix for anything missing (`mairc install`
 runs the same check once it has written the files; a daemon that is not running yet is fine there).
 
+**Testing the Rust candidate.** The tagged Go release remains the reference during the
+[Rust migration](docs/rust-migration.md). On Linux or macOS with stable Rust, a C
+compiler, Python 3.12 or later and Node.js 24, run `task rust:check` and `task rust:process`.
+The process suite uses disposable client profiles and databases. On Linux it uses
+OpenSSL to issue a temporary test certificate. To compare both versions, install
+Go as well and run `task rust:parity`. Keep the candidate
+separate from installed hooks and the running hub. `MAIRC_HOME` only selects daemon
+data. Client settings and installation backups still depend on your user home.
+
 **Upgrading an existing hub.** Run `mairc version` to check the binary and `mairc status`
 to check the running daemon. Replace the binary at its existing path, then rerun `mairc install`
 to refresh the hooks, extensions and skills. Back up the daemon's SQLite database before

@@ -1,0 +1,217 @@
+name: Rust candidate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONUTF8: '1'
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  check:
+    name: Rust tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - name: Install stable Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - name: Check the documentation and run the standalone process suite
+        shell: bash
+        run: |
+          cargo build --locked --bin mairc
+          python scripts/check_wiki.py
+          python scripts/check-dependencies.py
+          python scripts/parity.py ledger --verify
+          python -m unittest scripts.test_notify_checks
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          binary="$GITHUB_WORKSPACE/target/debug/mairc$suffix"
+          python scripts/test_app.py --binary "$binary" -v
+          python scripts/test_clients.py --binary "$binary" -v
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            python scripts/test_install.py --binary "$binary" -v
+          fi
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run existing process tests against the Rust binary
+        shell: bash
+        run: |
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          export MAIRC_BIN="$GITHUB_WORKSPACE/target/debug/mairc$suffix"
+          go test -count=1 ./e2e
+
+  notices:
+    name: Check dependencies and collect notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo install --locked cargo-audit@0.22.2 cargo-about@0.9.3
+      - run: cargo audit
+      - run: cargo fetch --locked
+      - run: cargo about generate --locked --offline --fail scripts/licenses.hbs --output-file THIRD-PARTY.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: rust-notices
+          path: THIRD-PARTY.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  archive:
+    name: Candidate (${{ matrix.platform }}/${{ matrix.arch }})
+    needs: notices
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl}
+          - {os: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl}
+          - {os: macos-26-intel, platform: darwin, arch: amd64, target: x86_64-apple-darwin}
+          - {os: macos-15, platform: darwin, arch: arm64, target: aarch64-apple-darwin}
+          - {os: windows-latest, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc}
+          - {os: windows-latest, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: rust-notices
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
+      - name: Install native musl compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Link the Windows C runtime statically
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked --target ${{ matrix.target }} --bin mairc
+      - name: Check Windows imports
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $imports = & $dump.FullName /dependents "target\$env:TARGET\release\mairc.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $imports
+          if ($imports -match '(?i)(vcruntime|msvcp[0-9]|sqlite3|libssl|libcrypto).*\.dll') { throw 'Unexpected runtime dependency' }
+      - name: Package, unpack and smoke test native archives
+        shell: bash
+        run: |
+          binary="target/$TARGET/release/mairc"
+          smoke=(--native)
+          case "$PLATFORM" in
+            linux)
+              readelf -l -d "$binary" > linkage.txt
+              if grep -E 'INTERP|NEEDED' linkage.txt; then exit 1; fi
+              ;;
+            darwin)
+              otool -L "$binary" > linkage.txt
+              if tail -n +2 linkage.txt | grep -vE '^[[:space:]]*/(usr/lib/|System/Library/)'; then exit 1; fi
+              ;;
+            windows)
+              binary="$binary.exe"
+              if [[ "$ARCH" == arm64 ]]; then smoke=(); fi
+              ;;
+          esac
+          python scripts/rust-archive.py "$binary" "$PLATFORM" "$ARCH" --licenses THIRD-PARTY.txt "${smoke[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: rust-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/rust/
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-windows-arm:
+    name: Verify Windows ARM64 archive natively
+    needs: archive
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: rust-windows-arm64
+          path: dl
+      - name: Check checksum, unpack and verify
+        shell: bash
+        run: |
+          cd dl
+          sha256sum --check --strict SHA256SUMS.mairc_windows_arm64
+          python -m zipfile -e mairc_windows_arm64.zip pkg
+          version=$(python -c "import json; print(json.load(open('../plugin.json'))['version'])" | tr -d '\r')
+          python ../scripts/verify-release.py pkg/mairc.exe "$version"
+
+  parity:
+    name: Compare Go and Rust processes and databases
+    needs: archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: rust-linux-amd64
+          path: dist
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12'
+      - name: Verify the downloaded archive
+        working-directory: dist
+        run: |
+          sha256sum --check --strict SHA256SUMS.mairc_linux_amd64
+          tar -xzf mairc_linux_amd64.tar.gz
+      - name: Compare both client generations with both hubs
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o bin/mairc ./cmd/mairc
+          scripts/check-migration "$PWD/bin/mairc" "$PWD/dist/mairc" "$RUNNER_TEMP/evidence"
+      - name: Compare optimized builds on the same runner in both orders
+        run: |
+          for program in bin/mairc dist/mairc dist/mairc bin/mairc; do
+            echo "$program"
+            python3 scripts/measure.py --binary "$PWD/$program"
+          done

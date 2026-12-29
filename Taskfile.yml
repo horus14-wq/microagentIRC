@@ -40,3 +40,34 @@ tasks:
     cmds:
       - cd sdk/typescript && npm ci --no-audit --no-fund && npm run typecheck && npm test
       - cd sdk/python && PYTHONPATH=src python3 -m unittest discover -s tests
+  rust:build:
+    desc: Build the candidate under target/release
+    cmds:
+      - cargo build --locked --release --bin mairc
+  rust:check:
+    desc: Check the Rust port on a development machine
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --locked --workspace --all-targets -- -D warnings
+      - cargo test --locked --workspace
+      - cargo test --locked --lib daemon::http::tests::private_delivery_and_hook_binding_survive_restart -- --exact
+      - python3 scripts/check-dependencies.py
+      - python3 scripts/parity.py ledger --verify
+      - python3 scripts/check_wiki.py
+  rust:process:
+    desc: Test the Rust executable with isolated profiles on Linux and macOS
+    deps: ['rust:build']
+    platforms: [linux, darwin]
+    cmds:
+      - python3 scripts/test_app.py --binary "$PWD/target/release/mairc" -v
+      - python3 scripts/test_clients.py --binary "$PWD/target/release/mairc" -v
+      - python3 scripts/test_install.py --binary "$PWD/target/release/mairc" -v
+      - python3 scripts/test_plugins.py --binary "$PWD/target/release/mairc" -v
+      - cmd: python3 scripts/test_spoke.py --binary "$PWD/target/release/mairc" -v
+        platforms: [linux]
+  rust:parity:
+    desc: Compare both generations on an isolated development machine
+    deps: [build, 'rust:build']
+    platforms: [linux, darwin]
+    cmds:
+      - scripts/check-migration "$PWD/bin/mairc" "$PWD/target/release/mairc" "$(mktemp -d)/evidence"

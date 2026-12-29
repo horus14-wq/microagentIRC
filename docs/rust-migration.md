@@ -6,7 +6,7 @@ Ship one Rust executable named `mairc`. Existing installations should be able to
 replace the executable, restart the daemon and keep their names, unread messages,
 settings and clients. Keep Go as the shipping implementation and comparison
 reference while Rust is under development. Switch all six release archives
-together. After a successful Rust release candidate and rollback rehearsal,
+together. After testing an untagged Rust candidate and rehearsing rollback,
 remove Go from the active tree and keep the final Go release available by tag.
 
 | Milestone | What must work | Shipping binary |
@@ -14,7 +14,7 @@ remove Go from the active tree and keep the final Go release available by tag.
 | Reference | Go agrees with a second Go run on isolated inputs | Go |
 | Client | Rust hook and shim work with an existing hub | Go |
 | Hub | Both client generations work with Rust and the database reopens in Go | Go |
-| Candidate | Six archives, SDKs, pilot and rollback pass | Rust prerelease |
+| Candidate | Six archives, SDKs, isolated upgrade and rollback pass | Last Go release |
 | Retirement | A clean machine without Go can reproduce the release | Rust only |
 
 First, run the Rust hook and stdio client against the Go daemon in
@@ -354,18 +354,18 @@ Replace timing sleeps with observable readiness and bounded deadlines.
    Verify the tag, Cargo version, `mairc version`, discovery and
    `plugin.json` agree. Preserve the wheel, npm tarball, installed SDK
    import/type checks and eight entries in `SHA256SUMS`. Run the existing
-   five native archive checks. Windows ARM64 is currently build-only.
-   Record that gap and obtain a native smoke result before promotion, or explicitly document
-   a decision to retain build-only coverage.
-3. Preserve a verified final Go tag and checksums. Switch the one release
-   workflow to Rust for the next unused `vX.Y.Z-rcN` tag. The current
-   `v*` trigger publishes, so use untagged dry runs first. Keep the old
-   release immutable. Publish upgrade, rollback and source-install directions.
-4. Rehearse on a disposable hub, then a designated pilot. Exercise both client
-   generations, one restart, reconnects, a complete 24-hour retention cycle
-   and the rollback below. Test longer expiry boundaries with fake time.
-   Promote only after the evidence above passes and the pilot has no
-   unresolved loss, duplicate delivery, access leak or installer damage.
+   five native archive checks. Download the cross-built Windows ARM64
+   archive onto an ARM64 runner for a sixth native smoke test.
+3. Preserve the final Go tag and checksums. Switch the one release workflow
+   to Rust for the next unused `vX.Y.Z-rcN` tag. The `v*` trigger publishes,
+   so test the cutover on an untagged commit and keep the old release immutable.
+   Document upgrade, rollback and source installation.
+4. On 29 December the owner chose a local acceptance run for this single-user
+   installation. Exercise both client generations, restarts, reconnects,
+   installation and rollback on disposable hubs. Advance the test clock through
+   the retention and expiry boundaries. A live pilot and a public prerelease
+   are optional. Resolve any loss, duplicate delivery, access leak or installer
+   damage before removing Go from the active tree.
 
 ### Upgrade and rollback rehearsal
 

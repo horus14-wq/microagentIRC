@@ -1,13 +1,28 @@
 ---
 type: Reference
 title: Build, test and deploy
-description: The Go toolchain and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
+description: The Go and Rust toolchains and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: cbf7ca6196b5b8772479532825f7f7744bb2fa15
-last_checked_scope: go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
+last_checked_commit: 3f555ec5afc7e9f33a9a44b0bdbd310cb6be0a4e
+last_checked_scope: scripts/check-dependencies.py, scripts/test_install.py, scripts/test_clients.py, scripts/test_recovery.py, scripts/test_spoke.py, scripts/test_plugins.py, scripts/test_app.py, scripts/check_wiki.py, scripts/measure.py, src/doctor/smoke.rs, Cargo.toml, .github/workflows/rust.yml, scripts/parity.py, scripts/check-migration, docs/rust-migration.md, go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: clients, resource: ../../scripts/test_clients.py, title: "Client transport checks" }
+  - { id: installcheck, resource: ../../scripts/test_install.py, title: "Installer checks" }
+  - { id: dependencies, resource: ../../scripts/check-dependencies.py, title: "Runtime dependency checks" }
+  - { id: recovery, resource: ../../scripts/test_recovery.py, title: "Rollback checks" }
+  - { id: spoke, resource: ../../scripts/test_spoke.py, title: "Linux HTTPS checks" }
+  - { id: plugins, resource: ../../scripts/test_plugins.py, title: "Client integration checks" }
+  - { id: process, resource: ../../scripts/test_app.py, title: "Standalone process checks" }
+  - { id: wiki, resource: ../../scripts/check_wiki.py, title: "Standalone wiki validator" }
+  - { id: measure, resource: ../../scripts/measure.py, title: "Release performance measurement" }
+  - { id: rustsmoke, resource: ../../src/doctor/smoke.rs, title: "Opt-in installed client check" }
+  - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
+  - { id: rustci, resource: ../../.github/workflows/rust.yml, title: "Rust candidate" }
+  - { id: parity, resource: ../../scripts/parity.py, title: "Comparison harness" }
+  - { id: mixed, resource: ../../scripts/check-migration, title: "Go and Rust process matrix" }
+  - { id: migration, resource: ../rust-migration.md, title: "Rust migration and retirement gates" }
   - { id: gomod, resource: ../../go.mod, title: "go.mod" }
   - { id: taskfile, resource: ../../Taskfile.yml, title: "Taskfile.yml" }
   - { id: agents, resource: ../../AGENTS.md, title: "AGENTS.md" }
@@ -50,9 +65,11 @@ sources:
 
 - **Go 1.27.5** is the minimum version in `go.mod`.[^gomod] Use `GOTOOLCHAIN=auto` for automatic
   selection or install a compatible toolchain directly.[^agents]
-- **`CGO_ENABLED=0` for every build**: the binary is one static file, and the SQLite driver is pure Go.[^agents][^gomod]
+- **`CGO_ENABLED=0` for Go builds** means the binary is one static file, and the SQLite driver is pure Go.[^agents][^gomod]
   The race detector needs cgo, so `task test` alone sets `CGO_ENABLED=1`.[^taskfile]
-- **Task** (`Taskfile.yml`, version 3) wraps the steps:[^taskfile]
+- **Rust** uses edition 2024 and the repository lockfile. The bundled SQLite library
+  requires a C compiler. The candidate binary lives under `target/release/`.[^cargo]
+- **Task** wraps the commands below.[^taskfile]
 
 | Task | Runs |
 |---|---|
@@ -64,12 +81,37 @@ sources:
 | `vuln` | `govulncheck ./...` |
 | `check` | `fmt:check`, `vet`, `lint`, `test`, `build`, in that order |
 | `sdk` | `build` first, then the TypeScript and Python SDK tests (below) |
+| `rust:build` | Build a locked release candidate |
+| `rust:check` | Rustfmt, Clippy, Rust tests and a focused restart test |
+| `rust:process` | Run standalone Python process checks on the release binary |
+| `rust:parity` | Build both executables and compare them on Linux or macOS |
 
 - **golangci-lint** (config version 2) enables, among others, `gosec`, `revive`, `errorlint`, `depguard`,
   `gochecknoinits`, `gochecknoglobals` and `forbidigo`.[^golangci] `forbidigo` forbids `panic` outside tests and
   any use of `reflect`. `depguard` allows only the standard library and the module's own packages, plus
   `modernc.org/sqlite` inside `internal/store`.[^golangci] These enforce the Rust-port rules: standard library
   first, no reflection, no global mutable state, no `init()` side effects.[^agents][^plan]
+
+The tagged Go binary remains the comparison reference until the migration gates pass.
+Rust candidates use the existing SQL, vectors and agent skill. Never point a comparison run
+at a live daemon. Use temporary OS homes for client files as well as a temporary
+`MAIRC_HOME` for daemon data.[^migration][^parity]
+
+Run `python3 scripts/test_app.py --binary /absolute/path/to/mairc` to check the CLI, hook,
+stdio and HTTP on either binary. The suite starts loopback daemons, restarts them and
+checks delivery and credential changes. The separate `python3 scripts/check_wiki.py`
+checks this wiki's sources, footnotes and links. Both commands work without Go.[^process][^wiki]
+
+The client tests use a local HTTP fixture for stdio, watch, cancellation and host-specific
+hook output.[^clients] The installer tests write only private profiles and exercise all nine
+clients, including backup and restoration.[^installcheck] The dependency check compares
+direct dependencies against the reviewed list, requires bundled SQLite and verifies
+that the lockfile pins checksummed registry crates.[^dependencies]
+
+On Unix, `python3 scripts/test_plugins.py --binary /absolute/path/to/mairc` exercises
+an installation under a disposable profile with a quoted path. Node.js drives the
+OpenCode and Pi fixtures with a synthetic hook. The migration matrix runs this on
+both binaries.[^plugins][^mixed]
 
 ## The gate
 
@@ -106,9 +148,17 @@ Conventions, from AGENTS.md and plan.md, and where the code follows them:
 
 ## End-to-end tests (`e2e/`)
 
-`TestMain` builds the real binary once with `go build` and `CGO_ENABLED=0` into a temporary folder. Each test gets
+By default, `TestMain` builds a binary once with `go build` and `CGO_ENABLED=0` in a temporary folder.
+`MAIRC_BIN` selects an existing executable. `MAIRC_E2E_DAEMON`, `MAIRC_E2E_SHIM`, `MAIRC_E2E_HOOK`
+and `MAIRC_E2E_CLI` override individual roles. Explicit paths must be absolute and exist.[^e2e]
+The migration script runs all four pairings and compares database contents after restarts.[^mixed]
+The recovery check reopens the same home with the old binary and verifies that writes
+made after the upgrade survive rollback.[^recovery] On Linux a temporary CA signs a
+loopback HTTPS certificate. The hook must stay silent without trust and both the
+hook and the shim must work with the temporary root.[^spoke]
+Each test gets
 its own home directory and loopback port, runs a daemon, stdio shims as agents, and hook runs. Nothing is
-faked.[^e2e] `rg '^func Test' e2e` finds **25** test functions besides `TestMain` at the checked commit, the
+faked.[^e2e] `rg '^func Test' e2e` finds **27** test functions besides `TestMain` at the checked commit, the
 wiki's own `TestMermwikiSourcesFootnotesAndLinks` among them.
 
 - `TestPerformance` measures the targets of `plan.md` and is skipped unless `MAIRC_PERF=1`.[^perf]
@@ -122,7 +172,14 @@ wiki's own `TestMermwikiSourcesFootnotesAndLinks` among them.
 - `TestSmokeEachInstalledCLI` is built only with `-tags smoke`. It runs each installed agent CLI once, headless,
   against this machine's daemon, and spends the user's tokens.[^smoke] `scripts/smoke-cli.sh` asks first, then runs
   `CGO_ENABLED=0 go test -tags smoke -run TestSmokeEachInstalledCLI -count=1 -timeout 40m -v ./e2e`;
-  `MAIRC_SMOKE_ONLY=claude,codex` limits it.[^smokesh]
+  `MAIRC_SMOKE_ONLY=claude,codex` limits it.[^smokesh] With `--rust`, the same script
+  asks for confirmation and selects the ignored Rust test. It must run on the machine
+  where the user has installed the clients. Offline CI never enables this test.[^rustsmoke]
+- `python3 scripts/measure.py --binary /absolute/path/to/mairc` records process and HTTP
+  latency, the catalogue size and memory before and after one idle minute. It verifies the
+  database retained 1,000 room messages.[^measure]
+  Use `scripts/test_spoke.py --measure --binary /absolute/path/to/mairc` on Linux to
+  measure 500 HTTPS hook processes separately.[^spoke]
 
 ## SDK tests
 
@@ -136,6 +193,11 @@ from `$MAIRC_BIN`, else `bin/mairc` at the repository root, and are skipped when
 The Python code is linted with ruff, including the docstring rules `D1`.[^pyproject]
 
 ## Continuous integration
+
+The Rust candidate workflow checks formatting, Clippy, Rust and process tests,
+dependency advisories and notices. It packages six unpublished archives and
+tests five during packaging. A native Windows ARM64 runner checks the sixth archive.
+Linux amd64 also runs the comparison, handoff, SDK and timing checks.[^rustci][^mixed]
 
 `.github/workflows/ci.yml` runs on every push to `main` and on pull requests:[^ci]
 
@@ -198,6 +260,21 @@ Before it changes a file, `mairc install` asks once, unless `--yes` or `--dry-ru
 put `mairc.exe` in a folder on the user's `PATH`.[^readme] See
 [install and first run](flows/install-and-first-run.md) and [modules/install.md](modules/install.md).
 
+[^cargo]: [Cargo.toml](../../Cargo.toml)
+[^clients]: [Client transport checks](../../scripts/test_clients.py)
+[^installcheck]: [Installer checks](../../scripts/test_install.py)
+[^dependencies]: [Runtime dependency checks](../../scripts/check-dependencies.py)
+[^recovery]: [Rollback checks](../../scripts/test_recovery.py)
+[^spoke]: [Linux HTTPS checks](../../scripts/test_spoke.py)
+[^plugins]: [Plugin and quoted hook checks](../../scripts/test_plugins.py)
+[^process]: [Standalone process suite](../../scripts/test_app.py)
+[^wiki]: [Standalone wiki validator](../../scripts/check_wiki.py)
+[^measure]: [Performance measurement](../../scripts/measure.py)
+[^rustsmoke]: [Opt-in live check](../../src/doctor/smoke.rs)
+[^rustci]: [Rust candidate](../../.github/workflows/rust.yml)
+[^parity]: [Comparison harness](../../scripts/parity.py)
+[^mixed]: [Go and Rust process matrix](../../scripts/check-migration)
+[^migration]: [Rust migration](../rust-migration.md)
 [^gomod]: [go.mod](../../go.mod)
 [^taskfile]: [Taskfile.yml](../../Taskfile.yml)
 [^agents]: [AGENTS.md](../../AGENTS.md)
