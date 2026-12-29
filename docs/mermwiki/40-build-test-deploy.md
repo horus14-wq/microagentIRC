@@ -4,8 +4,8 @@ title: Build, test and deploy
 description: The Go and Rust toolchains and Taskfile, the gate before every push, unit and end-to-end tests and their conventions, the SDK tests, CI and releases, and installing on Linux, macOS and Windows.
 tags: [build, test, ci, release, install]
 status: draft
-last_checked_commit: 3f555ec5afc7e9f33a9a44b0bdbd310cb6be0a4e
-last_checked_scope: scripts/check-dependencies.py, scripts/test_install.py, scripts/test_clients.py, scripts/test_recovery.py, scripts/test_spoke.py, scripts/test_plugins.py, scripts/test_app.py, scripts/check_wiki.py, scripts/measure.py, src/doctor/smoke.rs, Cargo.toml, .github/workflows/rust.yml, scripts/parity.py, scripts/check-migration, docs/rust-migration.md, go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
+last_checked_commit: 88b310e75a6a77950e02bfef2a3f36e835353633
+last_checked_scope: scripts/verify-release.py, scripts/check-dependencies.py, scripts/test_install.py, scripts/test_clients.py, scripts/test_recovery.py, scripts/test_spoke.py, scripts/test_plugins.py, scripts/test_app.py, scripts/check_wiki.py, scripts/measure.py, src/doctor/smoke.rs, Cargo.toml, .github/workflows/rust.yml, scripts/parity.py, scripts/check-migration, docs/rust-migration.md, go.mod, Taskfile.yml, AGENTS.md, .golangci.yml, .github/workflows/ci.yml, .github/workflows/release.yml, scripts/smoke-cli.sh, e2e/*_test.go, internal/*/*_test.go (conventions, counts), sdk/typescript/package.json, sdk/python/pyproject.toml, sdk tests, cmd/mairc/main.go, cmd/mairc/platform_unix.go, cmd/mairc/platform_windows.go, internal/install/install.go, internal/config/osdata.go, README.md, docs/performance.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
   - { id: clients, resource: ../../scripts/test_clients.py, title: "Client transport checks" }
@@ -227,7 +227,8 @@ flowchart LR
 - **Targets:** linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64. Archives are
   `mairc_<os>_<arch>.tar.gz`, or `.zip` for Windows.[^release]
 - **Verification** checks the downloaded artifact and runs the packaged binary in a disposable home.
-  It exercises the daemon, install preview, install, doctor, matching skill contents, a second install and uninstall.
+  It checks the CLI, daemon status and MCP discovery against the expected version. It exercises install
+  preview, install, doctor, matching skill contents, a second install and uninstall.
   Linux and macOS run both architectures. Windows runs amd64 and cross-compiles ARM64.[^verifyrelease][^release]
   The Linux amd64 job also replays the chat examples, review and private notice against the packaged binary.[^evalskill]
 - **Version** is shared by source installs and binaries. The plugin and the executable must match

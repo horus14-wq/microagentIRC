@@ -1,5 +1,6 @@
 """Smoke-test an unpacked MAIRC release in a disposable user home."""
 
+import http.client
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,28 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+def _discovered_version(port, hub):
+    """Read the advertised version from this archive's temporary daemon."""
+    protocol = "2026-07-28"
+    meta = {"io.modelcontextprotocol/protocolVersion": protocol,
+            "io.modelcontextprotocol/clientCapabilities": {}}
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "server/discover",
+                       "params": {"_meta": meta}})
+    token = (hub / "token").read_text(encoding="ascii").strip()
+    headers = {"Content-Type": "application/json", "Mcp-Method": "server/discover",
+               "MCP-Protocol-Version": protocol, "Authorization": "Bearer " + token}
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("POST", "/mcp", body, headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"discovery failed with HTTP {response.status}")
+        result = json.load(response)["result"]
+        return result["_meta"]["io.modelcontextprotocol/serverInfo"]["version"]
+    finally:
+        conn.close()
 
 
 def verify(binary, expected):
@@ -52,6 +75,8 @@ def verify(binary, expected):
                 time.sleep(0.1)
             else:
                 raise RuntimeError("local verification daemon did not start")
+            if _discovered_version(port, hub) != expected:
+                raise ValueError("MCP discovery version differs from tag")
             run("install", *clients, "--yes")
             run("doctor", *clients)
             skill = (binary.parent / "skills/mairc/SKILL.md").read_bytes()
