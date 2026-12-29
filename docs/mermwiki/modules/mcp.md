@@ -4,8 +4,8 @@ title: internal/mcp
 description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 14f435b8d7d19b5a989e02e5053860d32df3eb89
-last_checked_scope: internal/mcp/*.go
+last_checked_commit: 944e9a92ffafbafd5f777e6ca08d15479daecb20
+last_checked_scope: internal/mcp/*.go, src/mcp.rs, src/mcp/json.rs, scripts/test_app.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: mcp, resource: ../../../internal/mcp/mcp.go, title: "internal/mcp/mcp.go" }
@@ -67,7 +67,8 @@ Other rules:[^mcp]
   side-effect annotations. The legacy catalog and results are unchanged.
 - The `irc_who` structured result includes a topic timestamp when available and, for prefix `#`, room names and
   member counts. Structured `irc_send` receipts include the message envelope, message ID and acceptance time.
-  The protocol checks tool calls for duplicate JSON keys before dispatch. Structured sends also reject
+  The server echoes string and numeric IDs in their original JSON spelling. It rejects duplicate keys
+  and unpaired Unicode escapes in tool calls and modern task requests before dispatch. Structured sends also reject
   aliases, unknown fields and nulls in the message or arguments.
 - Modern results use `resultType` `complete` except at review task creation.[^reviews]
 - The default `server/discover` and `tools/list` results carry `"ttlMs":3600000,"cacheScope":"private"`, so a client

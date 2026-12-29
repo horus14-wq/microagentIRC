@@ -8,9 +8,7 @@ mod skills;
 
 use crate::core::Session;
 use crate::tools::{self, Backend as ToolBackend};
-use json::{
-    exact_fields, has_duplicate_keys, raw_object, read_id, read_string, trim, write_string,
-};
+use json::{exact_fields, raw_object, read_id, read_string, trim, write_string};
 use reviews::ReviewBackend;
 use serde_json::Value;
 
@@ -179,7 +177,7 @@ impl Server {
         sess: &mut Session,
         msg: &[u8],
     ) -> Reply {
-        if serde_json::from_slice::<Value>(&json::normalized_json(msg)).is_err() {
+        if !json::valid_json(msg) {
             return legacy(failure(&[], false, CODE_PARSE_ERROR, "parse error"));
         }
         let trimmed = trim(msg);
@@ -221,7 +219,7 @@ impl Server {
             };
         }
         if (method == "tools/call" || modern && reviews::is_task_method(&method))
-            && has_duplicate_keys(trimmed)
+            && !json::valid_call(trimmed)
         {
             return Reply {
                 body: failure(&id, true, CODE_INVALID_PARAMS, "invalid params"),
@@ -927,6 +925,35 @@ mod tests {
                     .contains(r#""protocolVersion":"2025-06-18""#),
                 "asked {asked}"
             );
+        }
+    }
+
+    #[test]
+    fn raw_ids_survive_decoding_and_unpaired_call_escapes_are_refused() {
+        let server = server();
+        for (msg, want) in [
+            (
+                r#"{"jsonrpc":"2.0","id":"\uD800","method":"ping"}"#,
+                r#"{"jsonrpc":"2.0","id":"\uD800","result":{}}"#,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":"\ud800","\udc00":0,"method":"ping"}"#,
+                r#"{"jsonrpc":"2.0","id":"\ud800","result":{}}"#,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1e400,"method":"ping"}"#,
+                r#"{"jsonrpc":"2.0","id":1e400,"result":{}}"#,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":"\ud800","method":"tools/call","params":{"name":"echo"}}"#,
+                r#"{"jsonrpc":"2.0","id":"\ud800","error":{"code":-32602,"message":"invalid params"}}"#,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"\udc01"}}}"#,
+                r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"invalid params"}}"#,
+            ),
+        ] {
+            assert_eq!(handle(&server, msg).body, want.as_bytes(), "{msg}");
         }
     }
 

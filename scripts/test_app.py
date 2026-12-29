@@ -442,6 +442,28 @@ class App(unittest.TestCase):
         event = self.w.proc("hook", ["hook", "--client", "plain", "--name", "webfox"])
         self.assertEqual(event["stdout"], "irc:\npm ann: hello over http\n")
 
+    def test_request_ids_and_strict_call_unicode(self):
+        """Echo raw IDs but reject unpaired Unicode in tool calls before changing state."""
+        sid = self.remote("fox", "unicode", 4765)
+        headers = {"Mcp-Session-Id": sid}
+        for ident in (r'"\uD800"', r'"\ud834\udd1e"', "1e400", "98765432101234567890"):
+            body = '{"jsonrpc":"2.0","id":' + ident + ',"method":"ping"}'
+            status, _, result = self.w.http("POST", "/mcp", body, headers, self.w.token())
+            self.assertEqual(status, 200)
+            self.assertEqual(result, '{"jsonrpc":"2.0","id":' + ident + ',"result":{}}')
+        for modern_call in (False, True):
+            params = {"name": "irc_name", "arguments": {"doing": "\udc01"}}
+            method_headers = headers.copy()
+            if modern_call:
+                params = modern(params)
+                method_headers.update({"Mcp-Method": "tools/call", "Mcp-Name": "irc_name",
+                                       "MCP-Protocol-Version": VERSION})
+            body = json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params})
+            status, _, result = self.w.http("POST", "/mcp", body, method_headers, self.w.token())
+            self.assertEqual(status, 200)
+            self.assertEqual(result, '{"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"invalid params"}}')
+            self.assertNotIn("\ufffd", self.tool(sid, "irc_who"))
+
     def test_unnamed_hooks_and_topic_delivery(self):
         """Keep unnamed hooks quiet outside session start and deliver a changed topic once."""
         self.config(check_room_every=1)

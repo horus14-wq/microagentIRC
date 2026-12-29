@@ -19,67 +19,47 @@ pub(crate) fn trim(bytes: &[u8]) -> &[u8] {
     &bytes[start..end]
 }
 
-/// Returns JSON bytes with unpaired Unicode surrogate escapes rewritten as U+FFFD.
-///
-/// The rewrite is length-preserving (`\ufffd` is six bytes like every `\uXXXX`
-/// escape), so member positions do not move. Valid surrogate pairs are unchanged.
-pub(crate) fn normalized_json(bytes: &[u8]) -> Vec<u8> {
-    fn hex4(bytes: &[u8], at: usize) -> Option<u16> {
-        if bytes.len() < at + 4 {
-            return None;
-        }
-        let text = std::str::from_utf8(&bytes[at..at + 4]).ok()?;
-        u16::from_str_radix(text, 16).ok()
-    }
-
-    let mut out = bytes.to_vec();
-    let mut pos = 0;
-    let mut in_string = false;
-    while pos < bytes.len() {
-        match bytes[pos] {
-            b'"' if !in_string => {
-                in_string = true;
-                pos += 1;
-            }
-            b'"' => {
-                in_string = false;
-                pos += 1;
-            }
-            b'\\' if in_string && pos + 1 < bytes.len() && bytes[pos + 1] == b'u' => {
-                let Some(first) = hex4(bytes, pos + 2) else {
-                    pos += 2;
-                    continue;
-                };
-                if (0xd800..0xdc00).contains(&first) {
-                    let paired = pos + 12 <= bytes.len()
-                        && bytes[pos + 6] == b'\\'
-                        && bytes[pos + 7] == b'u'
-                        && hex4(bytes, pos + 8)
-                            .is_some_and(|second| (0xdc00..0xe000).contains(&second));
-                    if paired {
-                        pos += 12;
-                        continue;
-                    }
-                    out[pos + 2..pos + 6].copy_from_slice(b"fffd");
-                } else if (0xdc00..0xe000).contains(&first) {
-                    out[pos + 2..pos + 6].copy_from_slice(b"fffd");
-                }
-                pos += 6;
-            }
-            b'\\' if in_string => pos += 2,
-            _ => pos += 1,
-        }
-    }
-    out
+/// Validate syntax without rounding numeric IDs or decoding string values.
+pub(crate) fn valid_json(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<&serde_json::value::RawValue>(bytes).is_ok()
 }
 
-/// Decodes a JSON object while preserving each member's raw value bytes.
+/// Decode object keys and retain the original bytes for every value, including the request ID.
 pub(crate) fn raw_object(bytes: &[u8]) -> Result<RawObject, ()> {
     let trimmed = trim(bytes);
     if trimmed.first() != Some(&b'{') {
         return Err(());
     }
-    serde_json::from_slice::<RawObject>(&normalized_json(trimmed)).map_err(|_| ())
+    if let Ok(fields) = serde_json::from_slice(trimmed) {
+        return Ok(fields);
+    }
+
+    // Legacy decoding accepts isolated surrogate escapes in keys. Only repair keys,
+    // since even a malformed ID must be echoed exactly and tool inputs are checked separately.
+    if !valid_json(trimmed) {
+        return Err(());
+    }
+    let mut scanner = Scanner::new(trimmed);
+    let mut repaired = Vec::new();
+    let mut cursor = 0;
+    while let Some(byte) = scanner.peek() {
+        if byte != b'"' {
+            scanner.pos += 1;
+            continue;
+        }
+        let start = scanner.pos;
+        scanner.unpaired = false;
+        let decoded = scanner.string().ok_or(())?;
+        let end = scanner.pos;
+        scanner.ws();
+        if scanner.unpaired && scanner.peek() == Some(b':') {
+            repaired.extend_from_slice(&trimmed[cursor..start]);
+            write_string(&mut repaired, &decoded);
+            cursor = end;
+        }
+    }
+    repaired.extend_from_slice(&trimmed[cursor..]);
+    serde_json::from_slice(&repaired).map_err(|_| ())
 }
 
 /// Reads a JSON string member, rejecting every other JSON type.
@@ -88,10 +68,7 @@ pub(crate) fn raw_object(bytes: &[u8]) -> Result<RawObject, ()> {
 /// unpaired halves become U+FFFD rather than making the string invalid.
 pub(crate) fn read_string(raw: &[u8]) -> Option<String> {
     let trimmed = trim(raw);
-    let mut scanner = Scanner {
-        bytes: trimmed,
-        pos: 0,
-    };
+    let mut scanner = Scanner::new(trimmed);
     let text = scanner.string()?;
     (scanner.pos == trimmed.len()).then_some(text)
 }
@@ -144,16 +121,10 @@ pub(crate) fn read_count(raw: &[u8]) -> Option<i64> {
     Some(value as i64)
 }
 
-/// Reports whether valid JSON contains a duplicate object member name anywhere.
-///
-/// Keys are compared after JSON escape decoding, so `\\u0069d` duplicates `id`.
-pub(crate) fn has_duplicate_keys(bytes: &[u8]) -> bool {
-    if serde_json::from_slice::<Value>(&normalized_json(bytes)).is_err() {
-        return false;
-    }
-    let mut scanner = Scanner { bytes, pos: 0 };
-    scanner.ws();
-    matches!(scanner.value(0), Scan::Duplicate)
+/// Check an already parsed call for unique member names and valid Unicode before dispatch.
+pub(crate) fn valid_call(bytes: &[u8]) -> bool {
+    let mut scanner = Scanner::new(bytes);
+    matches!(scanner.value(0), Scan::Clean) && !scanner.unpaired
 }
 
 enum Scan {
@@ -165,9 +136,18 @@ enum Scan {
 struct Scanner<'a> {
     bytes: &'a [u8],
     pos: usize,
+    unpaired: bool,
 }
 
-impl Scanner<'_> {
+impl<'a> Scanner<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            pos: 0,
+            unpaired: false,
+        }
+    }
+
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
     }
@@ -329,14 +309,18 @@ impl Scanner<'_> {
                                         + ((second - 0xdc00) as u32);
                                     out.push(char::from_u32(scalar).unwrap_or('\u{fffd}'));
                                 } else {
+                                    // The following escape can start its own valid pair.
+                                    self.pos = save;
+                                    self.unpaired = true;
                                     out.push('\u{fffd}');
-                                    out.push(char::from_u32(second as u32).unwrap_or('\u{fffd}'));
                                 }
                             } else {
                                 self.pos = save;
+                                self.unpaired = true;
                                 out.push('\u{fffd}');
                             }
                         } else if (0xdc00..0xe000).contains(&first) {
+                            self.unpaired = true;
                             out.push('\u{fffd}');
                         } else {
                             out.push(char::from_u32(first as u32).unwrap_or('\u{fffd}'));
@@ -498,23 +482,19 @@ mod tests {
             &br#"{"id":1,"\u0069d":2}"#[..],
             &br#"{"outer":{"method":"x","method":"y"}}"#[..],
             &br#"[{"id":1,"id":2}]"#[..],
+            &br#"{"id":"\ud800"}"#[..],
+            &br#"{"outer":[{"key":"\udc01"}]}"#[..],
+            &br#"{"\ud800":"key"}"#[..],
         ] {
-            assert!(
-                has_duplicate_keys(bytes),
-                "{}",
-                String::from_utf8_lossy(bytes)
-            );
+            assert!(!valid_call(bytes), "{}", String::from_utf8_lossy(bytes));
         }
         for bytes in [
             &br#"{"id":1,"method":"x"}"#[..],
             &br#"{"outer":[{"id":1},{"id":2}]}"#[..],
-            &b"not json"[..],
+            &br#"{"text":"\ud834\udd1e"}"#[..],
+            &br#"{"text":"\\ud800"}"#[..],
         ] {
-            assert!(
-                !has_duplicate_keys(bytes),
-                "{}",
-                String::from_utf8_lossy(bytes)
-            );
+            assert!(valid_call(bytes), "{}", String::from_utf8_lossy(bytes));
         }
     }
 
@@ -557,8 +537,8 @@ mod tests {
         assert_eq!(read_string(br#""unterminated"#), None);
         assert_eq!(read_string(b"7"), None);
         assert_eq!(
-            String::from_utf8(normalized_json(br#"{"a":"\ud800x","b":"\ud834\udd1e"}"#)).unwrap(),
-            r#"{"a":"\ufffdx","b":"\ud834\udd1e"}"#
+            read_string(br#""\ud800\ud834\udd1e""#).as_deref(),
+            Some("\u{fffd}\u{1d11e}")
         );
     }
 
