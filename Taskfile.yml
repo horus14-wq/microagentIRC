@@ -4,14 +4,14 @@ tasks:
   check:
     desc: Check formatting, lint, tests and documentation
     cmds:
-      - cargo fmt --check
+      - cargo fmt --all --check
       - cargo clippy --locked --workspace --all-targets -- -D warnings
       - task: test
       - python3 scripts/check_wiki.py
       - python3 scripts/check-dependencies.py
       - python3 scripts/check-release-version.py ''
       - python3 scripts/parity.py ledger --verify
-      - python3 -m unittest scripts.test_notify_checks
+      - python3 -m unittest scripts.test_notify_checks scripts.test_release_gate scripts.test_dependencies
   build:
     desc: Build the release executable
     cmds:

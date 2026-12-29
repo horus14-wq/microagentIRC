@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 2a938ae0f05af215436b736456d398d25a5e1f0a
+last_checked_commit: 5a914d9852241e461fedc52b5d4773f9ddc19e6b
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -18,6 +18,7 @@ sources:
   - { id: clients, resource: ../../scripts/test_clients.py, title: "Hooks and stdio checks" }
   - { id: profiles, resource: ../../scripts/test_install.py, title: "Installer checks" }
   - { id: deps, resource: ../../scripts/check-dependencies.py, title: "Runtime dependency policy" }
+  - { id: net, resource: ../federation/dependencies.md, title: "Transport proof dependencies" }
   - { id: mixed, resource: ../../scripts/check-migration, title: "Cross-generation comparison" }
   - { id: parity, resource: ../../scripts/parity.py, title: "Comparison harness" }
   - { id: ledger, resource: ../porting-ledger.md, title: "Test coverage" }
@@ -41,6 +42,10 @@ sources:
 The executable uses Rust 2024 and locked dependencies. The minimum supported Rust version is in `Cargo.toml`. SQLite is bundled.[^cargo]
 The toolchain file selects stable Rust with rustfmt and Clippy. A remote build from a
 clean Git tree uses this file to select the compiler.[^rust]
+
+The default workspace member builds the released `mairc` executable. The
+separate `mairc-net` package is a transport proof. Use `-p mairc-net --bin mairc-net`
+when building it explicitly. Local chat works without system Tor.[^cargo][^net]
 
 ## The gate
 
@@ -89,6 +94,8 @@ Installer and release checks must isolate HOME, USERPROFILE, application data an
 The Rust workspace and process checks run in `.github/workflows/ci.yml`. The wiki validator
 checks sources, footnotes and relative links.[^ci][^wiki] The dependency check enforces
 the reviewed crate list, bundled SQLite and registry checksums.[^deps]
+CI checks licenses for every workspace member and generates the distributed notices
+for the package being released.[^ci][^net]
 
 ## Releases
 
@@ -120,6 +127,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^clients]: [Hooks and stdio checks](../../scripts/test_clients.py)
 [^profiles]: [Installer checks](../../scripts/test_install.py)
 [^deps]: [Dependency checks](../../scripts/check-dependencies.py)
+[^net]: [Transport proof dependencies](../federation/dependencies.md)
 [^mixed]: [Comparison](../../scripts/check-migration)
 [^parity]: [Comparison harness](../../scripts/parity.py)
 [^ledger]: [Test coverage](../porting-ledger.md)

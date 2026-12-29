@@ -1,38 +1,101 @@
 #!/usr/bin/env python3
-"""Check the reviewed runtime dependency set and bundled database choices against Cargo.lock."""
+"""Check reviewed workspace dependencies and bundled database choices against Cargo.lock."""
 
 import re
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = frozenset("""
+RUNTIME = frozenset(
+    """
     axum futures-util hex hostname hyper hyper-util libc rand reqwest rusqlite rustls
     serde serde_json sha2 subtle time tokio tokio-stream tokio-util unicode-general-category
     url windows-sys
-""".split())
+""".split()
+)
+NET_RUNTIME = frozenset(
+    """
+    async-socks5 futures-util libp2p-core libp2p-identity libp2p-noise libp2p-yamux
+    multistream-select rustix tokio tokio-util
+""".split()
+)
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def dependency_names(manifest, section):
+    """Collect direct dependency names and reject alternate sources and renames."""
+    names = set()
+    for group in (manifest, *manifest.get("target", {}).values()):
+        for name, spec in group.get(section, {}).items():
+            if isinstance(spec, dict) and (
+                spec.get("package", name) != name
+                or any(
+                    key in spec
+                    for key in (
+                        "path",
+                        "git",
+                        "registry",
+                        "registry-index",
+                        "workspace",
+                    )
+                )
+            ):
+                raise SystemExit(f"unreviewed dependency specification for {name}")
+            names.add(name)
+    return names
 
 
 def main():
-    """Reject unreviewed runtime crates and unpinned sources before building release binaries."""
+    """Reject unreviewed members, direct crates and unpinned sources before building."""
     manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
-    locked = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
-    runtime = set()
-    for group in (manifest, *manifest.get("target", {}).values()):
-        for dep, spec in group.get("dependencies", {}).items():
-            runtime.add(spec.get("package", dep) if isinstance(spec, dict) else dep)
-    if runtime != RUNTIME:
-        raise SystemExit(f"review the runtime dependency change: {sorted(runtime ^ RUNTIME)}")
+    workspace = manifest.get("workspace", {})
+    if (
+        workspace.get("members") != ["crates/mairc-net"]
+        or workspace.get("exclude")
+        or workspace.get("default-members") != ["."]
+    ):
+        raise SystemExit("review the workspace member change")
+    if manifest.get("package", {}).get("name") != "mairc":
+        raise SystemExit("review the root package change")
+    net = tomllib.loads(
+        (ROOT / "crates/mairc-net/Cargo.toml").read_text(encoding="utf-8")
+    )
+    if net.get("package", {}).get("name") != "mairc-net":
+        raise SystemExit("review the network package change")
+    for package, expected, dev in (
+        (manifest, RUNTIME, {"rusqlite", "tempfile"}),
+        (net, NET_RUNTIME, {"tempfile", "tokio"}),
+    ):
+        runtime = dependency_names(package, "dependencies")
+        if runtime != expected:
+            raise SystemExit(
+                f"review the runtime dependency change: {sorted(runtime ^ expected)}"
+            )
+        if dependency_names(package, "dev-dependencies") != dev:
+            raise SystemExit("review the development dependency change")
+        if dependency_names(package, "build-dependencies"):
+            raise SystemExit("review the build dependency change")
     if "bundled" not in manifest["dependencies"]["rusqlite"].get("features", []):
         raise SystemExit("the executable must include SQLite")
+    locked = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    local = set()
     for package in locked:
-        if package["name"] == "mairc" and "source" not in package:
+        if "source" not in package:
+            name = package["name"]
+            if name not in {"mairc", "mairc-net"} or name in local:
+                raise SystemExit(f"unreviewed dependency source for {name}")
+            local.add(name)
             continue
-        if package.get("source") != "registry+https://github.com/rust-lang/crates.io-index":
+        if package["source"] != REGISTRY:
             raise SystemExit(f"unreviewed dependency source for {package['name']}")
         if not re.fullmatch("[0-9a-f]{64}", package.get("checksum", "")):
             raise SystemExit(f"missing checksum for {package['name']}")
-    print(f"{len(runtime)} reviewed runtime dependencies, {len(locked) - 1} pinned crates")
+    if local != {"mairc", "mairc-net"}:
+        raise SystemExit("missing workspace package in lockfile")
+    print(
+        f"Reviewed {len(RUNTIME)} mairc and {len(NET_RUNTIME)} mairc-net runtime "
+        f"dependencies, {len(locked) - len(local)} pinned crates"
+    )
 
 
 if __name__ == "__main__":

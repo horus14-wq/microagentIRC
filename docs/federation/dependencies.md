@@ -1,0 +1,63 @@
+# Transport proof dependency review
+
+The default workspace member still builds `mairc`. Its runtime tree is unchanged.
+The separate `mairc-net` package is an operator experiment. A local install
+does not require or start Tor.
+
+## Candidates
+
+| Adapter | Decision and next check |
+| --- | --- |
+| Loopback TCP | Use a numeric loopback listener for Tor forwarding and offline tests. Never dial internet addresses directly. |
+| [async-socks5 0.6.0](https://docs.rs/async-socks5/0.6.0/async_socks5/) | First candidate. Open one local TCP socket and send the onion name as a SOCKS domain. The response enum preserves Tor's extended failure byte. Verify the domain and port with a stand-in and require an explicit missing-authorization reply from a real Tor client with no credential. |
+| [tokio-socks 0.5.3](https://docs.rs/tokio-socks/0.5.3/tokio_socks/) | Its existing-socket API can pass the domain. It maps unknown response codes to a generic error, losing the distinction needed for the authorization test. |
+| Embedded Tor | Outside the approved scope. Operators supply a separate system Tor process on each host. |
+
+Require the [SOCKS](https://spec.torproject.org/socks-extensions.html)
+and [client authorization](https://community.torproject.org/onion-services/advanced/client-auth/)
+checks on two networks before selecting an adapter. A timeout, unavailable service
+or failed bootstrap is inconclusive.
+
+## Boundary and lockfile
+
+Use standard [libp2p Noise](https://github.com/libp2p/specs/blob/master/noise/README.md).
+Verify the authenticated Peer ID before negotiating Yamux or opening application
+streams. The lockfile includes libp2p-core 0.44.0, libp2p-identity 0.3.1
+(Ed25519, random generation and Peer ID), libp2p-noise 0.47.0, libp2p-yamux
+0.48.0 and multistream-select 0.14.0. Tokio owns local sockets and deadlines.
+The compatibility layer adapts Tokio sockets to futures I/O. There is no swarm,
+automatic discovery, DNS transport, relay or direct internet connection.
+Unix profile operations use rustix directory handles.
+
+Compared with `5a914d9`, the initial lockfile adds 80 registry packages and one
+local package. All previous registry versions remain pinned. No new crate declares
+a native link target. Of the new registry packages, 64 declare a minimum Rust
+version, at most 1.89. The other 16 require compiler checks. Use Rust 1.100 or
+newer. Keep the C compiler for the main executable's bundled SQLite.
+
+The existing license policy covers the new dependencies. Check notices across
+Linux musl, macOS and Windows MSVC on amd64 and arm64. Keep the distributed
+notices specific to the actual release package. A license scan cannot establish
+OS compatibility. The proof requires POSIX owner-only profiles. Keep profile
+operations unavailable elsewhere until native privacy controls and service tests pass.
+
+## Repeatable checks
+
+```sh
+python3 scripts/check-dependencies.py
+python3 -m unittest scripts.test_dependencies
+cargo tree --locked -p mairc --edges normal
+cargo tree --locked -p mairc-net --edges normal
+cargo audit
+cargo fetch --locked
+cargo about generate --workspace --locked --offline --fail scripts/licenses.hbs --output-file target/workspace-notices.txt
+cargo fmt --all --check
+scripts/clippy-mairc
+scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- test --locked --workspace
+scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- build --locked --release -p mairc-net --bin mairc-net
+```
+
+For runtime comparisons, omit the first line of each `cargo tree` listing
+because it includes the absolute checkout path. Recheck the isolated tree
+when adding new packages. Retest malformed SOCKS responses, stream bounds,
+both peer pins, reconnects and address changes before a rollout.

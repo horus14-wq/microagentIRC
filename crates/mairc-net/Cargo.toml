@@ -1,0 +1,25 @@
+[package]
+name = "mairc-net"
+version = "0.1.0-rc12"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+async-socks5 = "0.6"
+futures-util = { version = "0.3", default-features = false, features = ["io"] }
+libp2p-core = "0.44"
+libp2p-identity = { version = "0.3", features = ["ed25519", "peerid", "rand"] }
+libp2p-noise = "0.47"
+libp2p-yamux = "0.48"
+multistream-select = "0.14"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

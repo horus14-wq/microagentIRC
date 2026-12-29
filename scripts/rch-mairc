@@ -13,9 +13,29 @@ done
 case "${1:-}" in
   check|clippy|test|bench) ;;
   build)
-    [[ " $* " == *" --bin mairc "* ]] || { echo 'Specify --bin mairc' >&2; exit 2; }
+    bins=() packages=()
+    args=("$@")
+    for ((i=1; i<${#args[@]}; i++)); do
+      case "${args[i]}" in
+        --bin|-p|--package)
+          flag="${args[i]}"
+          ((i+=1))
+          [[ $i -lt ${#args[@]} ]] || { echo "Missing value for $flag" >&2; exit 2; }
+          if [[ "$flag" == --bin ]]; then bins+=("${args[i]}"); else packages+=("${args[i]}"); fi ;;
+        --bin=*) bins+=("${args[i]#--bin=}") ;;
+        --package=*) packages+=("${args[i]#--package=}") ;;
+        -p?*) packages+=("${args[i]#-p}") ;;
+        --workspace|--all|--bins|--all-targets|--lib|--examples|--example|--example=*|--tests|--test|--test=*|--benches|--bench|--bench=*|--) echo 'Specify one reviewed binary' >&2; exit 2 ;;
+      esac
+    done
+    if [[ ${#bins[@]} != 1 ]] ||
+       ! { [[ "${bins[0]}" == mairc && ( ${#packages[@]} == 0 || ( ${#packages[@]} == 1 && "${packages[0]}" == mairc ) ) ]] ||
+           [[ "${bins[0]}" == mairc-net && ${#packages[@]} == 1 && "${packages[0]}" == mairc-net ]]; }; then
+      echo 'Specify --bin mairc or --bin mairc-net -p mairc-net' >&2
+      exit 2
+    fi
     ;;
-  *) echo 'Usage: scripts/rch-mairc [overlay options --] check|clippy|test|bench|build --bin mairc ...' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/rch-mairc [overlay options --] check|clippy|test|bench|build --bin mairc|mairc-net ...' >&2; exit 2 ;;
 esac
 if [[ -f /data/tmp/fable-window.on ]]; then
   if [[ " $* " == *" --workspace "* || " $* " == *" --release "* || " $* " == *" --test "* || "$1" == bench || " $* " != *" --lib "* ]]; then

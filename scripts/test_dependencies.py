@@ -1,0 +1,187 @@
+"""Exercise dependency and remote-build guards using disposable fixtures."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DependencyGuardTests(unittest.TestCase):
+    """Check accepted and rejected workspace and lockfile changes."""
+
+    def setUp(self):
+        """Copy the reviewed manifests and add one pinned registry fixture."""
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/check-dependencies.py").write_text(
+            (ROOT / "scripts/check-dependencies.py").read_text()
+        )
+        self.manifest = (ROOT / "Cargo.toml").read_text()
+        self.net = (ROOT / "crates/mairc-net/Cargo.toml").read_text()
+        self.lock = (ROOT / "Cargo.lock").read_text()
+        self.lock += '\n[[package]]\nname = "example-guard-fixture"\n'
+        self.lock += (
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        )
+        self.lock += 'checksum = "' + "a" * 64 + '"\n'
+
+    def check(self, accepted):
+        """Run the guard on isolated input and verify its exit status."""
+        (self.root / "Cargo.toml").write_text(self.manifest)
+        net = self.root / "crates/mairc-net/Cargo.toml"
+        net.parent.mkdir(parents=True, exist_ok=True)
+        net.write_text(self.net)
+        (self.root / "Cargo.lock").write_text(self.lock)
+        result = subprocess.run(
+            [sys.executable, str(self.root / "scripts/check-dependencies.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_reviewed_workspace(self):
+        """The reviewed declarations and a pinned registry entry are sufficient."""
+        self.check(True)
+
+    def test_reject_unreviewed_workspace_member(self):
+        """Adding a workspace package requires review even with an unchanged lockfile."""
+        self.manifest = self.manifest.replace(
+            '"crates/mairc-net"]', '"crates/mairc-net", "extra"]'
+        )
+        self.check(False)
+
+    def test_reject_workspace_exclusion(self):
+        """An exclusion cannot silently narrow the workspace checks."""
+        self.manifest = self.manifest.replace(
+            "[workspace]\n", '[workspace]\nexclude = ["crates/mairc-net"]\n'
+        )
+        self.check(False)
+
+    def test_reject_unreviewed_runtime_crate(self):
+        """Reject additions even to the isolated networking package."""
+        self.net = self.net.replace(
+            "[dev-dependencies]", 'extra = "1"\n[dev-dependencies]'
+        )
+        self.check(False)
+
+    def test_reject_path_and_renamed_dependencies(self):
+        """A familiar dependency name cannot stand in for an alternate source."""
+        for spec in ('{ path = "../tokio" }', '{ package = "other", version = "1" }'):
+            with self.subTest(spec=spec):
+                original = self.net
+                self.net = self.net.replace(
+                    'async-socks5 = "0.6"', f"async-socks5 = {spec}"
+                )
+                self.check(False)
+                self.net = original
+
+    def test_reject_unreviewed_or_unpinned_lock_entries(self):
+        """Reject unexpected local and git sources and missing registry checksums."""
+        original = self.lock
+        for replacement in (
+            'source = "git+https://example.com/repo"',
+            "",
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "bad"',
+        ):
+            with self.subTest(replacement=replacement):
+                self.lock = original.replace(
+                    'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "'
+                    + "a" * 64
+                    + '"',
+                    replacement,
+                )
+                self.check(False)
+
+    def test_reject_unbundled_sqlite(self):
+        """The shipped executable must continue to bundle SQLite."""
+        self.manifest = self.manifest.replace('features = ["bundled"]', "features = []")
+        self.check(False)
+
+    def test_reject_build_and_dev_crates(self):
+        """Check platform-specific development and build dependencies as well."""
+        for section in ("build-dependencies", "dev-dependencies"):
+            with self.subTest(section=section):
+                original = self.net
+                self.net += f'\n[target."cfg(unix)".{section}]\nextra = "1"\n'
+                self.check(False)
+                self.net = original
+
+
+@unittest.skipIf(os.name == "nt", "the build wrapper requires a POSIX shell")
+class RemoteBuildGuardTests(unittest.TestCase):
+    """Check build selections using a harmless remote-execution stub."""
+
+    def setUp(self):
+        """Point a private copy of the wrapper at a stub and a temporary quiet window."""
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        stub = self.root / "rch"
+        stub.write_text('#!/bin/sh\n[ "$RCH_REQUIRE_REMOTE" = 1 ] || exit 77\nexit 0\n')
+        stub.chmod(0o755)
+        self.wrapper = self.root / "rch-mairc"
+        self.sentinel = self.root / "quiet-window"
+        self.wrapper.write_text(
+            (ROOT / "scripts/rch-mairc")
+            .read_text()
+            .replace("/data/tmp/fable-window.on", str(self.sentinel))
+        )
+        self.wrapper.chmod(0o755)
+        self.env = dict(
+            os.environ, PATH=f"{self.root}:{os.environ['PATH']}", HOME=str(self.root)
+        )
+
+    def run_guard(self, *args):
+        """Capture the build selector's decision without submitting any job."""
+        return subprocess.run(
+            [str(self.wrapper), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_builds_reject_extra_or_mismatched_selections(self):
+        """Refuse conflicting package and binary names or additional targets."""
+        cases = [
+            ("--bin", "mairc-net"),
+            ("--bin", "mairc", "-p", "mairc-net"),
+            ("--bin", "mairc", "--bin", "other"),
+            ("--bin", "mairc", "--workspace"),
+            ("--bin", "mairc", "--example", "other"),
+            ("--bin", "other"),
+            ("--bin", "mairc-net", "-p", "other"),
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                self.assertEqual(self.run_guard("build", *args).returncode, 2)
+
+    def test_reviewed_builds_use_remote_execution(self):
+        """Each accepted selector must reach the stub with remote execution required."""
+        for args in (
+            ("--bin", "mairc"),
+            ("--bin", "mairc", "-p", "mairc"),
+            ("--bin", "mairc-net", "-p", "mairc-net"),
+        ):
+            with self.subTest(args=args):
+                result = self.run_guard("build", *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_quiet_window_guard_remains_present(self):
+        """Allow focused library tests and reject binary builds during a quiet window."""
+        self.sentinel.touch()
+        result = self.run_guard("build", "--bin", "mairc")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Only focused library jobs", result.stderr)
+        self.assertEqual(self.run_guard("test", "--lib").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
