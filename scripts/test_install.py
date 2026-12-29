@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import shlex
 import shutil
 import socket
 import sys
@@ -11,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from parity import check_binary, child_env
+from parity import binary_digest, check_binary, child_env
 
 CLIENTS = "claude,codex,grok,devin,opencode,prime-agent,agy,pi,gemini"
 EVENTS = ["SessionStart", "UserPromptSubmit", "PostToolUse"]
@@ -23,12 +24,13 @@ class Installer(unittest.TestCase):
     """Run a copied binary inside a fresh profile and synthetic executable search path."""
 
     binary = None
+    replacement = None
 
     def setUp(self):
         """Build nested temporary homes and keep a non-listening loopback port reserved for doctor."""
         if not self.binary:
             self.skipTest("supply an absolute path to a mairc binary")
-        self.tmp = tempfile.TemporaryDirectory(prefix="mairc-install-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="mairc install-ß-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         self.home = self.root / "home"
@@ -92,8 +94,8 @@ class Installer(unittest.TestCase):
         return json.loads(((base or self.home) / rel).read_text())
 
     def snapshot(self):
-        """Capture file contents to detect unintended profile changes on a repeat run."""
-        return {str(p.relative_to(self.home)): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        """Hash every profile file to catch changes without retaining copies of the executables."""
+        return {str(p.relative_to(self.home)): binary_digest(p) for p in self.home.rglob("*") if p.is_file()}
 
     def test_grok_devin_events_and_project(self):
         """Verify Grok and Devin hook layouts without a Claude Code installation."""
@@ -107,7 +109,7 @@ class Installer(unittest.TestCase):
         for hooks in (grok, devin):
             for groups in hooks.values():
                 self.assertEqual(len(groups), 1)
-                self.assertIn("mairc hook", groups[0]["hooks"][0]["command"])
+                self.assertEqual(shlex.split(groups[0]["hooks"][0]["command"])[:2], [str(self.installed), "hook"])
         self.assertTrue(self.run_install("grok,devin", "--yes").startswith("already installed\n"))
         self.run_install("grok,devin", "--uninstall", "--yes")
         self.assertFalse((self.home / ".grok/hooks/mairc.json").exists())
@@ -134,7 +136,7 @@ class Installer(unittest.TestCase):
                 [
                     {
                         "type": "command",
-                        "command": f"{self.installed} hook --client agy --event {event}",
+                        "command": f"{shlex.quote(str(self.installed))} hook --client agy --event {event}",
                         "timeout": 5,
                     }
                 ],
@@ -230,6 +232,34 @@ class Installer(unittest.TestCase):
         self.assertTrue(self.installed.exists())
         self.assertFalse((self.backups).exists())
 
+    def test_replace_existing_install(self):
+        """Refresh nine integrations in place, then recover originals and preserve later edits."""
+        original = '{\n  "keep": "original"\n}\n'
+        retained = self.write(".claude.json", original)
+        self.run_install(CLIENTS, "--yes")
+        self.assertEqual(binary_digest(self.installed), binary_digest(self.binary))
+
+        replacement = self.replacement or self.binary
+        shutil.copyfile(replacement, self.mairc)
+        before = self.snapshot()
+        self.run_install(CLIENTS, "--dry-run", "--yes")
+        self.assertEqual(self.snapshot(), before)
+        self.run_install(CLIENTS, "--yes")
+        before[".local/bin/mairc"] = binary_digest(replacement)
+        self.assertEqual(self.snapshot(), before)
+        edited = self.home / ".gemini/config/mcp_config.json"
+        doc = json.loads(edited.read_text())
+        doc["mcpServers"]["other"] = {"command": "other"}
+        edited.write_text(json.dumps(doc))
+        self.run_install(CLIENTS, "--yes")
+        refreshed = self.snapshot()
+        self.assertTrue(self.run_install(CLIENTS, "--yes").startswith("already installed\n"))
+        self.assertEqual(self.snapshot(), refreshed)
+        self.run_install(CLIENTS, "--uninstall", "--yes")
+        self.assertEqual(retained.read_text(), original)
+        self.assertEqual(json.loads(edited.read_text()), {"mcpServers": {"other": {"command": "other"}}})
+        self.assertFalse(self.backups.exists())
+
     def test_corrupt_devin_skips_only_devin(self):
         """Continue setting up unaffected clients after an invalid Devin document."""
         corrupt = '{\n "mcpServers": {"x": ,,}\n'
@@ -317,7 +347,7 @@ class Installer(unittest.TestCase):
         for rel in (".codex/config.toml", ".grok/config.toml"):
             text = (self.project / rel).read_text()
             self.assertIn("[mcp_servers.mairc]\n", text)
-            self.assertIn("command = " + json.dumps(str(self.installed)) + "\n", text)
+            self.assertIn("command = " + json.dumps(str(self.installed), ensure_ascii=False) + "\n", text)
         for rel in (
             ".claude/settings.json",
             ".codex/hooks.json",
@@ -371,6 +401,9 @@ class Installer(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
+    parser.add_argument("--replacement", help="alternate build for the in-place refresh test")
     args, rest = parser.parse_known_args()
     Installer.binary = check_binary(args.binary, "--binary")
+    if args.replacement:
+        Installer.replacement = check_binary(args.replacement, "--replacement")
     unittest.main(argv=[__file__, *rest])

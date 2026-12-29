@@ -84,7 +84,9 @@ class Recovery(unittest.TestCase):
         writer, reader = author.reviews(), peer.reviews()
         writer.bind()
         reader.bind()
-        invite = writer.request("reviewer", "check the update", "op-1")
+        prompt = 'check "<update>" & résumé'
+        reply = 'read <update> & "notes"'
+        invite = writer.request("reviewer", prompt, "op-1")
         inbox = peer.notice_inbox()
         producer = inbox.register("unit")
         initial = producer.report("one", "progress", "checking")
@@ -110,7 +112,9 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(MaircReviewError) as denied:
             peer.reviews().status(invite.id)
         self.assertEqual(denied.exception.status, 404)
-        accepted = reader.respond(invite.id, invite.revision, "accepted", "take-1")
+        accepted = reader.respond(invite.id, invite.revision, "accepted", "take-1", reply)
+        self.assertEqual(writer.request("reviewer", prompt, "op-1"), invite)
+        self.assertEqual(writer.status(invite.id), accepted)
         resumed = peer.notice_inbox(inbox.key)
         resumed.resume()
         self.assertEqual(producer.report("one", "progress", "checking").cursor, initial.cursor)
@@ -135,8 +139,8 @@ class Recovery(unittest.TestCase):
         self.assertEqual(private(peer), ["after replacement"])
         self.assertEqual(private(peer), [])
         self.assertEqual(writer.status(invite.id), accepted)
-        self.assertEqual(reader.respond(invite.id, invite.revision, "accepted", "take-1"), accepted)
         completed = reader.respond(accepted.id, accepted.revision, "completed", "done-1", "verified")
+        self.assertEqual(reader.respond(invite.id, invite.revision, "accepted", "take-1", reply), accepted)
         self.assertEqual(writer.status(invite.id), completed)
         restored = peer.notice_inbox(inbox.key)
         restored.resume()
