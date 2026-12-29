@@ -19,7 +19,8 @@ const STREAM_ERROR: &str = "proof stream failed";
 /// Prove bidirectional stream creation and reopening under the caller's deadline.
 ///
 /// The cold measurement includes Noise, pin verification, Yamux and the first
-/// exchange. The warm measurement reuses the connection with two fresh streams.
+/// exchange. The warm measurement covers local completion of two fresh streams.
+/// Neither measurement includes final connection shutdown or proves a clean TCP close.
 /// Completion closes the connection and grants no further access.
 pub(crate) async fn exchange(
     socket: TcpStream,
@@ -69,10 +70,20 @@ async fn round(connection: &mut Connection, number: u8) -> Result<(), &'static s
     // may deliver the last reply and a peer close, so drain buffered data first.
     poll_fn(|cx| {
         let progress = connection.poll_unpin(cx);
-        match work.as_mut().poll(cx) {
-            Poll::Pending if progress.is_ready() => Poll::Ready(Err(STREAM_ERROR)),
-            result => result,
+        if let Poll::Ready(Err(error)) = progress {
+            let error = std::io::Error::from(error);
+            let cause = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<yamux::ConnectionError>());
+            if !matches!(cause, Some(yamux::ConnectionError::Closed)) {
+                return Poll::Ready(Err(STREAM_ERROR));
+            }
+            return match work.as_mut().poll(cx) {
+                Poll::Pending => Poll::Ready(Err(STREAM_ERROR)),
+                done => done,
+            };
         }
+        work.as_mut().poll(cx)
     })
     .await
 }

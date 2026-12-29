@@ -24,7 +24,9 @@ Use standard [libp2p Noise](https://github.com/libp2p/specs/blob/master/noise/RE
 Verify the authenticated Peer ID before negotiating Yamux or opening application
 streams. The lockfile includes libp2p-core 0.44.0, libp2p-identity 0.3.1
 (Ed25519, random generation and Peer ID), libp2p-noise 0.47.0, libp2p-yamux
-0.48.0 and multistream-select 0.14.0. Tokio owns local sockets and deadlines.
+0.48.0 and multistream-select 0.14.0. The proof also uses Yamux 0.14.1 directly
+to distinguish a peer closing a completed exchange from an invalid frame or I/O error.
+Tokio owns local sockets and deadlines.
 The compatibility layer adapts Tokio sockets to futures I/O. There is no swarm,
 automatic discovery, DNS transport, relay or direct internet connection.
 Unix profile operations use rustix directory handles.

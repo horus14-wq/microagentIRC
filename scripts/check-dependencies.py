@@ -16,7 +16,7 @@ RUNTIME = frozenset(
 NET_RUNTIME = frozenset(
     """
     async-socks5 futures-util libp2p-core libp2p-identity libp2p-noise libp2p-yamux
-    multistream-select rustix tokio tokio-util
+    multistream-select rustix tokio tokio-util yamux
 """.split()
 )
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"

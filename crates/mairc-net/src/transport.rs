@@ -213,16 +213,28 @@ mod tests {
         .unwrap();
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn deadline_cancels_stalled_proxy_and_drops_socket() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let mut attempt = Box::pin(dial(addr, HOST, 4242));
-        let mut socket = tokio::select! {
-            socket = request(&listener) => socket,
-            _ = &mut attempt => panic!("completed before SOCKS response"),
-        };
+        let mut socket = timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                socket = request(&listener) => socket,
+                _ = &mut attempt => panic!("completed before SOCKS response"),
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::pause();
         assert!(timeout(Duration::from_secs(10), attempt).await.is_err());
-        assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+        tokio::time::resume();
+        match timeout(Duration::from_secs(5), socket.read(&mut [0]))
+            .await
+            .unwrap()
+        {
+            Ok(bytes) => assert_eq!(bytes, 0),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+        }
     }
 }

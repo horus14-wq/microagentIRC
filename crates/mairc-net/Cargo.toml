@@ -16,6 +16,7 @@ libp2p-yamux = "0.48"
 multistream-select = "0.14"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
+yamux = "0.14"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
