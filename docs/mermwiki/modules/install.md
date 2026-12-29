@@ -4,10 +4,11 @@ title: internal/install
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: e531f55a20e76bb8fb7565d058c9b3ea91cde3a3
-last_checked_scope: internal/install/*.go, internal/install/*.js, internal/install/testdata, testdata/vectors/install
+last_checked_commit: bfe86dfad049bf607c9804a16a9f980687fb5cf8
+last_checked_scope: src/install.rs, internal/install/*.go, internal/install/*.js, internal/install/testdata, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: rust-install, resource: ../../../src/install.rs, title: "Rust installer" }
   - { id: install, resource: ../../../internal/install/install.go, title: "internal/install/install.go" }
   - { id: clis, resource: ../../../internal/install/clis.go, title: "internal/install/clis.go" }
   - { id: status, resource: ../../../internal/install/status.go, title: "internal/install/status.go" }
@@ -73,6 +74,8 @@ added, and `--print` changes nothing and prints the snippets instead.[^install] 
 `clis()` lists 9 CLIs, in this order.[^clis] A CLI is detected when one of its binaries is on `PATH`, or its
 configuration is present under home. Gemini requires its binary or `~/.gemini/settings.json`; Antigravity's
 config directory alone does not detect Gemini.[^clis]
+The installer uses absolute paths for CLI probes. Windows looks up executable
+suffixes in `PATHEXT` order, including `.exe` and `.cmd` by default.[^rust-install]
 
 | Name | MCP entry (user scope) | Delivery | Fallback instructions | Skill folder |
 |---|---|---|---|---|
@@ -189,6 +192,7 @@ Notes on the tests:
 - The unix-only plugin and extension tests run Node harnesses from `internal/install/testdata`.[^install-testdata]
 - `install_test.go` compares against vectors in `testdata/vectors/install`.[^vectors]
 
+[^rust-install]: [Rust installer](../../../src/install.rs)
 [^install]: [internal/install/install.go](../../../internal/install/install.go)
 [^clis]: [internal/install/clis.go](../../../internal/install/clis.go)
 [^status]: [internal/install/status.go](../../../internal/install/status.go)

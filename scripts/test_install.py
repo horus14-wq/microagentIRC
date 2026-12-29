@@ -330,6 +330,14 @@ class Installer(unittest.TestCase):
         self.run_install(CLIENTS, "--uninstall", "--yes", scope="project")
         self.assertFalse((self.project / ".mcp.json").exists())
 
+    def test_pi_probe_refuses_relative_search_directories(self):
+        """Ignore a project-local Pi shim when choosing the installer variant."""
+        self.env["PATH"] = ".:" + str(self.bin)
+        pi = self.project / "pi"
+        pi.write_text('#!/bin/sh\nprintf "1.5.2\\n"\n')
+        pi.chmod(0o700)
+        self.assertIn("/mcp trust mairc", self.run_install("pi", "--yes"))
+
     def test_pi_variant_probe_and_path_detection(self):
         """Use synthetic executables to exercise Pi version detection and CLI lookup."""
         self.assertIn("pi: approve the mairc MCP server once: start pi and run /mcp trust mairc\n",

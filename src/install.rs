@@ -1111,8 +1111,8 @@ fn ask_yes_no<R: std::io::BufRead, W: Write>(stdin: &mut R, out: &mut W, prompt:
     matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
-/// whichInPath is exec.LookPath for the probe closures: the first executable
-/// named `name` on PATH.
+/// Find a client on PATH without running a probe from a relative search directory.
+#[cfg(not(windows))]
 pub(crate) fn which_in_path(name: &str) -> Option<String> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
@@ -1124,15 +1124,72 @@ pub(crate) fn which_in_path(name: &str) -> Option<String> {
                 && md.is_file()
                 && md.permissions().mode() & 0o111 != 0
             {
-                return Some(candidate.to_string_lossy().into_owned());
+                return candidate
+                    .is_absolute()
+                    .then(|| candidate.to_string_lossy().into_owned());
             }
         }
         #[cfg(not(unix))]
         {
             if candidate.is_file() {
-                return Some(candidate.to_string_lossy().into_owned());
+                return candidate
+                    .is_absolute()
+                    .then(|| candidate.to_string_lossy().into_owned());
             }
         }
+    }
+    None
+}
+
+/// Resolve client commands using the user's Windows executable extension order.
+#[cfg(windows)]
+pub(crate) fn which_in_path(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    let extensions = std::env::var("PATHEXT").unwrap_or_default();
+    let dot = std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_none();
+    windows_lookup(name, std::env::split_paths(&path), &extensions, dot)
+}
+
+#[cfg(any(windows, test))]
+fn windows_lookup(
+    name: &str,
+    dirs: impl Iterator<Item = std::path::PathBuf>,
+    extensions: &str,
+    check_current: bool,
+) -> Option<String> {
+    let extensions = if extensions.is_empty() {
+        ".com;.exe;.bat;.cmd"
+    } else {
+        extensions
+    };
+    let mut names = Vec::new();
+    if Path::new(name).extension().is_some() {
+        names.push(name.to_owned());
+    }
+    for ext in extensions.split(';').filter(|s| !s.is_empty()) {
+        names.push(format!(
+            "{name}.{}",
+            ext.trim_start_matches('.').to_lowercase()
+        ));
+    }
+    let find = |dir: &Path| names.iter().map(|n| dir.join(n)).find(|p| p.is_file());
+    // A local shadow of a program on PATH must never be executed as a probe.
+    let mut relative = if check_current {
+        find(Path::new("."))
+    } else {
+        None
+    };
+    for dir in dirs.filter(|p| !p.as_os_str().is_empty()) {
+        let Some(file) = find(&dir) else { continue };
+        if let Some(other) = &relative
+            && other.canonicalize().ok()? != file.canonicalize().ok()?
+        {
+            return None;
+        }
+        if file.is_absolute() {
+            return Some(file.to_string_lossy().into_owned());
+        }
+        relative = Some(file);
     }
     None
 }
@@ -1603,6 +1660,40 @@ mod tests {
         ] {
             assert_eq!(is_our_hook(&h), ours, "{name}");
         }
+    }
+
+    #[test]
+    fn windows_lookup_obeys_path_and_pathext_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("one");
+        let second = temp.path().join("two");
+        for dir in [&first, &second] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let lookup = |ext| {
+            windows_lookup(
+                "client",
+                [first.clone(), second.clone()].into_iter(),
+                ext,
+                false,
+            )
+        };
+        std::fs::write(second.join("client.exe"), []).unwrap();
+        std::fs::write(first.join("client.cmd"), []).unwrap();
+        assert_eq!(
+            lookup("").unwrap(),
+            first.join("client.cmd").to_string_lossy()
+        );
+        std::fs::write(first.join("client.exe"), []).unwrap();
+        assert_eq!(
+            lookup("").unwrap(),
+            first.join("client.exe").to_string_lossy()
+        );
+        assert_eq!(
+            lookup("CMD;.EXE").unwrap(),
+            first.join("client.cmd").to_string_lossy()
+        );
+        assert_eq!(lookup(".bat"), None);
     }
 
     #[test]
