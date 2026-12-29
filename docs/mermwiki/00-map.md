@@ -4,8 +4,8 @@ title: Repository map
 description: The folders, the mairc binary and its ten subcommands, every Go package and SDK, the computed import graph, and the wiki's own pages.
 tags: [map, packages, layout, imports]
 status: draft
-last_checked_commit: 6ef3839228f6623fa683e03f17d517a8d93e9060
-last_checked_scope: repository tree (git ls-files), go list ./..., cmd/mairc/*.go, package doc comments of internal/*, e2e/*_test.go, sdk/*, Taskfile.yml, .github/workflows/*.yml
+last_checked_commit: 43a784c7bc6b62d169f6aa700335223846a14891
+last_checked_scope: Ensemble folder and role skills. Original repository inventory at 6ef3839228f6623fa683e03f17d517a8d93e9060.
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
   - { id: main, resource: ../../cmd/mairc/main.go, title: "cmd/mairc/main.go" }
@@ -31,6 +31,7 @@ sources:
   - { id: sdkpy, resource: ../../sdk/python/src/mairc/__init__.py, title: "sdk/python/src/mairc/__init__.py" }
   - { id: vectors, resource: ../../testdata/vectors, title: "testdata/vectors/" }
   - { id: skill, resource: ../../skills/mairc/SKILL.md, title: "skills/mairc/SKILL.md" }
+  - { id: ensemble, resource: ../../ensemble/README.md, title: "ensemble/README.md" }
   - { id: plugin, resource: ../../plugin.json, title: "plugin.json" }
   - { id: workflows, resource: ../../.github/workflows, title: ".github/workflows/" }
   - { id: taskfile, resource: ../../Taskfile.yml, title: "Taskfile.yml" }
@@ -46,7 +47,7 @@ Two client SDKs, in TypeScript and Python, sit beside it in `sdk/`.[^sdkts][^sdk
 
 ## Folders
 
-Counted with `git ls-files` at the checked commit.
+File counts come from the original inventory at `6ef3839`.
 
 | Folder | What is in it |
 |---|---|
@@ -57,6 +58,7 @@ Counted with `git ls-files` at the checked commit.
 | `testdata/vectors/` | Golden files for the wire shapes, in `hook/`, `install/`, `mcp/`, `mcp-2026/`, `mcp-events/` and `tools/`, plus `config.default.json`. 49 tracked files.[^vectors] |
 | `docs/` | Seven reference documents: `protocol.md`, `compat.md`, `compat-untested.md`, `multi-machine.md`, `security.md`, `performance.md`, `publish-audit.md`. This wiki lives in `docs/mermwiki/`. |
 | `skills/mairc/` | `SKILL.md`, the instructions agents load, and `fallback.md`, the notes for CLIs without a usable hook.[^skill] |
+| `ensemble/` | The optional [Ensemble playbook](../../ensemble/README.md), four role and setup skills, a team roster example and a handoff exercise. Teams can use these separately from the installed skill.[^ensemble] |
 | `scripts/` | `smoke-cli.sh`, which runs the tagged smoke test against each installed CLI.[^smoke] |
 | `.github/workflows/` | `ci.yml` and `release.yml`.[^workflows] |
 | `.beads/` | The issue tracker's data (`issues.jsonl`, prefix `mairc`). |
@@ -244,6 +246,7 @@ Flows ([flows/index.md](flows/index.md)):
 [^sdkpy]: [sdk/python/src/mairc/__init__.py](../../sdk/python/src/mairc/__init__.py)
 [^vectors]: [testdata/vectors/](../../testdata/vectors)
 [^skill]: [skills/mairc/SKILL.md](../../skills/mairc/SKILL.md)
+[^ensemble]: [ensemble/README.md](../../ensemble/README.md)
 [^plugin]: [plugin.json](../../plugin.json)
 [^workflows]: [.github/workflows/](../../.github/workflows)
 [^taskfile]: [Taskfile.yml](../../Taskfile.yml)
