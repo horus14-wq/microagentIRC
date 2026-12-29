@@ -344,7 +344,7 @@ class Run:
         try:
             done = subprocess.run(
                 argv,
-                input=stdin,
+                input=stdin if stdin is not None else "",
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -378,6 +378,7 @@ class Run:
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=err,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
         out.close()
         err.close()
@@ -478,7 +479,8 @@ class Run:
                        "clientInfo": {"name": "parity", "version": "0"}},
         })
         status, hdrs, text = self.http("POST", "/mcp", body, headers, token=token or self.token())
-        return status, hdrs.get("Mcp-Session-Id", ""), text
+        session = next((v for k, v in hdrs.items() if k.lower() == "mcp-session-id"), "")
+        return status, session, text
 
     def mcp_call(self, session, method, params, token=None, headers=None):
         hdrs = {"Mcp-Session-Id": session}
@@ -746,6 +748,8 @@ class Stdio:
             self.proc.kill()
             code = self.proc.wait()
         self.run.event("proc", role="shim", args=["stdio"], event="exit", code=code, seat=self.seat)
+        self.reader.join(timeout=1)
+        self.proc.stdout.close()
         self.proc = None
         self.stderr_file.close()
 
