@@ -202,3 +202,52 @@ independent identities, onion rotation, loopback config, redacted errors,
 SOCKS framing and teardown using controlled stand-ins. Run `check_offline`
 against the staged package on each host. The two-network proof requires live
 results from both approved staging networks.
+
+## Two-network result on 29 December 2026
+
+The isolated Linux x86-64 VPS (A) and build worker (B) passed. The authenticated
+SSH session identified two different public IPv4 /24 prefixes. An independent
+operator check compared them without printing either address. Each machine
+ran its own package-extracted Ubuntu Tor 0.4.9.11, its own private control socket
+and a disposable client-authorized onion service. No daemon or chat credentials
+were used. The transport was `async-socks5` 0.6.0 and the pinned libp2p stack
+[listed in the dependency review](dependencies.md#boundary-and-lockfile).
+
+The clean release build used `a2abfb62fe1825c1b0177cc43f2e946237895b78`,
+tree `61e75c02009d42d91967237e5a32a3af41d40ec9`. The paired controller was
+`3d5c6c6f4b19d5f46d323bcfd423d7e6622e8a83`. Run the [two commands above](#repeat-the-paired-run)
+with that controller and the same verified binary at both ends. The binary was
+1,515,968 bytes with SHA-256
+`48c279d60a713e4a410ff7ff3b77d02aa3ed5b491703337ee1c4cfd067d010a5`.
+The reproducible gzip archive with LICENSE, NOTICE and THIRD-PARTY.txt was
+701,660 bytes with SHA-256
+`b9ca7c5c7d282c5682ff61cf238609406e303303a4259c44bd01ac055a52ee4d`.
+This was a staging package only.
+
+The offline run verified both profiles, pins and authorization keys before
+enabling networking. The online run took 19.025 seconds to bootstrap both nodes,
+then 4.183 seconds to bootstrap after the approved address move. Each row below
+used one dial attempt. Times in milliseconds exclude the bootstrap and shutdown.
+
+| Exchange | SOCKS connect | First authenticated exchange | Warm exchange |
+| --- | ---: | ---: | ---: |
+| A to B | 10603.986 | 2724.592 | 1251.837 |
+| B to A | 3280.428 | 3263.972 | 1056.268 |
+| A reconnect | 508.059 | 3438.941 | 1521.871 |
+| Authorized A after refusal | 504.421 | 3231.777 | 1585.033 |
+| A to moved B | 7451.019 | 2672.233 | 1064.913 |
+| Moved B to A | 4172.639 | 2964.404 | 883.564 |
+
+A Tor-authorized caller using the wrong Noise key got no application stream.
+The listener reported a peer mismatch before Yamux. A separate Tor client
+without authorization received SOCKS reply `0xf4`, with zero backend connections.
+The correct client then succeeded. Moving B changed only its onion address.
+Both sides reopened `/mairc/proof/1` with their previous pins and client keys.
+The controller exited successfully. Both disposable session directories were gone
+and neither host had a remaining staged process. Only the staged test tooling
+was retained for subsequent isolated application checks.
+
+The offline process check also completed 40 loopback reconnects and refused
+eight unexpected Noise identities. The six live exchanges establish connectivity
+and layer-specific refusal. Tool latency, tail percentiles, sustained load and DM
+semantics require separate measurements.

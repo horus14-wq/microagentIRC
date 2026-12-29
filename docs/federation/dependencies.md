@@ -9,7 +9,7 @@ does not require or start Tor.
 | Adapter | Decision and next check |
 | --- | --- |
 | Loopback TCP | Use a numeric loopback listener for Tor forwarding and offline tests. Never dial internet addresses directly. |
-| [async-socks5 0.6.0](https://docs.rs/async-socks5/0.6.0/async_socks5/) | First candidate. Open one local TCP socket and send the onion name as a SOCKS domain. The response enum preserves Tor's extended failure byte. Verify the domain and port with a stand-in and require an explicit missing-authorization reply from a real Tor client with no credential. |
+| [async-socks5 0.6.0](https://docs.rs/async-socks5/0.6.0/async_socks5/) | Selected after the [two-network result](transport-proof.md#two-network-result-on-29-december-2026). Its domain request preserved the onion name and its response retained Tor’s missing-authorization byte. |
 | [tokio-socks 0.5.3](https://docs.rs/tokio-socks/0.5.3/tokio_socks/) | Its existing-socket API can pass the domain. It maps unknown response codes to a generic error, losing the distinction needed for the authorization test. |
 | Embedded Tor | Outside the approved scope. Operators supply a separate system Tor process on each host. |
 

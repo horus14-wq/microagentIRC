@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: a2abfb62fe1825c1b0177cc43f2e946237895b78
+last_checked_commit: 3d5c6c6f4b19d5f46d323bcfd423d7e6622e8a83
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -49,6 +49,8 @@ separate `mairc-net` package is a transport proof. Use `-p mairc-net --bin mairc
 when building it explicitly. Local chat works without system Tor.[^cargo][^net]
 The opt-in [two-host proof](../federation/transport-proof.md) uses disposable
 client-authorized Tor services, pinned Noise peers and loopback listeners.
+The [two-network run](../federation/transport-proof.md#two-network-result-on-29-december-2026)
+passed bidirectional exchange, reconnect, address rotation and both refusal cases.
 The regular Rust suite uses local sockets and a SOCKS fixture.[^proof]
 
 ## The gate
