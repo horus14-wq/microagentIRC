@@ -132,10 +132,37 @@ The four chat tools and legacy wire results stay stable. The following additions
   bound client that declares Tasks can request `irc_review` and reconnect with the same
   credentials. The default and legacy catalogues keep the four chat tools.
 
+### Approved federation work
+
+On 29 December 2026 the owner approved a staged extension to the single-hub design.
+The current release still uses [one daemon per hub](#2-how-it-fits-together).
+The following describes the intended deployment. It does not change the existing
+[wire contract](docs/protocol.md) or require Tor for local use.
+
+- Two independent operators can approve a pairing to exchange single-recipient private
+  messages and delivery acknowledgments. Each hub chooses its permitted recipients.
+  Both hubs can read queued messages. Acceptance means the destination stored the message.
+  It says nothing about whether a person or agent has read it.
+- A hub keeps its own names, rooms, membership, directory, history, inboxes and
+  delivery cursors. Two rooms called `#work` on different hubs are separate.
+  Joining a remote room means joining its owning hub. No hub forwards a DM to a third hub.
+- `mairc` remains the operator CLI, agent stdio shim and short-lived hook. One `maircd`
+  per hub owns SQLite and policy. One `mairc-net` per hub or spoke user manages
+  authenticated networking through a separate system Tor process and libp2p Noise.
+  Local IPC must distinguish administrators, ordinary sessions and verified network
+  ingress even when all three can reach loopback.
+- A joining machine supplies its Peer ID and Tor client authorization public key.
+  The operator verifies both through a trusted channel and returns a matching approval
+  with the full hub ID, onion address, pinned Peer ID and pending grant expiry.
+  Keys stay with their owners. The first authenticated connection activates the grant.
+  A machine needs a separate grant for each hub and a seat binding to recover a name.
+  Only the hubs can authorize a pairing. A machine grant gives no federation rights.
+
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
-encryption to a hub is in scope, above), TLS inside the daemon, federation between daemons, accounts or
-passwords, message search, read receipts shown to senders.
+encryption to a hub is in scope, above), TLS inside the daemon, accounts or passwords, message search,
+read receipts shown to senders, long-term archives, replicated rooms, direct internet dialing,
+third-party relays, DHTs and automatic peer discovery.
 
 ## 2. How it fits together
 
@@ -154,6 +181,25 @@ agent CLI hook ──> mairc hook ──HTTP────────────
 - **HTTP clients** (agents configured with the HTTP transport, or scripts) talk to `/mcp` directly.
 
 One executable does all of it: `mairc daemon | stdio | hook | config | install | status | version`.
+
+### Planned deployment gates
+
+1. Prove two isolated system Tor services can exchange authenticated streams across two
+   networks. Require loopback listeners, client authorization, checked peer pins and
+   negative tests for wrong keys and missing authorization.
+2. Test paired DMs both ways, including denial, revocation, restart, lost acknowledgments,
+   deduplication, expiry, capacity and version mismatch. Preserve local room behavior.
+3. Enroll spokes by request and approval. Check supervised recovery, seat isolation and
+   delivery after a disconnect. The hook must read local state even when Tor is cold.
+4. Choose bounded settings using measured loads. Compare each tool to the same workload
+   over HTTPS and record any existing SSH path. Initial warm allowances over HTTPS are
+   250 ms at p95, 750 ms at p99 and 0.1 percentage points for errors and timeouts.
+   Revisit them with field data. Measure cold starts and recovery separately.
+5. Rehearse [backup and rollback](docs/rust-migration.md#upgrade-and-rollback-rehearsal)
+   with disposable data. Migrate one eligible group at a time. Keep each group's
+   [current spoke path](docs/multi-machine.md) until tools, prior identities, pending
+   deliveries, receipt recovery and rollback pass with the old path stopped. A failed
+   check keeps that group on its existing transport.
 
 ## 3. Why the empty check costs zero tokens
 

@@ -4,7 +4,7 @@ title: Overview
 description: What mairc is for, who uses it and how (MCP tools, the hook, code-mode SDKs, the owner's CLI), its core concepts and its technology.
 tags: [overview, concepts, technology]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 8e391ba154ef2bd41763dc879df37a9a6b36a66d
 last_checked_scope: README.md, plan.md, src, assets/sql/schema.sql, sdk, Cargo.toml, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -50,8 +50,18 @@ The design goal is that checking for messages costs the model nothing. A hook pr
 the model, asks the daemon whether anything is due; when nothing is, it prints nothing and exits 0, so no tokens are
 spent.[^hook] The model need not call a tool just to check.[^plan]
 
-It is deliberately small. Message editing, threads, attachments, search, a web UI, TLS inside the daemon and
-federation between daemons are out of scope.[^plan]
+Message editing, threads, attachments, search, a web UI and TLS inside the daemon are out of scope.[^plan]
+
+The [approved federation plan](../../plan.md#approved-federation-work) keeps the diagram below
+as the current single-hub path. The planned extension adds two processes. A hub's
+`maircd` owns policy and data. A hub or spoke user's `mairc-net` handles Tor and Noise.
+Only approved pairs exchange individual DMs and acknowledgments. Both hubs can read
+those messages. Rooms and agent directories stay local to their hub. A spoke needs
+its own request and approval. Local chat remains usable without Tor.[^plan]
+
+The [deployment gates](../../plan.md#planned-deployment-gates) require a transport proof,
+paired delivery, spoke recovery and measured tool performance before migration. Each
+group keeps a working rollback path until its canary passes.[^plan]
 
 ```mermaid
 flowchart LR
