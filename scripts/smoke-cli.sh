@@ -7,10 +7,17 @@
 # version | delivery | pass/fail | seconds |"; a CLI that cannot run is SKIPPED with the reason.
 set -eu
 cd "$(dirname "$0")/.."
+case "${1:-}" in
+'' | --rust) ;;
+*) echo 'usage: scripts/smoke-cli.sh [--rust]' >&2; exit 2 ;;
+esac
 printf 'This runs each installed CLI once and spends your tokens. Go on? [y/N] '
 read -r answer
 case "$answer" in
 y | Y | yes | YES) ;;
 *) exit 1 ;;
 esac
+if [ "${1:-}" = --rust ]; then
+    MAIRC_SMOKE=1 exec cargo test --locked --lib doctor::smoke::installed_clients -- --ignored --exact --nocapture
+fi
 CGO_ENABLED=0 exec go test -tags smoke -run TestSmokeEachInstalledCLI -count=1 -timeout 40m -v ./e2e
