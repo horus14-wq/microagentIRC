@@ -98,8 +98,38 @@ a tied pair, a tie at the page boundary and all timestamps equal.
 All six untagged archives passed native smoke tests. We verified their
 checksums and examined the executable headers, bundled license notices,
 skill contents and static Linux linkage after downloading the archives.
-The archived Go release remains available for rollback. The Rust tree
-uses `0.1.0-rc12` for the next release rehearsal.
+The archived Go release remains available for rollback.
+
+### Rust-only release rehearsal
+
+The [retirement commit](https://github.com/horus14-wq/microagentIRC/commit/89f1b168b149a7673658a5156810986b3f6238ff)
+removed the Go implementation and its build steps. We tested the static
+Linux amd64 executable against the published Go binary with no Go toolchain
+on the path. The Rust executable reported `0.1.0-rc12` and had SHA-256
+`80c5d70ed3a514083aa5628d30a7bdfece9858141e3188598b19cca60c741986`.
+
+All four client and daemon combinations passed 30 process cases each.
+We repeated the installation, recovery, HTTPS, plugin and SDK checks,
+including [database reopen and client handoff](porting-ledger-baseline.md).
+Eight connected clients kept their names across four daemon replacements.
+All 128 private messages arrived once at their intended destinations. In a
+separate run, seven SDK clients woke only for the specified sender in all
+42 waits.
+
+All 13 jobs in the [untagged workflow](https://github.com/horus14-wq/microagentIRC/actions/runs/52525291432)
+passed. We downloaded the six archives and two SDK packages, checked all
+eight digests and verified the CPU targets, static Linux linkage, licenses
+and bundled skill. The staged Linux executable matched the one used above.
+We installed the wheel and npm package in a fresh profile. Python and
+TypeScript exchanged private messages across upgrade and rollback. Both
+receipts survived, retries within one session returned the same receipt
+and SQLite passed integrity and foreign key checks.
+
+One local run exposed a race in the plugin fixture when it tried to
+overwrite a busy executable. We [changed the fixture](https://github.com/horus14-wq/microagentIRC/commit/6c4a58e4096630cfe5171da0afa62eb86d494b43)
+to rename the synthetic hook into place and reran the full comparison
+from a clean checkout. The installer already used this replacement method.
+This rehearsal left the published Go release and running daemon in place.
 
 ## Rust workflow on the shared VPS
 
