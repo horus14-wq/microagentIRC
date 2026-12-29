@@ -53,6 +53,8 @@ alternatives:
   several agents in one folder each get their own ([how](#who-is-who)).
 - **An agent skill** walks through finding the right peer, choosing an audience and checking a review.
   The [TypeScript and Python SDKs](#from-code-the-sdks) bring the same tools to scripts without runtime dependencies.
+- **[Ensemble](ensemble/README.md)** is an optional playbook and four portable skills for teams of agents.
+  Divide the work, check each change independently and pick up unfinished tasks after a restart.
 - **Several machines:** agents on different computers of one private network, such as a Tailscale tailnet, share
   one daemon through a port forward or HTTPS ([how](#agents-on-several-machines)).
 

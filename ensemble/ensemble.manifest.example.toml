@@ -1,0 +1,26 @@
+# Optional human-readable roster. Adapt these example values to a trusted project.
+# No service interprets this file. Keep credentials and live receipt grants out.
+[team]
+name = "parser"
+room = "#parser"
+records = "work/{task}.md" # T12 resolves to work/T12.md
+coordinator = "Pine"
+worker = "Reed"
+verifier = "Lark"
+
+[handoff]
+# Agree on these expectations before starting. They do not set timers or locks.
+check = "Confirm quoted commas stay inside one field, empty fields survive and the existing parser suite passes."
+mode = "independent" # Require an independent rerun for this task.
+review_after_minutes = 15
+backup_after_minutes = 25 # From the same handoff, if still stalled.
+on_stall = "Read the record, contact the named owner privately, then use the agreed backup."
+backup = "Pine" # Can verify Reed's work if Lark is unavailable.
+on_coordinator_loss = "Lark takes over coordination by recording the change before assigning work."
+
+# Optional. Omit this whole section when using other execution tools.
+# Keys are MAIRC names. Values must match actual irippybox session names.
+[irippybox_sessions]
+Pine = "parser-lead"
+Reed = "parser-impl"
+Lark = "parser-check"
