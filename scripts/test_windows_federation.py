@@ -16,10 +16,10 @@ import tempfile
 
 if __package__:
     from .federation.test_net_service import _Proxy, _host
-    from .test_windows_spoke import PEER, _Spoke, _check, _frame
+    from .test_windows_spoke import PEER, _Spoke, _bundle, _check, _frame
 else:
     from federation.test_net_service import _Proxy, _host
-    from test_windows_spoke import PEER, _Spoke, _check, _frame
+    from test_windows_spoke import PEER, _Spoke, _bundle, _check, _frame
 
 
 def _reserve(stack):
@@ -187,8 +187,10 @@ async def _exercise(binary, root):
         address = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
         a, b = (_Hub(binary, root, label) for label in ("a", "b"))
         with ExitStack() as ports:
-            for node in (a, b):
-                http, transport = _reserve(ports), _reserve(ports)
+            # Reserve all four distinct ports while every fixture socket is
+            # still bound. A daemon becomes ready before its network child binds.
+            listeners = [(node, _reserve(ports), _reserve(ports)) for node in (a, b)]
+            for node, http, transport in listeners:
                 proxy.targets[_host(node.label)] = transport.getsockname()[1]
                 await node.prepare(http.getsockname()[1])
                 await owned.enter_async_context(node.running(http, transport, address))
@@ -209,11 +211,7 @@ async def _exercise(binary, root):
 def verify(binary):
     """Run only the supplied Windows archive siblings in isolated local profiles."""
     _check(sys.platform == "win32", "native Windows is required")
-    binary = Path(binary).resolve(strict=True)
-    _check(binary.name.lower() == "mairc.exe", "expected the staged mairc.exe")
-    for sibling in ("maircd.exe", "mairc-net.exe"):
-        path = binary.with_name(sibling)
-        _check(path.is_file() and path.resolve().parent == binary.parent, "missing sibling executable")
+    binary, _, _ = _bundle(binary, "maircd.exe", "mairc-net.exe")
     with tempfile.TemporaryDirectory(prefix="mf-") as directory:
         asyncio.run(_exercise(binary, Path(directory).resolve()))
 

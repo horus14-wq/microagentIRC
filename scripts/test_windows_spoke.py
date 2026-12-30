@@ -42,6 +42,20 @@ def _frame(value):
     return json.dumps(value, separators=(",", ":")).encode("ascii") + b"\n"
 
 
+def _bundle(binary, *siblings):
+    requested = Path(binary)
+    binary = requested.resolve(strict=True)
+    _check(requested.name.lower() == "mairc.exe" and binary.is_file()
+           and binary == requested.parent.resolve(strict=True) / requested.name,
+           "expected the staged mairc.exe")
+    paths = [binary]
+    for name in siblings:
+        path = binary.with_name(name)
+        _check(path.is_file() and path.resolve(strict=True) == path, "expected a staged sibling executable")
+        paths.append(path)
+    return paths
+
+
 class _Spoke:
     """Own all CLI subprocesses for one disposable Windows home."""
 
@@ -208,10 +222,7 @@ async def _exercise(spoke, port):
 def verify(binary):
     """Exercise staged Windows siblings without registering any supervisor or contacting Tor."""
     _check(sys.platform == "win32", "native Windows is required for the spoke pipe smoke test")
-    binary = Path(binary).resolve(strict=True)
-    net = binary.with_name("mairc-net.exe").resolve(strict=True)
-    _check(binary.is_file() and binary.suffix.lower() == ".exe" and net.is_file(),
-           "stage mairc.exe and mairc-net.exe together")
+    binary, net = _bundle(binary, "mairc-net.exe")
     with tempfile.TemporaryDirectory(prefix="ms-") as directory, socket.socket() as reserved:
         # Keep the port reserved without listening. Even a retry can reach only this
         # refused loopback endpoint, never a user's default Tor SOCKS listener.
