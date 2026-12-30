@@ -1,0 +1,6 @@
+{
+  "profile": "loopback_spoke",
+  "initial_ready": {"planned": 8, "attempts": 8, "ok": 8, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 108.808481},
+  "established_read": {"planned": 240, "attempts": 240, "ok": 240, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 33.069187},
+  "reconnect_delivery": {"planned": 8, "attempts": 8, "ok": 8, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 1114.451929}
+}

@@ -118,6 +118,39 @@ The following rows use the first busy peer, 1,260 offers and 388 refusals each. 
 
 Both paired directions delivered every actual message. The model repeatedly applies a constant cold delay until a success warms the route. If that delay exceeds the attempt deadline every attempt times out. The 20-second case shows sensitivity to this assumption. The same effect leaves the quiet peer with zero acknowledgments under the first combined spoke case and 42 under the second. Recovery bounds apply only to the two stalled peers. These simulated failures do not establish a new deadline.
 
+### Repeat with the durable build
+
+For `1f96b6a194fc93a7bec6e98ca4f34788fefd35ff` the
+[matched spoke trial](spoke-comparison.md#verified-buffered-and-hub-reads)
+measured a 6,130.782 ms initial connection, a 1,567.268 ms p95 for six
+empty reads and an 11,781.705 ms restart to delivery. The
+[10,000-agent loopback phase](capacity-results.md#durable-queue-and-concurrent-writes)
+measured eight cold setups, 240 established reads and eight reconnects.
+Its rounded inputs were the same as at both smaller sizes. This illustrates
+how one-second model resolution can hide smaller differences.
+
+Replay the [Tor](calibration/spoke-2800-6.json) and
+[loopback](calibration/durable-10000.json) inputs separately.
+
+```sh
+for name in spoke-2800-6 durable-10000
+do
+  python3 -B -m scripts.federation.sizing calibrate < "docs/federation/calibration/$name.json"
+done
+```
+
+The same seed-42 model, first busy peer, 1,260 offers and 388 refusals
+give these combined cases. All times are in seconds.
+
+| Input | Deadline | Cold | Warm | Reconnect | Acknowledged | Expired | Unconfirmed | Drain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched spoke trial | 10 | 7 | 2 | 12 | 584 | 282 | 6 | 102 |
+| Loopback with writer burst | 10 | 1 | 1 | 2 | 599 | 266 | 7 | 76 |
+
+These results model sensitivity to timing assumptions. One Tor restart
+cannot estimate a typical recovery time, and the loopback workload used
+only eight reconnecting spokes. Keep the measured and modeled counts separate.
+
 ### Supplying later observations
 
 Use one complete UTF-8 JSON object on standard input, at most 4,096 bytes. Copy the shape of a linked example. The only permitted top-level fields are `profile` and the operations for that profile.
