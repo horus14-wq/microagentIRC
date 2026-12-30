@@ -1,5 +1,10 @@
 # Isolated federation measurements
 
+The [Linux capacity results](capacity-results.md) include successful and
+failed observations, queue bounds, memory, journal size and fan-out at
+three population sizes. They describe the staged build identified there.
+Re-run after changes to persistence or delivery.
+
 This harness runs staged Linux binaries in temporary homes. All transport uses a loopback SOCKS stand-in forwarding approved fixture destinations to loopback listeners. Noise authentication, application protocols, daemon SQLite storage, MCP shims and hook executables are real. The harness has no option for a public Tor endpoint or an existing hub.
 
 Run from the repository root with Python 3.11 or newer and assertions enabled. Supply absolute paths to three reviewed binaries from the same staged build. Use a private output directory and run one size at a time on a quiet machine. Use a short temporary path such as `/tmp` for Linux Unix sockets. The loss fixture requires an executable temporary filesystem and `/usr/bin/python3` for its disposable controller wrapper.

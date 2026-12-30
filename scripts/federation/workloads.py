@@ -162,12 +162,12 @@ async def _enqueue(rec, client, to, index):
     return (text[7:], queued) if status == "ok" else None
 
 
-async def _accepted(rec, client, item, metric):
+async def _accepted(rec, client, item, metric, *, pending_reply_ms=0):
     if not item:
         rec.add(metric, None, "missing")
         return False
     key, queued = item
-    deadline = CLOCK() + 20_000_000_000
+    deadline = CLOCK() + (20_000 + pending_reply_ms) * 1_000_000
     while CLOCK() < deadline:
         start = CLOCK()
         text, error = await asyncio.to_thread(client.call, "irc_dm_status", {"id": key})
@@ -236,7 +236,10 @@ async def _faults(args, rec, fixture, a, alice):
     allow.touch(mode=0o600)
     await a.start()
     alice = await a.agent("alice", "Alice")
-    assert await _accepted(rec, alice, lost, "retry_accepted")
+    # The first owner committed a 30 s reply deadline before handing out
+    # the payload. The restarted owner must honor it before attempting replay.
+    # Keep the entire wait in the reported queued-to-acceptance duration.
+    assert await _accepted(rec, alice, lost, "retry_accepted", pending_reply_ms=30_000)
     rec.observe()
     assert rec.phases["loss"]["latest"]["receipts"] == before + 1
     return alice
