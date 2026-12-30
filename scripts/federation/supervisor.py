@@ -38,7 +38,7 @@ def _slug(home):
 
 
 def _systemd_quote(path):
-    value = str(path).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    value = str(path).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
     return '"' + value + '"'
 
 
@@ -54,6 +54,9 @@ class Unit:
 
 def systemd_definition(body, binary, home):
     """Validate the complete candidate unit and its quoted fixture-only invocation."""
+    _require(not any(char in str(binary) for char in ('"', "'", "\\")),
+             "unsupported systemd executable path")
+    argument = _systemd_quote(home).replace("$", "$$")
     unit = ConfigParser(interpolation=None, strict=True)
     unit.optionxform = str
     try:
@@ -63,7 +66,7 @@ def systemd_definition(body, binary, home):
     expected = {
         "Unit": {"Description": "mairc spoke network service",
                  "StartLimitIntervalSec": "60", "StartLimitBurst": "5"},
-        "Service": {"ExecStart": f"{_systemd_quote(binary)} spoke {_systemd_quote(home)}",
+        "Service": {"ExecStart": f"{_systemd_quote(binary)} spoke {argument}",
                     "Restart": "on-failure", "RestartSec": "5s"},
         "Install": {"WantedBy": "default.target"},
     }
@@ -367,7 +370,7 @@ def _exercise(binary, network, root, analyzer):
 
 def _stage(path, root):
     _require(path.is_absolute() and path.name == "mairc", "explicit absolute staged mairc path required")
-    binary_dir = root / 'candidate %$ &"'
+    binary_dir = root / "candidate % &"
     binary_dir.mkdir(mode=0o700)
     for name in ("mairc", "maircd", "mairc-net"):
         source = path.with_name(name)

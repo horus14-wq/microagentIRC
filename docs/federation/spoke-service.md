@@ -7,6 +7,9 @@ current user. Its local IPC and Tor and hub connections are separate concerns.
 
 On Linux, the user systemd unit starts with the user's default target,
 restarts after failures with a five-second delay, and has a bounded start rate.
+Systemd 259 accepts spaces, percent signs, dollar signs and ampersands in
+the executable path. Use a path without either type of quote or a backslash.
+The home is a separate escaped argument.
 On macOS, the per-user launch agent starts at login and uses launchd's
 five-second throttle for failure restarts. Each definition has a per-home name.
 Registration and removal operate only on that name. A changed definition is

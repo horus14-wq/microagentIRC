@@ -14,13 +14,13 @@ class Supervisor(unittest.TestCase):
 
     def setUp(self):
         """Use string paths with characters requiring service-specific escaping."""
-        self.binary = Path('/candidate directory/a%$&"')
+        self.binary = Path("/candidate directory/a%$&")
         self.home = Path('/fixture environment/s%$&"')
         self.body = (
             "[Unit]\nDescription=mairc spoke network service\n"
             "StartLimitIntervalSec=60\nStartLimitBurst=5\n\n"
             "[Service]\n"
-            'ExecStart="/candidate directory/a%%$$&\\"" spoke '
+            'ExecStart="/candidate directory/a%%$&" spoke '
             '"/fixture environment/s%%$$&\\""\n'
             "Restart=on-failure\nRestartSec=5s\n\n"
             "[Install]\nWantedBy=default.target\n"
@@ -35,12 +35,23 @@ class Supervisor(unittest.TestCase):
             self.body.replace("RestartSec=5s", "RestartSec=1s"),
             self.body.replace("default.target", "multi-user.target"),
             self.body.replace("on-failure", "always"),
-            self.body.replace("a%%$$", "a%$"),
+            self.body.replace("a%%$", "a%$"),
+            self.body.replace("a%%$", "a%%$$"),
+            self.body.replace("s%%$$", "s%%$"),
             self.body.replace("[Service]", "[Service]\nExecStartPre=/usr/bin/example"),
             self.body.replace("[Install]", "[Install]\nWantedBy=another.target"),
         ):
             with self.assertRaises(supervisor.CheckError):
                 supervisor.systemd_definition(body, self.binary, self.home)
+
+    def test_reject_unrepresentable_executable_paths(self):
+        """Unit quoting cannot make systemd accept quotes or backslashes in the executable."""
+        for unsupported in ('"', "'", "\\"):
+            binary = self.binary.with_name(f"a{unsupported}b")
+            body = self.body.replace(supervisor._systemd_quote(self.binary),
+                                     supervisor._systemd_quote(binary))
+            with self.assertRaisesRegex(supervisor.CheckError, "unsupported systemd executable"):
+                supervisor.systemd_definition(body, binary, self.home)
 
     def test_launchd_exact_scope_and_throttle(self):
         """Check property types, real decoded paths and a narrow launch agent."""

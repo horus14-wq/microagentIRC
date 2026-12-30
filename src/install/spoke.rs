@@ -120,6 +120,11 @@ fn validate(o: &Options) -> Result<(), &'static str> {
             return Err("invalid spoke service path");
         }
     }
+    // systemd rejects these bytes in the executable even after unquoting.
+    // The home is a separate argument and can use the normal unit escapes.
+    if o.platform == Platform::Systemd && o.binary.to_string_lossy().contains(['"', '\'', '\\']) {
+        return Err("invalid spoke service path");
+    }
     if !cfg!(windows) && o.platform == Platform::Windows {
         return Err("spoke service unavailable on this platform");
     }
@@ -133,7 +138,6 @@ fn systemd_quote(p: &Path) -> String {
             .replace('\\', "\\\\")
             .replace('"', "\\\"")
             .replace('%', "%%")
-            .replace('$', "$$")
     )
 }
 fn xml(p: &Path) -> String {
@@ -151,7 +155,9 @@ pub(crate) fn definition(o: &Options) -> Result<String, &'static str> {
         Platform::Systemd => Ok(format!(
             "# Managed by mairc spoke service.\n[Unit]\nDescription=mairc spoke network service\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nExecStart={} spoke {}\nRestart=on-failure\nRestartSec=5s\n\n[Install]\nWantedBy=default.target\n",
             systemd_quote(&o.binary),
-            systemd_quote(&o.home)
+            // systemd expands environment variables in arguments. The path
+            // it uses to locate the executable keeps each dollar literally.
+            systemd_quote(&o.home).replace('$', "$$")
         )),
         Platform::Launchd => Ok(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Managed by mairc spoke service. -->\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string><string>spoke</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>5</integer></dict></plist>\n",
@@ -425,9 +431,33 @@ mod tests {
             platform,
             home,
             service_dir,
-            binary: root.join("a b%$&\".bin"),
+            binary: root.join("a b%$&.bin"),
             manager,
             uid: 123,
+        }
+    }
+
+    #[test]
+    fn systemd_rejects_unsupported_executables_but_escapes_home_arguments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut o = fixture(tmp.path(), Platform::Systemd);
+        o.home = PathBuf::from("/home/it'\"s\\here%$");
+        o.binary = PathBuf::from("/a %$ &/mairc-net");
+        let body = definition(&o).unwrap();
+        assert!(
+            body.contains(
+                "ExecStart=\"/a %%$ &/mairc-net\" spoke \"/home/it'\\\"s\\\\here%%$$\"\n"
+            )
+        );
+        o.home = tmp.path().join("spoke");
+        for unsupported in ['"', '\'', '\\'] {
+            o.binary = tmp
+                .path()
+                .join(format!("a{unsupported}b"))
+                .join("mairc-net");
+            assert_eq!(definition(&o), Err("invalid spoke service path"));
+            assert_eq!(install(&o), Err("invalid spoke service path"));
+            assert!(!o.service_dir.join(filename(&o)).exists());
         }
     }
 
@@ -469,6 +499,7 @@ mod tests {
     fn launchd_escapes_arguments_and_windows_fails_closed() {
         let tmp = tempfile::tempdir().unwrap();
         let mut o = fixture(tmp.path(), Platform::Launchd);
+        o.binary = tmp.path().join("a b%$&\".bin");
         install(&o).unwrap();
         let body = fs::read_to_string(o.service_dir.join(filename(&o))).unwrap();
         assert!(body.contains("&amp;&quot;"));
