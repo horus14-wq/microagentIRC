@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -281,7 +282,8 @@ def main():
     progress = ["setup"]
     previous = tempfile.tempdir
     try:
-        with tempfile.TemporaryDirectory(prefix="mairc-routes-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="mairc-routes-",
+                                         dir="/private/tmp" if sys.platform == "darwin" else None) as tmp:
             root = Path(tmp).resolve()
             tempfile.tempdir = str(root)
             asyncio.run(asyncio.wait_for(scenario(mairc, maircd, net, root, progress), 120))

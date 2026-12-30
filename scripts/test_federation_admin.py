@@ -8,6 +8,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -26,14 +27,15 @@ class FederationAdmin(unittest.TestCase):
 
     def setUp(self):
         """Set up a throwaway hub and a separately provisioned operator credential."""
-        self.tmp = tempfile.TemporaryDirectory(prefix="mairc-admin-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="mairc-admin-",
+                                               dir="/private/tmp" if sys.platform == "darwin" else None)
         self.addCleanup(self.tmp.cleanup)
         self.world = Run(
             Bins(self.mairc, self.mairc, self.mairc, self.mairc), "admin", self.tmp.name
         )
         self.addCleanup(shutil.rmtree, self.world.dir, ignore_errors=True)
         self.addCleanup(self.world.stop_daemon)
-        self.operator = Path(self.tmp.name) / "operator"
+        self.operator = Path(self.tmp.name).resolve(strict=True) / "operator"
         self.operator.mkdir(mode=0o700)
         self.socket = self.operator / "admin.sock"
         self.secret = "operator-test-credential-0123456789abcdef"

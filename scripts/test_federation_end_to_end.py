@@ -519,7 +519,8 @@ def main():
     net = check_binary(args.mairc_net, "--mairc-net")
     if os.name != "posix":
         raise SystemExit("operator endpoint requires Unix")
-    with tempfile.TemporaryDirectory(prefix="mairc-fed-e2e-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="mairc-fed-e2e-",
+                                     dir="/private/tmp" if sys.platform == "darwin" else None) as tmp:
         asyncio.run(
             asyncio.wait_for(scenario(mairc, maircd, net, Path(tmp).resolve()), 90)
         )

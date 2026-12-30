@@ -30,7 +30,7 @@ class Enrollment(unittest.TestCase):
         """Stage sibling binaries and independent temporary spoke homes."""
         self.tmp = tempfile.TemporaryDirectory(prefix="mairc-join-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve(strict=True)
         bindir = self.root / "bin"
         bindir.mkdir(mode=0o700)
         self.bin = bindir / "mairc"

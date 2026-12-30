@@ -527,8 +527,18 @@ def main():
         raise SystemExit("Unix local sockets and enabled assertions are required")
     binaries = [check_binary(value, label) for value, label in
                 ((args.mairc, "mairc"), (args.maircd, "maircd"), (args.mairc_net, "mairc-net"))]
-    with tempfile.TemporaryDirectory(prefix="mairc-spoke-e2e-") as tmp:
-        asyncio.run(asyncio.wait_for(scenario(*binaries, Path(tmp)), 120))
+    # Darwin's default temporary directory can be a /var symlink and its long
+    # per-user path can exceed the Unix socket limit. Keep all Run homes under
+    # this short, physical, private fixture root.
+    previous = tempfile.tempdir
+    try:
+        with tempfile.TemporaryDirectory(prefix="mairc-spoke-e2e-",
+                                         dir="/private/tmp" if sys.platform == "darwin" else None) as tmp:
+            root = Path(tmp).resolve(strict=True)
+            tempfile.tempdir = str(root)
+            asyncio.run(asyncio.wait_for(scenario(*binaries, root), 120))
+    finally:
+        tempfile.tempdir = previous
     print("spoke end-to-end passed")
 
 
