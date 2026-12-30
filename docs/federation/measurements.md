@@ -92,8 +92,15 @@ PY
 | 10,000 | 9,986/9,986 room deliveries, four writers committed 120/120 | No public-network load test |
 
 These [controlled measurements](capacity-results.md#durable-queue-and-concurrent-writes)
-include `--contention` in addition to the command above. See the
-[separate two-host comparison](spoke-comparison.md#verified-buffered-and-hub-reads)
+include `--contention` in addition to the command above. The
+[repeat at `8e1f2de`](capacity-results.md#repeat-after-the-stream-and-recovery-changes)
+reached the same counts. A separate smoke at that revision used
+`--agents 100 --samples 3 --seed 42 --seconds 180`. It took 6.722 s
+and confirmed cleanup. Eight status probes had p95 6.325 ms and
+37 sampling passes had p95 6.791 ms. These process costs are part of
+running the fixture.
+
+See the [separate two-host comparison](spoke-comparison.md#hook-visibility-and-a-slow-reconnect)
 for real Tor timings. It exercises one enrolled machine and supplies no
 evidence about a large population's Tor traffic.
 

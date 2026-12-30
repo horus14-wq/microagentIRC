@@ -18,10 +18,11 @@ that a hub can serve 10,000 simultaneous connections.
 | Should a group switch? | Use the [same-host comparison](federation/spoke-comparison.md) and [current decisions](federation/rollout-status.md). |
 
 For example, one post each second to 1,000 active readers would require
-about 1,000 deliveries each second. In the 1,000-agent fixture, one post
-took 1.59 s for 986 eligible readers with four other seats set aside for
-a later writer burst. In the earlier run, 990 readers took 1.95 s.
-Both observations miss a one-second fan-out budget. The
+about 1,000 deliveries each second. In the 1,000-agent fixture, the two
+runs with four seats reserved for a later writer burst took 1.59 s and
+[1.845 s](federation/capacity-results.md#repeat-after-the-stream-and-recovery-changes)
+to reach all 986 eligible readers. In the earlier run, 990 readers took
+1.95 s. All three missed a one-second fan-out budget. The
 [sizing example](federation/sizing.md) gives the offered load.
 Each run measures a single burst and cannot establish a sustained rate.
 Split independent high-volume rooms across owning hubs and repeat with

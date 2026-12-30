@@ -1,5 +1,55 @@
 # Bounded federation measurements
 
+## Repeat after the stream and recovery changes
+
+On 30 December 2026, we ran the [reproduction commands](#refresh-after-a-new-staged-build)
+with [the staged Linux amd64 binaries](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+at `8e1f2de5ff27cbba3f5f893acaa5de8ea4d914e3`. Each size populated three
+hubs at the stated count **per hub**. The VPS had 12 logical CPUs and
+48,169 MiB of RAM. Python 3.14.4 ran the controller. The bounded loopback
+fixture used real Noise and carried no traffic on public Tor. The
+[sanitized results](results/linux-capacity-8e1f2de.json) include all
+counts, phase snapshots, per-process memory, binary digests and timings.
+
+One post reached every eligible reader at all three sizes. The room phase
+first exceeded one second at 1,000 registered agents. The same happened
+in the [previous run](#durable-queue-and-concurrent-writes). For a busy room
+posting every second, measure at the actual number of readers and split
+independent workloads before the backlog grows. The trials do not locate
+a cutoff between 100 and 1,000 agents.
+
+Times in rows marked ms are nearest-rank p50 / p95 / p99 for successes.
+Each size included 30 local hooks, 120 concurrent writes, 41 successful
+queue replies out of 42 attempts, 30 repeated acceptance observations
+and eight reconnects. The ninth pending send by one agent was deliberately
+refused. There were no other refusals, failures, timeouts, missing samples
+or missed snapshots.
+
+| Registered agents per hub | 100 | 1,000 | 10,000 |
+| --- | ---: | ---: | ---: |
+| Room readers reached | 86 / 86 | 986 / 986 | 9,986 / 9,986 |
+| Room phase (s) | 0.229 | 1.845 | 15.903 |
+| Reader deliveries/s | 630.6 | 573.5 | 637.8 |
+| Single / four writer rows per second | 378.5 / 629.5 | 363.7 / 678.5 | 345.8 / 445.1 |
+| Peak queue entries / bytes | 8 / 1,552 | 8 / 1,552 | 9 / 1,748 |
+| Peak WAL bytes | 7,712,736 | 7,704,496 | 7,704,496 |
+| Peak combined RSS (KiB) | 209,456 | 196,368 | 203,912 |
+| Peak processes | 31 | 28 | 30 |
+| Initial / peak load per CPU | 0.085 / 0.152 | 0.166 / 0.230 | 0.160 / 0.235 |
+| Local hook (ms) | 7.192 / 8.864 / 8.959 | 8.276 / 11.644 / 12.722 | 7.054 / 8.807 / 9.433 |
+| Four concurrent writers (ms) | 5.304 / 10.981 / 16.674 | 5.405 / 10.759 / 12.760 | 7.608 / 15.934 / 18.507 |
+| Queue reply (ms) | 3.521 / 5.534 / 7.498 | 3.796 / 5.233 / 6.345 | 4.010 / 7.576 / 8.552 |
+| Repeated queue to acceptance (ms) | 57.386 / 119.453 / 126.849 | 57.184 / 113.875 / 114.232 | 57.789 / 114.464 / 142.553 |
+| First delivery on reconnect (ms) | 1112.743 / 1113.224 / 1113.224 | 1137.551 / 1178.611 / 1178.611 | 1068.743 / 1069.557 / 1069.557 |
+
+Each four-writer burst committed 120 of 120 rows. Counts settled during
+the quiet window. The offline backlog drained completely and a healthy
+peer still accepted a message in under 61 ms. After a lost acknowledgment,
+the sender observed acceptance after 30.191 to 30.219 s including restart.
+The retained receipt count rose from 40 to 41 at each size. The extra
+delivery attempt did not add a second receipt. All three workloads exited
+within the resource limits and confirmed cleanup.
+
 ## Durable queue and concurrent writes
 
 On 30 December 2026 we repeated the three sizes at
