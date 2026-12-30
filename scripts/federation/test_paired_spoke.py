@@ -1,0 +1,235 @@
+"""Exercise comparison bookkeeping and controller sequencing with fake endpoints."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import paired_spoke
+import spoke_endpoint
+
+
+class FakeEndpoint:
+    """Stand in for a private endpoint without starting a process or service."""
+
+    def __init__(self, letter):
+        self.letter = letter
+        self.calls = []
+        self.mode = None
+        self.facts = {"peer_id":letter * 25, "auth_public_key":letter * 52,
+                      "onion":letter.lower() * 56 + ".onion", "onion_port":4278}
+
+    def call(self, operation, **fields):
+        """Return deterministic synthetic public and secret values for tests."""
+        self.calls.append((operation, fields))
+        if operation == "prepare":
+            return {"facts":self.facts, "net_sha256":"n", "tor_sha256":"t",
+                    "client_sha256":"c", "daemon_sha256":"d"}
+        if operation == "verify":
+            return {"facts":self.facts}
+        if operation == "environment":
+            return {"os":"Linux", "arch":"fixture"}
+        if operation == "guard_result":
+            return {"accepts":0}
+        if operation == "probe_unapproved":
+            return {"socks_reply":0xF4}
+        if operation == "enrollment_request":
+            return {"request":{"peer":"PRIVATE_MACHINE_FACT"}}
+        if operation == "hub_grant":
+            return {"approval":{"auth":"PRIVATE_APPROVAL"}}
+        if operation == "tls_start":
+            return {"port":4444, "ca":"PRIVATE_CERT", "token":"PRIVATE_TOKEN"}
+        if operation == "client_start":
+            self.mode = fields["mode"]
+        if operation == "measure":
+            classification = ("reference" if self.mode == "https" else
+                              "buffered" if fields.get("number", 0) <= 2 else "hub_fetch")
+            return {"outcome":"ok", "elapsed_ms":1.25, "classification":classification}
+        return {}
+
+
+DIGESTS = {"net_sha256":"n", "tor_sha256":"t", "client_sha256":"c", "daemon_sha256":"d"}
+
+
+class Comparator(unittest.TestCase):
+    """Check sample thresholds, failures in denominator and independent limits."""
+
+    def test_nearest_rank_and_failure_counts(self):
+        """Percentiles cover successful values while every failure remains counted."""
+        data = [{"outcome":"ok", "elapsed_ms":value} for value in (1, 2, 3)]
+        data += [{"outcome":"timeout", "elapsed_ms":20}, {"outcome":"error", "elapsed_ms":4}]
+        result = paired_spoke.summarize(data)
+        self.assertEqual((result["count"], result["success"], result["errors"], result["timeouts"]), (5, 3, 1, 1))
+        self.assertEqual((result["p50_ms"], result["p95_ms"], result["p99_ms"]), (2, 3, 3))
+
+    def test_insufficient_and_failed_cohorts(self):
+        """Do not assert a gate for too few samples or tolerate excess failures."""
+        good = paired_spoke.summarize([{"outcome":"ok", "elapsed_ms":1}] * 1000)
+        short = paired_spoke.summarize([{"outcome":"ok", "elapsed_ms":1}] * 30)
+        self.assertEqual(paired_spoke.compare(short, good), "insufficient_samples")
+        slower = {**good, "p95_ms":252}
+        self.assertEqual(paired_spoke.compare(slower, good), "fail")
+        failures = {**good, "count":1002, "errors":2}
+        self.assertEqual(paired_spoke.compare(failures, good), "fail")
+        self.assertEqual(paired_spoke.compare(good, good), "pass")
+
+    def test_invalid_timing_rejected(self):
+        """Reject untrusted endpoint labels and invalid elapsed values."""
+        with self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.summarize([{"outcome":"secret", "elapsed_ms":-1}])
+
+    def test_extended_mode_and_uncertain_attempts(self):
+        """Large cohorts require explicit online staging and uncertain reads remain counted."""
+        for args, allowed in (((30, False, False), True), ((31, False, True), False),
+                              ((1000, True, True), True), ((1001, True, True), False),
+                              ((1, True, False), False)):
+            self.assertEqual(paired_spoke.sample_limit(*args), allowed)
+        rows = [{"outcome":"ok", "elapsed_ms":1}, {"outcome":"missing", "elapsed_ms":2},
+                {"outcome":"unclassified", "elapsed_ms":3}]
+        data = paired_spoke.summarize(rows)
+        self.assertEqual((data["count"], data["success"], data["missing"], data["unclassified"]), (3, 1, 1, 1))
+
+    def test_read_classification_requires_matching_sequence_and_dm(self):
+        """Count only the observed read; preserve mixed and unknown outcomes."""
+        before = {"ok":True, "sequence":3, "buffered_delivery":False, "hub_fetch":False}
+        after = {"ok":True, "sequence":4, "buffered_delivery":True, "hub_fetch":False}
+        self.assertEqual(spoke_endpoint.classify_read(before, after, True), "buffered")
+        self.assertEqual(spoke_endpoint.classify_read(before, {**after, "buffered_delivery":False, "hub_fetch":True}, True), "hub_fetch")
+        self.assertEqual(spoke_endpoint.classify_read(before, {**after, "hub_fetch":True}, True), "mixed")
+        self.assertEqual(spoke_endpoint.classify_read(before, {**after, "sequence":5}, True), "unclassified")
+        self.assertEqual(spoke_endpoint.classify_read(before, after, False), "unclassified")
+        self.assertEqual(spoke_endpoint.classify_read(None, after, True), "unclassified")
+
+
+class Controller(unittest.TestCase):
+    """Verify private exchange ordering and output without real network access."""
+
+    def test_offline_stops_before_application_and_tunnel(self):
+        """Offline mode validates approval without starting either application."""
+        nodes = [FakeEndpoint("A"), FakeEndpoint("B")]
+        with contextlib.redirect_stdout(io.StringIO()):
+            paired_spoke.exercise(nodes, DIGESTS, False, 1, "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: self.fail("unexpected tunnel"))
+        for node in nodes:
+            ops = [call[0] for call in node.calls]
+            self.assertIn("check_offline", ops)
+            self.assertNotIn("start", ops)
+            self.assertNotIn("app_start", ops)
+
+    def test_online_order_and_redaction(self):
+        """Keep credentials off public output and run matched operations on each path."""
+        hub, spoke = FakeEndpoint("A"), FakeEndpoint("B")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            paired_spoke.exercise([hub, spoke], DIGESTS, True, 2, "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        ops = [call[0] for call in spoke.calls]
+        self.assertLess(ops.index("approve"), ops.index("start"))
+        self.assertLess(ops.index("probe_unapproved"), ops.index("install_grant"))
+        self.assertLess(ops.index("install_grant"), ops.index("spoke_start"))
+        self.assertLess(ops.index("disconnect_tor"), ops.index("spoke_ready"))
+        self.assertEqual(ops.count("client_start"), 2)
+        for secret in ("PRIVATE_MACHINE_FACT", "PRIVATE_APPROVAL", "PRIVATE_CERT", "PRIVATE_TOKEN"):
+            self.assertNotIn(secret, output.getvalue())
+        self.assertIn('"outcome": "insufficient_samples"', output.getvalue())
+        self.assertIn('"stage": "read_classification"', output.getvalue())
+        records = [json.loads(line) for line in output.getvalue().splitlines()]
+        buffer_sample = next(item for item in records if item.get("stage") == "sample"
+                             and item.get("transport") == "tor" and item.get("operation") == "read_buffered")
+        self.assertEqual((buffer_sample["count"], buffer_sample["success"]), (2, 2))
+        self.assertTrue(any(item.get("stage") == "missing_authorization_refused" for item in records))
+
+    def test_missing_reads_stay_in_denominator_and_are_drained(self):
+        """Do not lose a missed expected message or infer its cache classification."""
+        class MissingOnce(FakeEndpoint):
+            def __init__(self, letter):
+                super().__init__(letter)
+                self.missing = True
+
+            def call(self, operation, **fields):
+                value = super().call(operation, **fields)
+                if operation == "measure" and fields.get("kind") == "read_once" and self.missing:
+                    self.missing = False
+                    return {"outcome":"missing", "elapsed_ms":1, "classification":"unclassified"}
+                return value
+
+        hub, spoke = FakeEndpoint("A"), MissingOnce("B")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            paired_spoke.exercise([hub, spoke], DIGESTS, True, 1, "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        records = [json.loads(line) for line in output.getvalue().splitlines()]
+        row = next(item for item in records if item.get("stage") == "sample"
+                   and item.get("transport") == "tor" and item.get("operation") == "read_buffered")
+        self.assertEqual((row["count"], row["success"], row["missing"]), (1, 0, 1))
+        self.assertTrue(any(op == "measure" and fields.get("kind") == "read_delivery" and "number" in fields
+                            for op, fields in spoke.calls))
+
+    def test_timeout_is_recorded_before_aborting_a_phase(self):
+        """Keep a failed attempt in the partial summary when a controller goes away."""
+        class TimeoutOnce(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "measure" and fields.get("kind") == "read_once":
+                    raise paired_spoke.paired_proof._Failure("endpoint timed out")
+                return super().call(operation, **fields)
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.exercise([FakeEndpoint("A"), TimeoutOnce("B")], DIGESTS, True, 1, "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        sample = next(item for item in rows if item.get("stage") == "sample" and item.get("operation") == "read_buffered")
+        self.assertEqual((sample["count"], sample["timeouts"]), (1, 1))
+
+    def test_bad_hash_and_host_are_refused(self):
+        """A mismatched staged binary or shell-like host never reaches an application."""
+        nodes = [FakeEndpoint("A"), FakeEndpoint("B")]
+        with self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.exercise(nodes, {"net_sha256":"wrong"}, True, 1, "host", Path("/key"), 1234)
+        self.assertNotIn("start", [x[0] for x in nodes[0].calls])
+        with self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.command(Path("/tmp/staged"), "spoke", "host;false", Path("/key"))
+
+    def test_controller_requires_bounded_cleanup(self):
+        """A forced controller termination cannot be reported as clean teardown."""
+        process = Mock()
+        process.poll.return_value = None
+        process.pid = 99999
+        process.wait.return_value = 0
+        with patch.object(paired_spoke.subprocess, "Popen", return_value=process), \
+                patch.object(paired_spoke.os, "set_blocking"), \
+                patch.object(paired_spoke.BoundedChannel, "call", return_value={"ok":True}):
+            with paired_spoke.controller(["fixture"]):
+                pass
+        process.wait.side_effect = [paired_spoke.subprocess.TimeoutExpired("fixture", 10), -15]
+        with patch.object(paired_spoke.subprocess, "Popen", return_value=process), \
+                patch.object(paired_spoke.os, "set_blocking"), \
+                patch.object(paired_spoke.BoundedChannel, "call", return_value={"ok":True}), \
+                patch.object(paired_spoke.os, "killpg") as kill:
+            with self.assertRaises(paired_spoke.paired_proof._Failure):
+                with paired_spoke.controller(["fixture"]):
+                    pass
+        kill.assert_called_once()
+
+    def test_bounded_channel_frames_and_refuses_timeout(self):
+        """A single fake private response is bounded and a silent peer fails closed."""
+        input_file, output_file = Mock(), Mock()
+        input_file.fileno.return_value, output_file.fileno.return_value = 10, 11
+        channel = paired_spoke.BoundedChannel(SimpleNamespace(stdin=input_file, stdout=output_file))
+        def ready(read, write, error, timeout):
+            return (read, write, [])
+        with patch.object(paired_spoke.select, "select", side_effect=ready), \
+                patch.object(paired_spoke.os, "write", side_effect=lambda fd, data:len(data)), \
+                patch.object(paired_spoke.os, "read", return_value=b'{"ok":true}\n'):
+            self.assertTrue(channel.call("status")["ok"])
+        channel = paired_spoke.BoundedChannel(SimpleNamespace(stdin=input_file, stdout=output_file))
+        with patch.object(paired_spoke.select, "select", return_value=([], [], [])), \
+                self.assertRaises(paired_spoke.paired_proof._Failure):
+            channel.call("status")
+
+
+if __name__ == "__main__":
+    unittest.main()
