@@ -392,7 +392,11 @@ def failure_site(exc):
         if path.parent in (SCRIPTS, SCRIPTS / "federation") and path.name in {
                 "rehearse.py", "test_staged_pair.py", "test_federation_end_to_end.py",
                 "test_net_service.py", "parity.py", "migrate.py"}:
+            if frame.f_code.co_name == "require" and site != "rehearse.py":
+                continue
             site = f"{path.name}:{frame.f_code.co_name}:{line}"
+            if path.name == "test_staged_pair.py":
+                break
     return site
 
 

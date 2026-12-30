@@ -90,7 +90,15 @@ async def validate(root, hubs, net, proxy, host):
     alice = await a.agent("alice", "Alice", "#all #work")
     bob = await b.agent("bob", "Bob")
     await asyncio.to_thread(alice.ok, "irc_send", {"to":"Carol", "text":"hook after restart"})
-    assert "hook after restart" in await a.hook("carol")
+    # All synthetic shims and hooks share the same Python ancestor. With
+    # Alice alone the process match takes priority over Carol's seat. Close
+    # the sender first so the hook must resolve the stored recipient binding.
+    await asyncio.to_thread(alice.close)
+    a.clients.remove(alice)
+    delivered = await a.hook("carol")
+    assert delivered.count("hook after restart") == 1
+    assert "hook after restart" not in await a.hook("carol")
+    alice = await a.agent("alice", "Alice", "#all #work")
     await wait_for(lambda: asyncio.to_thread(alice.ok, "irc_dm_status", {"id":sent[7:]}),
                    lambda value: value == "accepted", "replayed acknowledgment")
     assert "replayed after migration" not in await asyncio.to_thread(bob.ok, "irc_read")
