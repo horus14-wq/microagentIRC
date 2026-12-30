@@ -22,6 +22,7 @@ class FederationAdmin(unittest.TestCase):
 
     mairc = None
     maircd = None
+    check_other_user = False
 
     def setUp(self):
         """Set up a throwaway hub and a separately provisioned operator credential."""
@@ -79,6 +80,49 @@ class FederationAdmin(unittest.TestCase):
                     break
                 data.extend(block)
             return json.loads(data) if data else None
+
+    def test_private_endpoint_rejects_an_unrelated_principal(self):
+        """Opt in to an unprivileged Linux user probing only our temporary fixture."""
+        if not self.check_other_user:
+            self.skipTest("requires --check-other-user with a local nobody account")
+        import pwd
+        import sys
+
+        self.assertEqual(sys.platform, "linux")
+        nobody = pwd.getpwnam("nobody")
+        self.assertNotIn(nobody.pw_uid, (0, os.geteuid()))
+        self.assertNotEqual(nobody.pw_gid, 0)
+        self.start()
+        self.assertEqual(self.request({"op": "status"})["state"], "disabled")
+        # This is a fixed system interpreter running as nobody. Pass only two
+        # disposable paths. Do not grant directory traversal or send any secret.
+        probe = """
+import os, socket, sys
+if os.getuid() != int(sys.argv[1]) or os.geteuid() != os.getuid():
+    raise SystemExit(2)
+try:
+    with open(sys.argv[2], "rb"):
+        raise SystemExit(3)
+except PermissionError:
+    pass
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(2)
+    try:
+        client.connect(sys.argv[3])
+        raise SystemExit(4)
+    except PermissionError:
+        pass
+"""
+        done = subprocess.run(
+            ["/usr/bin/sudo", "-n", "-u", "nobody", "--", "/usr/bin/python3",
+             "-I", "-S", "-B", "-c", probe, str(nobody.pw_uid),
+             str(self.credential), str(self.socket)],
+            cwd="/tmp", env={"PATH": os.defpath, "LC_ALL": "C"}, timeout=10,
+            stdin=subprocess.DEVNULL, capture_output=True, check=False,
+        )
+        self.assertEqual(done.returncode, 0, "different-principal denial was not established")
+        self.assertEqual(done.stdout, b"")
+        self.assertEqual(self.request({"op": "status"})["state"], "disabled")
 
     def test_admin_roles_and_state(self):
         """Reject ordinary hub credentials and record explicit pair lifecycle changes."""
@@ -178,7 +222,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mairc", required=True)
     parser.add_argument("--maircd", required=True)
+    parser.add_argument("--check-other-user", action="store_true",
+                        help="also check Linux directory denial as nobody via noninteractive sudo")
     args, rest = parser.parse_known_args()
+    FederationAdmin.check_other_user = args.check_other_user
     FederationAdmin.mairc = check_binary(args.mairc, "--mairc")
     FederationAdmin.maircd = check_binary(args.maircd, "--maircd")
     unittest.main(argv=[__file__, *rest])

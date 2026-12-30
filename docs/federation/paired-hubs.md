@@ -117,6 +117,16 @@ python3 scripts/test_federation_end_to_end.py --mairc "$STAGE/mairc" \
   --maircd "$STAGE/maircd" --mairc-net "$STAGE/mairc-net"
 ```
 
+To test the OS account boundary on Linux, add `--check-other-user` to
+`test_federation_admin.py` on a host configured to run the fixed
+`/usr/bin/python3` interpreter as the unprivileged `nobody` account via
+noninteractive sudo. The probe only tries to open the temporary credential
+file and connect to the operator socket. Both must return permission denied.
+The test also confirms the owner can still query the daemon. This check
+passed on 30 December with the Linux amd64 `688eec3` binaries. The supervised
+network role uses separate anonymous pipes. The operator credential never
+confers that role.
+
 For two-host checks, also stage `application_endpoint.py` and the two new
 executables on each side of the [verified setup](transport-proof.md#repeat-the-paired-run).
 Use `paired_dm.py` with the same arguments as `paired_proof.py`. Verify offline
