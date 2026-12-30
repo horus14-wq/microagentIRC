@@ -55,3 +55,25 @@ accounting.
 The paired live Tor runner supplies separate evidence for actual Tor transport
 and time to first delivery after reconnect. This loopback result measures local
 work and the SOCKS-facing states under repeatable conditions.
+
+## Linux observations on 30 December 2026
+
+The staged `688eec3331bac1408f8ee9025d8eac9fc395faf9` release build
+completed 30 trials in each mode. Times include starting a new CLI process.
+Each trial completed within the outer deadline with no process errors.
+Internal hook timeouts cannot be counted separately from silent results.
+
+| Operation | p50 (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Local empty hook before cold trial | 5.817 | 7.455 | 11.103 |
+| Cold spoke with pending SOCKS handshake | 4.267 | 6.321 | 6.800 |
+| Local empty hook before disconnect trial | 5.657 | 8.499 | 9.185 |
+| Disconnected spoke with empty hook | 4.117 | 6.985 | 7.856 |
+| Private send until first visible hook delivery | 2027.224 | 2059.027 | 2062.655 |
+
+All 30 cold handshakes were observed. The service dialed SOCKS once
+during the disconnected trials. The visibility probe called the hook
+988 times with a 50 ms poll interval and a 10 s deadline per send.
+An empty hook completed locally within the measured range, while a
+message could take about two seconds to become visible in this fixture.
+These two quantities serve different purposes for operators.

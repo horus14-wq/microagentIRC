@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 7530c5ccf954ed1bebc72b7db712d3d63ed08a9c
+last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -95,6 +95,13 @@ of each request.[^schema][^store][^notices][^reviews]
   MoveSeat.
 - **Events and cooldown** include PrivateSince, PMsAfter, RoomAfter, MessageIDs and EventWindow.
   EventWindow returns just the ID for invisible messages so gaps can be distinguished from filtered traffic.
+
+## Reassigning a name
+
+When an owner takes a previously unbound name, the same transaction drops
+its old hook bindings. The dispatcher clears stale in-memory holders only
+after commit. This keeps the previous owner's hook from consuming the next
+owner's mail after a restart.[^queries]
 
 ## Transactions
 

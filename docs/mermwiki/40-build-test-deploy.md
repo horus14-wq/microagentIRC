@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: e5675c2674b0c7e6d64ea639c2570f712d71d470
+last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -123,6 +123,10 @@ the reviewed crate list, bundled SQLite and registry checksums.[^deps]
 Windows CI exercises the private spoke pipe and enrollment in disposable homes.[^ci]
 CI checks licenses for every workspace member and generates the distributed notices
 for the full workspace.[^ci][^net]
+
+The Windows archive validator checks the PE machine and 64-bit image
+format for each executable. Native execution alone cannot prove the target
+architecture when emulation is available.[^ci]
 
 ## Releases
 

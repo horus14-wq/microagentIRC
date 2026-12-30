@@ -4,7 +4,7 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 7530c5ccf954ed1bebc72b7db712d3d63ed08a9c
+last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
 last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -136,6 +136,11 @@ send budget across sessions of one machine. The current hub token stays unrestri
 ## MCP sessions and identity
 
 A legacy initialize creates a fresh session. When another live agent occupies the same seat, the daemon gives the new session its own seat. A code-mode client can act as the agent identified by its parent process chain. Modern requests without a session are identified for that request. See [code-mode acting](../flows/code-mode-acting.md).[^handler]
+
+Releasing a name or moving the last parent to another name invalidates its
+acting sessions. The SDK must reconnect after the old session ID gets a
+404. A case-only spelling change keeps the existing owner. Independent
+clients sharing a seat can each retain a name until release or reassignment.[^handler]
 
 ## The hook resolver
 

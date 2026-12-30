@@ -4,10 +4,11 @@ title: Hook client
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
 last_checked_scope: src/hook.rs, src/daemon/http.rs, testdata/vectors/hook
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: hook-visibility, resource: ../../federation/hook-latency.md, title: "Hook latency and visibility" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: hook, resource: ../../../src/hook.rs, title: "src/hook.rs" }
   - { id: hook-dir, resource: ../../../src/hook.rs, title: "src/hook.rs (tests)" }
@@ -22,6 +23,10 @@ sources:
 
 A marked spoke uses bounded local IPC. The hook reports a delivered batch only after writing stdout. Tor and hub reconnects run in the service, outside the hook deadline.[^spoke-service]
 
+
+The Linux loopback experiment times process exit and first visible private
+delivery separately. The latter includes service prefetch and polling.
+Quiet stdout cannot distinguish empty results from internal timeouts.[^hook-visibility]
 
 ## Responsibility
 
@@ -95,3 +100,4 @@ Tests in `src/hook.rs` cover delivery, host events, input and output formatting.
 [^main]: [src/lib.rs](../../../src/lib.rs)
 [^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^hook-visibility]: [Hook latency and visibility](../../federation/hook-latency.md)
