@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, HashMap};
 
 const SLOTS: usize = 32;
 const PER_PEER: usize = 4;
-const DIAL_MS: i64 = 120_000;
+// mairc-net allows 120s for SOCKS and Noise/Yamux, then 30s to negotiate
+// the DM stream and exchange frames. Allow 5s on each IPC leg as well.
+const OPEN_MS: i64 = 120_000 + 30_000 + 2 * 5_000;
 const REPLY_MS: i64 = 30_000;
 const VERSION: &str = "/mairc/federation/dm/1";
 
@@ -39,6 +41,16 @@ fn matches_route(event: &Value, route: &Pair) -> bool {
     event["hub"] == route.hub_id
         && event["peer"] == route.peer_id
         && event["generation"].as_i64() == Some(route.generation)
+}
+
+fn defer_peer(failed: &mut (u32, i64), hub: &Hub) {
+    // Several concurrent flights can fail for one peer during one cooldown.
+    if hub.now >= failed.1 {
+        failed.1 = hub
+            .now
+            .saturating_add(crate::config::federation::retry_ms(&hub.settings, failed.0));
+        failed.0 = failed.0.saturating_add(1);
+    }
 }
 
 impl Driver {
@@ -118,11 +130,20 @@ impl Driver {
                 .routes
                 .get(&work.dm.destination)
                 .is_some_and(|p| !p.incompatible && p.generation == work.generation)
-                && hub.now < flight.timeout.min(work.deadline_ms);
-            if !live {
+                && hub.now < work.deadline_ms;
+            let timed_out = hub.now >= flight.timeout;
+            if live && timed_out && !flight.sent {
+                defer_peer(
+                    self.unavailable
+                        .entry(work.dm.destination.clone())
+                        .or_default(),
+                    hub,
+                );
+            }
+            if !live || timed_out {
                 commands.push(json!({"op":"cancel","id":token}));
             }
-            live
+            live && !timed_out
         });
         if let Some(ref value) = event {
             match op {
@@ -269,14 +290,10 @@ impl Driver {
                     pairs::set_incompatible(&mut hub.db, &route.hub_id, route.generation, true)?;
                 }
                 Some("unavailable") => {
-                    let failed = self.unavailable.entry(route.hub_id.clone()).or_default();
-                    if hub.now >= failed.1 {
-                        failed.1 = hub.now.saturating_add(crate::config::federation::retry_ms(
-                            &hub.settings,
-                            failed.0,
-                        ));
-                        failed.0 = failed.0.saturating_add(1);
-                    }
+                    defer_peer(
+                        self.unavailable.entry(route.hub_id.clone()).or_default(),
+                        hub,
+                    );
                 }
                 _ => return Ok(()),
             }
@@ -342,7 +359,7 @@ impl Driver {
                 token,
                 Flight {
                     pending: work,
-                    timeout: hub.now.saturating_add(DIAL_MS),
+                    timeout: hub.now.saturating_add(OPEN_MS),
                     sent: false,
                 },
             );
@@ -422,6 +439,90 @@ mod tests {
 
     fn state(hub: &Hub, id: &str) -> State {
         status::get(&hub.db, hub.now, "Alice", id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn preopen_wait_includes_child_negotiation_and_controller_latency() {
+        let (mut hub, mut driver, pair, id) = setup();
+        let open = start(&mut driver, &mut hub);
+        // The child's negotiation may finish near 150s and its event can
+        // still be in transit when the parent ticks.
+        hub.now += 150_000;
+        assert!(driver.poll(&mut hub, None).unwrap().is_empty());
+        hub.now = NOW + OPEN_MS - 1;
+        let dm = sent(&mut driver, &mut hub, &open, &pair);
+        assert_eq!(dm.id, id);
+        assert_eq!(dm.remaining_ms, (outbox::HORIZON_MS - OPEN_MS + 1) as u64);
+    }
+
+    #[test]
+    fn preopen_timeout_backs_off_only_its_peer_and_ignores_a_late_event() {
+        let (mut hub, mut driver, pair, id) = setup();
+        // Cap the initial delay to make the retry boundary independent of jitter.
+        hub.settings.federation_retry_max_ms = hub.settings.federation_retry_initial_ms;
+        let other = pairs::approve(&mut hub.db, &approval(2)).unwrap();
+        let open = start(&mut driver, &mut hub);
+        hub.now = NOW + OPEN_MS;
+        let other_id = outbox::enqueue(
+            &mut hub.db,
+            hub.now,
+            &other.hub_id,
+            "Alice",
+            "Bob",
+            "test",
+            0,
+        )
+        .unwrap();
+        let commands = driver
+            .poll(&mut hub, Some(event(&open, &pair, "opened")))
+            .unwrap();
+        assert_eq!(commands[0], json!({"op":"cancel","id":open["id"]}));
+        assert_eq!(commands[1]["op"], "open");
+        assert_eq!(commands[1]["hub"], other.hub_id);
+        assert_eq!(commands.len(), 2);
+        assert_eq!(
+            sent(&mut driver, &mut hub, &commands[1], &other).id,
+            other_id
+        );
+        let pending = &outbox::due(&hub.db, hub.now, 1).unwrap()[0];
+        assert_eq!(pending.dm.id, id);
+        assert_eq!(pending.attempts, 0);
+        assert!(!pending.possible_delivery);
+
+        hub.now += hub.settings.federation_retry_initial_ms - 1;
+        assert!(driver.poll(&mut hub, None).unwrap().is_empty());
+        hub.now += 1;
+        let commands = driver.poll(&mut hub, None).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0]["op"], "open");
+        assert_eq!(commands[0]["hub"], pair.hub_id);
+        assert_ne!(commands[0]["id"], open["id"]);
+    }
+
+    #[test]
+    fn expired_or_revoked_preopen_flight_cannot_send_or_back_off_the_route() {
+        for revoke in [false, true] {
+            let (mut hub, mut driver, pair, id) = setup();
+            let open = start(&mut driver, &mut hub);
+            hub.now = NOW + outbox::HORIZON_MS;
+            if revoke {
+                hub.now = NOW + OPEN_MS;
+                pairs::revoke(&mut hub.db, &pair.hub_id).unwrap();
+            }
+            let commands = driver
+                .poll(&mut hub, Some(event(&open, &pair, "opened")))
+                .unwrap();
+            assert!(commands.iter().any(|c| c["op"] == "cancel"));
+            assert!(
+                commands
+                    .iter()
+                    .all(|c| c["op"] != "send" && c["op"] != "open")
+            );
+            assert!(driver.unavailable.is_empty());
+            if !revoke {
+                assert_eq!(state(&hub, &id), State::Expired);
+            }
+        }
     }
 
     #[test]

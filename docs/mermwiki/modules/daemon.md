@@ -4,7 +4,7 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
+last_checked_commit: 1d398e9bb6b834002e70edc35c41b48cb32ac35b
 last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -33,7 +33,7 @@ Pending grants activate on the authenticated machine connection. Live operations
 
 ## Paired private messages
 
-Both daemon entry points share the serialized database owner. The opt-in administrator and supervised networking child use separate local endpoints. Only a newly committed incoming message wakes an inbox watcher. Expiry maintenance runs even if the child is down.[^paired-hubs]
+Both daemon entry points share the serialized database owner. The opt-in administrator and supervised networking child use separate local endpoints. Only a newly committed incoming message wakes an inbox watcher. Expiry maintenance runs even if the child is down. When a stream fails to open within the connection, negotiation and pipe budgets, the daemon backs off that peer without counting a possible delivery.[^paired-hubs]
 
 ## Responsibility
 

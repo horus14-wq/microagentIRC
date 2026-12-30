@@ -111,6 +111,13 @@ version and transports opaque frames. A failed child drops all ephemeral stream
 tokens and restarts with one to thirty seconds of backoff. A body can leave the
 daemon only after its attempt was recorded.
 
+The daemon allows up to 160 seconds to observe a newly opened stream. This
+covers a 120-second connection budget, the child's 30-second stream budget
+and five seconds on each local pipe leg. The original message expiry still
+applies. A timeout before the body is sent backs off only the affected peer.
+It does not count as possible delivery. A late event cannot revive the old
+attempt.
+
 Before processing a queued event, the SQLite owner checks that the supervised
 child still runs and both inherited streams remain connected. Unix checks for
 a hangup without reading ahead. On Windows the parent creates synchronous
