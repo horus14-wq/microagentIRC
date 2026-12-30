@@ -272,3 +272,45 @@ diagnostic threshold. This trial cannot establish a recovery percentile.
 All three observed p95 deltas exceeded 250 ms, and the empty read p99
 delta exceeded 750 ms. Keep the previous route and credentials. Five calls
 cannot qualify a group or resolve the provisional error budget.
+
+## Hook visibility and a slow reconnect
+
+On 30 December 2026 the same staged Linux amd64 binaries at `8e1f2de`
+ran with the controller at `4508378`, using `--online --samples 3
+--buffer-pace-ms 2800 --reconnect-samples 1 --visibility-samples 5
+--max-seconds 1020`. The [recorded events](results/linux-network-8e1f2de.json)
+keep this trial under `visibility_trial` separately from the previous
+five-call sample. Both disposable endpoints were clean after the test.
+
+All five private messages reached the expected local hook. Elapsed time
+from initiating the send to validating the complete output was **1.461 s
+at p50 and 3.267 s at p95 and p99**. The upper percentiles equal the
+maximum. This includes controller exchanges and polling at 100 ms intervals.
+No call failed, timed out or went missing.
+
+The next reconnect delivered the first message in **141.166 s**, exceeding
+the 120 s diagnostic threshold by 21.166 s. This measured Tor restart,
+authenticated spoke readiness, the send and the first successful read
+together. The controller did not time those phases individually. We cannot
+attribute the delay to any one phase. The original bootstrap took 12.524 s
+and initial spoke connection took 6.835 s. Neither time belongs in the
+reconnect measurement.
+
+All three calls per row completed on both paths, with zero errors,
+timeouts, missing calls or unclassified Tor deliveries. Times are p50 /
+p95 / p99 in ms. Each tail value is the maximum of three calls.
+
+| Operation | Tor | HTTPS via SSH |
+| --- | ---: | ---: |
+| Send | 619.879 / 851.775 / 851.775 | 278.950 / 279.100 / 279.100 |
+| Read without new mail | 1192.364 / 1430.994 / 1430.994 | 273.423 / 282.743 / 282.743 |
+| Roster | 593.858 / 675.978 / 675.978 | 273.202 / 274.916 / 274.916 |
+| Buffered workload | 833.139 / 1007.824 / 1007.824 | 273.753 / 273.912 / 273.912 |
+| Hub fetch workload | 1204.723 / 1534.684 / 1534.684 | 274.461 / 279.366 / 279.366 |
+| Empty hook | 6.034 / 8.386 / 8.386 | 886.627 / 1014.622 / 1014.622 |
+
+The matched local hook measured 50.062 / 115.023 / 115.023 ms. The spoke
+hook measured 22.474 / 169.251 / 169.251 ms before service startup and
+5.437 / 5.992 / 5.992 ms when disconnected. The local and pre-start values
+varied substantially from earlier trials. Keep all samples, investigate
+the recovery miss and retain the working transport.

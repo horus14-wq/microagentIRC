@@ -118,3 +118,8 @@ dial. Both spoke empty-hook p95s were below the matched local values.
 The 50 ms visibility poll made 1,022 probes without timing out. The longest
 observed time to see a new message was 2.064 s on loopback. Real Tor
 visibility depends on refresh timing and the network path.
+
+A separate [two-network run](spoke-comparison.md#hook-visibility-and-a-slow-reconnect)
+measured end-to-end visibility for five new DMs with the same three
+binaries, including controller overhead. The median was 1.461 s and the
+maximum was 3.267 s. A subsequent reconnect exceeded two minutes.

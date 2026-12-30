@@ -54,7 +54,10 @@ measure the time before a message becomes visible. In the [Linux loopback
 trial](federation/hook-latency.md#repeat-with-the-durable-queue-build)
 with 30 observations per condition, the disconnected hook p95 was 6.493 ms
 and buffered visibility p95 was about 2.06 s. The proxy in this test ran
-locally. Internet visibility remains unmeasured.
+locally. A separate [two-network check](federation/spoke-comparison.md#hook-visibility-and-a-slow-reconnect)
+verified five hook deliveries with a median of 1.461 s and maximum of
+3.267 s, including controller overhead. Recovery in that trial took
+141.166 s, exceeding the 120 s diagnostic threshold.
 
 On the [two-network pilot](federation/spoke-comparison.md#thirty-call-linux-pilot)
 the disconnected hook p95 was 10.882 ms versus 73.391 ms for the more variable
