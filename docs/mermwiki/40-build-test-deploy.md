@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: f8766356e58c29d44dceafe7e754f4d1d25de5f9
+last_checked_commit: 450837861ec0cec3abb80c5785a8b5af22a83d4f
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -150,7 +150,10 @@ fixtures in the same interpreter used by the isolated endpoints.[^ci][^proof]
 Windows also exercises the staged executables in disposable homes, including
 enrollment, the private spoke and operator pipes, delivery between two
 paired hubs and revocation. Each bundle check requires sibling executables
-in the same staging directory.[^ci][^verify]
+in the same staging directory. The daemon must stay alive until teardown.
+The verifier checks its exit code and PID file after a successful Windows
+console break. On a runner without that signal it reports forced cleanup
+and leaves graceful shutdown unverified.[^ci][^verify]
 CI checks licenses for every workspace member and generates the distributed notices
 for the full workspace.[^ci][^net]
 

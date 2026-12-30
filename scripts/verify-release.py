@@ -1,6 +1,7 @@
 """Smoke-test an unpacked MAIRC release in a disposable user home."""
 
 import argparse
+from contextlib import contextmanager
 import http.client
 import json
 import os
@@ -64,23 +65,51 @@ def _exercise_network(binary, home, env):
         raise ValueError("networking subprocess did not start and stop on private pipes")
 
 
-def _stop_daemon(daemon):
-    """Stop the owned process and reap it even if graceful shutdown fails."""
-    if daemon.poll() is not None:
-        return daemon.returncode
-    if os.name == "nt":
-        try:
-            daemon.send_signal(signal.CTRL_BREAK_EVENT)
-            return daemon.wait(timeout=3)
-        except (OSError, subprocess.TimeoutExpired):
-            # Some Windows runners cannot deliver console events to subprocesses.
-            pass
+def _terminate_daemon(daemon):
+    """Terminate and reap the owned process with bounded waits."""
     daemon.terminate()
     try:
         return daemon.wait(timeout=8)
     except subprocess.TimeoutExpired:
         daemon.kill()
         daemon.wait(timeout=5)
+        raise
+
+
+def _stop_daemon(daemon, pid):
+    """Check the running daemon's exit status and removal of its PID file."""
+    if daemon.poll() is not None:
+        raise RuntimeError("verification daemon exited before shutdown")
+    if os.name == "nt":
+        try:
+            daemon.send_signal(signal.CTRL_BREAK_EVENT)
+        except OSError:
+            # A runner without a console cannot signal the child process group.
+            if daemon.poll() is not None:
+                raise RuntimeError("verification daemon exited before shutdown") from None
+            _terminate_daemon(daemon)
+            print("Windows daemon shutdown unverified because console break was unavailable. Forced cleanup completed.",
+                  file=sys.stderr)
+            return
+        result = daemon.wait(timeout=3)
+    else:
+        result = _terminate_daemon(daemon)
+    if result != 0 or pid.exists():
+        raise RuntimeError("verification daemon did not shut down cleanly")
+
+
+@contextmanager
+def _verify_shutdown(daemon, pid):
+    """Verify shutdown after the smoke succeeds and reap the child after any failure."""
+    try:
+        yield
+        _stop_daemon(daemon, pid)
+    except BaseException as error:
+        try:
+            if daemon.poll() is None:
+                _terminate_daemon(daemon)
+        except (OSError, subprocess.SubprocessError):
+            error.add_note("verification daemon cleanup failed")
         raise
 
 
@@ -137,15 +166,13 @@ def verify(binary, expected, bundle=False):
         daemon = subprocess.Popen(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
                                   creationflags=flags)
         pid = hub / "daemon.pid"
-        ready = False
-        try:
+        with _verify_shutdown(daemon, pid):
             deadline = time.monotonic() + 15
             while daemon.poll() is None and time.monotonic() < deadline:
                 if pid.is_file() and pid.read_text(encoding="ascii").strip() == str(daemon.pid):
                     status = subprocess.run([binary, "status"], env=env, cwd=home, capture_output=True,
                                             encoding="utf-8", timeout=5)
                     if status.returncode == 0 and status.stdout.startswith(f"running {expected},"):
-                        ready = True
                         break
                 time.sleep(0.1)
             else:
@@ -165,10 +192,6 @@ def verify(binary, expected, bundle=False):
             run(binary, "install", *clients, "--uninstall", "--yes")
             if config.exists() or (home / ".gemini/settings.json").exists():
                 raise ValueError("uninstall left managed settings")
-        finally:
-            result = _stop_daemon(daemon)
-            if ready and os.name != "nt" and (result != 0 or pid.exists()):
-                raise RuntimeError("verification daemon did not shut down cleanly")
 
 
 def main():

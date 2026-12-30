@@ -1,6 +1,8 @@
 """Exercise three-executable archives and exact staging with synthetic files."""
 
+from contextlib import redirect_stderr
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
@@ -12,7 +14,7 @@ import tempfile
 import tomllib
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 import warnings
 import zipfile
 
@@ -43,6 +45,104 @@ def _macho(arch):
     header[4:8] = {"amd64": b"\x07\x00\x00\x01", "arm64": b"\x0c\x00\x00\x01"}[arch]
     header[12:16] = b"\x02\x00\x00\x00"
     return bytes(header)
+
+
+class DaemonShutdown(unittest.TestCase):
+    """Exercise lifecycle checks with a mock daemon and PID file on any host."""
+
+    def setUp(self):
+        """Simulate Windows console support without changing platform globals."""
+        self.shutdown = runpy.run_path(str(SCRIPTS / "verify-release.py"))["_verify_shutdown"]
+        self.platform = SimpleNamespace(name="nt")
+        self.break_event = object()
+        self.enterContext(patch.dict(self.shutdown.__wrapped__.__globals__, {
+            "os": self.platform, "signal": SimpleNamespace(CTRL_BREAK_EVENT=self.break_event),
+        }))
+        self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
+        self.daemon = Mock(spec=subprocess.Popen)
+        self.daemon.poll.return_value = None
+        self.pid = Mock(spec=Path)
+
+    def test_refuses_early_exit_even_with_success_status(self):
+        """An already exited child cannot prove graceful shutdown."""
+        self.daemon.poll.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "exited before shutdown"):
+            with self.shutdown(self.daemon, self.pid):
+                pass
+        self.daemon.send_signal.assert_not_called()
+        self.daemon.terminate.assert_not_called()
+
+    def test_graceful_shutdown_checks_exit_status_and_pid(self):
+        """Windows console break and Unix terminate must both cleanly stop the daemon."""
+        for platform in ("nt", "posix"):
+            for status, pid_exists in ((0, False), (1, False), (0, True)):
+                with self.subTest(platform=platform, status=status, pid_exists=pid_exists):
+                    self.platform.name = platform
+                    self.daemon.reset_mock()
+                    self.daemon.poll.side_effect = [None, status]
+                    self.daemon.wait.return_value = status
+                    self.pid.exists.return_value = pid_exists
+                    if status or pid_exists:
+                        with self.assertRaisesRegex(RuntimeError, "did not shut down cleanly"):
+                            with self.shutdown(self.daemon, self.pid):
+                                pass
+                    else:
+                        with self.shutdown(self.daemon, self.pid):
+                            pass
+                    if platform == "nt":
+                        self.daemon.send_signal.assert_called_once_with(self.break_event)
+                        self.daemon.terminate.assert_not_called()
+                        self.daemon.wait.assert_called_once_with(timeout=3)
+                    else:
+                        self.daemon.send_signal.assert_not_called()
+                        self.daemon.terminate.assert_called_once_with()
+                        self.daemon.wait.assert_called_once_with(timeout=8)
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_unavailable_console_break_reports_unverified_cleanup(self):
+        """A runner without a console can reap the child without claiming a graceful stop."""
+        self.daemon.send_signal.side_effect = OSError("no console")
+        self.daemon.wait.return_value = 1
+        self.pid.exists.return_value = True
+        with self.shutdown(self.daemon, self.pid):
+            pass
+        self.daemon.terminate.assert_called_once_with()
+        self.daemon.wait.assert_called_once_with(timeout=8)
+        self.assertIn("Windows daemon shutdown unverified", self.stderr.getvalue())
+        self.assertIn("Forced cleanup completed", self.stderr.getvalue())
+
+    def test_exit_while_sending_console_break_is_still_an_error(self):
+        """An early exit must not be mistaken for missing console support."""
+        self.daemon.poll.side_effect = [None, 0, 0]
+        self.daemon.send_signal.side_effect = OSError("process exited")
+        with self.assertRaisesRegex(RuntimeError, "exited before shutdown"):
+            with self.shutdown(self.daemon, self.pid):
+                pass
+        self.daemon.terminate.assert_not_called()
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_delivered_console_break_timeout_fails_and_has_bounded_cleanup(self):
+        """A successful signal request still requires timely graceful exit."""
+        timeout = subprocess.TimeoutExpired("maircd.exe", 3)
+        self.daemon.wait.side_effect = [timeout, subprocess.TimeoutExpired("maircd.exe", 8), 1]
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            with self.shutdown(self.daemon, self.pid):
+                pass
+        self.assertIs(caught.exception, timeout)
+        self.daemon.terminate.assert_called_once_with()
+        self.daemon.kill.assert_called_once_with()
+        self.assertEqual(self.daemon.wait.call_args_list, [call(timeout=3), call(timeout=8), call(timeout=5)])
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_cleanup_failure_preserves_the_primary_smoke_failure(self):
+        """Evidence from a failed smoke test survives a cleanup error."""
+        error = ValueError("smoke failed")
+        self.daemon.terminate.side_effect = OSError("cleanup failed")
+        with self.assertRaises(ValueError) as caught:
+            with self.shutdown(self.daemon, self.pid):
+                raise error
+        self.assertIs(caught.exception, error)
+        self.assertEqual(error.__notes__, ["verification daemon cleanup failed"])
 
 
 class RustArchive(unittest.TestCase):
