@@ -428,6 +428,42 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn revoked_machine_cannot_move_a_legacy_seat_with_the_old_generation() {
+        let mut db = fixture();
+        setup(&mut db);
+        add_agent(&db, "Alice");
+        let grant = machine(&mut db, 0);
+        let revoked = grants::revoke(&mut db, &grant.peer).unwrap().unwrap();
+        for generation in [grant.generation, revoked.generation] {
+            assert!(
+                recover(
+                    &mut db,
+                    NOW + 1,
+                    &grant.peer,
+                    generation,
+                    "claimed",
+                    "Alice",
+                    "seat-Alice",
+                )
+                .is_err()
+            );
+        }
+        // The original seat is still eligible for a distinct, approved recovery.
+        let next = machine(&mut db, 1);
+        let recovered = recover(
+            &mut db,
+            NOW + 2,
+            &next.peer,
+            next.generation,
+            "claimed",
+            "Alice",
+            "seat-Alice",
+        )
+        .unwrap();
+        assert_eq!(recovered.name, "Alice");
+    }
+
+    #[test]
     fn expired_and_unverified_grants_cannot_recover_even_with_exact_old_seat() {
         let mut db = fixture();
         setup(&mut db);
