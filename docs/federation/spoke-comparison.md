@@ -325,3 +325,39 @@ hook measured 22.474 / 169.251 / 169.251 ms before service startup and
 5.437 / 5.992 / 5.992 ms when disconnected. The local and pre-start values
 varied substantially from earlier trials. Keep all samples, investigate
 the recovery miss and retain the working transport.
+
+## Timing a reconnect by phase
+
+On 30 December 2026 the [Linux build at `9dda937`](upgrade-rehearsal.md#rehearsal-with-path-checks)
+ran on the same two networks with `--samples 2 --buffer-pace-ms 2800
+--reconnect-samples 1 --visibility-samples 2 --max-seconds 1020`. The
+[recorded events](results/linux-network-9dda937.json) include one reconnect.
+
+| What the controller timed | Elapsed (s) |
+| --- | ---: |
+| Restart Tor and wait for bootstrap | 2.275 |
+| Wait for authenticated spoke readiness | 6.330 |
+| Send and read the first message | 1.496 |
+| Total from restart to delivery | 10.100 |
+
+The total uses its own timer. Displayed values are rounded. Starting
+both endpoints from cold took 135.530 s before enrollment. That interval
+and the subsequent initial connection of 6.211 s are outside the reconnect
+timer. This observation fell below the 120 s diagnostic limit. It cannot
+explain the earlier 141.166 s recovery or establish a p95.
+
+All 31 timed operations succeeded, including two confirmed buffered reads,
+two confirmed hub fetches and the one reconnect. Both separate hook
+visibility checks succeeded in 1.182 s and 2.865 s. The disconnected
+empty hooks took 6.238 ms and 7.697 ms. The corresponding local samples
+were 8.036 ms and 10.838 ms. Both endpoints reported cleanup.
+
+| Warm operation | Tor maximum (ms) | HTTPS via SSH maximum (ms) | Difference (ms) |
+| --- | ---: | ---: | ---: |
+| Send | 468.514 | 277.937 | +190.577 |
+| Read without new mail | 1730.786 | 277.026 | +1453.760 |
+| Roster | 464.925 | 275.441 | +189.484 |
+
+With two observations the p95 and p99 both equal the maximum. The empty
+read exceeded both provisional limits. Every matched comparison returned
+`insufficient_samples`. Keep the existing connection.

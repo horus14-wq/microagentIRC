@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 9e6887991faa6e16c7223e275cd1649be0fd22f4
+last_checked_commit: c0986120da195f54e4d10924f66acfed869462a3
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-30 — Record delivery and reconnect phases for the clean Linux candidate
+
+A two-network run timed bootstrap, spoke readiness and delivery. The ordinary read still exceeded the provisional limits. The separate hub pair recovered both outcomes after restart.[^validator]
 
 ## 2026-12-30 — Verify upgrade and interrupted canaries at 9dda937
 

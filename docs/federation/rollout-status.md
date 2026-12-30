@@ -18,7 +18,9 @@ matched observations.
   acceptance. Fourteen planned messages were never sent. A [separate trial](paired-hubs.md#separate-queue-and-acceptance-trial)
   recorded all eight queue, acceptance and receipt results and verified restart.
   A [repeat with the new deadline](paired-hubs.md#repeat-with-the-longer-stream-opening-budget)
-  also passed eight of eight. Neither repeat explains the earlier timeout.
+  also passed eight of eight. The [packaged Linux repeat](paired-hubs.md#packaged-linux-repeat)
+  verified delivery and restart once in each direction. The earlier timeout
+  remains unexplained.
 - [Linux authorization](auth-lifecycle.md) verified approval and revocation
   with Tor 0.4.9.11. The [service checks](supervisor-checks.md) cover a
   private systemd user manager and a simulated local Tor controller.
@@ -36,7 +38,7 @@ matched observations.
 | Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |
 | --- | --- | --- | --- |
 | Linux amd64 VPS and worker, stdio over Tor vs HTTPS over a private SSH reverse forward | Unknown for every operation. The [30-call pilot](spoke-comparison.md#thirty-call-linux-pilot) and the [five-call repeat](spoke-comparison.md#five-call-repeat-after-spoke-recovery-changes) verified both Tor delivery paths. Observed p95 deltas for send, empty read and roster exceeded 250 ms. Empty read p99 exceeded the provisional delta too. | Matched local hook available. One disconnected hook took 352 ms. The [visibility run](spoke-comparison.md#hook-visibility-and-a-slow-reconnect) delivered all five hook messages but took 141.166 s to recover, exceeding the 120 s diagnostic threshold. Recovery p95 is unknown. | Keep the previous forward and token. |
-| Linux local process fixtures | Synthetic traffic only. No external HTTPS comparison. | [Hook visibility](hook-latency.md) and [process canary](cutover.md#return-to-the-prior-seats) passed separately. The old forward and both original seats were restored. | Retain. No live group was selected. |
+| Linux local process fixtures | Synthetic traffic only. No external HTTPS comparison. | [Hook visibility](hook-latency.md) and [process canary on two builds](cutover.md#two-linux-builds-of-the-same-revision) passed separately. The old forward and both original seats were restored. | Retain. No live group was selected. |
 | macOS, either architecture | Unknown for each operation and network. | Native LaunchAgent login, restart and package-specific [Tor checks](macos.md) still needed. | Retain. |
 | Windows, either architecture | Unknown for each operation and network. | [Task Scheduler](windows-supervisor.md), separate-account and [Tor](windows-tor.md) checks still needed on the intended runner. | Retain. |
 | Other Linux architectures, agent runners or networks | Unknown for each operation. | No matched recovery series. | Retain. |
@@ -59,9 +61,11 @@ these sample counts establishes a passing cohort.
 | Cold, connected and disconnected hooks | Local, pre-start and disconnected measurements varied across trials. The [loopback control](hook-latency.md) also held the SOCKS handshake open. | Unknown without a qualifying matched series and reviewed hook limits |
 | Reconnect to delivery | [One 141.166 s observation](spoke-comparison.md#hook-visibility-and-a-slow-reconnect) exceeded the 120 s diagnostic threshold | Observed diagnostic miss, recovery p95 unknown |
 
-Keep the provisional allowances unchanged. All three matched warm p95
-misses recurred at the later revision. The short studies cannot tell us
-what broader limits a real deployment would tolerate. For every other
+Keep the provisional allowances unchanged. All three warm p95 misses
+recurred on `8e1f2de`. A [two-call diagnostic on `9dda937`](spoke-comparison.md#timing-a-reconnect-by-phase)
+again showed a slow empty read. Its single reconnect took 10.100 s. The
+earlier 141.166 s recovery remains unexplained. These short trials cannot
+establish new limits. For every other
 runner, OS or network in the table, each operation remains unknown until
 measured under its own conditions.
 

@@ -319,3 +319,20 @@ positive poll at the sender after the controller round trip as acceptance.
 With three later observations per direction the upper percentiles
 are the maximum. No observation reached the former stream opening deadline.
 These data leave the cause of the earlier timeout unresolved.
+
+## Packaged Linux repeat
+
+The [RCH candidate at `9dda937`](upgrade-rehearsal.md#rehearsal-with-path-checks)
+passed a separate two-network trial with `--samples 1 --seconds 600` on
+30 December 2026. Tor bootstrapped in 13.172 s. The controller measured
+one message per direction. The [aggregate events](results/linux-network-9dda937.json)
+record the time from starting the send to each observation.
+
+| Direction | Queue reply (ms) | Sender observed remote acceptance (s) |
+| --- | ---: | ---: |
+| VPS to worker | 4.362 | 12.461 |
+| Worker to VPS | 4.226 | 7.086 |
+
+Both messages reached their intended recipients. The two hub restarts
+preserved the accepted outcomes and consumed inboxes. Both endpoints
+reported cleanup. These first sends provide no estimate of a warm tail.

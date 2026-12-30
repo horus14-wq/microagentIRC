@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 9e6887991faa6e16c7223e275cd1649be0fd22f4
+last_checked_commit: c0986120da195f54e4d10924f66acfed869462a3
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -84,7 +84,13 @@ The lost-acknowledgment test ran separately over the loopback fixture.
 The [repeat with a longer stream opening budget](../federation/paired-hubs.md#repeat-with-the-longer-stream-opening-budget)
 verified four messages per direction and restart on the same binaries
 used for the [upgrade rehearsal](../federation/upgrade-rehearsal.md#repeat-after-spoke-recovery-changes).
-The cause of an earlier acceptance timeout remains unresolved.[^paired-hubs]
+The [packaged Linux repeat](../federation/paired-hubs.md#packaged-linux-repeat)
+also delivered one message each way. The cause of an earlier acceptance
+timeout remains unresolved.[^paired-hubs]
+
+Use [the phase timings](../federation/spoke-comparison.md#timing-a-reconnect-by-phase)
+to distinguish cold startup from the time to recover and read a message.
+A fast second run cannot resolve an earlier unexplained delay.[^rollout]
 
 Keep the rehearsal root private. The upgrade checks reject redirected
 profile and restore paths and linked SQLite files before recovery.[^upgrade]
