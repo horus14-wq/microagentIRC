@@ -43,6 +43,17 @@ event covers the entire collection, including the count requested for
 reconnects. Check it and the separate final cleanup event before using any
 row. A report cut short by process termination cannot qualify.
 
+The `reconnect_diagnostic` event reports the attempt number and three
+controller timings in ms. `tor_start_ms` measures the dedicated Tor restart
+through bootstrap. `spoke_ready_ms` then measures the wait for an
+authenticated hub connection. `send_read_ms` measures sending a fresh
+message and reading it on the spoke. The times include the corresponding
+controller exchanges. Check `failed_phase` for a failed attempt. An unstarted
+phase has a null duration. Losing Tor or checking the disconnected hook
+during preparation does not add time to the recovery interval. Keep the
+original `reconnect_to_first_delivery` summary for the outcome and total
+duration, including failed and missing attempts.
+
 The provisional comparison uses only matching warm send, empty read and
 roster workloads. An HTTPS delivery lacks the spoke's cache diagnostics,
 so both delivery workloads report `unmatched_baseline`. Compare hooks with

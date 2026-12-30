@@ -132,6 +132,116 @@ class Comparator(unittest.TestCase):
 class Controller(unittest.TestCase):
     """Verify private exchange ordering and output without real network access."""
 
+    def test_reconnect_phase_durations_keep_original_total_and_counts(self):
+        """Separate reconnect phases without changing the measured total or sample counts."""
+        clock = [100.0]
+        active = [False]
+
+        class Timed(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "disconnect_tor":
+                    active[0] = True
+                if active[0]:
+                    if operation == "start":
+                        clock[0] += 1.25
+                    elif operation == "spoke_ready":
+                        clock[0] += 2.5
+                    elif operation == "hub_send":
+                        clock[0] += 3
+                    elif operation == "measure" and fields.get("kind") == "read_delivery":
+                        clock[0] += 4
+                        active[0] = False
+                return super().call(operation, **fields)
+
+        output = io.StringIO()
+        with patch.object(paired_spoke.time, "monotonic", side_effect=lambda: clock[0]), \
+                contextlib.redirect_stdout(output):
+            paired_spoke.exercise([Timed("A"), Timed("B")], DIGESTS, True, 1,
+                                  "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        span = next(row for row in rows if row["stage"] == "reconnect_diagnostic")
+        self.assertEqual((span["attempt"], span["tor_start_ms"], span["spoke_ready_ms"],
+                          span["send_read_ms"], span["failed_phase"], span["outcome"]),
+                         (1, 1250, 2500, 7000, None, "ok"))
+        total = next(row for row in rows if row["stage"] == "sample"
+                     and row["operation"] == "reconnect_to_first_delivery")
+        self.assertEqual((total["planned"], total["attempted"], total["success"], total["missing"],
+                          total["p50_ms"]), (1, 1, 1, 0, 10750))
+        for secret in ("PRIVATE_MACHINE_FACT", "PRIVATE_APPROVAL", "PRIVATE_TOKEN"):
+            self.assertNotIn(secret, output.getvalue())
+
+    def test_reconnect_failed_phase_and_missing_denominator(self):
+        """Record a partial timeout without exposing its private error or losing unstarted trials."""
+        clock = [100.0]
+        attempts = [0]
+
+        class Failing(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "disconnect_tor":
+                    attempts[0] += 1
+                if attempts[0] and operation == "start":
+                    clock[0] += 2
+                if attempts[0] and operation == "spoke_ready":
+                    clock[0] += 3
+                    if attempts[0] == 2:
+                        raise paired_spoke.paired_proof._Failure("endpoint timed out")
+                if attempts[0] and operation == "hub_send":
+                    clock[0] += 1
+                return super().call(operation, **fields)
+
+        output = io.StringIO()
+        with patch.object(paired_spoke.time, "monotonic", side_effect=lambda: clock[0]), \
+                contextlib.redirect_stdout(output), self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.exercise([Failing("A"), Failing("B")], DIGESTS, True, 1,
+                                  "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext(),
+                                  reconnect_samples=3)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        span = [row for row in rows if row["stage"] == "reconnect_diagnostic"][1]
+        self.assertEqual((span["attempt"], span["tor_start_ms"], span["spoke_ready_ms"],
+                          span["send_read_ms"], span["failed_phase"], span["outcome"]),
+                         (2, 2000, 3000, None, "spoke_ready", "timeout"))
+        total = next(row for row in rows if row["stage"] == "sample"
+                     and row["operation"] == "reconnect_to_first_delivery")
+        self.assertEqual((total["planned"], total["attempted"], total["success"],
+                          total["timeouts"], total["missing"]), (3, 2, 1, 1, 1))
+        self.assertNotIn("endpoint timed out", output.getvalue())
+
+    def test_each_reconnect_failure_is_attributed_without_private_details(self):
+        """Report only the failed fixed phase for endpoint and delivery failures."""
+        for failing, expected in (("disconnect_tor", "disconnect"), ("start", "tor_start"),
+                                  ("spoke_ready", "spoke_ready"), ("hub_send", "send_read"),
+                                  ("read_delivery", "send_read")):
+            class Failed(FakeEndpoint):
+                def call(self, operation, **fields):
+                    if operation == "disconnect_tor":
+                        self.disconnected = True
+                    if getattr(self, "disconnected", False) and (
+                        operation == failing or operation == "measure" and fields.get("kind") == failing
+                    ):
+                        raise paired_spoke.paired_proof._Failure("endpoint timed out")
+                    return super().call(operation, **fields)
+            # Both channels share the same reconnect state for the hub send.
+            spoke = Failed("B")
+            hub = Failed("A")
+            hub.disconnected = False
+            original = spoke.call
+            def call(operation, **fields):
+                if operation == "disconnect_tor":
+                    hub.disconnected = True
+                return original(operation, **fields)
+            spoke.call = call
+            output = io.StringIO()
+            with self.subTest(failing=failing), contextlib.redirect_stdout(output), \
+                    self.assertRaises(paired_spoke.paired_proof._Failure):
+                paired_spoke.exercise([hub, spoke], DIGESTS, True, 1, "host", Path("/key"), 1234,
+                                      tunnel_factory=lambda *args: contextlib.nullcontext())
+            rows = [json.loads(line) for line in output.getvalue().splitlines()]
+            diagnostic = next(row for row in rows if row["stage"] == "reconnect_diagnostic")
+            self.assertEqual((diagnostic["failed_phase"], diagnostic["outcome"]), (expected, "timeout"))
+            self.assertNotIn("endpoint timed out", output.getvalue())
+
     def test_visibility_is_opt_in_ordered_and_separately_accounted(self):
         """Only numbered fresh sends precede validated hooks and disconnection."""
         hub, spoke = FakeEndpoint("A"), FakeEndpoint("B")

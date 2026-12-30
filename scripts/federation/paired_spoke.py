@@ -211,6 +211,95 @@ def compare(tor, https, minimum=1000, *, matched=True):
                       and failed_tor <= failed_https + .001) else "fail"
 
 
+def _record_visibility(hub, spoke, visibility, visibility_samples, deadline):
+    """Account for all requested visibility checks, including an interrupted send."""
+    for number in range(visibility_samples):
+        # The two endpoint calls include framing allowances of five seconds each.
+        require(time.monotonic() + 35 <= deadline, "staging time limit reached")
+        visibility["attempted"] += 1
+        started = time.monotonic_ns()
+        try:
+            hub.call("visibility_send", number=number, timeout=10)
+            result = spoke.call("visibility_hook", number=number, timeout=15)
+            require(result.get("outcome") in ("ok", "error", "timeout"),
+                    "invalid visibility response")
+            outcome = result["outcome"]
+        except (paired_proof._Failure, OSError, ValueError) as error:
+            outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+            visibility["records"].append({"outcome":outcome, "elapsed_ms":round(
+                (time.monotonic_ns() - started) / 1_000_000, 3)})
+            raise
+        visibility["records"].append({"outcome":outcome, "elapsed_ms":round(
+            (time.monotonic_ns() - started) / 1_000_000, 3)})
+        require(outcome == "ok", "visibility sample failed")
+    visibility["finished"] = True
+
+
+def _record_reconnect(hub, spoke, attempt, samples, budget, measured, aux_seen, recoveries):
+    """Measure through first delivery and report each stage without endpoint details.
+
+    Test the disconnected hook only on the first attempt. Its runtime and
+    the deliberate disconnection stay outside the reconnect duration.
+    """
+    preparation = "disconnect"
+    try:
+        spoke.call("disconnect_tor")
+        preparation = "disconnected_hook"
+        if attempt == 0:
+            disconnected = []
+            disconnected_attempted = 0
+            disconnected_finished = False
+            try:
+                for _ in range(samples):
+                    budget()
+                    disconnected_attempted += 1
+                    disconnected.append(spoke.call("measure", kind="hook", mode="tor"))
+                disconnected_finished = True
+            finally:
+                aux_seen.add(("tor_disconnected", "hook"))
+                event("sample", transport="tor_disconnected", operation="hook", **summarize(
+                    disconnected, planned=samples, attempted=disconnected_attempted,
+                    finished=disconnected_finished))
+    except BaseException as error:
+        event("reconnect_diagnostic", attempt=attempt + 1, tor_start_ms=None,
+              spoke_ready_ms=None, send_read_ms=None, failed_phase=preparation,
+              outcome=("timeout" if isinstance(error, paired_proof._Failure)
+                       and str(error) == "endpoint timed out" else "error"))
+        raise
+    started = time.monotonic()
+    spans = {"tor_start_ms":None, "spoke_ready_ms":None, "send_read_ms":None}
+    phase = "tor_start"
+    phase_started = started
+    diagnostic_outcome = "error"
+    try:
+        spoke.call("start", timeout=240)
+        spans["tor_start_ms"] = round((time.monotonic() - phase_started) * 1000, 3)
+        phase = "spoke_ready"
+        phase_started = time.monotonic()
+        spoke.call("spoke_ready", timeout=240)
+        spans["spoke_ready_ms"] = round((time.monotonic() - phase_started) * 1000, 3)
+        phase = "send_read"
+        phase_started = time.monotonic()
+        hub.call("hub_send", target="TorAgent")
+        delivery, _ = measured(spoke, kind="read_delivery")
+        spans["send_read_ms"] = round((time.monotonic() - phase_started) * 1000, 3)
+        diagnostic_outcome = delivery["outcome"]
+        recoveries.append({"outcome":delivery["outcome"],
+                           "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
+    except paired_proof._Failure as error:
+        diagnostic_outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+        recoveries.append({"outcome":diagnostic_outcome,
+                           "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
+        raise
+    finally:
+        key = phase + "_ms"
+        if spans[key] is None:
+            spans[key] = round((time.monotonic() - phase_started) * 1000, 3)
+        event("reconnect_diagnostic", attempt=attempt + 1, **spans,
+              failed_phase=None if diagnostic_outcome == "ok" else phase,
+              outcome=diagnostic_outcome)
+
+
 def exercise(nodes, digests, online, samples, host, identity, remote_port, tunnel_factory=tunnel,
              *, max_seconds=600, pace_ms=0, reconnect_samples=1, visibility_samples=0):
     """Collect the comparison and separately account for optional visibility trials."""
@@ -429,26 +518,7 @@ def _exercise(nodes, digests, online, samples, host, identity, remote_port, tunn
                                   planned=samples, attempted=attempted,
                                   missing=samples - sum(classes.values()), complete=finished)
                 if mode == "tor":
-                    for number in range(visibility_samples):
-                        # The two endpoint calls include framing allowances of five seconds each.
-                        require(time.monotonic() + 35 <= deadline, "staging time limit reached")
-                        visibility["attempted"] += 1
-                        started = time.monotonic_ns()
-                        try:
-                            hub.call("visibility_send", number=number, timeout=10)
-                            result = spoke.call("visibility_hook", number=number, timeout=15)
-                            require(result.get("outcome") in ("ok", "error", "timeout"),
-                                    "invalid visibility response")
-                            outcome = result["outcome"]
-                        except (paired_proof._Failure, OSError, ValueError) as error:
-                            outcome = "timeout" if str(error) == "endpoint timed out" else "error"
-                            visibility["records"].append({"outcome":outcome, "elapsed_ms":round(
-                                (time.monotonic_ns() - started) / 1_000_000, 3)})
-                            raise
-                        visibility["records"].append({"outcome":outcome, "elapsed_ms":round(
-                            (time.monotonic_ns() - started) / 1_000_000, 3)})
-                        require(outcome == "ok", "visibility sample failed")
-                    visibility["finished"] = True
+                    _record_visibility(hub, spoke, visibility, visibility_samples, deadline)
                     recoveries = []
                     recovery_attempted = 0
                     recovery_finished = False
@@ -456,34 +526,8 @@ def _exercise(nodes, digests, online, samples, host, identity, remote_port, tunn
                         for attempt in range(reconnect_samples):
                             budget()
                             recovery_attempted += 1
-                            spoke.call("disconnect_tor")
-                            if attempt == 0:
-                                disconnected = []
-                                disconnected_attempted = 0
-                                disconnected_finished = False
-                                try:
-                                    for _ in range(samples):
-                                        budget()
-                                        disconnected_attempted += 1
-                                        disconnected.append(spoke.call("measure", kind="hook", mode="tor"))
-                                    disconnected_finished = True
-                                finally:
-                                    aux_seen.add(("tor_disconnected", "hook"))
-                                    event("sample", transport="tor_disconnected", operation="hook", **summarize(
-                                        disconnected, planned=samples, attempted=disconnected_attempted,
-                                        finished=disconnected_finished))
-                            started = time.monotonic()
-                            try:
-                                spoke.call("start", timeout=240)
-                                spoke.call("spoke_ready", timeout=240)
-                                hub.call("hub_send", target="TorAgent")
-                                delivery, _ = measured(spoke, kind="read_delivery")
-                                recoveries.append({"outcome":delivery["outcome"],
-                                                   "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
-                            except paired_proof._Failure as error:
-                                recoveries.append({"outcome":"timeout" if str(error) == "endpoint timed out" else "error",
-                                                   "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
-                                raise
+                            _record_reconnect(hub, spoke, attempt, samples, budget, measured,
+                                              aux_seen, recoveries)
                         recovery_finished = True
                     finally:
                         aux_seen.add(("tor", "reconnect_to_first_delivery"))
