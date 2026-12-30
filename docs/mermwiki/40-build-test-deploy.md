@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 09a5f004494d443dbb1b1d8f76d2ec91480bf32f
+last_checked_commit: 36979a497c3cdf231e74d8f4d7e4ae15a7be54a9
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -182,8 +182,10 @@ alone cannot prove the target architecture when emulation is available.[^ci]
 CI installs `cargo-about` with the `cli` feature to generate dependency notices.
 It normally stages six archives, a Python wheel, an npm package and one checksum file. It tests
 the archives on Linux, macOS and Windows, each on amd64 and arm64. Each archive
-stages sibling executables for the client, daemon and network service. Before
-publication the gate verifies every archive member and checksum shard. The Windows arm64
+stages sibling executables for the client, daemon and network service.
+The release notes explain that local chat can use `mairc` alone. Federation
+testers need all three executables from the same archive. Before publication
+the gate verifies every archive member and checksum shard. The Windows arm64
 binary is built on x64 and checked on an arm64 runner. Each native smoke test compares
 CLI output, daemon status and MCP discovery with the release version.[^ci][^verify]
 CI checks typed callers against both installed SDK packages.[^ci] The release workflow

@@ -395,7 +395,9 @@ jobs:
           test "${#assets[@]}" -eq "$(wc -l < SHA256SUMS)"
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
-          notes='The mairc executable now uses Rust with bundled SQLite. Existing clients and database files remain compatible. Verify your archive against SHA256SUMS, stop the old daemon, back up the full profile and replace the binary in place. Restart the daemon, preview changes with `mairc install --dry-run` and run `mairc doctor`. The README covers upgrades and rollback to v0.1.0-rc11.'
+          notes='The Rust release bundles SQLite. Local chat still needs only `mairc`. For federation testing, keep `mairc`, `maircd` and `mairc-net` together from the same archive. Windows uses the `.exe` suffix.'
+          notes+=$'\n\n'
+          notes+='Verify the archive against SHA256SUMS. Stop writers and back up the full profile and installed executables before replacing them. Restart one daemon, preview changes with `mairc install --dry-run` and run `mairc doctor`. The README covers local upgrades and rollback to v0.1.0-rc11. Keep existing spoke connections and credentials until the checks in `docs/federation/rollout-status.md` pass and the operator approves the change.'
           if [[ -n "$OMITTED_MAC" ]]; then
             notes="Mac archives unavailable for $OMITTED_MAC because the packaging jobs did not start."$'\n\n'"$notes"
           fi
