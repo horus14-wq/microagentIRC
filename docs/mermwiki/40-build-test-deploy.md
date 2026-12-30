@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 364310b38123dca2f7d1cb0c8d06f89e832dd1f8
+last_checked_commit: d1c135598d8a5294c8cca24d4abb4bf914dcb950
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -214,7 +214,8 @@ omits just that Mac target from the checksums and flags it in the release notes.
 Failed jobs and other cancellations still block publication.[^gate][^ci]
 The [native checks and staging record](../federation/rollout-status.md#native-checks-and-staged-archives)
 show how the gate handled a timed-out build and a separate unstarted
-Mac job. The record also identifies the independently verified manifest.[^rollout]
+Mac job. It records independently verified manifests for a seven-file run
+and a complete eight-file run.[^rollout]
 
 ## Install on each OS
 

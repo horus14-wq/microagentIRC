@@ -63,6 +63,18 @@ for byte. Its SHA-256 was
 `2c14dfbd445c8136fc919b3d5fa6dbdf00ba3a94d96c770478b6208e16caf6e6`.
 The [earlier Mac ARM64 smoke test](https://github.com/horus14-wq/microagentIRC/actions/runs/52679721586/job/163035964695)
 used `61f79df`. No earlier artifact was substituted for a missing target.
+[The complete run at `364310b`](https://github.com/horus14-wq/microagentIRC/actions/runs/52692096173)
+passed all 13 verification jobs. The SDK tests and native Windows ARM64
+check both finished while Mac packaging was still underway.
+[Release staging](https://github.com/horus14-wq/microagentIRC/actions/runs/52692096173/job/163084530878)
+verified both architectures on all three systems and both SDKs. The
+eight-file manifest rebuilt from the individual artifacts matched the
+staged manifest. Its SHA-256 was
+`099b365f8218c179c919268875b85f36715e0d6983593a9c3a81c761dd23a1ac`.
+
+An offline repeat using these same artifacts verified the four allowed
+sets of Mac targets. It rejected an incorrect omission list or a missing
+Windows ARM64 archive, Linux amd64 archive or Python wheel in each case.
 These were untagged checks. They did not publish or change a deployment.
 
 ## Per-group decisions
