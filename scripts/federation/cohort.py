@@ -11,7 +11,9 @@ import time
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
-MATCHED = ("send", "read_buffered", "read_hub", "who", "queue_commit", "remote_acceptance")
+# An ordinary empty read and a forced delivery take distinct paths. Keep
+# the controller's three read series separate through retirement review.
+MATCHED = ("send", "read", "read_buffered", "read_hub", "who", "queue_commit", "remote_acceptance")
 HOOKS = ("hook_warm", "hook_cold", "hook_disconnected")
 RECOVERY = ("reconnect_first_delivery", "recovery")
 ORIGINAL = {"warm_p95_delta_ms":250.0, "warm_p99_delta_ms":750.0, "extra_error_fraction":0.001}

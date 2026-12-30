@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 48ad1f71e39e2b2c14bff59992ed0f31467b427e
+last_checked_commit: 9dda93769cc6b5fb458df8f9b57cde1d5a0186a2
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -52,7 +52,9 @@ The Linux job also checks quota isolation, expiry and a two-seat process
 canary. It uses temporary loopback forwards and verifies the original seats
 after reversing their bindings. An interrupted run also checks that the old
 forward reopens and three pending writes survive the return. This exercise
-has no live operator authority.[^cutover]
+has no live operator authority. Before a group can qualify, check the
+latency and error budget for empty reads separately from buffered reads
+and deliveries fetched from the hub.[^cutover]
 
 The isolated route checks exercise revocation while a spoke is offline and
 verify that renewed permission for the original keys recovers pending mail.

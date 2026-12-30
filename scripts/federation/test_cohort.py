@@ -78,6 +78,28 @@ class Assessment(unittest.TestCase):
         self.assertEqual(result["decisions"][0]["old_path"], "retain_until_operator_approval")
         self.assertFalse(result["operator_approval"])
 
+    def test_empty_read_has_its_own_matched_budget(self):
+        """A fast buffered delivery cannot conceal a missing or slow empty read."""
+        for path in ("old", "tor"):
+            with self.subTest(missing=path):
+                data = document()
+                del data["groups"][0][path]["metrics"]["read"]
+                decision = self.decision(data)
+                self.assertEqual(decision["reasons"], ["read_missing"])
+                self.assertEqual(decision["old_path"], "retain")
+        for row, reason in [
+            (metric(270, 780, 1), None),
+            (metric(270.001, 780), "read_latency"),
+            (metric(270, 780.001), "read_latency"),
+            (metric(270, 780, 2), "read_errors"),
+        ]:
+            with self.subTest(measurement=row):
+                data = document()
+                data["groups"][0]["tor"]["metrics"]["read"] = row
+                decision = self.decision(data)
+                self.assertEqual(decision["eligible"], reason is None)
+                self.assertEqual(decision["reasons"], [] if reason is None else [reason])
+
     def test_missing_stale_unsupported_and_rehearsal_refused(self):
         """Every missing prerequisite produces an ineligible result."""
         cases = []
