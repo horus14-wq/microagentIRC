@@ -409,9 +409,16 @@ impl Server {
             }
         }
         let before = session.name.clone();
+        self.hub.chat.rebound_name = None;
         let mcp::Reply { status, body, .. } =
             self.protocol.handle(&mut self.hub, &mut session, &r.body);
-        if !id.is_empty() && session.name != before {
+        // The store knows whether an assignment committed, even if a later
+        // part of the tool failed or the client used a one-shot request.
+        let rebound = self.hub.chat.rebound_name.take();
+        if let Some(name) = &rebound {
+            self.seats.detach_holders(name);
+        }
+        if !id.is_empty() && (session.name != before || rebound.is_some()) {
             self.seats.name_changed(&mut self.hub, &id, &session.name);
         }
         if raw["method"] == "tools/call" {

@@ -74,6 +74,9 @@ struct RoomState {
 /// Urgent windows are intentionally memory-only, so a restart starts a fresh
 /// ten-minute window as the Go implementation does.
 pub(crate) struct ChatState {
+    /// A previously unbound name acquired in this serialized request.
+    /// The HTTP dispatcher invalidates old holders after the commit.
+    pub(crate) rebound_name: Option<String>,
     agents: HashMap<String, AgentState>,
     rooms: HashMap<String, RoomState>,
     urgent_at: HashMap<String, i64>,
@@ -83,6 +86,7 @@ pub(crate) struct ChatState {
 impl Default for ChatState {
     fn default() -> Self {
         Self {
+            rebound_name: None,
             agents: HashMap::new(),
             rooms: HashMap::new(),
             urgent_at: HashMap::new(),

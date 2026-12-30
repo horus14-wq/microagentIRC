@@ -276,10 +276,12 @@ impl Sessions {
                 .values()
                 .any(|o| !o.session.acting && o.session.name.eq_ignore_ascii_case(&old))
             {
+                self.connections
+                    .retain(|_, c| !c.session.acting || !c.session.name.eq_ignore_ascii_case(&old));
                 let moved: Vec<_> = self
                     .bindings
                     .iter()
-                    .filter(|(_, b)| b.name == old)
+                    .filter(|(_, b)| b.name.eq_ignore_ascii_case(&old))
                     .map(|(id, _)| id.clone())
                     .collect();
                 for hook in moved {
@@ -446,6 +448,30 @@ impl Sessions {
             .retain(|_, b| !b.name.eq_ignore_ascii_case(name));
         self.hosts.remove(&name.to_ascii_lowercase());
         self.depth.remove(&name.to_ascii_lowercase());
+        self.claims.remove(&name.to_ascii_lowercase());
+    }
+
+    /// Clear a released name without detaching unrelated clients.
+    ///
+    /// An acting session has no seat of its own. Drop its ID so the SDK
+    /// resolves its parent again, including for an existing Events stream.
+    pub(super) fn detach_holders(&mut self, name: &str) {
+        self.connections.retain(|_, c| {
+            if !c.session.name.eq_ignore_ascii_case(name) {
+                return true;
+            }
+            if c.session.acting {
+                return false;
+            }
+            c.session.name.clear();
+            true
+        });
+        self.bindings
+            .retain(|_, b| !b.name.eq_ignore_ascii_case(name));
+        let key = name.to_ascii_lowercase();
+        self.claims.remove(&key);
+        self.hosts.remove(&key);
+        self.depth.remove(&key);
     }
 
     pub fn release(&mut self, hub: &mut Hub, body: &[u8]) -> u16 {
@@ -475,17 +501,7 @@ impl Sessions {
             Err(_) => return 500,
             _ => (),
         }
-        for c in self.connections.values_mut() {
-            if !c.session.acting && c.session.name.eq_ignore_ascii_case(name) {
-                c.session.name.clear();
-            }
-        }
-        self.bindings
-            .retain(|_, b| !b.name.eq_ignore_ascii_case(name));
-        let key = name.to_ascii_lowercase();
-        self.claims.remove(&key);
-        self.hosts.remove(&key);
-        self.depth.remove(&key);
+        self.detach_holders(name);
         204
     }
 

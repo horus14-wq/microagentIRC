@@ -172,6 +172,89 @@ async fn acting_sessions_require_the_correct_host_and_cannot_change_the_owners_n
     assert_eq!(f.server.hub.name_for_seat("@pc2/tmux:%1").unwrap(), "fox");
 }
 #[tokio::test]
+async fn release_or_rename_revokes_only_the_displaced_owners_acting_sessions() {
+    for operation in ["release", "rename", "stateless rename"] {
+        let mut f = fixture();
+        let owner = f.register("fox", "@pc2/desk", "222").await;
+        let sender = f.register("cat", "@pc3/desk", "222").await;
+        let child = f.send(init(PC, "@pc2/child").with("x-mairc-pids", "222"), 200);
+        let acting = header(child.headers(), "mcp-session-id");
+        let other = f.send(init(HUB, "@pc3/child").with("x-mairc-pids", "222"), 200);
+        let unrelated = header(other.headers(), "mcp-session-id");
+        assert!(f.server.seats.connections[acting].session.acting);
+        assert!(f.server.seats.connections[unrelated].session.acting);
+        assert_eq!(
+            f.delivered(json!({"session":"hs-old","seat":"@pc2/desk","pids":[222]}))
+                .await,
+            ""
+        );
+        // A spelling change does not transfer ownership.
+        assert_eq!(
+            f.tool(HUB, &owner, "irc_name", json!({"name":"Fox"})).await,
+            "you are Fox"
+        );
+        assert!(f.server.seats.connections.contains_key(acting));
+        match operation {
+            "release" => {
+                f.send(input("/v1/release", HUB, json!({"name":"FOX"})), 204);
+            }
+            "rename" => {
+                assert_eq!(
+                    f.tool(HUB, &owner, "irc_name", json!({"name":"owl"})).await,
+                    "you are owl"
+                );
+            }
+            _ => {
+                let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                    "name":"irc_name","arguments":{"name":"owl"},"_meta":{
+                        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities":{}
+                    }
+                }});
+                let request = input("/mcp", HUB, body)
+                    .with("x-mairc-seat", "@pc2/desk")
+                    .with("mcp-protocol-version", "2026-07-28")
+                    .with("mcp-method", "tools/call")
+                    .with("mcp-name", "irc_name");
+                assert!(text(f.send(request, 200)).await.contains("you are owl"));
+            }
+        }
+        let replacement = f.attach(HUB, "@pc4/desk");
+        assert_eq!(
+            f.tool(HUB, &replacement, "irc_name", json!({"NAME":"Fox"}))
+                .await,
+            "you are Fox"
+        );
+        f.pm(&sender, "fox", "private").await;
+        assert_eq!(f.delivered(json!({"session":"hs-old"})).await, "");
+        let hooks = f.server.hub.hook_sessions().unwrap();
+        if operation == "rename" {
+            assert_eq!(hooks["hs-old"], "owl");
+        } else {
+            assert!(!hooks.contains_key("hs-old"));
+        }
+        for tool in ["irc_read", "irc_dm_status"] {
+            let req = input(
+                "/mcp",
+                PC,
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
+                "params":{"name":tool,"arguments":{}}}),
+            )
+            .with("mcp-session-id", acting);
+            f.send(req, 404);
+        }
+        assert_eq!(
+            f.tool(HUB, unrelated, "irc_name", json!({})).await,
+            "you are cat"
+        );
+        assert_eq!(
+            f.tool(HUB, &replacement, "irc_read", json!({})).await,
+            "pm cat@pc3: private"
+        );
+    }
+}
+
+#[tokio::test]
 async fn bridge_delivers_once_only_to_named_sessions_and_preserves_option_like_text() {
     let mut f = fixture();
     let first = f.send(

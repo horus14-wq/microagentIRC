@@ -588,7 +588,15 @@ impl Hub {
         {
             return Err("name taken".into());
         }
+        let rebound = !seat.is_empty() && exists && current.is_empty();
         if !seat.is_empty() {
+            // Unwatched clients sharing one seat can retain distinct names
+            // and hooks. A later assignment of the unbound name must never
+            // deliver the new owner's PMs to those old hooks after restart.
+            if rebound {
+                tx.execute(statement("DropNameBindings")?, [name])
+                    .map_err(sql_error)?;
+            }
             tx.execute(statement("ReleaseSeat")?, params![seat, name])
                 .map_err(sql_error)?;
         }
@@ -601,7 +609,11 @@ impl Hub {
             tx.execute(statement("UpdateAgent")?, params![name, now, seat, name])
                 .map_err(sql_error)?;
         }
-        tx.commit().map_err(sql_error)
+        tx.commit().map_err(sql_error)?;
+        if rebound {
+            self.chat.rebound_name = Some(name.to_owned());
+        }
+        Ok(())
     }
 
     pub(crate) fn db_agent(&self, name: &str) -> Result<(Agent, bool), String> {
