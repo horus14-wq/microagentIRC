@@ -1,6 +1,6 @@
 # Staged spoke comparison
 
-This is a draft measurement procedure, not measured exit evidence or a rollout decision. It compares a joined machine over its system Tor client with the existing HTTPS client on the same two authorized hosts and the same disposable hub. The HTTPS path is TLS over an SSH reverse forward between loopback listeners. It includes the SSH transport and must not be presented as direct HTTPS, Tailscale HTTPS, or as a standalone SSH baseline. It does not modify host trust stores or production homes, and it opens no non-loopback application listeners.
+Use this procedure to collect matched measurements ahead of the [per-group decision](cutover.md). It compares a joined machine over its system Tor client with the existing HTTPS client on the same two authorized hosts and the same disposable hub. The HTTPS path is TLS over an SSH reverse forward between loopback listeners. It includes the SSH transport and must not be presented as direct HTTPS, Tailscale HTTPS, or as a standalone SSH baseline. It does not modify host trust stores or production homes, and it opens no non-loopback application listeners.
 
 Use the owner-approved staged hosts, Tor distributions and release candidate. Place identical `mairc`, `maircd`, `mairc-net`, and `app/usr/bin/tor` files in both private staging directories, along with `tor_stage.py`, `proof_endpoint.py`, `application_endpoint.py`, `paired_proof.py`, and `spoke_endpoint.py`. Run `paired_spoke.py` on the hub host with those helper modules alongside it. Both Python environments need the `cryptography` package used by the existing Tor proof and the hub host needs `openssl`. The endpoint parent directories must satisfy the private-directory and socket-path checks in `tor_stage.py`, and each `session` child must not already exist. The SSH identity must be explicitly authorized for the remote host. The HTTPS forward uses `ssh -F /dev/null` with strict existing host-key verification, so the host argument must work without user SSH aliases. Choose an otherwise unused high port on remote loopback. The script removes session profiles and stops its own child processes during normal teardown.
 
@@ -46,3 +46,46 @@ Configured HTTPS health probes now have a two-second deadline. An unreachable
 hub can use two such probes at startup and one more while handling a request.
 Local HTTP still uses 500 ms. Neither warm MCP calls nor hook deadlines changed.
 Record results on either side of this change separately.
+
+## Preliminary Linux Tor observations, 30 December 2026
+
+The Linux VPS and worker ran staged release binaries at
+`688eec3331bac1408f8ee9025d8eac9fc395faf9` with Tor 0.4.9.11.
+These two diagnostic runs ended before warm HTTPS measurements. Each
+attempt to initialize the HTTPS client failed. Their Tor observations
+can guide the next experiment but cannot establish a latency difference.
+
+Each cell shows p50 / p95 / p99 in milliseconds for five successful calls
+unless marked unknown. With five samples the two tail values are the same
+maximum. The first trial allowed 1,100 ms for the buffered delivery and
+the second allowed 2,200 ms. Both used the original sequential read schedule.
+
+| Operation | First trial | Second trial |
+| --- | ---: | ---: |
+| Hook before service start | 7.095 / 17.556 / 17.556 | 19.436 / 28.888 / 28.888 |
+| `irc_send` | 681.079 / 930.540 / 930.540 | 583.606 / 1028.174 / 1028.174 |
+| `irc_read` without a new private delivery | 855.960 / 1669.464 / 1669.464 | 1192.587 / 1287.061 / 1287.061 |
+| `irc_who` | 391.443 / 802.430 / 802.430 | 482.591 / 876.609 / 876.609 |
+| `irc_read` with a buffered DM | 391.546 / 770.948 / 770.948 | 460.371 / 713.647 / 713.647 |
+| `irc_read` fetching a new DM from the hub | Unknown | Unknown |
+| Connected empty hook | 5.420 / 8.159 / 8.159 | 7.484 / 11.648 / 11.648 |
+| Disconnected empty hook | 9.913 / 15.140 / 15.140 | 7.326 / 13.750 / 13.750 |
+
+There were no reported tool timeouts or errors on the Tor leg. All ten
+attempts to observe a hub fetch instead found a prefetched message.
+Those attempts count as unclassified for the requested workload. The new
+concurrent schedule above addresses that race. No old samples count
+towards its measurements.
+
+| Single observation | First trial | Second trial |
+| --- | ---: | ---: |
+| Start spoke to initial connection | 108.755 s | 7.925 s |
+| Restart Tor to first delivered message | 76.740 s | 42.508 s |
+
+For further staging, flag reconnects longer than **120 seconds** for
+investigation. This gives the slower observed reconnect just over 43 s
+of headroom and stays inside the default 300 s DM lifetime. Measure initial
+connection separately. Two observations cannot estimate a recovery p95
+or establish an approved operating limit. These trials do not supply a
+matched HTTPS baseline, local hook baseline on the same host, sustained
+recovery data or a qualified runner cohort. Keep each old path available.
