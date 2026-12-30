@@ -69,6 +69,14 @@ CREATE TABLE IF NOT EXISTS federation_cooldown (
 
 CREATE INDEX IF NOT EXISTS federation_cooldown_expiry ON federation_cooldown(sent_ms);
 
+-- A released name can pass to a new owner before the previous cooldown ends.
+-- Transfer, release and deletion all invalidate the owner in the same transaction.
+CREATE TRIGGER IF NOT EXISTS federation_cooldown_owner_end
+AFTER DELETE ON federation_owner
+BEGIN
+    DELETE FROM federation_cooldown WHERE sender = OLD.sender;
+END;
+
 CREATE TABLE IF NOT EXISTS federation_notice (
     id TEXT PRIMARY KEY,
     owner_generation TEXT NOT NULL,

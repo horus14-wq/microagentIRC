@@ -578,6 +578,69 @@ mod tests {
     }
 
     #[test]
+    fn federated_connection_requires_full_commits_after_each_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("durability.db");
+        for _ in 0..2 {
+            let db = Connection::open(&path).unwrap();
+            db.pragma_update(None, "journal_mode", "WAL").unwrap();
+            migrate_fixture(&db);
+            db.pragma_update(None, "synchronous", "NORMAL").unwrap();
+            crate::federation::migrate(&db).unwrap();
+            let mode: i32 = db
+                .pragma_query_value(None, "synchronous", |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, 2);
+        }
+    }
+
+    #[test]
+    fn cooldown_stays_with_the_owner_and_ends_on_transfer_release_or_deletion() {
+        for change in ["transfer", "release", "delete"] {
+            let mut db = fixture();
+            let peer = pairs::approve(&mut db, &approval(1)).unwrap().hub_id;
+            for sender in ["Alice", "Carla"] {
+                add_agent(&db, sender);
+                enqueue(&mut db, NOW, &peer, sender, "Bob", "first", 1000).unwrap();
+            }
+            // Reapplying the schema must preserve active cooldowns.
+            migrate(&db).unwrap();
+            let again =
+                |db: &mut Connection, name| enqueue(db, NOW, &peer, name, "bOb", "second", 1000);
+            assert_eq!(
+                again(&mut db, "Alice").unwrap_err(),
+                "cooldown 1s: bob@Hub1"
+            );
+            match change {
+                "transfer" => {
+                    let tx = db.transaction().unwrap();
+                    status::invalidate_owner(&tx, "Alice").unwrap();
+                    tx.execute("UPDATE agent SET seat='other' WHERE name='Alice'", [])
+                        .unwrap();
+                    tx.commit().unwrap();
+                }
+                "release" => {
+                    db.execute("UPDATE agent SET seat=NULL WHERE name='Alice'", [])
+                        .unwrap();
+                    db.execute("UPDATE agent SET seat='other' WHERE name='Alice'", [])
+                        .unwrap();
+                }
+                _ => {
+                    db.execute("DELETE FROM agent WHERE name='Alice'", [])
+                        .unwrap();
+                    add_agent(&db, "Alice");
+                }
+            }
+            again(&mut db, "Alice").unwrap();
+            assert_eq!(
+                again(&mut db, "Carla").unwrap_err(),
+                "cooldown 1s: bob@Hub1"
+            );
+            assert_eq!(due(&db, NOW, 10).unwrap().len(), 3);
+        }
+    }
+
+    #[test]
     fn settlement_and_notice_keep_uncertainty_across_restart_and_owner_reuse() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hub.db");

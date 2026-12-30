@@ -18,8 +18,19 @@ pub(crate) mod send;
 pub(crate) mod status;
 mod wire;
 
-/// Install idempotent federation tables after the ordinary chat schema is ready.
+/// Require synchronous WAL commits on this connection and install the federation tables.
+///
+/// Acknowledgments and queue IDs can leave the machine as soon as the transaction
+/// commits. Setting this per connection leaves ordinary local-only hubs unchanged.
 pub(crate) fn migrate(db: &rusqlite::Connection) -> Result<(), String> {
+    db.pragma_update(None, "synchronous", "FULL")
+        .map_err(pairs::sql)?;
+    let mode: i32 = db
+        .pragma_query_value(None, "synchronous", |row| row.get(0))
+        .map_err(pairs::sql)?;
+    if mode < 2 {
+        return Err("durable federation commits unavailable".into());
+    }
     pairs::migrate(db)?;
     outbox::migrate(db)?;
     inbox::migrate(db)?;

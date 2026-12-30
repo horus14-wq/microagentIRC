@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
+last_checked_commit: 5ef6bb64c3da4ba0fd83361141a69308cbce122e
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -42,7 +42,7 @@ The daemon opens a file-backed hub at startup. The [database page](../04-databas
 
 ## Key types and functions
 
-`Hub::open` opens the database, configures WAL, synchronous NORMAL, foreign keys and a two-second busy timeout, then applies chat and coordination migrations. On Unix the database and WAL side files are made private. Tests can create an in-memory hub.[^store]
+`Hub::open` opens the database, configures WAL, synchronous NORMAL, foreign keys and a two-second busy timeout, then applies chat and coordination migrations. A federation-enabled connection switches to synchronous FULL before serving requests.[^paired-hubs] On Unix the database and WAL side files are made private. Tests can create an in-memory hub.[^store]
 
 Migrations move older single-room data, rebuild case-insensitive tables when needed, add missing columns, install the room index and migrate coordination tables. The named queries are parsed at their `-- name:` markers and cached.[^store][^queries]
 

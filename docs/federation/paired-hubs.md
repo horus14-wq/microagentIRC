@@ -5,6 +5,11 @@ client and `mairc daemon` still use the existing local database and HTTP endpoin
 `maircd` without options uses the same startup code. Never point a staged daemon
 at a live home or listener.
 
+The federation owner sets and verifies [SQLite synchronous FULL](https://www.sqlite.org/pragma.html#pragma_synchronous)
+on every open before it releases queue IDs or acknowledgments. This asks SQLite
+to sync the WAL at commit. The file system and storage device must honor sync
+requests. Ordinary local-only connections keep their existing NORMAL mode.
+
 ## Authority and setup
 
 A local owner can enable a private Unix operator socket on `maircd`. Keep its
