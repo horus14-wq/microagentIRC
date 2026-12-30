@@ -199,7 +199,7 @@ jobs:
                 ;;
               darwin)
                 otool -L "$release/$binary" > linkage.txt
-                if tail -n +2 linkage.txt | grep -vE '^[[:space:]]*/(usr/lib/|System/Library/)'; then exit 1; fi
+                python scripts/check-release-assets.py --darwin-linkage linkage.txt
                 ;;
             esac
           done

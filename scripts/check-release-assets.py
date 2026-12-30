@@ -55,6 +55,32 @@ def _windows_machine(archive, name, arch):
             raise ValueError(f"expected {arch} PE32+ executable in {name}")
 
 
+def _darwin_machine(archive, member, arch):
+    # A per-target build must contain a thin Mach-O executable. Rosetta can
+    # otherwise make a mislabeled x86-64 member pass smoke on Apple silicon.
+    cpu = {"amd64": 0x01000007, "arm64": 0x0100000C}[arch]
+    with archive.extractfile(member) as source:
+        header = source.read(32)
+    if (len(header) != 32 or header[:4] != b"\xcf\xfa\xed\xfe"
+            or int.from_bytes(header[4:8], "little") != cpu
+            or int.from_bytes(header[12:16], "little") != 2):
+        raise ValueError(f"expected {arch} Mach-O executable in {member.name}")
+
+
+def check_darwin_linkage(path):
+    """Validate an otool -L listing for one executable and require bundled SQLite."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or not lines[0].endswith(":"):
+        raise ValueError("invalid macOS linkage listing")
+    executable = lines[0].removesuffix(":")
+    for line in lines[1:]:
+        dependency = line.strip().split(" (", 1)[0]
+        if not dependency.startswith(("/usr/lib/", "/System/Library/")):
+            raise ValueError(f"non-system macOS dependency {dependency} in {executable}")
+        if "sqlite" in dependency.rsplit("/", 1)[-1].casefold():
+            raise ValueError(f"dynamic SQLite dependency {dependency} in {executable}")
+
+
 def check_archive(path):
     """Require exactly the named regular files and all three nonempty executables."""
     match = ARCHIVE_NAME.fullmatch(path.name)
@@ -87,6 +113,8 @@ def check_archive(path):
                 if (not member.isfile() or member.size == 0
                         or (member.name in executables and not member.mode & stat.S_IXUSR)):
                     raise ValueError(f"invalid tar member {member.name} in {path.name}")
+                if match[1] == "darwin" and member.name in executables:
+                    _darwin_machine(archive, member, match[2])
             notices = b""
             if "THIRD-PARTY.txt" in names:
                 with archive.extractfile("THIRD-PARTY.txt") as source:
@@ -154,20 +182,23 @@ def main():
     """Validate a manifest or inspect one archive without running its contents."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", nargs="?", type=Path)
-    parser.add_argument("--archive", type=Path)
-    parser.add_argument("--collect", nargs=2, type=Path, metavar=("ARTIFACTS", "OUTPUT"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--archive", type=Path)
+    mode.add_argument("--collect", nargs=2, type=Path, metavar=("ARTIFACTS", "OUTPUT"))
+    mode.add_argument("--darwin-linkage", type=Path, metavar="OTOOL_LISTING")
     parser.add_argument("--files", action="store_true", help="check the exact staging directory")
     parser.add_argument("--omit-mac", nargs="*", choices=["amd64", "arm64"], default=[])
     args = parser.parse_args()
     try:
-        if args.archive is not None or args.collect is not None:
-            if (args.manifest is not None or args.files or args.omit_mac
-                    or (args.archive is not None and args.collect is not None)):
-                parser.error("--archive and --collect are separate from manifest validation")
+        if any(value is not None for value in (args.archive, args.collect, args.darwin_linkage)):
+            if args.manifest is not None or args.files or args.omit_mac:
+                parser.error("archive, collection and linkage checks are separate from manifest validation")
             if args.archive is not None:
                 check_archive(args.archive)
-            else:
+            elif args.collect is not None:
                 collect_artifacts(*args.collect)
+            else:
+                check_darwin_linkage(args.darwin_linkage)
             return
         if args.manifest is None:
             parser.error("a manifest or --archive is required")

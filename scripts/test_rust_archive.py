@@ -36,6 +36,15 @@ def _pe(arch):
     return bytes(header)
 
 
+def _macho(arch):
+    # Minimal inert 64-bit Mach-O executable header.
+    header = bytearray(32)
+    header[:4] = b"\xcf\xfa\xed\xfe"
+    header[4:8] = {"amd64": b"\x07\x00\x00\x01", "arm64": b"\x0c\x00\x00\x01"}[arch]
+    header[12:16] = b"\x02\x00\x00\x00"
+    return bytes(header)
+
+
 class RustArchive(unittest.TestCase):
     """Package dummy executable bytes and reject malformed release artifacts."""
 
@@ -61,6 +70,8 @@ class RustArchive(unittest.TestCase):
             executable = target / (name + suffix)
             if suffix:
                 executable.write_bytes(_pe(arch))
+            elif platform == "darwin":
+                executable.write_bytes(_macho(arch))
             else:
                 executable.write_text(f"fixture for {name}\n", encoding="utf-8")
             executable.chmod(0o755)
@@ -152,6 +163,45 @@ class RustArchive(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(name + ".exe", result.stderr)
                     self.assertFalse((self.out / "mairc_windows_arm64.zip").exists())
+
+    def test_darwin_architecture_is_verified_for_each_sibling_before_smoke(self):
+        """Reject a wrong CPU, truncated header or library in any archive position."""
+        library = bytearray(_macho("arm64"))
+        library[12] = 6
+        for name in sorted(PROGRAMS):
+            for label, invalid in [("wrong CPU", _macho("amd64")),
+                                   ("short header", _macho("arm64")[:-1]),
+                                   ("dynamic library", library)]:
+                with self.subTest(name=name, variant=label):
+                    binary = self._build_outputs("darwin", "arm64")
+                    binary.with_name(name).write_bytes(invalid)
+                    result = self._archive("darwin", "arm64", binary)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"expected arm64 Mach-O executable in {name}", result.stderr)
+                    self.assertFalse((self.out / "mairc_darwin_arm64.tar.gz").exists())
+
+    def test_darwin_linkage_rejects_dynamic_sqlite_even_in_system_paths(self):
+        """Apply the workflow's linkage check to sample otool output."""
+        listing = self.root / "linkage.txt"
+        imports = ["/usr/lib/libSystem.B.dylib",
+                   "/System/Library/Frameworks/Security.framework/Versions/A/Security"]
+        for extra, error in [(None, None),
+                             ("/usr/lib/libsqlite3.dylib", "dynamic SQLite dependency"),
+                             ("/System/Library/Frameworks/SQLite.framework/SQLite",
+                              "dynamic SQLite dependency"),
+                             ("@rpath/libexample.dylib", "non-system macOS dependency")]:
+            with self.subTest(extra=extra):
+                dependencies = [*imports, extra] if extra is not None else imports
+                listing.write_text("maircd:\n" + "".join(
+                    f"\t{name} (compatibility version 1.0.0, current version 1.0.0)\n"
+                    for name in dependencies
+                ), encoding="utf-8")
+                result = self._run("check-release-assets.py", "--darwin-linkage", listing)
+                if error is None:
+                    self._success(result)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
 
     def test_windows_smoke_requires_stable_identity_and_matching_ready_frame(self):
         """The helper must reload the same identity and start its local controller."""
