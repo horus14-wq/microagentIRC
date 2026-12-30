@@ -124,7 +124,10 @@ class RemoteBuildGuardTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         stub = self.root / "rch"
-        stub.write_text('#!/bin/sh\n[ "$RCH_REQUIRE_REMOTE" = 1 ] || exit 77\nexit 0\n')
+        stub.write_text(
+            '#!/bin/sh\n[ "$RCH_REQUIRE_REMOTE" = 1 ] || exit 77\n'
+            'printf "%s\\000" "$@"\n'
+        )
         stub.chmod(0o755)
         self.wrapper = self.root / "rch-mairc"
         self.sentinel = self.root / "quiet-window"
@@ -213,6 +216,22 @@ class RemoteBuildGuardTests(unittest.TestCase):
             with self.subTest(args=args):
                 result = self.run_guard("build", *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_overlay_arguments_preserve_cargo_boundary(self):
+        """Forward every argument exactly once without an empty option on macOS."""
+        cargo = ("test", "--lib", "--", "one test")
+        for overlay in (
+            (),
+            ("--base", "HEAD", "--clean-overlay", "--no-overlay", "--source-content-receipt"),
+            ("--overlay-path", "file with spaces"),
+        ):
+            with self.subTest(overlay=overlay):
+                result = self.run_guard(*overlay, "--", *cargo)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    result.stdout.split("\0"),
+                    ["exec", "--require-remote", *overlay, "--", "cargo", *cargo, ""],
+                )
 
     def test_quiet_window_guard_remains_present(self):
         """Allow focused library tests and reject binary builds during a quiet window."""

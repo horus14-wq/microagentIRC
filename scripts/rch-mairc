@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Submit one Cargo job to the shared worker. Pass RCH overlay flags before --.
 set -euo pipefail
-overlay=()
+# Bash 3.2 on macOS treats an empty array expansion as unset under -u.
+# The two mandatory arguments keep this array populated without a placeholder.
+rch_args=(exec --require-remote)
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --base|--overlay-path) overlay+=("$1" "${2:?missing value}"); shift 2 ;;
-    --clean-overlay|--no-overlay|--source-content-receipt) overlay+=("$1"); shift ;;
+    --base|--overlay-path) rch_args+=("$1" "${2:?missing value}"); shift 2 ;;
+    --clean-overlay|--no-overlay|--source-content-receipt) rch_args+=("$1"); shift ;;
     --) shift; break ;;
     *) break ;;
   esac
@@ -56,4 +58,4 @@ export RCH_ENV_ALLOWLIST=RUSTC_WRAPPER,KACHE_CONFIG,CARGO_INCREMENTAL
 if [[ " $* " == *" --release "* || ${MAIRC_COLD:-0} == 1 ]]; then
   export CARGO_INCREMENTAL=0
 fi
-exec rch exec --require-remote "${overlay[@]}" -- cargo "$@"
+exec rch "${rch_args[@]}" -- cargo "$@"

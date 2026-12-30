@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: a5234cc79d7b18d2193f58910f9b31bb475f657e
+last_checked_commit: 854293c2abfaba182b659cef335e63db384bf940
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -16,6 +16,7 @@ sources:
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
+  - { id: rch, resource: ../../scripts/rch-mairc, title: "Remote Cargo wrapper" }
   - { id: task, resource: ../../Taskfile.yml, title: "Taskfile.yml" }
   - { id: ci, resource: ../../.github/workflows/ci.yml, title: "CI workflow" }
   - { id: release, resource: ../../.github/workflows/release.yml, title: "Release workflow" }
@@ -107,6 +108,10 @@ The regular Rust suite uses local sockets and a SOCKS fixture.[^proof]
 
 The contributor tasks are `task check`, `task build`, `task test`, `task sdk` and `task process`. The check covers formatting, workspace Clippy with warnings denied, Rust tests and the wiki validator. On the shared build host, use `scripts/rch-mairc` for compilation and tests and `scripts/clippy-mairc` for Clippy.[^task][^wiki]
 
+The wrapper requires remote execution even with no overlay options.
+Put any overlay options before `--` and Cargo arguments after it. The
+wrapper preserves spaces in paths and test names on Linux and macOS.[^rch]
+
 ## Unit tests
 
 Rust unit tests live beside their modules. Store tests use isolated databases and daemon HTTP tests cover protocol and delivery. Shared cases live under `testdata/vectors`. Run the workspace suite with `task test`.[^task]
@@ -195,6 +200,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 
 [^rust]: [Rust toolchain](../../rust-toolchain.toml)
 [^cargo]: [Cargo.toml](../../Cargo.toml)
+[^rch]: [Remote Cargo wrapper](../../scripts/rch-mairc)
 [^task]: [Taskfile.yml](../../Taskfile.yml)
 [^ci]: [CI workflow](../../.github/workflows/ci.yml)
 [^release]: [Release workflow](../../.github/workflows/release.yml)
