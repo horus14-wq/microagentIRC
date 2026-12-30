@@ -159,7 +159,6 @@ with socket.socket(socket.AF_UNIX) as client:
         daemon = self.world.daemon
         daemon.kill()
         daemon.wait(timeout=5)
-        daemon.stderr.close()
         self.assertTrue(stat.S_ISSOCK(self.socket.lstat().st_mode))
         self.start()
         after = self.request({"op": "status"})
