@@ -1,0 +1,57 @@
+# Matched hook latency on loopback
+
+Use the three staged executables from the same release candidate on Linux or
+macOS. Run from the repository root with Python 3.11 or newer.
+
+```sh
+python3 scripts/federation/hook_latency.py \
+  --mairc /absolute/stage/mairc \
+  --maircd /absolute/stage/maircd \
+  --mairc-net /absolute/stage/mairc-net
+```
+
+The default is 30 samples per mode. Use `--samples 1` for fixture bring-up or
+20–50 samples for comparison. The script creates its own temporary homes,
+operator socket and network profiles. The local daemons and dedicated SOCKS
+simulator bind distinct non-default loopback ports. The simulator forwards only
+the enrolled fixture route to the disposable hub. No outside network or system
+Tor is needed.
+
+The local-only baseline and spoke use the same `mairc` executable, recipient
+seat string, empty stdin, `hook --client plain` invocation and hook settings.
+Each pair alternates which hook runs first. A baseline PM before and after the
+samples verifies the local seat can deliver real hook output. The samples are
+end-to-end subprocess timings, including startup and exit.
+
+- **Cold SOCKS handshake** starts a fresh local spoke service for every sample.
+  The simulator observes and holds its first SOCKS greeting before replying.
+  The private Unix socket must answer with the service ready and both Tor and
+  hub unavailable immediately before and after the hook. No stream may reach
+  the hub.
+- **Established disconnect** begins with an authenticated, ready spoke. The
+  simulator cuts the established stream and refuses every new dial. Sampling
+  begins only after both Tor and hub report unavailable through the ready
+  private socket and the proxy has no forwarded streams.
+- **Buffered DM visibility** uses the established route before the disconnect.
+  The timer starts when the sender receives `sent` for a unique private
+  fixture marker. The first recipient hook containing exactly its expected PM
+  line ends the measurement. The runner waits 50 ms after each completed empty
+  probe, so visibility includes polling and subprocess time. Only one message
+  is outstanding per sample. A failed send or probe aborts this stage to
+  prevent stale markers from affecting later samples.
+
+The JSON includes binary SHA-256 digests, per-mode attempts, successes,
+timeouts and failures, plus nearest-rank p50, p95, p99 and maximum in
+milliseconds for successful observations. Empty-hook success is a zero exit
+with empty stdout and stderr while the fixture state is verified. The
+configured internal hook timeout is 250 ms. The CLI's silent fallback for an
+internal timeout is indistinguishable from empty output, so the timeout counts
+cover the three-second subprocess limit and the ten-second delivery deadline.
+The report includes no hook output, marker text, credentials, addresses or file
+paths. Exit code 1 indicates incomplete samples, failed controls or unexpected
+results. Successful completion confirms the fixture conditions and sample
+accounting.
+
+The paired live Tor runner supplies separate evidence for actual Tor transport
+and time to first delivery after reconnect. This loopback result measures local
+work and the SOCKS-facing states under repeatable conditions.
