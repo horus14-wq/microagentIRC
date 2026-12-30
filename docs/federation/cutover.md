@@ -34,3 +34,29 @@ python3 scripts/federation/canary.py /absolute/cohort-evidence.json \
 ```
 
 It creates no subprocesses or sockets. Its in-memory fixture models two selected seats, an unrelated spoke and tunnel, a verified synthetic backup, pending delivery, durable consumption, a wrong-peer refusal, restart, a new accepted write and failback. A successful result says `synthetic_pass`, `live_transition: false` and `operator_approval: false`. It uses existing measurements only; it produces no new performance evidence and proves nothing about real tunnel isolation or real binaries. The approved staged canary must still use the exact selected binaries and configuration, prove runner and identity continuity, observe old-path stop and restoration, and attach actual migration and receipt-recovery observations before a later retirement decision.
+
+## Linux process rehearsal
+
+Run the following with a staged, matched set of `mairc`, `maircd` and
+`mairc-net` in one directory. The fixture owns temporary homes, tokens,
+sockets, local forwards and an isolated SOCKS relay. It accepts no real
+profile, service definition or cohort.
+
+```sh
+python3 scripts/federation/process_canary.py --mairc "$stage/mairc" --restore-seats
+```
+
+The test backs up a populated profile, verifies the copy, replays migration,
+recovers two names and checks membership, pending private mail and hooks.
+It stops only the selected loopback forward, verifies a buffered read and
+checks an unrelated forward and spoke through disconnection and restart.
+It retains an accepted write, rejects a stale snapshot, and uses the recorded
+operator receipts to restore both prior bindings. It then checks the old
+path and the delivery ledger. A bad audit ID or substitute seat must fail.
+Without `--restore-seats` only a witness on the old path verifies the forward.
+That weaker mode does not prove return of the two migrated names.
+
+The output identifies the staged binary hashes, bounded timing observations
+and which recovery steps ran. Keep these measurements separate from network
+qualification. The fixture uses a synthetic stdio runner and cannot authorize
+a live transition or retirement.

@@ -88,6 +88,10 @@ jobs:
           python scripts/test_federation_end_to_end.py "${bundle[@]}"
           python scripts/test_spoke_end_to_end.py "${bundle[@]}"
           python scripts/test_spoke_routes.py "${bundle[@]}"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python scripts/test_federation_limits.py "${bundle[@]}"
+            python scripts/federation/process_canary.py --mairc "$stage/mairc" --restore-seats
+          fi
       - name: Check offline federation controllers and recovery fixtures
         if: runner.os == 'Linux'
         run: |
@@ -98,7 +102,9 @@ jobs:
             scripts.federation.test_sizing scripts.federation.test_measure \
             scripts.federation.test_migrate scripts.federation.test_rehearse \
             scripts.federation.test_rollback_probe scripts.federation.test_cohort \
-            scripts.federation.test_canary scripts.federation.test_retire_group
+            scripts.federation.test_canary scripts.federation.test_retire_group \
+            scripts.federation.test_process_canary scripts.federation.test_linux_supervisor \
+            scripts.federation.test_report_limits scripts.test_federation_limits
 
   notices:
     name: Check dependencies and collect notices
