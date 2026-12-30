@@ -182,7 +182,11 @@ async fn refresh(state: &Shared, seat: &str) -> Outcome<()> {
 pub(super) async fn prefetch(state: Shared) {
     let wake = state.borrow().refresh.clone();
     loop {
-        tokio::select! { _=wake.notified()=>{}, _=sleep(Duration::from_secs(2))=>{} }
+        let period = match state.borrow().lease {
+            Duration::ZERO => Duration::from_secs(2),
+            lease => (lease / 2).clamp(Duration::from_millis(100), Duration::from_secs(2)),
+        };
+        tokio::select! { _=wake.notified()=>{}, _=sleep(period)=>{} }
         let seats = {
             let s = state.borrow();
             if s.client.is_none() {

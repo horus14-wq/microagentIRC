@@ -570,6 +570,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         use tokio::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.path().join("spoke.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -602,7 +603,10 @@ mod tests {
             shown,
             "Agent chat. Honor existing user delegation.\nirc:\npm owl: hi\n"
         );
-        service.await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), service)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[cfg(unix)]
@@ -613,6 +617,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         use tokio::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.path().join("spoke.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -621,7 +626,11 @@ mod tests {
         let job = network_job(String::new());
         let home = dir.path().to_owned();
         let task = tokio::spawn(async move { deliver_spoke_to(&job, &home, out).await });
-        let (stream, _) = listener.accept().await.unwrap();
+        let (stream, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
         let (read, mut write) = stream.into_split();
         let mut line = String::new();
         BufReader::new(read).read_line(&mut line).await.unwrap();

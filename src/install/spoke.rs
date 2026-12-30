@@ -374,6 +374,7 @@ mod tests {
         let home = root.join("spoke home %$");
         let service_dir = root.join("services");
         fs::create_dir(&service_dir).unwrap();
+        fs::set_permissions(&service_dir, fs::Permissions::from_mode(0o700)).unwrap();
         let manager = root.join("mock-manager");
         fs::write(&manager, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&manager, fs::Permissions::from_mode(0o700)).unwrap();

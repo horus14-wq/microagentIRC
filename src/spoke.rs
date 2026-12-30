@@ -338,6 +338,7 @@ mod tests {
     #[tokio::test]
     async fn reconnect_and_session_survive_late_service_start() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(dir.path().join("spoke"), "").unwrap();
         assert!(configured(dir.path()));
         let (mut client_in, shim_in) = tokio::io::duplex(4096);
@@ -397,13 +398,20 @@ mod tests {
             assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["id"], id);
         }
         drop(client_in);
-        task.await.unwrap();
-        service.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), service)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
     async fn insecure_socket_and_oversized_frames_fail_closed() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.path().join("spoke.sock");
         let _listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();

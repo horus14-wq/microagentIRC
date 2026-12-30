@@ -314,12 +314,12 @@ async fn cmd_config(
             return 1;
         }
     };
-    // Like Go's runConfig closure: a hub setting means this machine's daemon is not the one to reload.
+    // Spoke profiles have no local HTTP daemon to reload.
     let mut maybe_reload = || {
         let p = p.clone();
         async move {
-            if let Ok(s) = config::load(&p.config)
-                && !s.hub.is_empty()
+            if crate::spoke::configured(&p.home)
+                || config::load(&p.config).is_ok_and(|s| !s.hub.is_empty())
             {
                 return Ok(());
             }
