@@ -745,6 +745,109 @@ mod tests {
     }
 
     #[test]
+    fn event_polls_do_not_consume_spoke_offers_or_advance_room_cursors() {
+        use crate::core::{Hub, Session, Settings};
+        use crate::mcp::events;
+
+        let mut db = fixture();
+        setup(&mut db);
+        migrate(&db).unwrap();
+        let grant = machine(&mut db, 0);
+        let bob = agent(&mut db, &grant, "primary-seat", "Bob");
+        agent(&mut db, &grant, "other-seat", "Carla");
+        let mentioned = message(&db, "Bob", "Hello Bob", None);
+        let plain = message(&db, "Bob", "quiet note", None);
+        message(&db, "Carla", "Bob private for Carla", None);
+        db.execute("UPDATE agent_room SET cursor=44 WHERE name='Bob'", [])
+            .unwrap();
+        let mut hub = Hub::new(db, Settings::default());
+        hub.now = NOW;
+        let offer = read(&mut hub.db, &grant, NOW, None);
+        let position = offer.position.as_deref().unwrap();
+        assert_eq!(offer.items.len(), 2);
+        let session = Session {
+            name: "Bob".into(),
+            seat: bob.hub_seat,
+            ..Default::default()
+        };
+        let poll = |hub: &mut Hub, params: &[u8]| -> serde_json::Value {
+            serde_json::from_slice(&events::poll(hub, &session, b"1", params)).unwrap()
+        };
+        let filter = br#"{"name":"mairc.pm","cursor":"0","arguments":{"mention":true}}"#;
+        let first = poll(&mut hub, filter);
+        let events = first["result"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["data"]["text"], "Hello Bob");
+        let next = serde_json::json!({"name":"mairc.pm", "cursor":first["result"]["cursor"],
+                                     "arguments":{"mention":true}});
+        assert!(
+            poll(&mut hub, &serde_json::to_vec(&next).unwrap())["result"]["events"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let all = poll(&mut hub, br#"{"name":"mairc.pm","cursor":"0"}"#);
+        let all = all["result"]["events"].as_array().unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(
+            all.iter()
+                .all(|event| event["data"]["text"] != "Bob private for Carla")
+        );
+        assert_eq!(pending(&hub.db, "Bob"), 2);
+        assert_eq!(pending(&hub.db, "Carla"), 1);
+        assert_eq!(
+            hub.db
+                .query_row(
+                    "SELECT cursor FROM agent_room WHERE name='Bob'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            44
+        );
+        let resumed = read(&mut hub.db, &grant, NOW, Some(position));
+        assert_eq!(resumed.position.as_deref(), Some(position));
+        assert_eq!(
+            resumed
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            [mentioned.as_str(), plain.as_str()]
+        );
+        let ids = [mentioned, plain];
+        assert_eq!(
+            ack(
+                &mut hub.db,
+                NOW + 1,
+                &grant.peer,
+                grant.generation,
+                "primary-seat",
+                position,
+                &ids
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            ack(
+                &mut hub.db,
+                NOW + 2,
+                &grant.peer,
+                grant.generation,
+                "primary-seat",
+                position,
+                &ids
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(pending(&hub.db, "Bob"), 0);
+        assert_eq!(pending(&hub.db, "Carla"), 1);
+        assert!(read(&mut hub.db, &grant, NOW + 2, None).items.is_empty());
+    }
+
+    #[test]
     fn restart_expiry_and_reapproval_never_consume_stale_offers() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hub.db");
