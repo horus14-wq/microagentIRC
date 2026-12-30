@@ -4,13 +4,14 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 9dda93769cc6b5fb458df8f9b57cde1d5a0186a2
+last_checked_commit: a5234cc79d7b18d2193f58910f9b31bb475f657e
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
   - { id: rollout, resource: ../federation/rollout-status.md, title: "Federation rollout record" }
   - { id: capacity, resource: ../federation/capacity-results.md, title: "Controlled Linux measurements" }
+  - { id: upgrade, resource: ../federation/upgrade-rehearsal.md, title: "Staged upgrade and rollback rehearsal" }
   - { id: cutover, resource: ../federation/cutover.md, title: "Staged canary" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
@@ -83,6 +84,9 @@ The [repeat with a longer stream opening budget](../federation/paired-hubs.md#re
 verified four messages per direction and restart on the same binaries
 used for the [upgrade rehearsal](../federation/upgrade-rehearsal.md#repeat-after-spoke-recovery-changes).
 The cause of an earlier acceptance timeout remains unresolved.[^paired-hubs]
+
+Keep the rehearsal root private. The upgrade checks reject redirected
+profile and restore paths and linked SQLite files before recovery.[^upgrade]
 
 ## Toolchain
 
@@ -218,6 +222,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../protocol.md)
+[^upgrade]: [Staged upgrade and rollback rehearsal](../federation/upgrade-rehearsal.md)
 [^cutover]: [Staged canary](../federation/cutover.md)
 [^rollout]: [Federation rollout record](../federation/rollout-status.md)
 [^capacity]: [Controlled Linux measurements](../federation/capacity-results.md)

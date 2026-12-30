@@ -63,7 +63,7 @@ class RehearsalGuards(unittest.TestCase):
         """Make an automatically removed synthetic test directory."""
         temp = tempfile.TemporaryDirectory(prefix="mairc-rehearsal-unit-")
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
 
     def test_receipts_require_matching_sha_tree_and_success(self):
         """Missing, duplicate, mismatched and failed receipts cannot authorize a run."""
@@ -211,6 +211,64 @@ class RehearsalGuards(unittest.TestCase):
         (home / "mairc.db").write_bytes(b"not a database")
         with self.assertRaises(sqlite3.DatabaseError):
             rehearse.inspect_db(home)
+
+    def test_inspection_refuses_linked_database_and_sidecars(self):
+        """Never copy another profile's database or journal through a link."""
+        home = self.root / "home"
+        home.mkdir()
+        other = self.root / "neighbor.db"
+        with closing(sqlite3.connect(other)) as db, db:
+            db.execute("CREATE TABLE sample(id INTEGER PRIMARY KEY)")
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            if suffix and not (home / "mairc.db").exists():
+                (home / "mairc.db").write_bytes(other.read_bytes())
+            source = home / ("mairc.db" + suffix)
+            for link in (source.symlink_to, source.hardlink_to):
+                link(other)
+                with self.subTest(suffix=suffix, link=link.__name__), self.assertRaises(rehearse.Refusal):
+                    rehearse.inspect_db(home)
+                source.unlink()
+
+    def test_startup_probe_checks_the_source_before_copying(self):
+        """A linked source must not be followed into the startup-failure fixture."""
+        root = self.root / "rehearsal"
+        profile = root / "home"
+        profile.mkdir(parents=True)
+        neighbor = self.root / "neighbor"
+        neighbor.write_bytes(b"fixture")
+        (profile / "linked").symlink_to(neighbor)
+        hub = SimpleNamespace(name="a", world=SimpleNamespace(home=profile))
+        candidate = {"maircd":root / "maircd", "mairc-net":root / "mairc-net"}
+        with patch.object(rehearse.shutil, "copytree", side_effect=AssertionError("copy")), \
+                self.assertRaises(rehearse.Refusal):
+            rehearse.fail_startup(root, hub, candidate)
+
+    def test_migration_helpers_refuse_paths_outside_the_rehearsal(self):
+        """Reject external inputs and redirected destinations before launching any helper."""
+        root = self.root / "rehearsal"
+        profile, snapshot = root / "home", root / "snapshot"
+        profile.mkdir(parents=True)
+        snapshot.mkdir()
+        neighbor = self.root / "neighbor"
+        neighbor.mkdir()
+        outside = neighbor / "net"
+        outside.write_bytes(b"fixture")
+        link = root / "link"
+        link.symlink_to(neighbor, target_is_directory=True)
+        (root / "snapshot-restored").symlink_to(neighbor, target_is_directory=True)
+        with patch.object(rehearse.subprocess, "run", side_effect=AssertionError("child")):
+            for path in (neighbor, link, root):
+                with self.assertRaises(rehearse.Refusal):
+                    rehearse.verify_snapshot(root, path)
+                with self.assertRaises(rehearse.Refusal):
+                    rehearse.reject_unsafe_restore(root, path, snapshot)
+                with self.assertRaises(rehearse.Refusal):
+                    rehearse.reject_unsafe_restore(root, profile, path)
+            with self.assertRaises(rehearse.Refusal):
+                rehearse.verify_snapshot(root, snapshot)
+            for path in (outside, link / "net"):
+                with self.assertRaises(rehearse.Refusal):
+                    rehearse.migrate(root, "verify", profile, snapshot, str(path))
 
     def test_continuity_is_pinned_before_candidate_processes_run(self):
         """A replacement before the prior-engine probe must not become the baseline."""

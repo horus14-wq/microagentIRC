@@ -183,12 +183,14 @@ def _extract(package, destination, required):
 @contextmanager
 def _profile_db(home):
     path = home / "mairc.db"
-    require(path.is_file(), "database unavailable")
+    require(not home.is_symlink() and os.path.lexists(path), "database unavailable")
     with tempfile.TemporaryDirectory(prefix="inspect-", dir=home.parent) as temporary:
         copy = Path(temporary)
         for suffix in ("", "-wal", "-shm", "-journal"):
             source = home / ("mairc.db" + suffix)
-            if source.exists():
+            if os.path.lexists(source):
+                info = source.lstat()
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "unsafe database file")
                 shutil.copy2(source, copy / source.name)
         with closing(sqlite3.connect((copy / "mairc.db").as_uri() + "?mode=rw", uri=True)) as db, db:
             yield db
@@ -265,9 +267,11 @@ async def stop_legacy(world):
 
 def tree_digest(root):
     """Fingerprint all regular profile bytes and modes while rejecting symlinks."""
+    require(not root.is_symlink() and root.is_dir(), "unsafe profile")
     output = hashlib.sha256()
     for path in sorted(root.rglob("*")):
-        require(not path.is_symlink() and (path.is_dir() or path.is_file()), "unsafe profile")
+        require(not path.is_symlink() and (path.is_dir() or (path.is_file() and path.stat().st_nlink == 1)),
+                "unsafe profile")
         output.update(str(path.relative_to(root)).encode() + b"\0")
         output.update(oct(path.stat().st_mode & 0o7777).encode() + b"\0")
         if path.is_file():
@@ -275,14 +279,25 @@ def tree_digest(root):
     return output.hexdigest()
 
 
+def _confine(root, *paths):
+    # The migration adapter also creates sibling locks, so the root itself
+    # cannot serve as a profile or recovery destination. New paths may be absent.
+    root = root.resolve(strict=True)
+    for raw in paths:
+        path = Path(raw)
+        require(path != root and path.is_relative_to(root) and path == path.resolve(), "unsafe profile")
+
+
 def migrate(root, operation, profile, snapshot, net, *, expect=True):
     """Run the fixed migration adapter with all mutable paths under the temporary root."""
     root = root.resolve(strict=True)
-    require(profile.resolve(strict=True).is_relative_to(root) and snapshot.resolve().is_relative_to(root), "unsafe profile")
+    _confine(root, profile, snapshot)
+    require(profile.is_dir(), "unsafe profile")
     script = SCRIPTS / "federation" / "migrate.py"
     require(script.is_file(), "migration adapter unavailable")
     args = [sys.executable, str(script), operation, "--profile", str(profile), "--snapshot", str(snapshot)]
     if operation in ("migrate", "verify"):
+        _confine(root, net)
         args += ["--net-executable", str(net)]
     if operation == "migrate":
         args += ["--display", "StageHub"]
@@ -298,6 +313,7 @@ def verify_snapshot(root, snapshot):
     """Verify and materialize a snapshot only under the rehearsal root."""
     script = SCRIPTS / "federation" / "migrate.py"
     restored = root / (snapshot.name + "-restored")
+    _confine(root, snapshot, restored)
     env = {key:os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
     env.update(HOME=str(root), USERPROFILE=str(root), APPDATA=str(root), LOCALAPPDATA=str(root),
                TMPDIR=str(root), TEMP=str(root), TMP=str(root))
@@ -315,8 +331,10 @@ def fail_startup(root, hub, candidate):
     """Inject an invalid operator socket path against an isolated profile copy."""
     from parity import child_env
     profile = root / ("startup-failure-" + hub.name)
-    shutil.copytree(hub.world.home, profile, symlinks=False)
     operator = root / ("fault-operator-" + hub.name)
+    _confine(root, hub.world.home, profile, operator, candidate["maircd"], candidate["mairc-net"])
+    tree_digest(hub.world.home)
+    shutil.copytree(hub.world.home, profile, symlinks=False)
     operator.mkdir(mode=0o700)
     credential = operator / "credential"
     credential.write_text("temporary startup failure credential")
@@ -336,6 +354,7 @@ def fail_startup(root, hub, candidate):
 def reject_unsafe_restore(root, profile, snapshot):
     """Refuse restoring a stale snapshot after the candidate accepted newer work."""
     destination = root / (snapshot.name + "-unsafe-restore")
+    _confine(root, profile, snapshot, destination)
     env = {key:os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
     env.update(HOME=str(root), USERPROFILE=str(root), APPDATA=str(root), LOCALAPPDATA=str(root),
                TMPDIR=str(root), TEMP=str(root), TMP=str(root))
@@ -428,8 +447,10 @@ async def run_profiles(root, prior, candidate):
                 # The prior engine is untrusted for forward compatibility. Probe a
                 # complete copy before allowing it near the retained current home.
                 probe = root / ("prior-probe-" + hub.name)
+                _confine(root, probe, hub.world.home, prior)
+                before_probe = tree_digest(hub.world.home)
                 shutil.copytree(hub.world.home, probe, symlinks=False)
-                require(tree_digest(probe) == tree_digest(hub.world.home), "prior probe copy differs")
+                require(tree_digest(probe) == before_probe, "prior probe copy differs")
                 hub.rollback_fingerprint = federation_fingerprint(hub.world.home)
                 hub.world.home = probe
                 hub.world.use(Bins(*(str(prior),) * 4), "rollback")
