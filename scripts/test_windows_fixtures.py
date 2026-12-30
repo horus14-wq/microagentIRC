@@ -1,7 +1,10 @@
 """Check stage selection without executing Windows binaries or opening sockets."""
 
+import asyncio
+from contextlib import closing
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -79,6 +82,54 @@ class WindowsFederationPorts(unittest.IsolatedAsyncioTestCase):
                 patch.object(federation, "_reserve", side_effect=reserve), \
                 patch.object(federation, "_Hub", side_effect=hub), self.assertRaises(ReachedPrepare):
             await federation._exercise(Path("mairc.exe"), Path("fixture"))
+
+    async def test_network_probe_retries_and_closes(self):
+        """A cold listener is retried and the successful connection is promptly closed."""
+        writer = SimpleNamespace(close=unittest.mock.Mock(), wait_closed=AsyncMock())
+        connection = AsyncMock(side_effect=[OSError("private detail"), (None, writer)])
+        process = SimpleNamespace(returncode=None, wait=AsyncMock(side_effect=TimeoutError))
+        with patch.object(federation.asyncio, "open_connection", connection):
+            await federation._wait_network(process, 12345)
+        self.assertEqual(connection.await_count, 2)
+        process.wait.assert_awaited_once_with()
+        writer.close.assert_called_once_with()
+        writer.wait_closed.assert_awaited_once_with()
+
+    async def test_network_probe_timeout_and_exit_are_sanitized(self):
+        """Cold-start exhaustion and process exit produce only fixed messages."""
+        with patch.object(federation.asyncio, "open_connection", new_callable=AsyncMock,
+                          side_effect=OSError("secret")):
+            with self.assertRaisesRegex(RuntimeError, "^Windows federation network listener not ready$"):
+                await federation._wait_network(SimpleNamespace(returncode=None, wait=asyncio.Event().wait),
+                                               12345, 0.001)
+        with self.assertRaisesRegex(RuntimeError, "^Windows federation daemon exited at startup$"):
+            await federation._wait_network(SimpleNamespace(returncode=1), 12345)
+
+    async def test_send_timeout_reports_only_bounded_metrics(self):
+        """A failed acceptance exposes counts, never the message identifier or private data."""
+        with TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            message_id = "a" * 32
+            with closing(sqlite3.connect(home / "mairc.db")) as db, db:
+                db.execute("CREATE TABLE federation_outbox (id TEXT, attempts INTEGER, possible_delivery INTEGER)")
+                db.execute("INSERT INTO federation_outbox VALUES (?, ?, ?)", (message_id, 10000, 1))
+            async def tool(name, **_args):
+                if name == "irc_send":
+                    return "queued " + message_id
+                await asyncio.Event().wait()
+                return "queued"
+            source = SimpleNamespace(tool=tool, local=SimpleNamespace(home=home))
+            target = SimpleNamespace(alias="private-alias")
+            proxy = SimpleNamespace(seen=[federation._host("a"), federation._host("b"),
+                                         federation._host("b"), "private-host"])
+            timeout = asyncio.timeout
+            with patch.object(federation.asyncio, "timeout", side_effect=lambda _: timeout(0.001)):
+                with self.assertRaises(RuntimeError) as failure:
+                    await federation._send(source, "private-sender", target, "private-recipient", proxy)
+            self.assertEqual(str(failure.exception),
+                             "fixture delivery timed out: attempts=9999 possible_delivery=1 route_a=1 route_b=2")
+            self.assertEqual(federation._outbox_counts(home, "missing"), ("unknown", "unknown"))
+            self.assertEqual(federation._outbox_counts(home / "missing", message_id), ("unknown", "unknown"))
 
 
 if __name__ == "__main__":

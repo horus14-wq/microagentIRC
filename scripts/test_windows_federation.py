@@ -3,13 +3,14 @@
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, closing
 import http.client
 import json
 from pathlib import Path
 import re
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,55 @@ def _reserve(stack):
     endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     endpoint.bind(("127.0.0.1", 0))
     return endpoint
+
+
+async def _watch(process):
+    """Notice a daemon exit immediately between bounded readiness probes."""
+    try:
+        await asyncio.wait_for(process.wait(), timeout=0.1)
+    except TimeoutError:
+        return
+    raise RuntimeError("Windows federation daemon exited during probe")
+
+
+async def _wait_network(process, port, timeout_s=30):
+    """Wait for the owned loopback listener, closing each probe before pairing."""
+    try:
+        async with asyncio.timeout(timeout_s):
+            while True:
+                _check(process.returncode is None, "Windows federation daemon exited at startup")
+                try:
+                    _, writer = await asyncio.open_connection("127.0.0.1", port)
+                except OSError:
+                    await _watch(process)
+                    continue
+                writer.close()
+                await writer.wait_closed()
+                return
+    except TimeoutError:
+        raise RuntimeError("Windows federation network listener not ready") from None
+
+
+def _outbox_counts(home, message_id):
+    """Read only bounded, non-identifying fields from the disposable queue."""
+    try:
+        uri = (home / "mairc.db").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.1)) as db:
+            row = db.execute("SELECT attempts, possible_delivery FROM federation_outbox WHERE id = ?",
+                             (message_id,)).fetchone()
+        if row is not None and type(row[0]) is int and row[0] >= 0 and row[1] in (0, 1):
+            return str(min(row[0], 9999)), str(row[1])
+    except (OSError, sqlite3.Error, ValueError):
+        pass
+    return "unknown", "unknown"
+
+
+def _timeout_diagnostic(home, message_id, proxy):
+    attempts, possible = _outbox_counts(home, message_id)
+    a = min(proxy.seen.count(_host("a")), 9999)
+    b = min(proxy.seen.count(_host("b")), 9999)
+    return (f"fixture delivery timed out: attempts={attempts} possible_delivery={possible} "
+            f"route_a={a} route_b={b}")
 
 
 class _Hub:
@@ -89,9 +139,11 @@ class _Hub:
                     try:
                         raw = await asyncio.to_thread(pid.read_text, encoding="ascii")
                     except FileNotFoundError:
+                        await _watch(process)
                         continue
                     if raw.strip() == str(process.pid):
                         break
+                    await _watch(process)
                 status = await self.admin("status")
                 _check(status.get("state") == "disabled", "new Windows hub was already initialized")
             yield
@@ -166,15 +218,20 @@ class _Hub:
         return await asyncio.to_thread(self._call, tool_name, args)
 
 
-async def _send(source, sender, target, receiver):
+async def _send(source, sender, target, receiver, proxy):
     queued = await source.tool("irc_send", to=f"{receiver}@{target.alias}", text="fixture delivery")
     _check(re.fullmatch(r"queued [0-9a-f]{32}", queued), "paired send produced no queue ID")
-    async with asyncio.timeout(35):
-        while True:
-            outcome = await source.tool("irc_dm_status", id=queued[7:])
-            if outcome == "accepted":
-                break
-            _check(outcome == "queued", "fixture delivery ended without acceptance")
+    try:
+        async with asyncio.timeout(35):
+            while True:
+                outcome = await source.tool("irc_dm_status", id=queued[7:])
+                if outcome == "accepted":
+                    break
+                _check(outcome == "queued", "fixture delivery ended without acceptance")
+                await _watch(source.process)
+    except TimeoutError:
+        diagnostic = await asyncio.to_thread(_timeout_diagnostic, source.local.home, queued[7:], proxy)
+        raise RuntimeError(diagnostic) from None
     expected = f"pm {sender} [hub {source.identity['handle']}]: fixture delivery"
     _check(await target.tool("irc_read") == expected, "remote PM lost its origin or was duplicated")
     _check(await target.tool("irc_read") == "nothing new", "remote PM was delivered twice")
@@ -194,6 +251,8 @@ async def _exercise(binary, root):
                 proxy.targets[_host(node.label)] = transport.getsockname()[1]
                 await node.prepare(http.getsockname()[1])
                 await owned.enter_async_context(node.running(http, transport, address))
+            for node, _, _ in listeners:
+                await _wait_network(node.process, proxy.targets[_host(node.label)])
         await a.initialize(b)
         await b.initialize(a)
         _check(a.peer != b.peer and a.identity["hub_id"] != b.identity["hub_id"], "hub identities collided")
@@ -201,8 +260,8 @@ async def _exercise(binary, root):
         await b.pair(a)
         for hub, name in [(a, "Alice"), (b, "Bob")]:
             _check(await hub.tool("irc_name", name=name) == f"you are {name}", "seat claim failed")
-        await _send(a, "Alice", b, "Bob")
-        await _send(b, "Bob", a, "Alice")
+        await _send(a, "Alice", b, "Bob", proxy)
+        await _send(b, "Bob", a, "Alice", proxy)
         _check(set(proxy.seen) == set(proxy.targets), "both pinned loopback routes must be used")
         await a.admin("revoke", hub_id=b.identity["hub_id"])
         _check((await a.admin("status"))["pairs"][0]["state"] == "revoked", "pair revocation failed")

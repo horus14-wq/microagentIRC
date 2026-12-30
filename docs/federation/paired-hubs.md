@@ -98,11 +98,19 @@ dispatch and rejects remote clients. Administration, spoke traffic and
 the private controller use separate channels. Test with
 `python scripts/test_windows_federation.py --binary "$stage/mairc.exe"`
 on a native Windows runner. The test uses two disposable hubs and a
-loopback relay. A passed cross-target type check cannot qualify a deployment.
+loopback relay. It checks both child listeners before pairing. Its
+35-second loopback delivery deadline begins after a successful queue
+reply. A timeout reports bounded per-route proxy counts and, when
+available, the sender's attempt count and possible-delivery flag.
+These distinguish a missing dial from an unconfirmed exchange without
+printing peer names, credentials, message identifiers or bodies. A
+passed cross-target type check cannot qualify a deployment.
 
 ## Process boundary
 
-The supervised child inherits a private stdin and stdout pipe pair. Its command
+The daemon clears the networking child's inherited environment. On Windows
+it supplies only the system-provided `SystemRoot` for Windows network
+providers. The supervised child inherits a private stdin and stdout pipe pair. Its command
 line is fixed by the operator. There is no public TCP method for supplying an
 authenticated peer. Network deadlines and the SQLite owner run independently.
 The daemon alone reads message state, owns receipts, approves routes and commits

@@ -6,21 +6,39 @@
 //! distinguishes a connected pipe from a closing pipe with unread bytes.
 
 use super::{BufReader, Channel, Command};
+use std::ffi::OsString;
 use std::io::pipe;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
+use std::path::PathBuf;
 use tokio::fs::File;
 use windows_sys::{
     Wdk::Storage::FileSystem::{
         FILE_PIPE_CONNECTED_STATE, FILE_PIPE_LOCAL_INFORMATION, FilePipeLocalInformation,
         NtQueryInformationFile,
     },
-    Win32::System::IO::IO_STATUS_BLOCK,
+    Win32::System::{IO::IO_STATUS_BLOCK, SystemInformation::GetSystemWindowsDirectoryW},
 };
 
 /// Parent writer with writes dispatched through Tokio's blocking pool.
 pub(super) type ChildStdin = File;
 /// Parent reader with reads dispatched through Tokio's blocking pool.
 pub(super) type ChildStdout = File;
+
+// Winsock provider paths can reference %SystemRoot%. Keep the clean
+// environment and supply only the system directory obtained from Windows.
+fn system_root() -> Result<PathBuf, ()> {
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: Windows receives a writable buffer with capacity in UTF-16
+    // code units. A successful return excludes the trailing NUL.
+    let len = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    let len = len as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err(());
+    }
+    let path = PathBuf::from(OsString::from_wide(&buffer[..len]));
+    path.is_absolute().then_some(path).ok_or(())
+}
 
 /// Give the child only its reader and writer and drop our copies on return.
 pub(super) fn spawn(mut command: Command) -> Result<Channel, ()> {
@@ -29,6 +47,7 @@ pub(super) fn spawn(mut command: Command) -> Result<Channel, ()> {
     let (reader, output) = pipe().map_err(|_| ())?;
     let (input, writer) = pipe().map_err(|_| ())?;
     let child = command
+        .env("SystemRoot", system_root()?)
         .stdin(reader)
         .stdout(writer)
         .spawn()

@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: f74ba4e78b6ed075aea082b2fc9453c71b419d7a
+last_checked_commit: 11f2de9c58311eff205c218f6886cfbd72915f2f
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-30 — Windows network child startup
+
+Documented the minimal Windows environment and listener checks for paired hubs.[^validator]
 
 ## 2026-12-30 — Offline controller dependencies
 
