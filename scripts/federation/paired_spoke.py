@@ -271,19 +271,24 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
             for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
                 records = []
                 overhead = []
+                barriers = []
                 classes = {key:0 for key in ("buffered", "hub_fetch", "mixed", "unclassified", "reference")}
                 if operation in ("read_buffered", "read_hub"):
                     event("read_workload", transport=mode, operation=operation,
                           schedule="send_then_read" if operation == "read_buffered" else "concurrent_send_read",
-                          pacing_ms=pace_ms if operation == "read_buffered" else 0)
-                def primary(**fields):
+                          pacing_ms=pace_ms if operation == "read_buffered" else 0,
+                          before_send="irc_who" if operation == "read_hub" else "none")
+                def primary(*, preparing=False, **fields):
                     started = time.monotonic_ns()
                     try:
                         return measured(spoke, **fields)
                     except (paired_proof._Failure, OSError, ValueError) as error:
                         outcome = {"endpoint timed out":"timeout", "staging time limit reached":"missing"}.get(str(error), "error")
-                        records.append({"outcome":outcome,
-                                        "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
+                        sample = {"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)}
+                        if preparing:
+                            barriers.append(sample)
+                            sample = {"outcome":"missing", "elapsed_ms":0}
+                        records.append(sample)
                         raise
                 try:
                     for _ in range(samples):
@@ -292,6 +297,17 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
                             next_number += 1
                             started = time.monotonic_ns()
                             if operation == "read_hub":
+                                # A display report wakes a refresh that holds the seat
+                                # across ACK and prefetch. Wait behind that work using
+                                # a normal call on the same seat, on both paths. Keep
+                                # this preparation out of the read and roster timings.
+                                barrier, _ = primary(preparing=True, kind="who")
+                                barriers.append(barrier)
+                                if barrier["outcome"] != "ok":
+                                    records.append({"outcome":"missing", "elapsed_ms":0})
+                                    raise paired_proof._Failure("read preparation failed")
+                                budget()
+                                started = time.monotonic_ns()
                                 # The endpoints are independent. Overlap the ordinary
                                 # send and read so background prefetch need not always
                                 # win the controller's cross-host round trip. A race
@@ -345,6 +361,8 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
                     data[mode, operation] = summary
                     event("sample", transport=mode, operation=operation, **summary)
                     event("controller_overhead", transport=mode, operation=operation, **summarize(overhead))
+                    if operation == "read_hub":
+                        event("read_preparation", transport=mode, operation="who", **summarize(barriers))
                     if operation in ("read_buffered", "read_hub"):
                         event("read_classification", transport=mode, operation=operation, **classes)
             if mode == "tor":

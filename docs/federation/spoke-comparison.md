@@ -22,7 +22,7 @@ enrolled and HTTPS homes do not share configuration or credentials.
 
 The report contains attempted and successful counts, p50, p95 and p99 for successful calls, errors, timeouts, missing deliveries and unclassified reads. Every unsuccessful or unclassified attempt stays in the error-rate denominator. Calls use equal-sized synthetic payloads, one hub and one recipient per path, and the controller drains the hub inbox after each send. It samples the first send after initialization separately from warm calls, also records initial spoke connection time, an empty hook before the service starts, disconnected-Tor hooks, local hooks, and up to three restart-to-first-delivery attempts. Initialization has already established the circuit, so this first send is not a cold-circuit send. The service-not-started hook is a fail-closed cold-start observation, not a measurement with a running service on a fresh circuit. For each sample class, `controller_overhead` reports the control-channel round trip less the endpoint's locally timed operation. It includes controller and SSH framing plus diagnostic reads, and is not a measurement of Tor network overhead by itself.
 
-For each read workload a hub sends a distinct synthetic DM and the spoke makes one normal `irc_read`. For `read_buffered` the controller waits for the send and the configured pacing interval before starting the read. For `read_hub` the two controllers start their calls concurrently, reducing the head start for prefetch. The read can still race ahead of the send or find data already buffered. Both paths use the same scheduling policy. Each `read_workload` entry records the chosen schedule and interval. The isolated `mairc-net spoke` child alone receives `MAIRC_STAGE_READ_METRICS=1`. A same-user local diagnostic returns a sequence and whether that read delivered a prefetch-buffered DM or requested a delivery refresh. The controller accepts a Tor classification only when the sequence advanced exactly once and the expected DM appeared. A read that satisfies both flags is `mixed`, not attributed to either exclusive latency cohort. Missing, mixed, wrong-class and unavailable-diagnostic attempts remain in the attempted count; a missing DM is drained before the next attempt, or the run stops. Every read still makes an MCP request to the issuing hub for room state, including a buffered-delivery read. `--buffer-pace-ms` applies the same bounded workload pacing on both paths to create opportunities for prefetch; pacing is not evidence that buffering occurred. HTTPS reference reads are labeled `reference` because the legacy client has no equivalent diagnostic. Do not treat them as independently observed cache classifications.
+For each read workload a hub sends a distinct synthetic DM and the spoke makes one normal `irc_read`. For `read_buffered` the controller waits for the send and the configured pacing interval before starting the read. For `read_hub` a successful display report can wake a background refresh that holds the seat through acknowledgment and prefetch. Both transports first call `irc_who` on the same seat to let this work finish. The controller reports those calls in `read_preparation`, outside the timed read and roster samples. A failed prerequisite stops the run and records the missing read. After this step the controllers start the send and read concurrently. The read can still race ahead of the send or find data already buffered. Both paths use the same scheduling policy. Each `read_workload` entry records the chosen schedule and interval. The isolated `mairc-net spoke` child alone receives `MAIRC_STAGE_READ_METRICS=1`. A same-user local diagnostic returns a sequence and whether that read delivered a prefetch-buffered DM or requested a delivery refresh. The controller accepts a Tor classification only when the sequence advanced exactly once and the expected DM appeared. A read that satisfies both flags is `mixed`, not attributed to either exclusive latency cohort. Missing, mixed, wrong-class and unavailable-diagnostic attempts remain in the attempted count; a missing DM is drained before the next attempt, or the run stops. Every read still makes an MCP request to the issuing hub for room state, including a buffered-delivery read. `--buffer-pace-ms` applies the same bounded workload pacing on both paths to create opportunities for prefetch; pacing is not evidence that buffering occurred. HTTPS reference reads are labeled `reference` because the legacy client has no equivalent diagnostic. Do not treat them as independently observed cache classifications.
 
 This topology has one hub, so its ordinary sends have no federated outbox ID or remote-hub acceptance state. Use the separately staged two-hub D14 proof for queue commit and acceptance timings. This procedure also does not establish supervisor restart, pending-inbox race, or production rollout criteria by itself.
 
@@ -30,7 +30,7 @@ The default is five samples per operation and ordinary runs are capped at 30. An
 
 Percentiles from the default short run are descriptive only. The comparator requires at least 1,000 successful observations in each cohort before applying provisional warm differences of HTTPS p95 plus 250 ms, p99 plus 750 ms, and 0.1 percentage points extra error or timeout rate. An extended run can still be insufficient because failures, missing deliveries and mixed or unclassified reads do not become successes. Record the executable digests, sample counts, host platform and network cohort, date, failures, observed bounds and unknowns alongside any evidence. The printed platform fields do not identify the hosts or record network conditions automatically.
 
-No results have been collected by this document. Treat untested platforms, the actual Tor supervisor behavior, the absence of a distinct direct HTTPS baseline, unavailable read diagnostics, mixed classifications, and any failed stage as unresolved. The limits are provisional and are not measured production guarantees.
+The observations below apply only to the staged Linux hosts. Untested platforms, actual Tor supervisor behavior, a distinct direct HTTPS baseline, unavailable read diagnostics, mixed classifications and any failed stage remain unresolved. The limits are provisional and are not measured production guarantees.
 
 ## Cold connection diagnostic, 30 December 2026
 
@@ -79,9 +79,7 @@ the second allowed 2,200 ms. Both used the original sequential read schedule.
 
 There were no reported tool timeouts or errors on the Tor leg. All ten
 attempts to observe a hub fetch instead found a prefetched message.
-Those attempts count as unclassified for the requested workload. The new
-concurrent schedule above addresses that race. No old samples count
-towards its measurements.
+Those attempts count as unclassified for the requested workload. The later trials below used concurrent send and read calls. Keep the measurements from each schedule separate.
 
 | Single observation | First trial | Second trial |
 | --- | ---: | ---: |
@@ -95,3 +93,37 @@ connection separately. Two observations cannot estimate a recovery p95
 or establish an approved operating limit. These trials do not supply a
 matched HTTPS baseline, local hook baseline on the same host, sustained
 recovery data or a qualified runner cohort. Keep each old path available.
+
+## Matched Linux pilot, 30 December 2026
+
+At `1f96b6a194fc93a7bec6e98ca4f34788fefd35ff` the Linux amd64 VPS and
+worker completed both paths with Tor 0.4.9.11 and the two-second HTTPS
+health deadline. A fresh client without authorization received SOCKS
+`0xf4` with zero application accepts. The authenticated spoke initially
+connected in 9.410 s. After restarting Tor the first delivered message
+took 10.549 s. The first send after setup took 1995.110 ms via Tor and
+274.442 ms via HTTPS over the SSH forward.
+
+This pilot used 2,600 ms of pacing for buffered delivery and concurrent
+send and read **without** a preparatory roster call for the hub fetch.
+Five attempts per cell had zero timeouts, errors and missing messages.
+The table gives p50 / p95 / p99 in milliseconds. The two tails equal the
+maximum. All five requested Tor fetches saw buffered messages instead.
+Those attempts remain unclassified, so the row has no Tor percentiles.
+
+| Operation | Tor | HTTPS via SSH |
+| --- | ---: | ---: |
+| Send | 816.553 / 1037.132 / 1037.132 | 276.977 / 278.621 / 278.621 |
+| Read without a new private delivery | 1649.439 / 2207.215 / 2207.215 | 278.239 / 280.129 / 280.129 |
+| Roster | 802.955 / 1634.091 / 1634.091 | 275.529 / 280.822 / 280.822 |
+| Buffered read workload | 1029.790 / 1408.712 / 1408.712 | 278.228 / 311.303 / 311.303 |
+| Hub fetch workload | Unknown, 0/5 classified | 279.223 / 287.859 / 287.859 |
+| Empty hook | 7.584 / 9.026 / 9.026 | 831.337 / 848.285 / 848.285 |
+
+Five local empty hooks on the spoke host measured 16.282 / 93.650 /
+93.650 ms. The corresponding observations before service start were
+8.316 / 21.134 / 21.134 ms and after disconnect were 7.241 / 7.756 /
+7.756 ms. The controls ran in different phases. This small sample does
+not establish a difference in hook startup cost. The observed warm tool
+tails already warrant investigation, but the sample floor also prevents
+a formal pass or miss. Retain the old route.

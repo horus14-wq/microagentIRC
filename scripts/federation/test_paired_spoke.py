@@ -148,6 +148,36 @@ class Controller(unittest.TestCase):
                              and item.get("transport") == "tor" and item.get("operation") == "read_buffered")
         self.assertEqual((buffer_sample["count"], buffer_sample["success"]), (2, 2))
         self.assertTrue(any(item.get("stage") == "missing_authorization_refused" for item in records))
+        for mode in ("tor", "https"):
+            preparation = next(row for row in records if row.get("stage") == "read_preparation"
+                               and row["transport"] == mode)
+            roster = next(row for row in records if row.get("stage") == "sample" and row.get("operation") == "who"
+                          and row["transport"] == mode)
+            self.assertEqual((preparation["success"], roster["count"]), (2, 2))
+        for index, (op, fields) in enumerate(spoke.calls):
+            if op == "measure" and fields.get("kind") == "read_once" and fields["number"] in (3, 4, 7, 8):
+                self.assertEqual(spoke.calls[index - 1], ("measure", {"kind":"who"}))
+
+    def test_failed_read_preparation_prevents_the_send_and_keeps_the_missing_sample(self):
+        """Preserve a failed prerequisite without inventing a successful read."""
+        class FailedPreparation(FakeEndpoint):
+            def call(self, operation, **fields):
+                if fields.get("kind") == "who" and any(f.get("kind") == "read_once" for _, f in self.calls):
+                    return {"outcome":"timeout", "elapsed_ms":12000}
+                return super().call(operation, **fields)
+
+        hub = FakeEndpoint("A")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaisesRegex(
+            paired_spoke.paired_proof._Failure, "read preparation failed"
+        ):
+            paired_spoke.exercise([hub, FailedPreparation("B")], DIGESTS, True, 1, "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        prep = next(row for row in rows if row.get("stage") == "read_preparation")
+        timed = next(row for row in rows if row.get("stage") == "sample" and row.get("operation") == "read_hub")
+        self.assertEqual((prep["timeouts"], timed["missing"], timed["success"]), (1, 1, 0))
+        self.assertEqual([f["number"] for op, f in hub.calls if op == "hub_send"], [1])
 
     def test_missing_reads_stay_in_denominator_and_are_drained(self):
         """Do not lose a missed expected message or infer its cache classification."""
