@@ -1,9 +1,12 @@
 """Smoke-test an unpacked MAIRC release in a disposable user home."""
 
+import argparse
 import http.client
 import json
 import os
 from pathlib import Path
+import re
+import signal
 import socket
 import subprocess
 import sys
@@ -33,68 +36,142 @@ def _discovered_version(port, hub):
         conn.close()
 
 
-def verify(binary, expected):
-    """Test the executable, embedded skill, hook setup and local daemon together."""
+def _exercise_network(binary, home, env):
+    """Check the native networking process using only local pipes and loopback."""
+    profile = home / "network"
+    args = [binary, "init", profile]
+    created = subprocess.run(args, cwd=home, env=env, stdin=subprocess.DEVNULL,
+                             capture_output=True, encoding="utf-8", timeout=20, check=False)
+    if os.name == "nt":
+        if (created.returncode == 0 or profile.exists()
+                or "identity profiles are unsupported on this platform" not in created.stderr):
+            raise ValueError("Windows networking identity did not fail closed")
+        return
+    created.check_returncode()
+    peer = created.stdout.strip()
+    if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{1,128}", peer):
+        raise ValueError("invalid networking identity")
+    result = subprocess.run(
+        [binary, "hub", profile, "127.0.0.1:0", "127.0.0.1:1"],
+        cwd=home, env=env, input="", capture_output=True, encoding="utf-8", timeout=20, check=True,
+    )
+    ready = json.loads(result.stdout)
+    listen = ready.get("listen", "")
+    if (ready.get("op") != "ready" or ready.get("peer") != peer
+            or not re.fullmatch(r"127\.0\.0\.1:[1-9][0-9]{0,4}", listen)):
+        raise ValueError("networking subprocess did not start and stop on private pipes")
+
+
+def _stop_daemon(daemon):
+    """Stop the owned process and reap it even if graceful shutdown fails."""
+    if daemon.poll() is not None:
+        return daemon.returncode
+    if os.name == "nt":
+        try:
+            daemon.send_signal(signal.CTRL_BREAK_EVENT)
+            return daemon.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            # Some Windows runners cannot deliver console events to subprocesses.
+            pass
+    daemon.terminate()
+    try:
+        return daemon.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        daemon.kill()
+        daemon.wait(timeout=5)
+        raise
+
+
+def verify(binary, expected, bundle=False):
+    """Test the version, daemon, isolated installer setup and optional bundled networking."""
+    suffix = binary.suffix if binary.suffix.lower() == ".exe" else ""
+    daemon_binary = binary.with_name("maircd" + suffix)
+    network_binary = binary.with_name("mairc-net" + suffix)
     with tempfile.TemporaryDirectory(prefix="mairc-verify-") as temp:
-        home = Path(temp)
+        home = Path(temp).resolve()
         hub = home / "hub"
         hub.mkdir(mode=0o700)
-        env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "COMSPEC", "PATHEXT", "WINDIR")
+        env = {key: os.environ[key] for key in ("SystemRoot", "COMSPEC", "PATHEXT", "WINDIR")
                if key in os.environ}
-        env.update(HOME=temp, USERPROFILE=temp, MAIRC_HOME=str(hub), APPDATA=temp,
-                   LOCALAPPDATA=temp, TMPDIR=temp, TEMP=temp, TMP=temp)
+        env["PATH"] = (str(Path(env.get("SystemRoot", r"C:\Windows")) / "System32")
+                       if os.name == "nt" else os.defpath)
+        env.update(HOME=str(home), USERPROFILE=str(home), MAIRC_HOME=str(hub), APPDATA=str(home),
+                   LOCALAPPDATA=str(home), XDG_CONFIG_HOME=str(home), XDG_DATA_HOME=str(home),
+                   XDG_STATE_HOME=str(home), XDG_RUNTIME_DIR=str(home), TMPDIR=str(home),
+                   TEMP=str(home), TMP=str(home))
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         (hub / "config.json").write_text(json.dumps({"listen": f"127.0.0.1:{port}"}), encoding="utf-8")
 
-        def run(*args):
-            result = subprocess.run([binary, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
+        def run(program, *args):
+            result = subprocess.run([program, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, encoding="utf-8", timeout=20)
             if result.returncode:
                 print(result.stdout, file=sys.stderr)
                 result.check_returncode()
             return result.stdout
 
-        if run("version").strip() != expected:
-            raise ValueError("binary version differs from tag")
+        executables = (binary, daemon_binary, network_binary) if bundle else (binary,)
+        for executable in executables:
+            if run(executable, "version").strip() != expected:
+                raise ValueError(f"{executable.name} version differs from tag")
+        if bundle:
+            _exercise_network(network_binary, home, env)
+
         clients = ["--only", "codex,gemini"]
-        run("install", *clients, "--dry-run", "--yes")
+        run(binary, "install", *clients, "--dry-run", "--yes")
         config = home / ".codex/config.toml"
         if config.exists():
             raise ValueError("preview modified client settings")
-        daemon = subprocess.Popen([binary, "daemon"], cwd=home, env=env, stdin=subprocess.DEVNULL)
+        command = [daemon_binary] if bundle else [binary, "daemon"]
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        daemon = subprocess.Popen(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
+                                  creationflags=flags)
+        pid = hub / "daemon.pid"
+        ready = False
         try:
             deadline = time.monotonic() + 15
             while daemon.poll() is None and time.monotonic() < deadline:
-                if (hub / "token").is_file():
+                if pid.is_file() and pid.read_text(encoding="ascii").strip() == str(daemon.pid):
                     status = subprocess.run([binary, "status"], env=env, cwd=home, capture_output=True,
                                             encoding="utf-8", timeout=5)
                     if status.returncode == 0 and status.stdout.startswith(f"running {expected},"):
+                        ready = True
                         break
                 time.sleep(0.1)
             else:
                 raise RuntimeError("local verification daemon did not start")
             if _discovered_version(port, hub) != expected:
                 raise ValueError("MCP discovery version differs from tag")
-            run("install", *clients, "--yes")
-            run("doctor", *clients)
+            run(binary, "install", *clients, "--yes")
+            run(binary, "doctor", *clients)
             skill = (binary.parent / "skills/mairc/SKILL.md").read_bytes()
             for directory in (".agents", ".gemini"):
                 if (home / directory / "skills/mairc/SKILL.md").read_bytes() != skill:
                     raise ValueError("embedded skill differs from archived skill")
             before = config.read_bytes()
-            run("install", *clients, "--yes")
+            run(binary, "install", *clients, "--yes")
             if config.read_bytes() != before:
                 raise ValueError("repeat installation changed client settings")
-            run("install", *clients, "--uninstall", "--yes")
+            run(binary, "install", *clients, "--uninstall", "--yes")
             if config.exists() or (home / ".gemini/settings.json").exists():
                 raise ValueError("uninstall left managed settings")
         finally:
-            if daemon.poll() is None:
-                daemon.terminate()
-            daemon.wait(timeout=10)
+            result = _stop_daemon(daemon)
+            if ready and os.name != "nt" and (result != 0 or pid.exists()):
+                raise RuntimeError("verification daemon did not shut down cleanly")
+
+
+def main():
+    """Run the original standalone smoke or exercise all sibling archive binaries."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("expected")
+    parser.add_argument("--bundle", action="store_true")
+    args = parser.parse_args()
+    verify(args.binary.resolve(strict=True), args.expected, args.bundle)
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]).resolve(strict=True), sys.argv[2])
+    main()

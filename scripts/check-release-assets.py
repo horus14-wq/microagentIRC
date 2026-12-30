@@ -1,40 +1,164 @@
 #!/usr/bin/env python3
-"""Check that a release checksum manifest names exactly the expected assets."""
+"""Check the exact manifest and contents of candidate release assets."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
+import stat
+import tarfile
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+BINARIES = ("mairc", "maircd", "mairc-net")
+ARCHIVE_NAME = re.compile(r"mairc_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)")
+DOCUMENTS = {"LICENSE", "NOTICE", "THIRD-PARTY.txt", "skills/mairc/SKILL.md"}
 
 
-def main():
-    """Reject malformed, duplicated, missing, or unexpected release asset entries."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path)
-    parser.add_argument("--omit-mac", nargs="*", choices=["amd64", "arm64"], default=[])
-    args = parser.parse_args()
-    lines = args.manifest.read_text(encoding="utf-8").splitlines()
-    names = []
-    for line in lines:
+def digest(path):
+    """Read a file incrementally and return its lower-case SHA-256 digest."""
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def checksum_entries(path):
+    """Parse GNU checksum lines with exactly one entry per safe basename."""
+    entries = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
         match = re.fullmatch(r"[a-f0-9]{64}  ([^/\\]+)", line)
         if not match:
-            raise SystemExit("invalid checksum entry")
-        names.append(match.group(1))
+            raise ValueError("invalid checksum entry")
+        checksum, name = line.split("  ", 1)
+        if name in entries:
+            raise ValueError("duplicate checksum entry")
+        entries[name] = checksum
+    return entries
+
+
+def check_archive(path):
+    """Require exactly the named regular files and all three nonempty executables."""
+    match = ARCHIVE_NAME.fullmatch(path.name)
+    if not match or (match[1] == "windows") != (match[3] == "zip"):
+        raise ValueError(f"unexpected archive name {path.name}")
+    windows = match[1] == "windows"
+    executables = {name + (".exe" if windows else "") for name in BINARIES}
+    expected = DOCUMENTS | executables
+    if windows:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+            names = [member.filename for member in members]
+            for member in members:
+                kind = stat.S_IFMT(member.external_attr >> 16)
+                if member.is_dir() or kind not in (0, stat.S_IFREG) or member.file_size == 0:
+                    raise ValueError(f"invalid ZIP member {member.filename} in {path.name}")
+            bad = archive.testzip()
+            if bad:
+                raise ValueError(f"corrupt ZIP member {bad} in {path.name}")
+            notices = archive.read("THIRD-PARTY.txt") if "THIRD-PARTY.txt" in names else b""
+    else:
+        with tarfile.open(path, "r:gz") as archive:
+            members = archive.getmembers()
+            names = [member.name for member in members]
+            for member in members:
+                if (not member.isfile() or member.size == 0
+                        or (member.name in executables and not member.mode & stat.S_IXUSR)):
+                    raise ValueError(f"invalid tar member {member.name} in {path.name}")
+            notices = b""
+            if "THIRD-PARTY.txt" in names:
+                with archive.extractfile("THIRD-PARTY.txt") as source:
+                    notices = source.read()
+    if len(names) != len(expected) or set(names) != expected:
+        raise ValueError(f"missing, duplicate or unexpected member in {path.name}")
+    if not all(marker in notices for marker in (b"* rusqlite ", b"* libp2p-noise ")):
+        raise ValueError(f"incomplete cargo-about notices in {path.name}")
+
+
+def expected_assets(omitted_mac):
+    """Return the target archives and two SDK package names for this checkout."""
     archives = {f"mairc_{os}_{arch}.{ext}" for os, ext in
                 (("linux", "tar.gz"), ("darwin", "tar.gz"), ("windows", "zip"))
                 for arch in ("amd64", "arm64")}
+    if len(omitted_mac) != len(set(omitted_mac)):
+        raise ValueError("duplicate Mac omission")
+    for arch in omitted_mac:
+        archives.remove(f"mairc_darwin_{arch}.tar.gz")
     python = tomllib.loads((ROOT / "sdk/python/pyproject.toml").read_text(encoding="utf-8"))["project"]
     npm = json.loads((ROOT / "sdk/typescript/package.json").read_text(encoding="utf-8"))
     packages = {f"mairc-{python['version']}-py3-none-any.whl", f"mairc-{npm['version']}.tgz"}
-    expected = archives | packages
-    for arch in args.omit_mac:
-        expected.remove(f"mairc_darwin_{arch}.tar.gz")
-    if len(names) != len(expected) or set(names) != expected:
-        raise SystemExit("missing, duplicate or unexpected archive or SDK package")
-    print(f"Verified {len(expected)} distinct release asset names")
+    return archives, packages
+
+
+def collect_artifacts(source, output):
+    """Flatten downloaded artifacts only after checking for basename collisions."""
+    files = {}
+    for artifact in source.iterdir():
+        if artifact.is_symlink() or not artifact.is_dir():
+            raise ValueError(f"unexpected artifact entry {artifact.name}")
+        for path in artifact.iterdir():
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"unexpected artifact file {path.name}")
+            if path.name in files:
+                raise ValueError(f"duplicate artifact file {path.name}")
+            files[path.name] = path
+    output.mkdir()
+    for name, path in files.items():
+        shutil.copyfile(path, output / name)
+
+
+def check_files(manifest, entries, archives, packages):
+    """Verify the merged staging directory, source checksums and archive layout."""
+    shards = {
+        f"SHA256SUMS.{name.removesuffix('.tar.gz').removesuffix('.zip')}": {name}
+        for name in archives
+    }
+    shards["SHA256SUMS.sdk"] = packages
+    expected = archives | packages | set(shards) | {manifest.name}
+    files = {path.name: path for path in manifest.parent.iterdir()}
+    if set(files) != expected or any(path.is_symlink() or not path.is_file() for path in files.values()):
+        raise ValueError("missing, duplicate or unexpected staged file")
+    for shard, names in shards.items():
+        if checksum_entries(files[shard]) != {name: entries[name] for name in names}:
+            raise ValueError(f"checksum shard differs from manifest in {shard}")
+    for name, checksum in entries.items():
+        if digest(files[name]) != checksum:
+            raise ValueError(f"checksum mismatch in {name}")
+        if name in archives:
+            check_archive(files[name])
+
+
+def main():
+    """Validate a manifest or inspect one archive without running its contents."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", nargs="?", type=Path)
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--collect", nargs=2, type=Path, metavar=("ARTIFACTS", "OUTPUT"))
+    parser.add_argument("--files", action="store_true", help="check the exact staging directory")
+    parser.add_argument("--omit-mac", nargs="*", choices=["amd64", "arm64"], default=[])
+    args = parser.parse_args()
+    try:
+        if args.archive is not None or args.collect is not None:
+            if (args.manifest is not None or args.files or args.omit_mac
+                    or (args.archive is not None and args.collect is not None)):
+                parser.error("--archive and --collect are separate from manifest validation")
+            if args.archive is not None:
+                check_archive(args.archive)
+            else:
+                collect_artifacts(*args.collect)
+            return
+        if args.manifest is None:
+            parser.error("a manifest or --archive is required")
+        entries = checksum_entries(args.manifest)
+        archives, packages = expected_assets(args.omit_mac)
+        if set(entries) != archives | packages:
+            raise ValueError("missing, duplicate or unexpected archive or SDK package")
+        if args.files:
+            check_files(args.manifest, entries, archives, packages)
+        print(f"Verified {len(entries)} distinct release asset names")
+    except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
+        raise SystemExit(str(error)) from error
 
 
 if __name__ == "__main__":

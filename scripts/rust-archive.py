@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and check one Rust candidate archive without publishing it."""
+"""Build and check one three-executable Rust archive without publishing it."""
 
 import argparse
 import hashlib
@@ -13,59 +13,76 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+BINARIES = ("mairc", "maircd", "mairc-net")
+
+
+def _digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def archive(binary, platform, architecture, licenses, output, native):
-    """Stage a platform binary with its skill and notices and verify the resulting package."""
+    """Stage sibling build outputs at archive root, then validate and optionally smoke test."""
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     if version != json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))["version"]:
         raise SystemExit("Cargo and plugin versions differ")
-    if not licenses.is_file() or "* rusqlite " not in licenses.read_text(encoding="utf-8"):
-        raise SystemExit("expected cargo-about output with dependency notices")
     windows = platform == "windows"
-    name = "mairc.exe" if windows else "mairc"
+    suffix = ".exe" if windows else ""
+    name = "mairc" + suffix
+    if binary.name != name:
+        raise SystemExit(f"expected path to {name}")
+    files = {program + suffix: binary.with_name(program + suffix) for program in BINARIES}
+    for member, path in files.items():
+        if not path.is_file() or path.stat().st_size == 0:
+            raise SystemExit(f"missing or empty release executable {member}")
+    skill = Path("skills/mairc/SKILL.md")
+    files.update({
+        "LICENSE": ROOT / "LICENSE", "NOTICE": ROOT / "NOTICE",
+        "THIRD-PARTY.txt": licenses, skill.as_posix(): ROOT / skill,
+    })
     stem = f"mairc_{platform}_{architecture}"
     output.mkdir(parents=True, exist_ok=True)
     dest = output / (stem + (".zip" if windows else ".tar.gz"))
-    skill = Path("skills/mairc/SKILL.md")
-    files = {
-        name: binary, "LICENSE": ROOT / "LICENSE", "NOTICE": ROOT / "NOTICE",
-        "THIRD-PARTY.txt": licenses, skill.as_posix(): ROOT / skill,
-    }
-    with tempfile.TemporaryDirectory(prefix="mairc-candidate-") as temp:
-        unpacked = Path(temp)
+    with tempfile.TemporaryDirectory(prefix="mairc-candidate-", dir=output) as temp:
+        candidate = Path(temp) / dest.name
+        unpacked = Path(temp) / "unpacked"
         if windows:
-            with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            with zipfile.ZipFile(candidate, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
                 for member, path in files.items():
                     bundle.write(path, member)
-            with zipfile.ZipFile(dest) as bundle:
-                bundle.extractall(unpacked)
         else:
-            with tarfile.open(dest, "w:gz") as bundle:
+            with tarfile.open(candidate, "w:gz") as bundle:
                 for member, path in files.items():
                     bundle.add(path, member, recursive=False)
-            with tarfile.open(dest) as bundle:
+        subprocess.run([sys.executable, ROOT / "scripts/check-release-assets.py",
+                        "--archive", candidate], check=True)
+        if windows:
+            with zipfile.ZipFile(candidate) as bundle:
+                bundle.extractall(unpacked)
+        else:
+            with tarfile.open(candidate) as bundle:
                 bundle.extractall(unpacked, filter="data")
         for member, path in files.items():
-            if (unpacked / member).read_bytes() != path.read_bytes():
+            if _digest(unpacked / member) != _digest(path):
                 raise SystemExit(f"archive mismatch in {member}")
         if native:
             subprocess.run([sys.executable, ROOT / "scripts/verify-release.py",
-                            unpacked / name, version], check=True)
-    digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+                            unpacked / name, version, "--bundle"], check=True)
+        digest = _digest(candidate)
+        candidate.replace(dest)
     (output / f"SHA256SUMS.{stem}").write_bytes(f"{digest}  {dest.name}\n".encode())
     print(digest, dest.name)
 
 
 def main():
-    """Package a release build in the same format and naming scheme as the Go distribution."""
+    """Package every executable from the configured target release directory."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("binary", type=Path, help="path to mairc alongside maircd and mairc-net")
     parser.add_argument("platform", choices=("linux", "darwin", "windows"))
     parser.add_argument("architecture", choices=("amd64", "arm64"))
     parser.add_argument("--licenses", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=ROOT / "dist/rust")
-    parser.add_argument("--native", action="store_true", help="run the unpacked executable on this host")
+    parser.add_argument("--native", action="store_true", help="smoke-test unpacked binaries on this host")
     args = parser.parse_args()
     archive(args.binary.resolve(strict=True), args.platform, args.architecture,
             args.licenses, args.out, args.native)

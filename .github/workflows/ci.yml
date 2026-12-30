@@ -45,12 +45,12 @@ jobs:
       - name: Check the documentation and run the standalone process suite
         shell: bash
         run: |
-          cargo build --locked --bin mairc
+          cargo build --locked --workspace --bins
           python scripts/check_wiki.py
           python scripts/check-dependencies.py
           python scripts/check-release-version.py ''
           python scripts/parity.py ledger --verify
-          python -m unittest scripts.test_notify_checks scripts.test_release_gate scripts.test_dependencies
+          python -m unittest scripts.test_notify_checks scripts.test_release_gate scripts.test_rust_archive scripts.test_dependencies
           suffix=""
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           binary="$GITHUB_WORKSPACE/target/debug/mairc$suffix"
@@ -65,6 +65,36 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             python scripts/test_spoke.py --binary "$GITHUB_WORKSPACE/target/debug/mairc" -v
           fi
+      - name: Verify private enrollment and isolated hub exchange
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$RUNNER_OS" == macOS ]]; then export TMPDIR=/private/tmp; fi
+          stage="$GITHUB_WORKSPACE/target/debug"
+          hub=(--mairc "$stage/mairc" --maircd "$stage/maircd")
+          bundle=("${hub[@]}" --mairc-net "$stage/mairc-net")
+          python scripts/test_federation_join.py --mairc "$stage/mairc" --mairc-net "$stage/mairc-net"
+          python scripts/test_spoke_tor.py --binary "$stage/mairc-net"
+          python scripts/federation/test_net_service.py --binary "$stage/mairc-net"
+          for check in daemon admin ipc; do
+            python "scripts/test_federation_$check.py" "${hub[@]}"
+          done
+          python scripts/test_federation_end_to_end.py "${bundle[@]}"
+          python scripts/test_spoke_end_to_end.py "${bundle[@]}"
+          python scripts/test_spoke_routes.py "${bundle[@]}"
+      - name: Check offline federation controllers and recovery fixtures
+        if: runner.os == 'Linux'
+        run: |
+          python -m unittest scripts.federation.test_tor_stage scripts.federation.test_proof_endpoint \
+            scripts.federation.test_paired_proof scripts.federation.test_paired_dm \
+            scripts.federation.test_paired_spoke scripts.federation.test_auth_lifecycle \
+            scripts.federation.test_supervisor scripts.federation.test_hook_latency \
+            scripts.federation.test_sizing scripts.federation.test_measure \
+            scripts.federation.test_migrate scripts.federation.test_rehearse \
+            scripts.federation.test_rollback_probe scripts.federation.test_cohort \
+            scripts.federation.test_canary
 
   notices:
     name: Check dependencies and collect notices
@@ -77,9 +107,8 @@ jobs:
       - run: cargo install --locked --features cli cargo-about@0.9.3
       - run: cargo audit
       - run: cargo fetch --locked
-      - name: Check licenses for every workspace member, including the transport proof
-        run: cargo about generate --workspace --locked --offline --fail scripts/licenses.hbs --output-file "$RUNNER_TEMP/workspace-notices.txt"
-      - run: cargo about generate --locked --offline --fail scripts/licenses.hbs --output-file THIRD-PARTY.txt
+      - name: Collect distribution notices for every workspace member
+        run: cargo about generate --workspace --locked --offline --fail scripts/licenses.hbs --output-file THIRD-PARTY.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: rust-notices
@@ -122,37 +151,44 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked --target ${{ matrix.target }} --bin mairc
+      - run: cargo build --release --locked --target ${{ matrix.target }} --workspace --bins
       - name: Check Windows imports
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
-          $imports = & $dump.FullName /dependents "target\$env:TARGET\release\mairc.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $imports
-          if ($imports -match '(?i)(vcruntime|msvcp[0-9]|sqlite3|libssl|libcrypto).*\.dll') { throw 'Unexpected runtime dependency' }
+          foreach ($binary in @('mairc', 'maircd', 'mairc-net')) {
+            $imports = & $dump.FullName /dependents "target\$env:TARGET\release\$binary.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $imports
+            if ($imports -match '(?i)(vcruntime|msvcp[0-9]|sqlite3|libssl|libcrypto).*\.dll') {
+              throw "Unexpected runtime dependency in $binary.exe"
+            }
+          }
       - name: Package, unpack and smoke test archives
         shell: bash
         run: |
-          binary="target/$TARGET/release/mairc"
+          release="target/$TARGET/release"
+          suffix=""
           smoke=(--native)
-          case "$PLATFORM" in
-            linux)
-              readelf -l -d "$binary" > linkage.txt
-              if grep -E 'INTERP|NEEDED' linkage.txt; then exit 1; fi
-              ;;
-            darwin)
-              otool -L "$binary" > linkage.txt
-              if tail -n +2 linkage.txt | grep -vE '^[[:space:]]*/(usr/lib/|System/Library/)'; then exit 1; fi
-              ;;
-            windows)
-              binary="$binary.exe"
-              if [[ "$ARCH" == arm64 ]]; then smoke=(); fi
-              ;;
-          esac
-          python scripts/rust-archive.py "$binary" "$PLATFORM" "$ARCH" --licenses THIRD-PARTY.txt "${smoke[@]}"
+          if [[ "$PLATFORM" == windows ]]; then
+            suffix=.exe
+            if [[ "$ARCH" == arm64 ]]; then smoke=(); fi
+          fi
+          for binary in mairc maircd mairc-net; do
+            case "$PLATFORM" in
+              linux)
+                readelf -l -d "$release/$binary" > linkage.txt
+                if grep -E 'INTERP|NEEDED' linkage.txt; then exit 1; fi
+                ;;
+              darwin)
+                otool -L "$release/$binary" > linkage.txt
+                if tail -n +2 linkage.txt | grep -vE '^[[:space:]]*/(usr/lib/|System/Library/)'; then exit 1; fi
+                ;;
+            esac
+          done
+          python scripts/rust-archive.py "$release/mairc$suffix" "$PLATFORM" "$ARCH" --licenses THIRD-PARTY.txt "${smoke[@]}"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: dist-${{ matrix.platform }}-${{ matrix.arch }}
@@ -181,9 +217,10 @@ jobs:
         run: |
           cd dl
           sha256sum --check --strict SHA256SUMS.mairc_windows_arm64
+          python ../scripts/check-release-assets.py --archive mairc_windows_arm64.zip
           python -m zipfile -e mairc_windows_arm64.zip pkg
           version=$(python -c "import json; print(json.load(open('../plugin.json'))['version'])" | tr -d '\r')
-          python ../scripts/verify-release.py pkg/mairc.exe "$version"
+          python ../scripts/verify-release.py pkg/mairc.exe "$version" --bundle
 
   sdk:
     name: SDK tests and installed packages
@@ -281,8 +318,7 @@ jobs:
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           pattern: dist-*
-          path: dist
-          merge-multiple: true
+          path: candidates
       - name: Check tag and exact set of available assets
         id: verify
         env:
@@ -290,10 +326,11 @@ jobs:
           OMITTED_MAC: ${{ steps.gate.outputs.omitted }}
         run: |
           python scripts/check-release-version.py "$RELEASE_TAG"
+          python scripts/check-release-assets.py --collect candidates dist
           cd dist
           cat SHA256SUMS.* | sort -k2 > SHA256SUMS
           read -ra omitted <<< "$OMITTED_MAC"
-          python ../scripts/check-release-assets.py SHA256SUMS --omit-mac "${omitted[@]}"
+          python ../scripts/check-release-assets.py SHA256SUMS --files --omit-mac "${omitted[@]}"
           sha256sum --check --strict SHA256SUMS
           echo "manifest_sha256=$(sha256sum SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 9d58b8fae8309fe6f1877d3b0ac636fc2a4415ef
+last_checked_commit: f9319ad7c86a5efefa31b91571d63076bc4e0ba2
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -116,13 +116,15 @@ The Rust workspace and process checks run in `.github/workflows/ci.yml`. The wik
 checks sources, footnotes and relative links.[^ci][^wiki] The dependency check enforces
 the reviewed crate list, bundled SQLite and registry checksums.[^deps]
 CI checks licenses for every workspace member and generates the distributed notices
-for the package being released.[^ci][^net]
+for the full workspace.[^ci][^net]
 
 ## Releases
 
 CI installs `cargo-about` with the `cli` feature to generate dependency notices.
 It normally stages six archives, a Python wheel, an npm package and one checksum file. It tests
-the archives on Linux, macOS and Windows, each on amd64 and arm64. The Windows arm64
+the archives on Linux, macOS and Windows, each on amd64 and arm64. Each archive
+stages sibling executables for the client, daemon and network service. Before
+publication the gate verifies every archive member and checksum shard. The Windows arm64
 binary is built on x64 and checked on an arm64 runner. Each native smoke test compares
 CLI output, daemon status and MCP discovery with the release version.[^ci][^verify]
 CI checks typed callers against both installed SDK packages.[^ci] The release workflow
@@ -134,7 +136,7 @@ Failed jobs and other cancellations still block publication.[^gate][^ci]
 
 ## Install on each OS
 
-Install a release archive and put the executable on `PATH`, then run `mairc install` to configure detected clients. `mairc install --dry-run` previews changes and `--uninstall` removes entries. The configuration module resolves platform data directories. The stdio shim starts the daemon detached when needed.[^readme][^install][^config][^shim]
+Install a release archive and keep the three executables together on `PATH`, then run `mairc install` to configure detected clients. `mairc install --dry-run` previews changes and `--uninstall` removes entries. The configuration module resolves platform data directories. The stdio shim starts the daemon detached when needed.[^readme][^install][^config][^shim]
 
 See [install and first run](flows/install-and-first-run.md) and [the installer module](modules/install.md).
 
