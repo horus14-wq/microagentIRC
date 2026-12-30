@@ -122,6 +122,16 @@ class _Spoke:
         for item in ("daemon.log", "daemon.pid", "token", "mairc.db"):
             _check(not (self.home / item).exists(), f"spoke created an unexpected {item}")
 
+    async def deny_local_daemons(self, expected_status):
+        """Refuse both local daemon entry points without changing spoke availability."""
+        self.no_daemon_files()
+        for binary, args in ((self.binary, ("daemon",)), (self.binary.with_name("maircd.exe"), ("--",))):
+            out, err = await self.command(binary, *args, code=1)
+            _check(not out and err.replace(b"\r\n", b"\n") == b"spoke cannot start a local daemon\n",
+                   "configured spoke did not refuse the local daemon")
+            _check(await self.status() == expected_status, "daemon refusal changed spoke status")
+            self.no_daemon_files()
+
 
 async def _ping(shim, request_id):
     shim.stdin.write(_frame({"jsonrpc": "2.0", "id": request_id, "method": "ping"}))
@@ -134,7 +144,7 @@ async def _ping(shim, request_id):
     return response.get("error")
 
 
-async def _enroll(spoke):
+async def _enroll(spoke, daemon_port):
     args = ("join", "--label", "test-spoke")
     first, err = await spoke.mairc(*args)
     _check(not err, "the synthetic enrollment request wrote diagnostics")
@@ -143,6 +153,7 @@ async def _enroll(spoke):
            and request["label"] == "test-spoke" and PEER.fullmatch(request["peer"])
            and re.fullmatch(r"[A-Z2-7]{52}", request["auth"]), "unexpected public enrollment request")
     _check((spoke.home / "spoke").is_file(), "the pending enrollment did not persist the spoke role")
+    await spoke.mairc("config", "set", "listen", f"127.0.0.1:{daemon_port}")
     _check(await spoke.mairc(*args) == (first, b""), "retry changed the enrollment request")
     _check(await spoke.status() == SERVICE_DOWN, "pending enrollment did not route to spoke status")
     await spoke.empty_hook()
@@ -172,7 +183,7 @@ async def _approve(spoke, first, request):
            "claiming the approved profile changed its public identity")
 
 
-async def _configure(spoke, port):
+async def _configure(spoke, port, daemon_port):
     file = spoke.home / "config.json"
     buffer_args = ("config", "set", "spoke_buffer_ms", "1000")
     await spoke.mairc(*buffer_args)
@@ -187,20 +198,26 @@ async def _configure(spoke, port):
     socks = file.rename(spoke.home / "spoke-socks")
     socks.write_bytes(f"127.0.0.1:{port}\n".encode("ascii"))
     await spoke.mairc(*buffer_args)
+    await spoke.mairc("config", "set", "listen", f"127.0.0.1:{daemon_port}")
     await spoke.mairc("config", "set", "hook_timeout_ms", "50")
-    _check(json.loads(file.read_bytes()) == {"spoke_buffer_ms": 1000, "hook_timeout_ms": 50},
+    _check(json.loads(file.read_bytes()) == {"spoke_buffer_ms": 1000, "hook_timeout_ms": 50,
+                                              "listen": f"127.0.0.1:{daemon_port}"},
            "protected configuration did not survive replacement")
 
 
-async def _exercise(spoke, port):
-    first, request = await _enroll(spoke)
+async def _exercise(spoke, port, daemon_port):
+    first, request = await _enroll(spoke, daemon_port)
+    await spoke.deny_local_daemons(SERVICE_DOWN)
     async with spoke.child(spoke.binary, "stdio") as shim:
         _check(await _ping(shim, 1) == UNAVAILABLE, "pending stdio did not fail closed")
         await _approve(spoke, first, request)
-        await _configure(spoke, port)
+        await _configure(spoke, port, daemon_port)
+        await spoke.deny_local_daemons(SERVICE_DOWN)
         for index in (2, 4):
             async with spoke.child(spoke.net, "spoke", spoke.home, stdin=asyncio.subprocess.DEVNULL) as service:
                 await spoke.wait_for_pipe(service)
+                if index == 2:
+                    await spoke.deny_local_daemons(SERVICE_READY)
                 gateway_error = await _ping(shim, index)
                 _check(gateway_error is not None and gateway_error.get("code") == -32000
                        and gateway_error.get("message") in {"Tor unavailable", "hub unavailable"},
@@ -222,14 +239,17 @@ async def _exercise(spoke, port):
 def verify(binary):
     """Exercise staged Windows siblings without registering any supervisor or contacting Tor."""
     _check(sys.platform == "win32", "native Windows is required for the spoke pipe smoke test")
-    binary, net = _bundle(binary, "mairc-net.exe")
-    with tempfile.TemporaryDirectory(prefix="ms-") as directory, socket.socket() as reserved:
+    binary, net, _ = _bundle(binary, "mairc-net.exe", "maircd.exe")
+    with tempfile.TemporaryDirectory(prefix="ms-") as directory, socket.socket() as reserved, \
+            socket.socket() as daemon_reserved:
         # Keep the port reserved without listening. Even a retry can reach only this
         # refused loopback endpoint, never a user's default Tor SOCKS listener.
         reserved.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         reserved.bind(("127.0.0.1", 0))
+        daemon_reserved.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        daemon_reserved.bind(("127.0.0.1", 0))
         spoke = _Spoke(Path(directory).resolve(), binary, net)
-        asyncio.run(_exercise(spoke, reserved.getsockname()[1]))
+        asyncio.run(_exercise(spoke, reserved.getsockname()[1], daemon_reserved.getsockname()[1]))
 
 
 def main():

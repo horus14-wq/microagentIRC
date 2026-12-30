@@ -71,5 +71,9 @@ covered by the [separate authorization test](auth-lifecycle.md).
 The [Windows supervisor procedure](windows-supervisor.md) covers registration
 with a disposable non-elevated account. The explicit staging flag is required.
 A successful archive check can exercise the private named pipes, enrollment,
-and protected storage. Separate native evidence is required for Task Scheduler
-permissions, real logon, restart policy, and safe removal.
+and protected storage. The Windows spoke fixture invokes both `mairc daemon`
+and `maircd --` with a pending registration, after approval and while the
+network process is running without Tor. Each must refuse startup, leave
+the spoke status unchanged and create no daemon files. Separate native
+evidence is required for Task Scheduler permissions, real logon, restart
+policy and safe removal.

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from . import test_windows_federation as federation
-from .test_windows_spoke import _bundle
+from .test_windows_spoke import _bundle, _Spoke, SERVICE_DOWN
 
 
 class WindowsBundle(unittest.TestCase):
@@ -130,6 +130,36 @@ class WindowsFederationPorts(unittest.IsolatedAsyncioTestCase):
                              "fixture delivery timed out: attempts=9999 possible_delivery=1 route_a=1 route_b=2")
             self.assertEqual(federation._outbox_counts(home, "missing"), ("unknown", "unknown"))
             self.assertEqual(federation._outbox_counts(home / "missing", message_id), ("unknown", "unknown"))
+
+
+class WindowsSpokeDaemonDenial(unittest.IsolatedAsyncioTestCase):
+    """Check the daemon denial assertions without launching a process."""
+
+    async def test_both_entry_points_and_status_are_checked(self):
+        """The fixed refusal and unchanged status are required after both commands."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            spoke = _Spoke(root, root / "mairc.exe", root / "mairc-net.exe")
+            spoke.command = AsyncMock(return_value=(b"", b"spoke cannot start a local daemon\r\n"))
+            spoke.status = AsyncMock(return_value=SERVICE_DOWN)
+            await spoke.deny_local_daemons(SERVICE_DOWN)
+            self.assertEqual(spoke.command.await_count, 2)
+            self.assertEqual(spoke.command.await_args_list[0].args, (root / "mairc.exe", "daemon"))
+            self.assertEqual(spoke.command.await_args_list[1].args, (root / "maircd.exe", "--"))
+            self.assertEqual(spoke.status.await_count, 2)
+
+    async def test_refuses_wrong_error_or_created_state(self):
+        """A successful-looking command or stray daemon artifact fails the fixture."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            spoke = _Spoke(root, root / "mairc.exe", root / "mairc-net.exe")
+            spoke.command = AsyncMock(return_value=(b"", b"other error\n"))
+            with self.assertRaisesRegex(RuntimeError, "did not refuse"):
+                await spoke.deny_local_daemons(SERVICE_DOWN)
+            spoke.home.mkdir()
+            (spoke.home / "daemon.pid").touch()
+            with self.assertRaisesRegex(RuntimeError, "unexpected daemon.pid"):
+                await spoke.deny_local_daemons(SERVICE_DOWN)
 
 
 if __name__ == "__main__":
