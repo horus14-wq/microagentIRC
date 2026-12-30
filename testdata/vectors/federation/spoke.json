@@ -8,6 +8,13 @@
   "lease_ms": 30000,
   "local_ms": 250,
   "call_ms": 15000,
+  "delivery": {
+    "offered": ["pm Alice: hello", "pm Alice [hub PeerHub-1]: remote hello"],
+    "pending_after_offer": 2,
+    "ack_first": 1,
+    "ack_first_again": 0,
+    "pending_after_replay": 1
+  },
   "errors": [
     "spoke service unavailable",
     "Tor unavailable",
@@ -28,6 +35,13 @@
       "tor": "unavailable",
       "hub": "unavailable",
       "line": "spoke service ready, Tor unavailable, hub unavailable\n",
+      "exit": 1
+    },
+    {
+      "service": "ready",
+      "tor": "ready",
+      "hub": "incompatible",
+      "line": "spoke service ready, Tor ready, hub incompatible\n",
       "exit": 1
     },
     {

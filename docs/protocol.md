@@ -743,6 +743,12 @@ reparse points, multiply linked files and untrusted ownership. The role marker
 Its presence prevents automatic daemon startup. The local daemon and HTTPS
 paths keep their existing contracts in homes without that marker.
 
+The [enrollment vectors](../testdata/vectors/federation/join.json) fix
+request bytes, malformed cases and the grant state at the expiry boundary.
+They use fixture peer labels. A working connection must still authenticate
+the actual Peer ID. An activation committed before expiry remains active
+when its reply is lost and the machine reconnects after expiry.
+
 1. `mairc join [--hub ALIAS] [--label LABEL]` creates or loads a machine
    identity and Tor client key. It emits one LF-terminated UTF-8 object in
    the field order shown below. The label permits zero through 40 ASCII

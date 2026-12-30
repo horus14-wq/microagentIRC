@@ -4,7 +4,7 @@ title: Rust core
 description: Shared values, settings and hub state used by the daemon and chat layers.
 tags: [core, architecture, settings]
 status: draft
-last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
+last_checked_commit: da54b57971a3e32031fe11add791669bc23eb0bf
 last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -27,7 +27,7 @@ Typed settings bound retention, reconnect jitter, queue admission, inbound rates
 
 ## Enrolled machines
 
-The hub tracks whether a legacy policy restricts enrollment. Protected spoke reads use separate delivery state so a preview cannot consume an unread DM.[^spoke-service]
+The hub tracks whether a legacy policy restricts enrollment. Protected spoke reads use separate delivery state so a preview cannot consume an unread DM. Retrying a committed activation preserves the grant. A repeated acknowledgment consumes no additional messages.[^spoke-service]
 
 
 The page heading retains its original anchor. The implementation is in `src/core.rs`.[^core]

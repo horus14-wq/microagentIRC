@@ -649,6 +649,10 @@ mod tests {
 
     #[test]
     fn prefetch_is_nonconsuming_and_verified_batches_support_partial_ack() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/vectors/federation/spoke.json"))
+                .unwrap();
+        let expected = &vectors["delivery"];
         let mut db = fixture();
         setup(&mut db);
         migrate(&db).unwrap();
@@ -670,12 +674,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [&first, &second].map(String::as_str)
         );
-        assert_eq!(
-            batch.items[1].line,
-            "pm Alice [hub PeerHub-1]: remote hello"
-        );
+        let offered: Vec<_> = batch.items.iter().map(|item| &item.line).collect();
+        assert_eq!(serde_json::json!(offered), expected["offered"]);
         assert_eq!(batch.items[1].expires_in_ms, 20_000);
-        assert_eq!(pending(&db, "Bob"), 2);
+        assert_eq!(pending(&db, "Bob"), expected["pending_after_offer"]);
         assert_eq!(pending(&db, "Carla"), 1);
         let cursor: i64 = db
             .query_row(
@@ -711,7 +713,7 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(pending(&db, "Bob"), 2);
+        assert_eq!(pending(&db, "Bob"), expected["pending_after_offer"]);
         assert_eq!(
             ack(
                 &mut db,
@@ -723,7 +725,7 @@ mod tests {
                 std::slice::from_ref(&first)
             )
             .unwrap(),
-            1
+            expected["ack_first"]
         );
         assert_eq!(
             ack(
@@ -736,12 +738,12 @@ mod tests {
                 std::slice::from_ref(&first)
             )
             .unwrap(),
-            0
+            expected["ack_first_again"]
         );
         let remaining = read(&mut db, &grant, NOW + 2, Some(position));
         assert_eq!(remaining.position, batch.position);
         assert_eq!(remaining.items[0].id, second);
-        assert_eq!(pending(&db, "Bob"), 1);
+        assert_eq!(pending(&db, "Bob"), expected["pending_after_replay"]);
     }
 
     #[test]

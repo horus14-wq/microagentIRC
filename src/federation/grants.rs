@@ -524,6 +524,38 @@ mod tests {
     }
 
     #[test]
+    fn join_vectors_bind_activation_to_the_correct_peer_and_clock() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/vectors/federation/join.json"))
+                .unwrap();
+        let line = vectors["request_line"].as_str().unwrap();
+        let req = parse_request(line.as_bytes()).unwrap();
+        assert_eq!(req, request(1));
+        assert_eq!(encode_request(&req).unwrap(), line);
+        for invalid in vectors["invalid_request_lines"].as_array().unwrap() {
+            assert!(parse_request(invalid.as_str().unwrap().as_bytes()).is_err());
+        }
+        for case in vectors["activation"].as_array().unwrap() {
+            let mut db = fixture();
+            setup(&mut db);
+            let approval = approve(&mut db, NOW, &req).unwrap();
+            assert_eq!(approval.expires_ms - NOW, vectors["max_expiry_ms"]);
+            let now = NOW + case["after_ms"].as_i64().unwrap();
+            let peer = case["peer"].as_str().unwrap();
+            let result = activate(&mut db, now, peer).unwrap();
+            assert_eq!(result.is_some(), case["activated"], "{case}");
+            let grant = get(&db, now, &req.peer).unwrap().unwrap();
+            assert_eq!(grant.state.as_str(), case["result"], "{case}");
+            if let Some(first) = result {
+                // A lost reply must not strand an active peer when the request expires.
+                let retry = activate(&mut db, approval.expires_ms + 1, peer).unwrap();
+                assert_eq!(retry, Some(first));
+                assert_eq!(list(&db, approval.expires_ms + 1).unwrap(), vec![grant]);
+            }
+        }
+    }
+
+    #[test]
     fn compact_portable_documents_bind_two_keys_and_reject_ambiguous_input() {
         let mut db = fixture();
         setup(&mut db);

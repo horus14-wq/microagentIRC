@@ -164,6 +164,9 @@ The following describes the intended deployment. It does not change the existing
   The operator verifies both through a trusted channel and returns a matching approval
   with the full hub ID, onion address, pinned Peer ID and pending grant expiry.
   Keys stay with their owners. The first authenticated connection activates the grant.
+  The [enrollment vectors](testdata/vectors/federation/join.json) cover reconnect
+  after a lost activation reply. The [spoke vectors](testdata/vectors/federation/spoke.json)
+  specify delivery order, duplicate acknowledgments and unavailable service states.
   A machine needs a separate grant for each hub and a seat binding to recover a name.
   Only the hubs can authorize a pairing. A machine grant gives no federation rights.
   To reverse a move the operator needs the original recovery receipt and an
