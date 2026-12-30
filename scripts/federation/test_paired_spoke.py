@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cohort
 import paired_spoke
 import spoke_endpoint
 
@@ -73,11 +74,30 @@ class Comparator(unittest.TestCase):
         good = paired_spoke.summarize([{"outcome":"ok", "elapsed_ms":1}] * 1000)
         short = paired_spoke.summarize([{"outcome":"ok", "elapsed_ms":1}] * 30)
         self.assertEqual(paired_spoke.compare(short, good), "insufficient_samples")
-        slower = {**good, "p95_ms":252}
+        slower = {**good, "p95_ms":252, "p99_ms":252}
         self.assertEqual(paired_spoke.compare(slower, good), "fail")
-        failures = {**good, "count":1002, "errors":2}
+        failures = {**good, "count":1002, "planned":1002, "attempted":1002, "errors":2}
         self.assertEqual(paired_spoke.compare(failures, good), "fail")
         self.assertEqual(paired_spoke.compare(good, good), "pass")
+        for value in (None, float("nan"), 10**999, 2):
+            with self.subTest(p50=value):
+                self.assertEqual(paired_spoke.compare({**good, "p50_ms":value}, good),
+                                 "incomplete_or_unclassified")
+
+    def test_incomplete_unclassified_and_unmatched_never_pass(self):
+        """A complete-looking subset or an unclassified reference is not a gate."""
+        good = paired_spoke.summarize([{"outcome":"ok", "elapsed_ms":1}] * 1000)
+        partial = paired_spoke.summarize([{"outcome":"ok", "elapsed_ms":1}] * 1000,
+                                        planned=1001, attempted=1000, finished=False)
+        self.assertEqual((partial["count"], partial["attempted"], partial["missing"]), (1001, 1000, 1))
+        self.assertFalse(partial["complete"])
+        self.assertEqual(paired_spoke.compare(partial, good), "incomplete_or_unclassified")
+        self.assertEqual(paired_spoke.compare({**good, "unclassified":1}, good), "incomplete_or_unclassified")
+        self.assertEqual(paired_spoke.compare(good, good, matched=False), "unmatched_baseline")
+        self.assertEqual(paired_spoke.compare({k:v for k, v in good.items() if k != "complete"}, good),
+                         "incomplete_or_unclassified")
+        self.assertEqual(paired_spoke.compare({k:v for k, v in good.items() if k != "unclassified"}, good),
+                         "incomplete_or_unclassified")
 
     def test_invalid_timing_rejected(self):
         """Reject untrusted endpoint labels and invalid elapsed values."""
@@ -109,6 +129,25 @@ class Comparator(unittest.TestCase):
 
 class Controller(unittest.TestCase):
     """Verify private exchange ordering and output without real network access."""
+
+    def test_setup_abort_reports_all_unstarted_workloads_missing(self):
+        """A failed control check cannot erase the planned operation denominators."""
+        class Refused(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "probe_unapproved":
+                    return {"socks_reply":0}
+                return super().call(operation, **fields)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.exercise([FakeEndpoint("A"), Refused("B")], DIGESTS, True, 3,
+                                  "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        samples = [item for item in rows if item.get("stage") == "sample"]
+        self.assertEqual(len(samples), 16)
+        self.assertTrue(all(item["attempted"] == 0 and item["missing"] == item["planned"]
+                            and item["complete"] is False for item in samples))
+        self.assertIs(next(item for item in rows if item.get("stage") == "measurement_collection")["complete"], False)
 
     def test_offline_stops_before_application_and_tunnel(self):
         """Offline mode validates approval without starting either application."""
@@ -144,9 +183,18 @@ class Controller(unittest.TestCase):
         self.assertIn('"outcome": "insufficient_samples"', output.getvalue())
         self.assertIn('"stage": "read_classification"', output.getvalue())
         records = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertIs(next(item for item in records if item.get("stage") == "measurement_collection")["complete"], True)
+        for operation in ("read_buffered", "read_hub", "hook"):
+            result = next(item for item in records if item.get("stage") == "provisional_comparison"
+                          and item.get("operation") == operation)
+            self.assertEqual(result["outcome"], "unmatched_baseline")
         buffer_sample = next(item for item in records if item.get("stage") == "sample"
                              and item.get("transport") == "tor" and item.get("operation") == "read_buffered")
         self.assertEqual((buffer_sample["count"], buffer_sample["success"]), (2, 2))
+        collection = next(item for item in records if item["stage"] == "measurement_collection")
+        converted = cohort.comparison_metric(buffer_sample, collection=collection,
+                                             cleanup={"stage":"both endpoints cleaned up"})
+        self.assertEqual((converted["attempts"], converted["ok"]), (2, 2))
         self.assertTrue(any(item.get("stage") == "missing_authorization_refused" for item in records))
         for mode in ("tor", "https"):
             preparation = next(row for row in records if row.get("stage") == "read_preparation"
@@ -177,6 +225,7 @@ class Controller(unittest.TestCase):
         prep = next(row for row in rows if row.get("stage") == "read_preparation")
         timed = next(row for row in rows if row.get("stage") == "sample" and row.get("operation") == "read_hub")
         self.assertEqual((prep["timeouts"], timed["missing"], timed["success"]), (1, 1, 0))
+        self.assertEqual((timed["planned"], timed["attempted"], timed["complete"]), (1, 1, False))
         self.assertEqual([f["number"] for op, f in hub.calls if op == "hub_send"], [1])
 
     def test_missing_reads_stay_in_denominator_and_are_drained(self):
@@ -292,6 +341,10 @@ class Controller(unittest.TestCase):
         rows = [json.loads(line) for line in output.getvalue().splitlines()]
         sample = next(item for item in rows if item.get("stage") == "sample" and item.get("operation") == "read_buffered")
         self.assertEqual((sample["count"], sample["timeouts"]), (1, 1))
+        skipped = next(item for item in rows if item.get("stage") == "sample"
+                       and item.get("transport") == "https" and item.get("operation") == "who")
+        self.assertEqual((skipped["planned"], skipped["attempted"], skipped["missing"], skipped["complete"]),
+                         (1, 0, 1, False))
 
     def test_bad_hash_and_host_are_refused(self):
         """A mismatched staged binary or shell-like host never reaches an application."""

@@ -26,7 +26,17 @@ without a measured configuration digest cannot qualify a group.
 
 The `policy` names its evidence `source`, `minimum_samples`, `max_age_ms`, `warm_p95_delta_ms`, `warm_p99_delta_ms`, `extra_error_fraction`, `hook_p95_delta_ms`, `hook_p99_delta_ms`, `reconnect_p95_ms`, and `recovery_p95_ms`. The original warm deltas are 250 ms for p95, 750 ms for p99, and 0.001 extra error fraction. Different warm limits require a `revision` with public `source` and `reason`; do not silently relax a failed budget. Hook, reconnect and recovery limits have no invented defaults: supply recorded evidence-based limits. Each group and rehearsal must be no older than `max_age_ms`, and group evidence must also be within its explicit validity interval. Recovery measurements with any failed attempts are conservatively ineligible.
 
-`paired_spoke.py` emits samples with `count`, `success`, `errors`, `timeouts`, `missing`, `unclassified` and percentile fields. `cohort.comparison_metric` maps that shape into the common count format without inferring other metrics. Its staging diagnostic can identify an exclusive Tor buffered-delivery read or delivery refresh when the expected DM arrived and the sequence advanced exactly once. Mixed or unclassified reads do not become successes. The HTTPS reference has no equivalent cache classification, and the paired-spoke topology does not measure federated queue commit or acceptance. The loopback workload in `measure.py` also does not by itself supply a matched real-network HTTPS cohort. Do not relabel unclassified reads, combine unrelated conditions, or fill unknown values with zero. The default staged runs have far fewer than 1,000 successes and therefore remain ineligible.
+Pass the original `sample` row and both completion events from one run to
+`cohort.comparison_metric(sample, collection=collection, cleanup=cleanup)`.
+The adapter checks the planned count against `measurement_collection`, verifies
+that the workload and collection both finished, and requires the final
+`both endpoints cleaned up` event. It rejects overhead rows, unknown fields,
+unclassified reads and the HTTPS cache-workload references. Preserve the
+complete report for independent review. The adapter cannot authenticate the
+source of these events. Earlier reports without completion fields remain
+useful for diagnosis only.
+
+The `paired_spoke.py` staging diagnostic can identify an exclusive Tor buffered-delivery read or delivery refresh when the expected DM arrived and the sequence advanced exactly once. Mixed or unclassified reads do not become successes. The HTTPS reference has no equivalent cache classification, and the paired-spoke topology does not measure federated queue commit or acceptance. The loopback workload in `measure.py` also does not by itself supply a matched real-network HTTPS cohort. Do not relabel unclassified reads, combine unrelated conditions, or fill unknown values with zero. The default staged runs have far fewer than 1,000 successes and therefore remain ineligible.
 
 The assessment document and its policy, group, rehearsal, path, condition and metric objects use exactly the fields described above. Unknown fields are rejected instead of ignored, so a contradictory status such as `complete: false` cannot be silently discarded. Record such failures in the evidence source and do not submit the group as complete. Duplicate JSON keys and nonfinite constants are invalid. Timestamps must be positive Unix milliseconds. A revision reason must contain non-whitespace text. The paired-sample adapter requires both `missing` and `unclassified` counters; it does not treat absent counters as zero. A malformed group remains ineligible without affecting a distinct well-formed group.
 

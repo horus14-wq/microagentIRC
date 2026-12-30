@@ -163,25 +163,47 @@ def tunnel(host, identity, remote_port, local_port):
                 raise paired_proof._Failure("HTTPS forward cleanup unconfirmed") from None
 
 
-def summarize(samples):
+def summarize(samples, *, planned=None, attempted=None, finished=True):
     """Return nearest-rank descriptive percentiles and all-outcome counts."""
     require(all(isinstance(x, dict) and x.get("outcome") in ("ok", "error", "timeout", "missing", "unclassified")
                 and type(x.get("elapsed_ms")) in (int, float) and 0 <= x["elapsed_ms"] <= 3600000
                 for x in samples), "invalid timing")
     values = sorted(x["elapsed_ms"] for x in samples if x["outcome"] == "ok")
     percentile = lambda p: values[math.ceil(len(values) * p) - 1] if values else None
-    return {"count":len(samples), "success":len(values),
+    if planned is None:
+        planned = len(samples)
+    if attempted is None:
+        attempted = len(samples)
+    require(type(planned) is int and type(attempted) is int and
+            0 <= len(samples) <= attempted <= planned and type(finished) is bool,
+            "invalid sample counts")
+    return {"count":planned, "planned":planned, "attempted":attempted,
+            "complete":finished and len(samples) == planned, "success":len(values),
             "errors":sum(x["outcome"] == "error" for x in samples),
             "timeouts":sum(x["outcome"] == "timeout" for x in samples),
-            "missing":sum(x["outcome"] == "missing" for x in samples),
+            "missing":sum(x["outcome"] == "missing" for x in samples) + planned - len(samples),
             "unclassified":sum(x["outcome"] == "unclassified" for x in samples),
             "p50_ms":percentile(.50), "p95_ms":percentile(.95), "p99_ms":percentile(.99)}
 
 
-def compare(tor, https, minimum=1000):
+def compare(tor, https, minimum=1000, *, matched=True):
     """Apply provisional warm deltas only when both cohorts have enough samples."""
+    if not matched:
+        return "unmatched_baseline"
+    counters = ("count", "planned", "attempted", "success", "errors", "timeouts", "missing", "unclassified")
+    if any(not isinstance(row, dict) or row.get("complete") is not True
+           or any(type(row.get(key)) is not int or row[key] < 0 for key in counters)
+           or row["count"] != row["planned"] or row["attempted"] != row["planned"]
+           or row["count"] != sum(row[key] for key in ("success", "errors", "timeouts", "missing", "unclassified"))
+           or row["unclassified"] for row in (tor, https)):
+        return "incomplete_or_unclassified"
     if min(tor["count"], https["count"], tor["success"], https["success"]) < minimum:
         return "insufficient_samples"
+    if any(type(row.get(key)) not in (int, float) or not 0 <= row[key] <= 3600000
+           for row in (tor, https) for key in ("p50_ms", "p95_ms", "p99_ms")):
+        return "incomplete_or_unclassified"
+    if any(not row["p50_ms"] <= row["p95_ms"] <= row["p99_ms"] for row in (tor, https)):
+        return "incomplete_or_unclassified"
     failed_tor = (tor["count"] - tor["success"]) / tor["count"]
     failed_https = (https["count"] - https["success"]) / https["count"]
     return "pass" if (tor["p95_ms"] <= https["p95_ms"] + 250
@@ -202,201 +224,255 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
     paired_proof._approve(nodes, [entry["facts"] for entry in prepared])
     if not online:
         return
-    budget()
-    hub, spoke = nodes
-    environment = [node.call("environment") for node in nodes]
-    safe_os = lambda value: value if value in ("Linux", "Darwin", "Windows") else "other"
-    safe_arch = lambda value: value if value in ("x86_64", "aarch64", "arm64", "AMD64") else "other"
-    event("environment", hub_os=safe_os(environment[0]["os"]), hub_arch=safe_arch(environment[0]["arch"]),
-          spoke_os=safe_os(environment[1]["os"]), spoke_arch=safe_arch(environment[1]["arch"]))
-    paired_proof._start(nodes)
-    budget()
-    hub.call("guard")
-    denial = spoke.call("probe_unapproved", timeout=240)
-    require(denial.get("socks_reply") == 0xF4 and hub.call("guard_result").get("accepts") == 0,
-            "Tor authorization control failed")
-    event("missing_authorization_refused", socks_reply=0xF4, backend_connections=0)
-    hub.call("app_start")
-    req = spoke.call("enrollment_request")["request"]
-    approval = hub.call("hub_grant", request=req)["approval"]
-    spoke.call("install_grant", approval=approval)
-    local = []
-    spoke.call("baseline_start", timeout=30)
-    try:
-        for _ in range(samples):
-            budget()
-            local.append(spoke.call("measure", kind="hook", mode="local"))
-    finally:
-        event("sample", transport="local", operation="hook", **summarize(local))
-        spoke.call("baseline_stop")
-    cold_hooks = []
-    try:
-        for _ in range(samples):
-            budget()
-            cold_hooks.append(spoke.call("measure", kind="hook", mode="tor"))
-    finally:
-        event("sample", transport="tor_service_not_started", operation="hook", **summarize(cold_hooks))
-    start = time.monotonic()
-    spoke.call("spoke_start", timeout=240)
-    event("tor_initial_connection", elapsed_ms=round((time.monotonic() - start) * 1000, 3))
-    hub.call("client_start", mode="hub")
-    tls = hub.call("tls_start")
-    require(type(tls["port"]) is int and isinstance(tls["ca"], str) and isinstance(tls["token"], str),
-            "invalid HTTPS setup")
-    spoke.call("https_configure", port=remote_port, ca=tls["ca"], token=tls["token"])
     data = {}
-    next_number = 0
-
-    def measured(node, **fields):
+    aux_seen = set()
+    collection_complete = False
+    try:
         budget()
-        start = time.monotonic_ns()
-        sample = node.call("measure", **fields)
-        total = (time.monotonic_ns() - start) / 1_000_000
-        summarize([sample])
-        return sample, {"outcome":sample["outcome"], "elapsed_ms":max(0, round(total - sample["elapsed_ms"], 3))}
+        hub, spoke = nodes
+        environment = [node.call("environment") for node in nodes]
+        safe_os = lambda value: value if value in ("Linux", "Darwin", "Windows") else "other"
+        safe_arch = lambda value: value if value in ("x86_64", "aarch64", "arm64", "AMD64") else "other"
+        event("environment", hub_os=safe_os(environment[0]["os"]), hub_arch=safe_arch(environment[0]["arch"]),
+              spoke_os=safe_os(environment[1]["os"]), spoke_arch=safe_arch(environment[1]["arch"]))
+        paired_proof._start(nodes)
+        budget()
+        hub.call("guard")
+        denial = spoke.call("probe_unapproved", timeout=240)
+        require(denial.get("socks_reply") == 0xF4 and hub.call("guard_result").get("accepts") == 0,
+                "Tor authorization control failed")
+        event("missing_authorization_refused", socks_reply=0xF4, backend_connections=0)
+        hub.call("app_start")
+        req = spoke.call("enrollment_request")["request"]
+        approval = hub.call("hub_grant", request=req)["approval"]
+        spoke.call("install_grant", approval=approval)
+        local = []
+        local_attempted = 0
+        local_finished = False
+        spoke.call("baseline_start", timeout=30)
+        try:
+            for _ in range(samples):
+                budget()
+                local_attempted += 1
+                local.append(spoke.call("measure", kind="hook", mode="local"))
+            local_finished = True
+        finally:
+            aux_seen.add(("local", "hook"))
+            event("sample", transport="local", operation="hook", **summarize(
+                local, planned=samples, attempted=local_attempted, finished=local_finished))
+            spoke.call("baseline_stop")
+        cold_hooks = []
+        cold_attempted = 0
+        cold_finished = False
+        try:
+            for _ in range(samples):
+                budget()
+                cold_attempted += 1
+                cold_hooks.append(spoke.call("measure", kind="hook", mode="tor"))
+            cold_finished = True
+        finally:
+            aux_seen.add(("tor_service_not_started", "hook"))
+            event("sample", transport="tor_service_not_started", operation="hook", **summarize(
+                cold_hooks, planned=samples, attempted=cold_attempted, finished=cold_finished))
+        start = time.monotonic()
+        spoke.call("spoke_start", timeout=240)
+        event("tor_initial_connection", elapsed_ms=round((time.monotonic() - start) * 1000, 3))
+        hub.call("client_start", mode="hub")
+        tls = hub.call("tls_start")
+        require(type(tls["port"]) is int and isinstance(tls["ca"], str) and isinstance(tls["token"], str),
+                "invalid HTTPS setup")
+        spoke.call("https_configure", port=remote_port, ca=tls["ca"], token=tls["token"])
+        next_number = 0
 
-    with tunnel_factory(host, identity, remote_port, tls["port"]):
-        spoke.call("https_probe", timeout=30)
-        for mode, target in (("tor", "TorAgent"), ("https", "HttpsAgent")):
+        def measured(node, **fields):
             budget()
-            if mode == "https":
-                # A reconnect trial may have kept the reverse forward idle for
-                # several minutes. Confirm it still reaches the staged hub.
-                spoke.call("https_probe", timeout=15)
-            spoke.call("client_start", mode=mode, timeout=90)
-            cold, cold_overhead = measured(spoke, kind="send")
-            event("first_send_after_setup", transport=mode, **{k:cold[k] for k in ("outcome", "elapsed_ms")})
-            event("first_send_control_overhead", transport=mode, **cold_overhead)
-            require(hub.call("measure", kind="read").get("outcome") == "ok", "hub drain failed")
-            for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
-                records = []
-                overhead = []
-                barriers = []
-                classes = {key:0 for key in ("buffered", "hub_fetch", "mixed", "unclassified", "reference")}
-                if operation in ("read_buffered", "read_hub"):
-                    event("read_workload", transport=mode, operation=operation,
-                          schedule="send_then_read" if operation == "read_buffered" else "concurrent_send_read",
-                          pacing_ms=pace_ms if operation == "read_buffered" else 0,
-                          before_send="irc_who" if operation == "read_hub" else "none")
-                def primary(*, preparing=False, **fields):
-                    started = time.monotonic_ns()
-                    try:
-                        return measured(spoke, **fields)
-                    except (paired_proof._Failure, OSError, ValueError) as error:
-                        outcome = {"endpoint timed out":"timeout", "staging time limit reached":"missing"}.get(str(error), "error")
-                        sample = {"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)}
-                        if preparing:
-                            barriers.append(sample)
-                            sample = {"outcome":"missing", "elapsed_ms":0}
-                        records.append(sample)
-                        raise
-                try:
-                    for _ in range(samples):
-                        budget()
-                        if operation in ("read_buffered", "read_hub"):
-                            next_number += 1
-                            started = time.monotonic_ns()
-                            if operation == "read_hub":
-                                # A display report wakes a refresh that holds the seat
-                                # across ACK and prefetch. Wait behind that work using
-                                # a normal call on the same seat, on both paths. Keep
-                                # this preparation out of the read and roster timings.
-                                barrier, _ = primary(preparing=True, kind="who")
-                                barriers.append(barrier)
-                                if barrier["outcome"] != "ok":
-                                    records.append({"outcome":"missing", "elapsed_ms":0})
-                                    raise paired_proof._Failure("read preparation failed")
-                                budget()
-                                started = time.monotonic_ns()
-                                # The endpoints are independent. Overlap the ordinary
-                                # send and read so background prefetch need not always
-                                # win the controller's cross-host round trip. A race
-                                # can miss or still be buffered; never relabel either.
-                                read_done = False
-                                with ThreadPoolExecutor(max_workers=1) as pool:
-                                    sent = pool.submit(hub.call, "hub_send", target=target, number=next_number)
-                                    try:
-                                        record, cost = primary(kind="read_once", number=next_number)
-                                        read_done = True
-                                        sent.result()
-                                    except (paired_proof._Failure, OSError, ValueError) as error:
-                                        if read_done:
-                                            outcome = "timeout" if str(error) == "endpoint timed out" else "error"
-                                            records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
-                                        raise
-                            else:
-                                try:
-                                    hub.call("hub_send", target=target, number=next_number)
-                                except (paired_proof._Failure, OSError, ValueError) as error:
-                                    outcome = "timeout" if str(error) == "endpoint timed out" else "error"
-                                    records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
-                                    raise
-                                if pace_ms:
-                                    require(time.monotonic() + pace_ms / 1000 < deadline, "staging time limit reached")
-                                    select.select([], [], [], pace_ms / 1000)
-                                record, cost = primary(kind="read_once", number=next_number)
-                            classification = record.get("classification")
-                            require(classification in classes, "invalid read diagnostic")
-                            classes[classification] += 1
-                            wanted = "buffered" if operation == "read_buffered" else "hub_fetch"
-                            if mode == "tor" and record["outcome"] == "ok" and classification != wanted:
-                                record = {**record, "outcome":"unclassified"}
-                            if record["outcome"] == "missing":
-                                records.append({k:record[k] for k in ("outcome", "elapsed_ms")})
-                                overhead.append(cost)
-                                drained, _ = measured(spoke, kind="read_delivery", number=next_number)
-                                require(drained["outcome"] == "ok", "unconfirmed read cleanup")
-                                continue
-                        else:
-                            fields = {"kind":operation}
-                            if operation == "hook":
-                                fields["mode"] = mode
-                            record, cost = primary(**fields)
-                        records.append({k:record[k] for k in ("outcome", "elapsed_ms")})
-                        overhead.append(cost)
-                        if operation == "send":
-                            require(hub.call("measure", kind="read").get("outcome") == "ok", "hub drain failed")
-                finally:
-                    summary = summarize(records)
-                    data[mode, operation] = summary
-                    event("sample", transport=mode, operation=operation, **summary)
-                    event("controller_overhead", transport=mode, operation=operation, **summarize(overhead))
-                    if operation == "read_hub":
-                        event("read_preparation", transport=mode, operation="who", **summarize(barriers))
+            start = time.monotonic_ns()
+            sample = node.call("measure", **fields)
+            total = (time.monotonic_ns() - start) / 1_000_000
+            summarize([sample])
+            return sample, {"outcome":sample["outcome"], "elapsed_ms":max(0, round(total - sample["elapsed_ms"], 3))}
+
+        with tunnel_factory(host, identity, remote_port, tls["port"]):
+            spoke.call("https_probe", timeout=30)
+            for mode, target in (("tor", "TorAgent"), ("https", "HttpsAgent")):
+                budget()
+                if mode == "https":
+                    # A reconnect trial may have kept the reverse forward idle for
+                    # several minutes. Confirm it still reaches the staged hub.
+                    spoke.call("https_probe", timeout=15)
+                spoke.call("client_start", mode=mode, timeout=90)
+                cold, cold_overhead = measured(spoke, kind="send")
+                event("first_send_after_setup", transport=mode, **{k:cold[k] for k in ("outcome", "elapsed_ms")})
+                event("first_send_control_overhead", transport=mode, **cold_overhead)
+                require(hub.call("measure", kind="read").get("outcome") == "ok", "hub drain failed")
+                for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
+                    records = []
+                    attempted = 0
+                    finished = False
+                    overhead = []
+                    barriers = []
+                    classes = {key:0 for key in ("buffered", "hub_fetch", "mixed", "unclassified", "reference")}
                     if operation in ("read_buffered", "read_hub"):
-                        event("read_classification", transport=mode, operation=operation, **classes)
-            if mode == "tor":
-                recoveries = []
-                try:
-                    for attempt in range(reconnect_samples):
-                        budget()
-                        spoke.call("disconnect_tor")
-                        if attempt == 0:
-                            disconnected = []
-                            try:
-                                for _ in range(samples):
-                                    budget()
-                                    disconnected.append(spoke.call("measure", kind="hook", mode="tor"))
-                            finally:
-                                event("sample", transport="tor_disconnected", operation="hook", **summarize(disconnected))
-                        started = time.monotonic()
+                        event("read_workload", transport=mode, operation=operation,
+                              schedule="send_then_read" if operation == "read_buffered" else "concurrent_send_read",
+                              pacing_ms=pace_ms if operation == "read_buffered" else 0,
+                              before_send="irc_who" if operation == "read_hub" else "none")
+                    def primary(*, preparing=False, **fields):
+                        started = time.monotonic_ns()
                         try:
-                            spoke.call("start", timeout=240)
-                            spoke.call("spoke_ready", timeout=240)
-                            hub.call("hub_send", target="TorAgent")
-                            delivery, _ = measured(spoke, kind="read_delivery")
-                            recoveries.append({"outcome":delivery["outcome"],
-                                               "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
-                        except paired_proof._Failure as error:
-                            recoveries.append({"outcome":"timeout" if str(error) == "endpoint timed out" else "error",
-                                               "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
+                            return measured(spoke, **fields)
+                        except (paired_proof._Failure, OSError, ValueError) as error:
+                            outcome = {"endpoint timed out":"timeout", "staging time limit reached":"missing"}.get(str(error), "error")
+                            sample = {"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)}
+                            if preparing:
+                                barriers.append(sample)
+                                sample = {"outcome":"missing", "elapsed_ms":0}
+                            records.append(sample)
                             raise
-                finally:
-                    event("sample", transport="tor", operation="reconnect_to_first_delivery", **summarize(recoveries))
-            spoke.call("client_stop")
-    for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
-        event("provisional_comparison", operation=operation,
-              outcome=compare(data["tor", operation], data["https", operation]))
+                    try:
+                        for _ in range(samples):
+                            budget()
+                            attempted += 1
+                            if operation in ("read_buffered", "read_hub"):
+                                next_number += 1
+                                started = time.monotonic_ns()
+                                if operation == "read_hub":
+                                    # A display report wakes a refresh that holds the seat
+                                    # across ACK and prefetch. Wait behind that work using
+                                    # a normal call on the same seat, on both paths. Keep
+                                    # this preparation out of the read and roster timings.
+                                    barrier, _ = primary(preparing=True, kind="who")
+                                    barriers.append(barrier)
+                                    if barrier["outcome"] != "ok":
+                                        records.append({"outcome":"missing", "elapsed_ms":0})
+                                        raise paired_proof._Failure("read preparation failed")
+                                    budget()
+                                    started = time.monotonic_ns()
+                                    # The endpoints are independent. Overlap the ordinary
+                                    # send and read so background prefetch need not always
+                                    # win the controller's cross-host round trip. A race
+                                    # can miss or still be buffered; never relabel either.
+                                    read_done = False
+                                    with ThreadPoolExecutor(max_workers=1) as pool:
+                                        sent = pool.submit(hub.call, "hub_send", target=target, number=next_number)
+                                        try:
+                                            record, cost = primary(kind="read_once", number=next_number)
+                                            read_done = True
+                                            sent.result()
+                                        except (paired_proof._Failure, OSError, ValueError) as error:
+                                            if read_done:
+                                                outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+                                                records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
+                                            raise
+                                else:
+                                    try:
+                                        hub.call("hub_send", target=target, number=next_number)
+                                    except (paired_proof._Failure, OSError, ValueError) as error:
+                                        outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+                                        records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
+                                        raise
+                                    if pace_ms:
+                                        require(time.monotonic() + pace_ms / 1000 < deadline, "staging time limit reached")
+                                        select.select([], [], [], pace_ms / 1000)
+                                    record, cost = primary(kind="read_once", number=next_number)
+                                classification = record.get("classification")
+                                require(classification in classes, "invalid read diagnostic")
+                                classes[classification] += 1
+                                wanted = "buffered" if operation == "read_buffered" else "hub_fetch"
+                                if mode == "tor" and record["outcome"] == "ok" and classification != wanted:
+                                    record = {**record, "outcome":"unclassified"}
+                                if record["outcome"] == "missing":
+                                    records.append({k:record[k] for k in ("outcome", "elapsed_ms")})
+                                    overhead.append(cost)
+                                    drained, _ = measured(spoke, kind="read_delivery", number=next_number)
+                                    require(drained["outcome"] == "ok", "unconfirmed read cleanup")
+                                    continue
+                            else:
+                                fields = {"kind":operation}
+                                if operation == "hook":
+                                    fields["mode"] = mode
+                                record, cost = primary(**fields)
+                            records.append({k:record[k] for k in ("outcome", "elapsed_ms")})
+                            overhead.append(cost)
+                            if operation == "send":
+                                require(hub.call("measure", kind="read").get("outcome") == "ok", "hub drain failed")
+                        finished = True
+                    finally:
+                        summary = summarize(records, planned=samples, attempted=attempted, finished=finished)
+                        data[mode, operation] = summary
+                        event("sample", transport=mode, operation=operation, **summary)
+                        event("controller_overhead", transport=mode, operation=operation, **summarize(
+                            overhead, planned=samples, attempted=attempted, finished=finished))
+                        if operation == "read_hub":
+                            event("read_preparation", transport=mode, operation="who", **summarize(
+                                barriers, planned=samples, attempted=attempted, finished=finished))
+                        if operation in ("read_buffered", "read_hub"):
+                            event("read_classification", transport=mode, operation=operation, **classes,
+                                  planned=samples, attempted=attempted,
+                                  missing=samples - sum(classes.values()), complete=finished)
+                if mode == "tor":
+                    recoveries = []
+                    recovery_attempted = 0
+                    recovery_finished = False
+                    try:
+                        for attempt in range(reconnect_samples):
+                            budget()
+                            recovery_attempted += 1
+                            spoke.call("disconnect_tor")
+                            if attempt == 0:
+                                disconnected = []
+                                disconnected_attempted = 0
+                                disconnected_finished = False
+                                try:
+                                    for _ in range(samples):
+                                        budget()
+                                        disconnected_attempted += 1
+                                        disconnected.append(spoke.call("measure", kind="hook", mode="tor"))
+                                    disconnected_finished = True
+                                finally:
+                                    aux_seen.add(("tor_disconnected", "hook"))
+                                    event("sample", transport="tor_disconnected", operation="hook", **summarize(
+                                        disconnected, planned=samples, attempted=disconnected_attempted,
+                                        finished=disconnected_finished))
+                            started = time.monotonic()
+                            try:
+                                spoke.call("start", timeout=240)
+                                spoke.call("spoke_ready", timeout=240)
+                                hub.call("hub_send", target="TorAgent")
+                                delivery, _ = measured(spoke, kind="read_delivery")
+                                recoveries.append({"outcome":delivery["outcome"],
+                                                   "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
+                            except paired_proof._Failure as error:
+                                recoveries.append({"outcome":"timeout" if str(error) == "endpoint timed out" else "error",
+                                                   "elapsed_ms":round((time.monotonic() - started) * 1000, 3)})
+                                raise
+                        recovery_finished = True
+                    finally:
+                        aux_seen.add(("tor", "reconnect_to_first_delivery"))
+                        event("sample", transport="tor", operation="reconnect_to_first_delivery", **summarize(
+                            recoveries, planned=reconnect_samples, attempted=recovery_attempted,
+                            finished=recovery_finished))
+                spoke.call("client_stop")
+        for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
+            event("provisional_comparison", operation=operation,
+                  outcome=compare(data["tor", operation], data["https", operation],
+                                  matched=operation not in ("read_buffered", "read_hub", "hook")))
+        collection_complete = True
+    finally:
+        for mode, operation, planned in (("local", "hook", samples),
+                                         ("tor_service_not_started", "hook", samples),
+                                         ("tor_disconnected", "hook", samples),
+                                         ("tor", "reconnect_to_first_delivery", reconnect_samples)):
+            if (mode, operation) not in aux_seen:
+                event("sample", transport=mode, operation=operation, **summarize(
+                    [], planned=planned, attempted=0, finished=False))
+        for mode in ("tor", "https"):
+            for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
+                if (mode, operation) not in data:
+                    event("sample", transport=mode, operation=operation, **summarize(
+                        [], planned=samples, attempted=0, finished=False))
+        event("measurement_collection", complete=collection_complete, planned_per_operation=samples,
+              planned_reconnects=reconnect_samples)
 
 
 def main():

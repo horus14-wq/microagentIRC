@@ -56,19 +56,38 @@ def _metric(value, minimum):
     return all(_number(x) for x in quantiles) and quantiles == sorted(quantiles)
 
 
-def comparison_metric(sample):
-    """Normalize a paired_spoke sample without inferring unmeasured categories."""
-    if not isinstance(sample, dict):
+def comparison_metric(sample, *, collection=None, cleanup=None):
+    """Normalize one complete paired-spoke row from a finished, cleaned-up run.
+
+    Use the original three events from one run. A controller overhead row,
+    a mixed-cache reference or a shortened series cannot supply a metric.
+    This adapter has no authority to qualify the group or verify provenance.
+    """
+    counts = ("count", "planned", "attempted", "success", "timeouts", "errors", "missing", "unclassified")
+    labels = ("stage", "operation", "transport", "complete", "p50_ms", "p95_ms", "p99_ms")
+    if (not _fields(sample, counts + labels) or sample["stage"] != "sample"
+            or sample["complete"] is not True
+            or not _fields(collection, {"stage", "complete", "planned_per_operation", "planned_reconnects"})
+            or collection["stage"] != "measurement_collection" or collection["complete"] is not True
+            or cleanup != {"stage":"both endpoints cleaned up"}):
         raise ValueError("invalid sample")
-    try:
-        counts = ("count", "success", "timeouts", "errors", "missing", "unclassified")
-        if not all(type(sample[key]) is int and sample[key] >= 0 for key in counts):
-            raise ValueError("invalid sample")
-        result = {"attempts":sample["count"], "ok":sample["success"], "timeout":sample["timeouts"],
-                  "failed":sample["errors"], "missing":sample["missing"] + sample["unclassified"], "refusal":0,
-                  **{f"p{p}_ms":sample[f"p{p}_ms"] for p in (50, 95, 99)}}
-    except (KeyError, TypeError):
-        raise ValueError("invalid sample") from None
+    transport, operation = sample["transport"], sample["operation"]
+    reference = ("local", "tor_service_not_started", "tor_disconnected")
+    if not ((transport in ("tor", "https") and operation in ("send", "read", "who"))
+            or (transport in (*reference, "tor") and operation == "hook")
+            or (transport == "tor" and operation in ("read_buffered", "read_hub", "reconnect_to_first_delivery"))):
+        raise ValueError("unmatched sample")
+    normal, reconnect = collection["planned_per_operation"], collection["planned_reconnects"]
+    expected = reconnect if operation == "reconnect_to_first_delivery" else normal
+    if (type(normal) is not int or not 1 <= normal <= 1000
+            or type(reconnect) is not int or not 1 <= reconnect <= 3
+            or not all(type(sample[key]) is int and sample[key] >= 0 for key in counts)
+            or not sample["count"] == sample["planned"] == sample["attempted"] == expected
+            or sample["unclassified"]):
+        raise ValueError("invalid sample")
+    result = {"attempts":sample["count"], "ok":sample["success"], "timeout":sample["timeouts"],
+              "failed":sample["errors"], "missing":sample["missing"], "refusal":0,
+              **{f"p{p}_ms":sample[f"p{p}_ms"] for p in (50, 95, 99)}}
     if not _metric(result, 1):
         raise ValueError("invalid sample")
     return result

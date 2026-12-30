@@ -20,6 +20,23 @@ The controller registers a local session before timing empty hooks and
 reaps both reference processes before starting the spoke. The local,
 enrolled and HTTPS homes do not share configuration or credentials.
 
+After offline approval, online runs reserve the requested number of slots
+for each workload. In each `sample`, `planned` and `count` include every
+requested slot. `attempted` counts slots entered, including a failed
+preparation. An unstarted or unrecorded slot counts as `missing`. A failed
+preparation has its own result and leaves the associated read missing.
+The per-workload `complete` flag indicates whether its loop finished.
+A finished workload may contain failures. The final `measurement_collection`
+event covers the entire collection, including the count requested for
+reconnects. Check it and the separate final cleanup event before using any
+row. A report cut short by process termination cannot qualify.
+
+The provisional comparison uses only matching warm send, empty read and
+roster workloads. An HTTPS delivery lacks the spoke's cache diagnostics,
+so both delivery workloads report `unmatched_baseline`. Compare hooks with
+the same-host local hook. Earlier results below predate these completeness
+and matching checks.
+
 The report contains attempted and successful counts, p50, p95 and p99 for successful calls, errors, timeouts, missing deliveries and unclassified reads. Every unsuccessful or unclassified attempt stays in the error-rate denominator. Calls use equal-sized synthetic payloads, one hub and one recipient per path, and the controller drains the hub inbox after each send. It samples the first send after initialization separately from warm calls, also records initial spoke connection time, an empty hook before the service starts, disconnected-Tor hooks, local hooks, and up to three restart-to-first-delivery attempts. Initialization has already established the circuit, so this first send is not a cold-circuit send. The service-not-started hook is a fail-closed cold-start observation, not a measurement with a running service on a fresh circuit. For each sample class, `controller_overhead` reports the control-channel round trip less the endpoint's locally timed operation. It includes controller and SSH framing plus diagnostic reads, and is not a measurement of Tor network overhead by itself.
 
 For each read workload a hub sends a distinct synthetic DM and the spoke makes one normal `irc_read`. For `read_buffered` the controller waits for the send and the configured pacing interval before starting the read. For `read_hub` a successful display report can wake a background refresh that holds the seat through acknowledgment and prefetch. Both transports first call `irc_who` on the same seat to let this work finish. The controller reports those calls in `read_preparation`, outside the timed read and roster samples. A failed prerequisite stops the run and records the missing read. After this step the controllers start the send and read concurrently. The read can still race ahead of the send or find data already buffered. Both paths use the same scheduling policy. Each `read_workload` entry records the chosen schedule and interval. The isolated `mairc-net spoke` child alone receives `MAIRC_STAGE_READ_METRICS=1`. A same-user local diagnostic returns a sequence and whether that read delivered a prefetch-buffered DM or requested a delivery refresh. The controller accepts a Tor classification only when the sequence advanced exactly once and the expected DM appeared. A read that satisfies both flags is `mixed`, not attributed to either exclusive latency cohort. Missing, mixed, wrong-class and unavailable-diagnostic attempts remain in the attempted count; a missing DM is drained before the next attempt, or the run stops. Every read still makes an MCP request to the issuing hub for room state, including a buffered-delivery read. `--buffer-pace-ms` applies the same bounded workload pacing on both paths to create opportunities for prefetch; pacing is not evidence that buffering occurred. HTTPS reference reads are labeled `reference` because the legacy client has no equivalent diagnostic. Do not treat them as independently observed cache classifications.

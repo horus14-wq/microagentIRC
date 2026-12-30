@@ -24,6 +24,21 @@ def metric(p95=20, p99=30, errors=0):
             "p50_ms":10, "p95_ms":p95, "p99_ms":p99}
 
 
+def paired_events():
+    """Build the two completion events separately from the measured sample."""
+    return {"collection":{"stage":"measurement_collection", "complete":True,
+                          "planned_per_operation":10, "planned_reconnects":1},
+            "cleanup":{"stage":"both endpoints cleaned up"}}
+
+
+def paired_sample():
+    """Build a full measured sample, including the workload budget."""
+    return {"stage":"sample", "transport":"tor", "operation":"who",
+            "complete":True, "planned":10, "attempted":10, "count":10,
+            "success":8, "timeouts":1, "errors":1, "missing":0, "unclassified":0,
+            "p50_ms":1, "p95_ms":2, "p99_ms":3}
+
+
 def document():
     """Build one fully evidenced synthetic group under explicit limits."""
     conditions = {"platform":"linux", "runner":"runner1", "hub":"hub1", "spoke":"spoke1",
@@ -123,15 +138,35 @@ class Assessment(unittest.TestCase):
 
     def test_comparison_adapter_preserves_error_counts(self):
         """Map paired-spoke summaries without labeling unobserved reads."""
-        sample = {"count":10, "success":8, "timeouts":1, "errors":1, "missing":0, "unclassified":0,
-                  "p50_ms":1, "p95_ms":2, "p99_ms":3}
-        converted = cohort.comparison_metric(sample)
+        sample = paired_sample()
+        converted = cohort.comparison_metric(sample, **paired_events())
         self.assertEqual((converted["attempts"], converted["ok"], converted["timeout"], converted["failed"]), (10, 8, 1, 1))
-        sample.update(count=12, missing=1, unclassified=1)
-        self.assertEqual(cohort.comparison_metric(sample)["missing"], 2)
+        sample.update(success=6, missing=2)
+        self.assertEqual(cohort.comparison_metric(sample, **paired_events())["missing"], 2)
         sample["count"] = 9
         with self.assertRaises(ValueError):
-            cohort.comparison_metric(sample)
+            cohort.comparison_metric(sample, **paired_events())
+
+    def test_comparison_requires_collection_and_cleanup(self):
+        """Reject truncated runs even if one operation produced enough successes."""
+        row = paired_sample()
+        events = paired_events()
+        for change in ({}, {"collection":None}, {"cleanup":None},
+                       {"cleanup":{"stage":"cleanup unconfirmed"}},
+                       {"collection":events["collection"] | {"complete":False}},
+                       {"collection":events["collection"] | {"planned_per_operation":11}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                cohort.comparison_metric(row, **(events | change if change else {}))
+        for change in ({"complete":False}, {"complete":1}, {"attempted":9}, {"planned":11},
+                       {"stage":"controller_overhead"}, {"failed":True}, {"operation":"unknown"},
+                       {"transport":"https", "operation":"read_hub"},
+                       {"transport":"https", "operation":"read_buffered"},
+                       {"operation":"reconnect_to_first_delivery"}, {"success":7, "unclassified":1}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                cohort.comparison_metric(row | change, **events)
+        reconnect = row | {"operation":"reconnect_to_first_delivery", "success":1, "count":1,
+                           "planned":1, "attempted":1, "errors":0, "timeouts":0}
+        self.assertEqual(cohort.comparison_metric(reconnect, **events)["ok"], 1)
 
     def test_unknown_or_failed_evidence_is_not_ignored(self):
         """Contradictory status and undocumented fields cannot admit a cohort."""
@@ -152,14 +187,13 @@ class Assessment(unittest.TestCase):
 
     def test_missing_categories_are_unknown_not_zero(self):
         """Reject missing failure counters from paired-spoke output."""
-        sample = {"count":1, "success":1, "timeouts":0, "errors":0,
-                  "missing":0, "unclassified":0, "p50_ms":1, "p95_ms":1, "p99_ms":1}
-        for key in ("missing", "unclassified"):
+        sample = paired_sample()
+        for key in ("missing", "unclassified", "planned", "attempted", "complete"):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                cohort.comparison_metric({k:v for k, v in sample.items() if k != key})
+                cohort.comparison_metric({k:v for k, v in sample.items() if k != key}, **paired_events())
         for missing, unclassified in ((-1, 1), (True, 0), (0, False)):
             with self.subTest(missing=missing, unclassified=unclassified), self.assertRaises(ValueError):
-                cohort.comparison_metric({**sample, "missing":missing, "unclassified":unclassified})
+                cohort.comparison_metric({**sample, "missing":missing, "unclassified":unclassified}, **paired_events())
 
     def test_empty_revision_and_invalid_times_are_refused(self):
         """Budget revisions require a substantive reason and timestamps must be positive."""

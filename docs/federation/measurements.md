@@ -53,6 +53,10 @@ After the burst, `contention_settle` takes four queue/message snapshots approxim
 
 ## Report format
 
+A completed run must report every metric, including zero-count entries for
+disabled phases. When spokes are configured, it must observe a successful
+empty hook. Earlier incomplete runs provide diagnostic observations only.
+
 One JSON document contains the binary SHA-256 values, workload, seed, host architecture, CPU and affinity counts, installed memory, Python version, starting and peak load, elapsed time and stop reason. Local executable paths, addresses, credentials, agent and message IDs, bodies and subprocess logs are excluded. Each `raw` array consists of pairs `[status, milliseconds]` measured on a monotonic clock. Missing observations have null duration. The `metrics` summaries use nearest rank over successful values only and report all attempts, successes, refusals, timeouts, failures and missing outcomes. Empty percentiles are null. An aborted run can omit unfinished attempts. Check the planned counts and stop reason before interpreting p99.
 
 For each phase, `initial`, `peak` and `latest` sum SQLite counters across all fixture hubs. `queued_bytes` uses the stored queue charge. `attempts` counts retained outbox attempts, while `socks_attempts` counts actual proxy handshakes. WAL size is the physical file size, which can shrink at checkpoints. `wal_delta_bytes` is signed. Read-only snapshots run at phase boundaries and approximately every 250 ms. `missed_snapshots` records failed observations. Inspect the `sampler`, `status_probe` and `timer` distributions for instrumentation overhead. They do not estimate the full observer effect.

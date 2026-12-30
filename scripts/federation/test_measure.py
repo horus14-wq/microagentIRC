@@ -150,12 +150,17 @@ class MeasurementTests(unittest.TestCase):
         counts = dict(local_hook=1, room_write=4, room_hook=97, cold_queued_accepted=1,
                       repeat_queued_accepted=1, enqueue=12, spoke_cold_ready=1,
                       spoke_warm_read=1, buffered_hook=2, reconnect_first_delivery=1,
-                      healthy_beside_slow=1, drain_accepted=8, retry_accepted=1)
+                      healthy_beside_slow=1, drain_accepted=8, retry_accepted=1, empty_hook=1)
         metrics = {k: measure.percentiles([("ok", 1)] * counts.get(k, 0))
                    for k in measure.METRICS}
         metrics["enqueue"] = measure.percentiles([("ok", 1)] * 12 + [("refusal", 1)])
         report = dict(phase=None, phases=phases, metrics=metrics)
         self.assertIsNone(measure.evidence_failure(args, report))
+        empty = metrics.pop("empty_hook")
+        self.assertEqual(measure.evidence_failure(args, report), "metrics_missing")
+        metrics["empty_hook"] = measure.percentiles([])
+        self.assertEqual(measure.evidence_failure(args, report), "empty_hook")
+        metrics["empty_hook"] = empty
         args.contention = True
         phases["room"]["delivered"] = 93
         phases["contention"].update(writers=4, attempts=4, successful_responses=4, committed_messages=4)

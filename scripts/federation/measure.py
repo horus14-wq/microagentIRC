@@ -306,6 +306,10 @@ def evidence_failure(args, report):
     }
     if args.faults:
         expected.update(healthy_beside_slow=1, drain_accepted=8, retry_accepted=1)
+    if set(report["metrics"]) != set(METRICS):
+        return "metrics_missing"
+    if args.spokes and report["metrics"]["empty_hook"]["ok"] == 0:
+        return "empty_hook"
     for metric, sample in report["metrics"].items():
         refusals = int(metric == "enqueue" and args.faults)
         if (sample["refusal"] != refusals or sample["ok"] + refusals != sample["attempts"]
