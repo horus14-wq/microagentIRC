@@ -68,12 +68,16 @@ async def _grant_state(hub, peer, state):
     return len(rows) == 1 and rows[0]["peer"] == peer and rows[0]["state"] == state
 
 
-async def _launch(spoke):
+async def _start_routes(spoke):
     # The single-hub fixture waits for the default alias. This home has no default.
     spoke.process = await asyncio.create_subprocess_exec(
         spoke.net, "spoke", str(spoke.world.home), cwd=spoke.world.work, env=spoke.env,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL)
+
+
+async def _launch(spoke):
+    await _start_routes(spoke)
     await asyncio.gather(_ready(spoke, "east"), _ready(spoke, "west"))
     assert spoke.process.returncode is None
 
@@ -258,6 +262,58 @@ async def scenario(mairc, maircd, net, root, progress):
             assert "east-survived" in await _ok(east, "irc_read")
             assert "blocked-marker" not in await _ok(west, "irc_read")
             assert spoke.process.pid == pid and spoke.process.returncode is None
+
+            # Revoking a machine on the destination hub must not revoke its hub pairing.
+            queued = await _ok(source, "irc_send", to="Alice@westpair", text="pair-after-revoke")
+            assert re.fullmatch("queued [a-f0-9]{32}", queued)
+            await wait_for(lambda: _ok(source, "irc_dm_status", id=queued[7:]),
+                           lambda status: status == "accepted", "paired acceptance after revocation")
+            assert f"pm Bob [hub {a.hub['handle']}]: pair-after-revoke" in await _ok(west, "irc_read")
+
+            # Reserve without acknowledging, then revoke the remaining machine while it is stopped.
+            progress[0] = "disconnected revocation"
+            offline_body = "east pending during disconnected revocation"
+            await _ok(east, "irc_send", to="Bob", text=offline_body)
+            reserved = await wait_for(
+                lambda: local_call(spoke.world.home, "hook", hub="east", seat="env:desk", start=False),
+                lambda result: any(offline_body in line for line in result.get("lines", [])),
+                "east private reservation",
+            )
+            assert pending_delivery(a, "Bob", offline_body)
+            await spoke.stop()
+            assert await _grant_state(a, first["peer"], "active")
+            revoked = await a.admin("revoke_machine", peer=first["peer"])
+            assert await a.admin("revoke_machine", peer=first["peer"]) == revoked
+            assert await _grant_state(a, first["peer"], "revoked")
+            assert pending_delivery(a, "Bob", offline_body)
+            await _start_routes(spoke)
+            await wait_for(lambda: _status(spoke, "east"), lambda result: result[0] == 1
+                           and result[1].startswith(b"spoke service ready, Tor ")
+                           and result[1].endswith(b"hub revoked"),
+                           "disconnected revocation after restart")
+            assert spoke.process.returncode is None
+            stale = await local_call(spoke.world.home, "report", hub="east", report=reserved["report"])
+            assert stale.get("error") == VECTOR["unavailable"]
+            denied = await local_call(spoke.world.home, "hook", hub="east", seat="env:desk", start=False)
+            assert denied == {"ok": True, "lines": []}
+            assert pending_delivery(a, "Bob", offline_body)
+
+            # Renew the grant for the original two keys. The existing profile
+            # already has the correct hub pin. No other machine may take over.
+            progress[0] = "authorized recovery after disconnected revocation"
+            await spoke.stop()
+            renewed = (await a.admin("approve_machine", request=first))["approval"]
+            assert all(renewed[k] == approval[k] for k in ("peer", "auth", "hub", "pin", "onion"))
+            assert await _grant_state(a, first["peer"], "pending")
+            await _start_routes(spoke)
+            await _ready(spoke, "east")
+            assert await _grant_state(a, first["peer"], "active")
+            assert await _grant_state(b, second["peer"], "revoked")
+            restored = await _agent(spoke, "east", "desk", "Bob")
+            assert (await _ok(restored, "irc_read")).count(offline_body) == 1
+            assert offline_body not in await _ok(restored, "irc_read")
+            await wait_for(lambda: asyncio.to_thread(pending_delivery, a, "Bob", offline_body),
+                           lambda pending: not pending, "recovered delivery acknowledged")
             assert not (spoke.world.home / "mairc.db").exists()
         finally:
             proxy.cut()
