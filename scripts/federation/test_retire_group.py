@@ -123,6 +123,22 @@ class Retirement(unittest.TestCase):
                 data["cohort"]["groups"][0]["tor"]["metrics"][metric].update(mutation)
                 self.assertRetained(_assess(data, approval))
 
+    def test_empty_read_must_qualify_before_canary_and_retirement(self):
+        """A fresh approval cannot replace a missing or failed empty-read comparison."""
+        for path in ("old", "tor", "slow"):
+            with self.subTest(case=path):
+                data, approval = _fixture()
+                group = data["cohort"]["groups"][0]
+                if path == "slow":
+                    baseline = group["old"]["metrics"]["read"]["p99_ms"]
+                    budget = data["cohort"]["policy"]["warm_p99_delta_ms"]
+                    group["tor"]["metrics"]["read"]["p99_ms"] = baseline + budget + 1
+                else:
+                    del group[path]["metrics"]["read"]
+                with self.assertRaises(canary.Refusal):
+                    canary.exercise(data["cohort"], "group1", SHA, NOW)
+                self.assertRetained(_assess(data, approval))
+
     def test_only_selected_group_and_named_resources_can_pass(self):
         """A failed unrelated group remains separate even when this group passes."""
         data, approval = _fixture()
