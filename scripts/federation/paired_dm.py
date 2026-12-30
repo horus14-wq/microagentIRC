@@ -3,12 +3,14 @@
 import argparse
 from contextlib import ExitStack
 import hashlib
+import math
 import os
 from pathlib import Path
 import re
 import shlex
 import signal
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paired_proof
@@ -66,19 +68,151 @@ def _command(directory, host=None, identity=None):
     ]
 
 
-def _delivery(node, target, label):
+def _delivery(node, target, label, *, budget=None):
     """Measure sender-local queue reply and first observed acceptance from the same start."""
-    elapsed = node.call("app_measure", target=target, timeout=240)
+    options = {"timeout": 240}
+    if budget is not None:
+        options = _budget(budget)
+    elapsed = node.call("app_measure", target=target, **options)
     queued, accepted = elapsed["queued_us"], elapsed["accepted_us"]
     _require(
         type(queued) is int and type(accepted) is int and 0 <= queued <= accepted,
         "invalid timing",
     )
     _event(label, queued_us=queued, accepted_us=accepted)
+    return queued, accepted
 
 
-def _exercise(nodes, digests, online):
+# At most one send every three seconds globally keeps each direction below
+# the default 30-per-minute ingress rate, even with immediate acknowledgments.
+_PACE_SECONDS = 3
+
+
+def _validate_measurement(samples, seconds):
+    """Reject unbounded or internally impossible measurement settings."""
+    _require(type(samples) is int and 1 <= samples <= 100, "invalid sample count")
+    _require(
+        type(seconds) is int and 1 <= seconds <= 600, "invalid measurement deadline"
+    )
+    if samples > 1:
+        _require(
+            seconds > _PACE_SECONDS * (2 * samples - 1), "measurement deadline too short"
+        )
+
+
+def _budget(deadline):
+    """Bound both the endpoint request and controller wait by one deadline."""
+    left = deadline - time.monotonic()
+    _require(left >= 1, "measurement deadline expired")
+    return {"timeout": min(240, int(left)), "_controller_deadline": deadline}
+
+
+def _percentiles(values):
+    """Return nearest-rank percentiles in integer microseconds, or null if empty."""
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    return {
+        f"p{p}": ordered[math.ceil(p * len(ordered) / 100) - 1]
+        for p in (50, 95, 99)
+    }
+
+
+def _measure(nodes, hubs, samples, seconds):
+    """Measure two attributed directions under a single bounded time budget."""
+    _validate_measurement(samples, seconds)
+    a, b = nodes
+    directions = (
+        ("forward", a, b, "Bob", "Alice", hubs[0]["handle"]),
+        ("reverse", b, a, "Alice", "Bob", hubs[1]["handle"]),
+    )
+    stats = {
+        label: {
+            "attempts": 0,
+            "accepted": 0,
+            "completed": 0,
+            "errors": 0,
+            "timeouts": 0,
+            "cold": None,
+            "warm": [],
+        }
+        for label, *_ in directions
+    }
+    deadline = time.monotonic() + seconds
+    last_send = None
+    complete = False
+    _event(
+        "measurement started",
+        samples_per_direction=samples,
+        seconds=seconds,
+        pace_seconds=_PACE_SECONDS,
+        cold_definition="first send in each direction; no forced reconnect",
+    )
+    try:
+        for index in range(samples):
+            for label, source, receiver, target, sender, handle in directions:
+                state = stats[label]
+                try:
+                    if last_send is not None:
+                        pause = _PACE_SECONDS - (time.monotonic() - last_send)
+                        if pause > 0:
+                            _require(
+                                time.monotonic() + pause < deadline,
+                                "measurement deadline expired",
+                            )
+                            time.sleep(pause)
+                    _budget(deadline)
+                    last_send = time.monotonic()
+                    state["attempts"] += 1
+                    queued, accepted = _delivery(source, target, label, budget=deadline)
+                    state["accepted"] += 1
+                    receiver.call(
+                        "app_receive", sender=sender, handle=handle, **_budget(deadline)
+                    )
+                    state["completed"] += 1
+                    point = {
+                        "queued_us": queued,
+                        "accepted_us": accepted,
+                        "queue_to_accept_us": accepted - queued,
+                    }
+                    if index == 0:
+                        state["cold"] = point
+                    else:
+                        state["warm"].append(point)
+                except BaseException as error:
+                    state["errors"] += 1
+                    if isinstance(error, paired_proof._Failure) and (
+                        "timed out" in str(error)
+                        or "deadline_expired" in str(error)
+                        or "deadline expired" in str(error)
+                    ):
+                        state["timeouts"] += 1
+                    raise
+        complete = True
+    finally:
+        for label, state in stats.items():
+            warm = state.pop("warm")
+            all_samples = ([state["cold"]] if state["cold"] is not None else []) + warm
+            keys = ("queued_us", "accepted_us", "queue_to_accept_us")
+            _event(
+                "measurement summary",
+                direction=label,
+                complete=complete,
+                **state,
+                warm_samples=len(warm),
+                all_percentiles_us={
+                    key: _percentiles([point[key] for point in all_samples])
+                    for key in keys
+                },
+                warm_percentiles_us={
+                    key: _percentiles([point[key] for point in warm]) for key in keys
+                },
+            )
+
+
+def _exercise(nodes, digests, online, *, samples=1, seconds=600):
     """Verify facts offline, then run a protected two-way application exchange."""
+    _validate_measurement(samples, seconds)
     prepared = paired_proof._both(nodes, "prepare")
     for data in prepared:
         _require(
@@ -96,10 +230,13 @@ def _exercise(nodes, digests, online):
     b.call("app_pair", hub=hubs[0])
     a.call("app_agent", name="Alice")
     b.call("app_agent", name="Bob")
-    _delivery(a, "Bob", "forward")
-    b.call("app_receive", sender="Alice", handle=hubs[0]["handle"], timeout=240)
-    _delivery(b, "Alice", "reverse")
-    a.call("app_receive", sender="Bob", handle=hubs[1]["handle"], timeout=240)
+    if samples == 1:
+        _delivery(a, "Bob", "forward")
+        b.call("app_receive", sender="Alice", handle=hubs[0]["handle"], timeout=240)
+        _delivery(b, "Alice", "reverse")
+        a.call("app_receive", sender="Bob", handle=hubs[1]["handle"], timeout=240)
+    else:
+        _measure(nodes, hubs, samples, seconds)
     _event("bidirectional delivery accepted")
     paired_proof._both(nodes, "app_stop")
     reopened = [entry["hub"] for entry in paired_proof._both(nodes, "app_start")]
@@ -119,9 +256,17 @@ def main():
     parser.add_argument("--ssh-host", required=True)
     parser.add_argument("--identity", type=Path, required=True)
     parser.add_argument("--online", action="store_true")
+    parser.add_argument(
+        "--samples", type=int, default=1, help="messages per direction (1-100)"
+    )
+    parser.add_argument(
+        "--seconds", type=int, default=600,
+        help="repeated measurement deadline, excluding setup and cleanup (1-600 seconds)",
+    )
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, paired_proof._interrupted)
     try:
+        _validate_measurement(args.samples, args.seconds)
         digests = {}
         for field, path in (
             ("net_sha256", "mairc-net"),
@@ -140,7 +285,10 @@ def main():
                     "B", _command(args.remote_dir, args.ssh_host, args.identity)
                 )
             )
-            _exercise([local, remote], digests, args.online)
+            _exercise(
+                [local, remote], digests, args.online,
+                samples=args.samples, seconds=args.seconds,
+            )
         _event("both endpoints cleaned up")
     except paired_proof._Failure as error:
         _event(str(error))

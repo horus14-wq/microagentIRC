@@ -102,20 +102,54 @@ class _Channel:
         self.name = name
         self.in_flight = False
 
-    def call(self, operation, **fields):
+    def call(self, operation, *, _controller_deadline=None, **fields):
         """Read one bounded response, suppressing all unrecognized diagnostics.
 
         Raises:
             _Failure: The deadline, private protocol or requested operation failed.
         """
         _require(not self.in_flight, "overlapping operations")
+        now = time.monotonic()
+        if _controller_deadline is not None:
+            _require(
+                isinstance(_controller_deadline, (int, float))
+                and not isinstance(_controller_deadline, bool)
+                and now < _controller_deadline <= now + 600,
+                "measurement deadline expired",
+            )
         self.in_flight = True
         prefix = f"{self.name} {operation}"
         payload = json.dumps({"op": operation, **fields}).encode() + b"\n"
         _require(len(payload) <= 8192, "oversized request")
-        self.process.stdin.write(payload)
-        self.process.stdin.flush()
-        deadline = time.monotonic() + fields.get("timeout", 150) + 30
+        deadline = now + fields.get("timeout", 150) + 30
+        if _controller_deadline is not None:
+            deadline = min(deadline, _controller_deadline)
+        if _controller_deadline is None:
+            self.process.stdin.write(payload)
+            self.process.stdin.flush()
+        else:
+            # One writer owns the channel; direct nonblocking writes bound a
+            # stalled endpoint without exposing controller-only fields on wire.
+            fd = self.process.stdin.fileno()
+            was_blocking = os.get_blocking(fd)
+            try:
+                os.set_blocking(fd, False)
+                with selectors.DefaultSelector() as selector:
+                    selector.register(fd, selectors.EVENT_WRITE)
+                    view = memoryview(payload)
+                    while view:
+                        left = deadline - time.monotonic()
+                        _require(
+                            left > 0 and selector.select(left), f"{prefix} timed out"
+                        )
+                        try:
+                            written = os.write(fd, view)
+                        except BlockingIOError:
+                            continue
+                        _require(written > 0, f"{prefix} request failed")
+                        view = view[written:]
+            finally:
+                os.set_blocking(fd, was_blocking)
         data = bytearray()
         with selectors.DefaultSelector() as selector:
             selector.register(self.process.stdout, selectors.EVENT_READ)

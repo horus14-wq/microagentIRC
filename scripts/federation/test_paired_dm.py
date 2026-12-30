@@ -104,6 +104,15 @@ class Controller(unittest.TestCase):
             self.assertNotIn("start", operations)
             self.assertNotIn("app_start", operations)
 
+    def test_repeated_offline_mode_never_starts_network(self):
+        """Repeated measurement settings do not override offline mode."""
+        nodes = [FakeEndpoint("A"), FakeEndpoint("B")]
+        with contextlib.redirect_stdout(io.StringIO()):
+            paired_dm._exercise(nodes, {"net_sha256": "n"}, False, samples=10, seconds=600)
+        for node in nodes:
+            self.assertNotIn("start", [op for op, _ in node.calls])
+            self.assertNotIn("app_measure", [op for op, _ in node.calls])
+
     def test_wrong_binary_stops_before_approval(self):
         """Hash mismatch stops before network or peer approval is enabled."""
         nodes = [FakeEndpoint("A"), FakeEndpoint("B")]
@@ -125,6 +134,148 @@ class Controller(unittest.TestCase):
         self.assertIn("application_endpoint.py", command[-1])
         with self.assertRaises(paired_dm.paired_proof._Failure):
             paired_dm._command(Path("/tmp/staged"), "host;false", Path("/tmp/key"))
+
+class RepeatedMeasurement(unittest.TestCase):
+    """Exercise pacing and result accounting without network or real clocks."""
+
+    def setUp(self):
+        """Create an artificial monotonic clock and two fake endpoints."""
+        self.now = 100.0
+        self.a, self.b = FakeEndpoint("A"), FakeEndpoint("B")
+        self.hubs = [self.a.hub, self.b.hub]
+
+    def clock(self):
+        """Read the synthetic monotonic clock."""
+        return self.now
+
+    def sleep(self, seconds):
+        """Advance time without waiting or starting a process."""
+        self.now += seconds
+
+    def test_both_directions_are_paced_and_summarized(self):
+        """Cold and warm samples have separately reported nearest-rank metrics."""
+        import json
+        from unittest.mock import patch
+
+        out = io.StringIO()
+        with patch.object(paired_dm.time, "monotonic", self.clock), patch.object(
+            paired_dm.time, "sleep", self.sleep
+        ), contextlib.redirect_stdout(out):
+            paired_dm._measure([self.a, self.b], self.hubs, 3, 60)
+        summaries = [json.loads(line) for line in out.getvalue().splitlines()
+                     if '"measurement summary"' in line]
+        self.assertEqual(self.now, 115.0)
+        self.assertEqual(len(summaries), 2)
+        for result in summaries:
+            self.assertEqual(result["attempts"], 3)
+            self.assertEqual(result["accepted"], 3)
+            self.assertEqual(result["completed"], 3)
+            self.assertEqual(result["warm_samples"], 2)
+            self.assertEqual(result["cold"]["queue_to_accept_us"], 123306)
+            self.assertEqual(result["all_percentiles_us"]["accepted_us"]["p95"], 123456)
+            self.assertEqual(result["errors"], 0)
+            self.assertEqual(result["timeouts"], 0)
+        for endpoint in (self.a, self.b):
+            self.assertEqual(sum(op == "app_measure" for op, _ in endpoint.calls), 3)
+            self.assertEqual(sum(op == "app_receive" for op, _ in endpoint.calls), 3)
+            self.assertNotIn(endpoint.hub["hub_id"], out.getvalue())
+            self.assertNotIn(endpoint.facts["onion"], out.getvalue())
+
+    def test_timeout_stops_immediately_and_is_counted(self):
+        """A timeout is reported without leaking endpoint details or sending again."""
+        import json
+        from unittest.mock import patch
+
+        def fail(op, **fields):
+            raise paired_dm.paired_proof._Failure("A app_measure deadline_expired")
+
+        self.a.call = fail
+        out = io.StringIO()
+        with patch.object(paired_dm.time, "monotonic", self.clock), contextlib.redirect_stdout(out):
+            with self.assertRaises(paired_dm.paired_proof._Failure):
+                paired_dm._measure([self.a, self.b], self.hubs, 3, 60)
+        summaries = [json.loads(line) for line in out.getvalue().splitlines()
+                     if '"measurement summary"' in line]
+        self.assertEqual(summaries[0]["attempts"], 1)
+        self.assertEqual(summaries[0]["errors"], 1)
+        self.assertEqual(summaries[0]["timeouts"], 1)
+        self.assertFalse(summaries[0]["complete"])
+        self.assertEqual(summaries[1]["attempts"], 0)
+        self.assertEqual(self.b.calls, [])
+
+    def test_receiver_failure_never_counts_a_completed_sample(self):
+        """A durable acceptance without attributed receipt fails the proof."""
+        import json
+        from unittest.mock import patch
+
+        original = self.b.call
+        def reject(op, **fields):
+            if op == "app_receive":
+                raise paired_dm.paired_proof._Failure("B app_receive failed")
+            return original(op, **fields)
+        self.b.call = reject
+        output = io.StringIO()
+        with patch.object(paired_dm.time, "monotonic", self.clock), contextlib.redirect_stdout(output):
+            with self.assertRaises(paired_dm.paired_proof._Failure):
+                paired_dm._measure([self.a, self.b], self.hubs, 2, 30)
+        summaries = [json.loads(line) for line in output.getvalue().splitlines()
+                     if '"measurement summary"' in line]
+        self.assertEqual(summaries[0]["attempts"], 1)
+        self.assertEqual(summaries[0]["accepted"], 1)
+        self.assertEqual(summaries[0]["completed"], 0)
+        self.assertEqual(summaries[0]["errors"], 1)
+        self.assertIsNone(summaries[0]["all_percentiles_us"]["accepted_us"])
+        self.assertFalse(any(op == "app_measure" for op, _ in self.b.calls))
+
+    def test_measurement_deadline_prevents_later_sends(self):
+        """Time spent in pacing does not permit a send after the deadline."""
+        import json
+        from unittest.mock import patch
+
+        def oversleep(_seconds):
+            self.now += 100
+        output = io.StringIO()
+        with patch.object(paired_dm.time, "monotonic", self.clock), patch.object(
+            paired_dm.time, "sleep", oversleep
+        ), contextlib.redirect_stdout(output):
+            with self.assertRaises(paired_dm.paired_proof._Failure):
+                paired_dm._measure([self.a, self.b], self.hubs, 2, 30)
+        self.assertEqual(sum(op == "app_measure" for op, _ in self.a.calls), 1)
+        self.assertEqual(sum(op == "app_measure" for op, _ in self.b.calls), 0)
+        summaries = [json.loads(line) for line in output.getvalue().splitlines()
+                     if '"measurement summary"' in line]
+        self.assertEqual(summaries[1]["timeouts"], 1)
+        self.assertFalse(summaries[1]["complete"])
+
+    def test_private_controller_deadline_is_not_sent(self):
+        """Controller-only deadlines never change the endpoint wire format."""
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        stdin = io.BytesIO()
+        process = SimpleNamespace(stdin=SimpleNamespace(fileno=lambda: 124), stdout=SimpleNamespace(fileno=lambda: 123))
+        selector = MagicMock()
+        selector.__enter__.return_value = selector
+        selector.select.return_value = [object()]
+        with patch.object(paired_dm.paired_proof.selectors, "DefaultSelector", return_value=selector), patch.object(
+            paired_dm.paired_proof.os, "read", return_value=b'{"ok":true}\n'
+        ), patch.object(paired_dm.paired_proof.os, "get_blocking", return_value=True), patch.object(
+            paired_dm.paired_proof.os, "set_blocking"
+        ), patch.object(paired_dm.paired_proof.os, "write", side_effect=lambda fd, data: stdin.write(data)):
+            result = paired_dm.paired_proof._Channel(process, "A").call(
+                "app_measure", target="Bob", timeout=10, _controller_deadline=paired_dm.time.monotonic() + 2.5
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(json.loads(stdin.getvalue()), {"op": "app_measure", "target": "Bob", "timeout": 10})
+
+    def test_bounds_and_nearest_rank(self):
+        """Reject oversized runs and report well-defined small-sample percentiles."""
+        for samples, seconds in ((0, 600), (101, 600), (2, 9), (2, 601), (True, 100)):
+            with self.assertRaises(paired_dm.paired_proof._Failure):
+                paired_dm._validate_measurement(samples, seconds)
+        self.assertEqual(paired_dm._percentiles([]), None)
+        self.assertEqual(paired_dm._percentiles([10, 1, 5]), {"p50": 5, "p95": 10, "p99": 10})
 
 
 if __name__ == "__main__":
