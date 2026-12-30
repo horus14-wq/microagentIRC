@@ -361,3 +361,18 @@ were 8.036 ms and 10.838 ms. Both endpoints reported cleanup.
 With two observations the p95 and p99 both equal the maximum. The empty
 read exceeded both provisional limits. Every matched comparison returned
 `insufficient_samples`. Keep the existing connection.
+
+### Why measure an empty read separately
+
+At `9dda937`, a connected spoke normally makes two sequential hub requests
+for an empty `irc_read`. The [first request](../../crates/mairc-net/src/spoke_service/link.rs)
+runs the MCP read. The [machine handler](../../src/federation/machine.rs)
+limits that read to room state, so the [chat handler](../../src/chat.rs)
+leaves private deliveries for the spoke. If the authorized
+[private buffer](../../crates/mairc-net/src/buffer.rs) has no items,
+the spoke then awaits a prefetch from the hub before replying. Skipping
+that check could hide newly arrived private mail.
+
+The controller timed the complete tool call. It did not measure those
+requests individually. A follow-up timing study should separate room
+processing, private prefetch and any outstanding delivery acknowledgments.

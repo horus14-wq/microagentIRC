@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: c0986120da195f54e4d10924f66acfed869462a3
+last_checked_commit: c1707fc3e0755bb68cfa90f2655b6fd348d1f158
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -91,6 +91,9 @@ timeout remains unresolved.[^paired-hubs]
 Use [the phase timings](../federation/spoke-comparison.md#timing-a-reconnect-by-phase)
 to distinguish cold startup from the time to recover and read a message.
 A fast second run cannot resolve an earlier unexplained delay.[^rollout]
+For a connected [empty read](../federation/spoke-comparison.md#why-measure-an-empty-read-separately)
+allow for the room request and the following check for private messages.
+The trial measured their combined time.[^cutover]
 
 Keep the rehearsal root private. The upgrade checks reject redirected
 profile and restore paths and linked SQLite files before recovery.[^upgrade]
