@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 854293c2abfaba182b659cef335e63db384bf940
+last_checked_commit: 09a5f004494d443dbb1b1d8f76d2ec91480bf32f
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -172,8 +172,9 @@ The archive validator checks the target CPU of all three executables in
 the Linux ELF, Windows PE and Mac Mach-O headers. Linux accepts executable
 and position-independent images with a nonzero entry address. Windows and
 macOS require the 64-bit image format for the selected CPU.
-On macOS CI also checks each dependency path and rejects dynamic
-SQLite imports, including those under system directories. Native execution
+The ZIP member names must survive decoding unchanged. On macOS CI
+rejects import paths with parent components and dynamic SQLite imports,
+including those under system directories. Native execution
 alone cannot prove the target architecture when emulation is available.[^ci]
 
 ## Releases

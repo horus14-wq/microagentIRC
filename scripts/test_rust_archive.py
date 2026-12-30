@@ -299,7 +299,10 @@ class RustArchive(unittest.TestCase):
                              ("/usr/lib/libsqlite3.dylib", "dynamic SQLite dependency"),
                              ("/System/Library/Frameworks/SQLite.framework/SQLite",
                               "dynamic SQLite dependency"),
-                             ("@rpath/libexample.dylib", "non-system macOS dependency")]:
+                             ("@rpath/libexample.dylib", "non-system macOS dependency"),
+                             ("/usr/lib/../../opt/local/lib/libexample.dylib", "non-system macOS dependency"),
+                             ("/System/Library/SDK (archived)/../../../opt/local/lib/libexample.dylib",
+                              "non-system macOS dependency")]:
             with self.subTest(extra=extra):
                 dependencies = [*imports, extra] if extra is not None else imports
                 listing.write_text("maircd:\n" + "".join(
@@ -399,18 +402,19 @@ class RustArchive(unittest.TestCase):
         path = self.root / "mairc_windows_arm64.zip"
         baseline = sorted(DOCUMENTS | {name + ".exe" for name in PROGRAMS})
         variants = [
-            ([name for name in baseline if name != "maircd.exe"], None),
-            (baseline + ["helper.exe"], None),
-            (baseline, "mairc-net.exe"),
+            ([name for name in baseline if name != "maircd.exe"], None, "missing, duplicate or unexpected member"),
+            (baseline + ["helper.exe"], None, "missing, duplicate or unexpected member"),
+            (baseline, "mairc-net.exe", "invalid ZIP member mairc-net.exe"),
         ]
-        for names, empty in variants:
+        for names, empty, error in variants:
             with self.subTest(names=names, empty=empty):
                 with zipfile.ZipFile(path, "w") as bundle:
                     for name in names:
-                        value = NOTICES if name == "THIRD-PARTY.txt" else b"fixture"
+                        value = _pe("arm64") if name.endswith(".exe") else NOTICES
                         bundle.writestr(name, b"" if name == empty else value)
                 result = self._run("check-release-assets.py", "--archive", path)
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
 
         with zipfile.ZipFile(path, "w") as bundle:
             for name in baseline:
@@ -429,6 +433,22 @@ class RustArchive(unittest.TestCase):
                 warnings.simplefilter("ignore", UserWarning)
                 bundle.writestr("maircd.exe", b"duplicate")
         self.assertIn("duplicate", self._run("check-release-assets.py", "--archive", path).stderr)
+
+    def test_zip_rejects_names_that_zipfile_truncates(self):
+        """Enforce the raw member name when ZIP readers truncate at a NUL byte."""
+        path = self.root / "mairc_windows_arm64.zip"
+        with zipfile.ZipFile(path, "w") as bundle:
+            for name in sorted(DOCUMENTS):
+                bundle.writestr(name, NOTICES)
+            for name in sorted(PROGRAMS):
+                member = "maircd.exe!shadow" if name == "maircd" else name + ".exe"
+                bundle.writestr(member, _pe("arm64"))
+        contents = path.read_bytes()
+        self.assertEqual(contents.count(b"maircd.exe!shadow"), 2)
+        path.write_bytes(contents.replace(b"maircd.exe!shadow", b"maircd.exe\x00shadow"))
+        result = self._run("check-release-assets.py", "--archive", path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid ZIP member maircd.exe", result.stderr)
 
 
 if __name__ == "__main__":

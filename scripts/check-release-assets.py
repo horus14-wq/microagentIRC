@@ -87,8 +87,9 @@ def check_darwin_linkage(path):
         raise ValueError("invalid macOS linkage listing")
     executable = lines[0].removesuffix(":")
     for line in lines[1:]:
-        dependency = line.strip().split(" (", 1)[0]
-        if not dependency.startswith(("/usr/lib/", "/System/Library/")):
+        dependency = line.strip().rsplit(" (", 1)[0]
+        if (not dependency.startswith(("/usr/lib/", "/System/Library/"))
+                or ".." in dependency.split("/")):
             raise ValueError(f"non-system macOS dependency {dependency} in {executable}")
         if "sqlite" in dependency.rsplit("/", 1)[-1].casefold():
             raise ValueError(f"dynamic SQLite dependency {dependency} in {executable}")
@@ -108,7 +109,8 @@ def check_archive(path):
             names = [member.filename for member in members]
             for member in members:
                 kind = stat.S_IFMT(member.external_attr >> 16)
-                if member.is_dir() or kind not in (0, stat.S_IFREG) or member.file_size == 0:
+                if (member.orig_filename != member.filename or member.is_dir()
+                        or kind not in (0, stat.S_IFREG) or member.file_size == 0):
                     raise ValueError(f"invalid ZIP member {member.filename} in {path.name}")
             if len(names) != len(expected) or set(names) != expected:
                 raise ValueError(f"missing, duplicate or unexpected member in {path.name}")
