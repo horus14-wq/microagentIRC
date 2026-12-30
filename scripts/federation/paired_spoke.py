@@ -220,6 +220,15 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
     req = spoke.call("enrollment_request")["request"]
     approval = hub.call("hub_grant", request=req)["approval"]
     spoke.call("install_grant", approval=approval)
+    local = []
+    spoke.call("baseline_start", timeout=30)
+    try:
+        for _ in range(samples):
+            budget()
+            local.append(spoke.call("measure", kind="hook", mode="local"))
+    finally:
+        event("sample", transport="local", operation="hook", **summarize(local))
+        spoke.call("baseline_stop")
     cold_hooks = []
     try:
         for _ in range(samples):
@@ -367,13 +376,6 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
                 finally:
                     event("sample", transport="tor", operation="reconnect_to_first_delivery", **summarize(recoveries))
             spoke.call("client_stop")
-        local = []
-        try:
-            for _ in range(samples):
-                budget()
-                local.append(hub.call("measure", kind="hook", mode="hub"))
-        finally:
-            event("sample", transport="local", operation="hook", **summarize(local))
     for operation in ("send", "read", "who", "read_buffered", "read_hub", "hook"):
         event("provisional_comparison", operation=operation,
               outcome=compare(data["tor", operation], data["https", operation]))

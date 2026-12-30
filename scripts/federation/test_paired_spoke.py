@@ -132,7 +132,11 @@ class Controller(unittest.TestCase):
         ops = [call[0] for call in spoke.calls]
         self.assertLess(ops.index("approve"), ops.index("start"))
         self.assertLess(ops.index("probe_unapproved"), ops.index("install_grant"))
-        self.assertLess(ops.index("install_grant"), ops.index("spoke_start"))
+        self.assertLess(ops.index("install_grant"), ops.index("baseline_start"))
+        self.assertLess(ops.index("baseline_stop"), ops.index("spoke_start"))
+        local = spoke.calls[ops.index("baseline_start") + 1:ops.index("baseline_stop")]
+        self.assertEqual(local, [("measure", {"kind": "hook", "mode": "local"})] * 2)
+        self.assertFalse(any(fields.get("mode") == "local" for _, fields in hub.calls))
         self.assertLess(ops.index("disconnect_tor"), ops.index("spoke_ready"))
         self.assertEqual(ops.count("client_start"), 2)
         for secret in ("PRIVATE_MACHINE_FACT", "PRIVATE_APPROVAL", "PRIVATE_CERT", "PRIVATE_TOKEN"):
@@ -360,6 +364,24 @@ class Controller(unittest.TestCase):
         self.assertIsNone(endpoint.agent)
         self.assertEqual(start.call_args.kwargs["stdin"], spoke_endpoint.subprocess.PIPE)
         self.assertEqual(start.call_args.kwargs["env"]["SSL_CERT_FILE"], "/synthetic/ca.pem")
+
+    def test_reference_runs_on_spoke_and_tears_down_after_failed_hook(self):
+        """No failed same-host baseline may leave a reference daemon running."""
+        class BrokenReference(FakeEndpoint):
+            def call(self, operation, **fields):
+                """Refuse the hook sample once its independent baseline is running."""
+                value = super().call(operation, **fields)
+                if operation == "measure" and fields.get("mode") == "local":
+                    raise paired_spoke.paired_proof._Failure("endpoint timed out")
+                return value
+
+        hub, spoke = FakeEndpoint("A"), BrokenReference("B")
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+            paired_spoke.paired_proof._Failure, "endpoint timed out"
+        ):
+            paired_spoke.exercise([hub, spoke], DIGESTS, True, 1, "host", Path("/key"), 1234)
+        self.assertEqual(spoke.calls[-1][0], "baseline_stop")
+        self.assertNotIn("baseline_start", [name for name, _ in hub.calls])
 
     def test_hooks_do_not_inherit_controller_stdin(self):
         """A hook sees EOF and cannot consume the controller's private frames."""

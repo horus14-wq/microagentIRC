@@ -54,6 +54,7 @@ class Endpoint(application_endpoint._Application):
         self.https_home = root / "https"
         self.spoke = None
         self.enrollment = None
+        self.baseline = None
         self.tls_loop = None
         self.tls_thread = None
         self.tls_server = None
@@ -207,6 +208,44 @@ class Endpoint(application_endpoint._Application):
         token = tor_stage._read(self.hub_home / "token", 512).decode().strip()
         return {"port": port, "ca": (certdir / "ca.pem").read_text(), "token": token}
 
+    def baseline_start(self, request):
+        """Start an independent local hook reference on the spoke host only."""
+        require(self.role == "spoke" and self.spoke is None and self.baseline is None
+                and self.enrollment is not None, "application_state_invalid")
+        root = self.root / "local-reference"
+        root.mkdir(mode=0o700)
+        # Never start a daemon in the enrolled home. Keep startup, the stdio
+        # registration and shutdown outside the timed hook samples.
+        ref = Endpoint(root, self.binary, net=self.net, client=self.client,
+                       daemon=self.daemon_binary, role="hub")
+        ref.scratch.mkdir(mode=0o700)
+        ref.hub_home.mkdir(mode=0o700)
+        ref.http_port, _, _ = proof_endpoint._allocate_ports()
+        config = {"listen": f"127.0.0.1:{ref.http_port}", "hook_timeout_ms": 1000}
+        tor_stage._write(ref.hub_home / "config.json", json.dumps(config).encode())
+        env = tor_stage._private_environment(ref.scratch, ref.scratch)
+        env["MAIRC_HOME"] = str(ref.hub_home)
+        deadline = tor_stage._deadline(request, 20)
+        self.baseline = ref
+        try:
+            ref.daemon = subprocess.Popen(
+                [str(ref.daemon_binary)], cwd=ref.scratch, env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            )
+            while not ref._healthy():
+                require(ref.daemon.poll() is None, "application_state_invalid")
+                select.select([], [], [], min(0.05, tor_stage._remaining(deadline)))
+            ref.client_start({"mode":"hub", "timeout":10})
+        except Exception:
+            self.baseline_stop({})
+            raise
+
+    def baseline_stop(self, _request):
+        """Reap the local reference even if a measurement failed."""
+        if self.baseline is not None:
+            self.baseline.app_stop({})
+            self.baseline = None
+
     def https_configure(self, request):
         """Install session-only HTTPS trust and token for the forwarded loopback port."""
         require(self.role == "spoke" and self.running is not None, "application_state_invalid")
@@ -308,6 +347,11 @@ class Endpoint(application_endpoint._Application):
         number = request.get("number")
         require(number is None or type(number) is int and 0 <= number < 10000000, "bad_request")
         require(operation != "read_once" or number is not None, "bad_request")
+        if request.get("mode") == "local":
+            require(operation == "hook" and self.baseline is not None, "application_state_invalid")
+            ref = self.baseline
+            require(ref.daemon.poll() is None and ref.agent.poll() is None, "application_state_invalid")
+            return ref.measure({"kind":"hook", "mode":"hub"})
         before = self._diagnostic() if operation == "read_once" and self.client_mode == "tor" else None
         classification = "unclassified"
         delivered = False
@@ -384,6 +428,7 @@ class Endpoint(application_endpoint._Application):
 
     def stop(self):
         """Stop the TLS proxy and staged spoke before the normal application cleanup."""
+        self.baseline_stop({})
         self.client_stop({})
         if self.spoke is not None:
             tor_stage._terminate(self.spoke)
@@ -398,6 +443,7 @@ OPERATIONS = {**application_endpoint._OPERATIONS,
     "enrollment_request":(set(), set()), "hub_grant":({"request"}, set()),
     "install_grant":({"approval"}, set()), "spoke_start":(set(), {"timeout"}),
     "spoke_ready":(set(), {"timeout"}), "environment":(set(), set()),
+    "baseline_start":(set(), {"timeout"}), "baseline_stop":(set(), set()),
     "tls_start":(set(), set()), "https_configure":({"port", "ca", "token"}, set()),
     "https_probe":(set(), {"timeout"}), "hub_send":({"target"}, {"timeout", "number"}),
     "client_start":({"mode"}, {"timeout"}), "client_stop":(set(), set()),
