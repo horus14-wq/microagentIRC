@@ -56,6 +56,10 @@ jobs:
           binary="$GITHUB_WORKSPACE/target/debug/mairc$suffix"
           python scripts/test_app.py --binary "$binary" -v
           python scripts/test_clients.py --binary "$binary" -v
+      - name: Verify Windows enrollment and private pipe restarts
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python scripts/test_windows_spoke.py --binary "$GITHUB_WORKSPACE/target/debug/mairc.exe"
       - name: Run additional standalone process suites
         if: runner.os != 'Windows'
         run: |

@@ -78,6 +78,8 @@ pub(crate) fn request(profile: &Path, label: &str) -> Result<String, &'static st
     if !label_ok(label) {
         return Err(ERROR);
     }
+    #[cfg(windows)]
+    platform::check_pending(profile)?;
     let identity = crate::identity::init(profile)?;
     let secret = StaticSecret::from(private_key(profile, true)?);
     let request = Request {
@@ -138,7 +140,7 @@ pub(crate) fn approve(profile: &Path, line: &[u8], now_ms: i64) -> Result<(), &'
 ///
 /// The operator verifies the new address over the original trusted channel.
 /// A retry is safe. The service picks up this change on its next connection.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn move_endpoint(profile: &Path, line: &[u8]) -> Result<(), &'static str> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -174,7 +176,7 @@ pub(crate) fn move_endpoint(profile: &Path, line: &[u8]) -> Result<(), &'static 
 }
 
 /// Refuse address changes on platforms without a protected enrollment store.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn move_endpoint(_profile: &Path, _line: &[u8]) -> Result<(), &'static str> {
     Err(ERROR)
 }
@@ -183,7 +185,7 @@ pub(crate) fn move_endpoint(_profile: &Path, _line: &[u8]) -> Result<(), &'stati
 ///
 /// The hub owns the pending activation deadline. An already active machine can
 /// reconnect after the portable approval's original activation window.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn route(profile: &Path) -> Result<(PeerId, String, String), &'static str> {
     let bytes = platform::read(profile, "approval.json", LIMIT)?;
     let approval: Approval = serde_json::from_slice(&bytes).map_err(|_| ERROR)?;
@@ -217,8 +219,10 @@ pub(crate) fn route(profile: &Path) -> Result<(PeerId, String, String), &'static
 ///
 /// Only an operator-scoped Tor provisioning path may consume the second value.
 /// Never log or print it. This function does not activate a grant or contact Tor.
-#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, all(test, unix)))]
 pub(crate) fn provisioning(profile: &Path) -> Result<(String, String), &'static str> {
+    #[cfg(windows)]
+    route(profile)?;
     let bytes = platform::read(profile, "approval.json", LIMIT)?;
     let approval: Approval = serde_json::from_slice(&bytes).map_err(|_| ERROR)?;
     let key = private_key(profile, false)?;
@@ -382,7 +386,53 @@ mod platform {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod platform {
+    use super::{ERROR, LIMIT};
+    use crate::windows_store;
+    use std::path::Path;
+
+    // Creation order is identity, Tor key, approval. Retry an interrupted
+    // prefix, but never manufacture a replacement key for a bound profile.
+    pub(super) fn check_pending(profile: &Path) -> Result<(), &'static str> {
+        windows_store::ensure_directory(profile).map_err(|_| ERROR)?;
+        if windows_store::read_optional(profile, "approval.json", LIMIT)
+            .map_err(|_| ERROR)?
+            .is_some()
+        {
+            super::route(profile)?;
+        } else if windows_store::read_optional(profile, "tor-client.key", 32)
+            .map_err(|_| ERROR)?
+            .is_some()
+        {
+            crate::identity::load(profile)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn read(profile: &Path, name: &str, limit: usize) -> Result<Vec<u8>, &'static str> {
+        windows_store::read(profile, name, limit).map_err(|_| ERROR)
+    }
+
+    pub(super) fn create_or_read(
+        profile: &Path,
+        name: &str,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<Vec<u8>, &'static str> {
+        windows_store::create_or_read(profile, name, bytes, limit).map_err(|_| ERROR)
+    }
+
+    pub(super) fn replace(profile: &Path, old: &[u8], new: &[u8]) -> Result<(), &'static str> {
+        if new.len() >= LIMIT {
+            return Err(ERROR);
+        }
+        windows_store::replace_checked(profile, "approval.json", new, LIMIT, Some(old))
+            .map_err(|_| ERROR)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod platform {
     use std::path::Path;
     pub(super) fn read(_: &Path, _: &str, _: usize) -> Result<Vec<u8>, &'static str> {
@@ -398,7 +448,7 @@ mod platform {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
 
@@ -441,6 +491,41 @@ mod tests {
         change["pin"] = approval.peer.into();
         assert!(move_endpoint(&first, format!("{change}\n").as_bytes()).is_err());
         assert_eq!(route(&first).unwrap(), expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_bound_keys_are_never_regenerated_by_a_request() {
+        let parent = tempfile::tempdir().unwrap();
+        let profile = parent.path().join("profile");
+        let pending: Request = serde_json::from_str(&request(&profile, "").unwrap()).unwrap();
+        let approval = Approval {
+            v: 1,
+            peer: pending.peer,
+            auth: pending.auth,
+            hub: "a".repeat(32),
+            onion: format!("{}.onion:4278", "a".repeat(56)),
+            pin: crate::identity::init(&parent.path().join("second"))
+                .unwrap()
+                .public()
+                .to_peer_id()
+                .to_string(),
+            expires_ms: 50_000,
+        };
+        let mut line = serde_json::to_vec(&approval).unwrap();
+        line.push(b'\n');
+        approve(&profile, &line, 10_000).unwrap();
+        for name in ["identity.key", "tor-client.key"] {
+            let key = profile.join(name);
+            let backup = profile.join("held");
+            std::fs::rename(&key, &backup).unwrap();
+            assert!(request(&profile, "").is_err());
+            assert!(approve(&profile, &line, 10_000).is_err());
+            assert!(route(&profile).is_err());
+            assert!(!key.exists());
+            std::fs::rename(backup, key).unwrap();
+            route(&profile).unwrap();
+        }
     }
 
     #[test]

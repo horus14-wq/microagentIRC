@@ -29,7 +29,13 @@ to distinguish a peer closing a completed exchange from an invalid frame or I/O 
 Tokio owns local sockets and deadlines.
 The compatibility layer adapts Tokio sockets to futures I/O. There is no swarm,
 automatic discovery, DNS transport, relay or direct internet connection.
-Unix profile operations use rustix directory handles.
+Unix profile operations use rustix directory handles. For Windows the networking
+crate also imports the existing pinned windows-sys 0.61.2 directly. The two
+executables share handle-relative NTFS operations, security descriptor checks,
+process tokens, and local pipe support. The client uses GetSystemDirectoryW to
+resolve the staging supervisor. These target-specific imports add no new registry
+package. Review the Windows import listing for all three executables. The spoke
+supervisor also requires Windows PowerShell and Task Scheduler at runtime.
 
 Compared with `5a914d9`, the initial lockfile adds 80 registry packages and one
 local package. All previous registry versions remain pinned. No new crate declares
@@ -39,9 +45,9 @@ newer. Keep the C compiler for the main executable's bundled SQLite.
 
 The existing license policy covers the new dependencies. Check notices across
 Linux musl, macOS and Windows MSVC on amd64 and arm64. Keep the distributed
-notices specific to the actual release package. A license scan cannot establish
-OS compatibility. The proof requires POSIX owner-only profiles. Keep profile
-operations unavailable elsewhere until native privacy controls and service tests pass.
+notices for all three executables. License checks and cross-target linting do
+not establish OS compatibility. Windows NTFS and named-pipe checks require a
+native host. User service adoption remains subject to separate platform testing.
 
 ## Repeatable checks
 

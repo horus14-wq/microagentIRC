@@ -1,64 +1,32 @@
-//! Unix peer authentication and bounded single-request IPC.
+//! Shared single-request IPC framing and spoke dispatch across local transports.
 
 use super::*;
-use rustix::fs::{FlockOperation, Mode, OFlags, flock};
-use rustix::process::geteuid;
-use std::fs::{self, File};
-use std::io::Read;
 use std::net::SocketAddr;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
 
+#[cfg_attr(unix, path = "local/unix.rs")]
+#[cfg_attr(windows, path = "local/windows.rs")]
+mod platform;
+
+const CALLS: usize = 32;
+
+/// Read only a numeric loopback SOCKS endpoint from the local configuration.
 pub(super) fn socks(home: &Path) -> Outcome<SocketAddr> {
-    let file = match rustix::fs::open(
-        home.join("spoke-socks"),
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-        Mode::empty(),
-    ) {
-        Ok(fd) => File::from(fd),
-        Err(rustix::io::Errno::NOENT) => return Ok(SocketAddr::from(([127, 0, 0, 1], 9050))),
-        Err(_) => return Err(LOCAL),
+    let Some(bytes) = platform::read_socks(home)? else {
+        return Ok(SocketAddr::from(([127, 0, 0, 1], 9050)));
     };
-    let m = file.metadata().map_err(|_| LOCAL)?;
-    if !m.is_file() || m.uid() != geteuid().as_raw() || m.mode() & 0o022 != 0 || m.len() > 128 {
-        return Err(LOCAL);
-    }
-    let mut addr = String::new();
-    file.take(129)
-        .read_to_string(&mut addr)
-        .map_err(|_| LOCAL)?;
-    let addr = addr.strip_suffix('\n').unwrap_or(&addr);
+    let addr = std::str::from_utf8(&bytes).map_err(|_| LOCAL)?;
+    let addr = addr.strip_suffix('\n').unwrap_or(addr);
     addr.parse::<SocketAddr>()
         .ok()
         .filter(|a| a.ip().is_loopback() && a.port() != 0)
         .ok_or(LOCAL)
 }
 
-fn listen(home: &Path) -> Outcome<(File, UnixListener)> {
-    if !home.is_absolute() || fs::canonicalize(home).map_err(|_| LOCAL)? != home {
-        return Err(LOCAL);
-    }
-    let dir = File::open(home).map_err(|_| LOCAL)?;
-    let m = dir.metadata().map_err(|_| LOCAL)?;
-    if !m.is_dir() || m.uid() != geteuid().as_raw() || m.mode() & 0o7777 != 0o700 {
-        return Err(LOCAL);
-    }
-    flock(&dir, FlockOperation::NonBlockingLockExclusive).map_err(|_| LOCAL)?;
-    let socket = home.join("spoke.sock");
-    match fs::symlink_metadata(&socket) {
-        Ok(meta) if meta.file_type().is_socket() && meta.uid() == m.uid() => {
-            fs::remove_file(&socket).map_err(|_| LOCAL)?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Err(LOCAL),
-    }
-    let listener = UnixListener::bind(&socket).map_err(|_| LOCAL)?;
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).map_err(|_| LOCAL)?;
-    Ok((dir, listener))
-}
+pub(super) use platform::read_config;
 
+/// Dispatch an authenticated local operation to its selected hub's state.
 pub(super) async fn request(state: &Shared, mut input: Value) -> Outcome<Value> {
     match input.get("op").and_then(Value::as_str) {
         Some("diagnostic")
@@ -129,11 +97,11 @@ pub(super) async fn request(state: &Shared, mut input: Value) -> Outcome<Value> 
     }
 }
 
-async fn handle(router: Rc<routing::Router>, mut stream: UnixStream) -> Outcome<()> {
+async fn handle(router: &routing::Router, stream: &mut platform::Stream) -> Outcome<()> {
     let mut bytes = Vec::new();
     timeout(
         Duration::from_secs(2),
-        BufReader::new(&mut stream)
+        BufReader::new(&mut *stream)
             .take(FRAME as u64)
             .read_until(b'\n', &mut bytes),
     )
@@ -143,6 +111,8 @@ async fn handle(router: Rc<routing::Router>, mut stream: UnixStream) -> Outcome<
     if !bytes.ends_with(b"\n") {
         return Err(LOCAL);
     }
+    #[cfg(windows)]
+    platform::authenticate(stream).map_err(|_| LOCAL)?;
     let input = serde_json::from_slice(&bytes).map_err(|_| LOCAL)?;
     let output = timeout(Duration::from_secs(13), router.dispatch(input))
         .await
@@ -167,20 +137,37 @@ async fn handle(router: Rc<routing::Router>, mut stream: UnixStream) -> Outcome<
     {
         let _ = router.failed(secret);
     }
+    #[cfg(windows)]
+    if sent {
+        // Keep the pipe instance alive until the client has finished reading.
+        // FlushFileBuffers would block this supervisor on a stalled client.
+        let _ = timeout(Duration::from_secs(1), stream.read(&mut [0])).await;
+    }
     Ok(())
 }
 
+/// Accept bounded local calls while the per-hub workers reconnect independently.
 pub(super) async fn serve(home: &Path) -> Outcome<()> {
-    let (_lock, listener) = listen(home)?;
+    let mut listener = platform::Listener::bind(home)?;
     let router = routing::Router::open(home)?;
     let mut calls = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             Some(_)=calls.join_next()=>{},
             accept=listener.accept()=>{
-                let (stream,_)=accept.map_err(|_|LOCAL)?;
-                if calls.len()<32 && stream.peer_cred().is_ok_and(|c|c.uid()==geteuid().as_raw()) {
-                    calls.spawn_local(handle(router.clone(),stream));
+                if let Some(mut stream) = accept? {
+                    if calls.len() >= CALLS {
+                        #[cfg(windows)]
+                        let _ = stream.disconnect();
+                        continue;
+                    }
+                    let router = router.clone();
+                    calls.spawn_local(async move {
+                        let result = handle(&router, &mut stream).await;
+                        #[cfg(windows)]
+                        let _ = stream.disconnect();
+                        result
+                    });
                 }
             }
         }
@@ -190,36 +177,6 @@ pub(super) async fn serve(home: &Path) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn socket_ownership_exclusivity_and_bounded_proxy_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        let held = listen(&path).unwrap();
-        assert_eq!(
-            fs::metadata(path.join("spoke.sock")).unwrap().mode() & 0o7777,
-            0o600
-        );
-        assert!(listen(&path).is_err());
-        assert_eq!(socks(&path).unwrap().port(), 9050);
-        let file = path.join("spoke-socks");
-        for bad in [
-            "localhost:9050",
-            "192.0.2.1:9050",
-            "127.0.0.1:0",
-            "127.0.0.1:1\n127.0.0.1:2",
-        ] {
-            fs::write(&file, bad).unwrap();
-            assert!(socks(&path).is_err());
-        }
-        fs::write(&file, "127.0.0.1:19050\n").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(socks(&path).unwrap().port(), 19050);
-        drop(held);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(listen(&path).is_err());
-    }
 
     #[tokio::test]
     async fn disconnected_calls_and_forged_reports_fail_locally() {

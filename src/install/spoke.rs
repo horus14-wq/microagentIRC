@@ -8,7 +8,10 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Supported user-service managers. Windows remains unavailable pending verification.
+#[cfg(any(windows, test))]
+mod windows;
+
+/// Supported per-user supervisors. Windows registration requires explicit staging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Platform {
     Systemd,
@@ -44,40 +47,57 @@ pub(crate) enum ServiceStatus {
 ///
 /// A custom mairc home is passed to the service explicitly. No manager is invoked here.
 pub(crate) fn options(home: &Path, binary: PathBuf) -> Result<Options, &'static str> {
-    let user = std::env::home_dir().ok_or("spoke service directory unavailable")?;
-    let (platform, service_dir, manager) = if cfg!(target_os = "linux") {
-        let dir = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| user.join(".config"));
-        (
-            Platform::Systemd,
-            dir.join("systemd/user"),
-            "/usr/bin/systemctl",
-        )
-    } else if cfg!(target_os = "macos") {
-        (
-            Platform::Launchd,
-            user.join("Library/LaunchAgents"),
-            "/bin/launchctl",
-        )
-    } else {
-        return Err("spoke service unavailable on this platform");
-    };
-    #[cfg(unix)]
-    let uid = unsafe { libc::geteuid() };
-    #[cfg(not(unix))]
-    let uid = 0;
-    let options = Options {
-        platform,
-        home: home.to_owned(),
-        binary,
-        service_dir,
-        manager: PathBuf::from(manager),
-        uid,
-    };
-    validate(&options)?;
-    Ok(options)
+    #[cfg(windows)]
+    {
+        let options = Options {
+            platform: Platform::Windows,
+            home: home.to_owned(),
+            binary,
+            // The task definition is sent directly to the manager, never written here.
+            service_dir: home.to_owned(),
+            manager: windows::manager_path()?,
+            uid: 0,
+        };
+        validate(&options)?;
+        Ok(options)
+    }
+    #[cfg(not(windows))]
+    {
+        let user = std::env::home_dir().ok_or("spoke service directory unavailable")?;
+        let (platform, service_dir, manager) = if cfg!(target_os = "linux") {
+            let dir = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| user.join(".config"));
+            (
+                Platform::Systemd,
+                dir.join("systemd/user"),
+                "/usr/bin/systemctl",
+            )
+        } else if cfg!(target_os = "macos") {
+            (
+                Platform::Launchd,
+                user.join("Library/LaunchAgents"),
+                "/bin/launchctl",
+            )
+        } else {
+            return Err("spoke service unavailable on this platform");
+        };
+        #[cfg(unix)]
+        let uid = unsafe { libc::geteuid() };
+        #[cfg(not(unix))]
+        let uid = 0;
+        let options = Options {
+            platform,
+            home: home.to_owned(),
+            binary,
+            service_dir,
+            manager: PathBuf::from(manager),
+            uid,
+        };
+        validate(&options)?;
+        Ok(options)
+    }
 }
 
 fn key(home: &Path) -> String {
@@ -100,7 +120,7 @@ fn validate(o: &Options) -> Result<(), &'static str> {
             return Err("invalid spoke service path");
         }
     }
-    if o.platform == Platform::Windows {
+    if !cfg!(windows) && o.platform == Platform::Windows {
         return Err("spoke service unavailable on this platform");
     }
     Ok(())
@@ -139,6 +159,9 @@ pub(crate) fn definition(o: &Options) -> Result<String, &'static str> {
             xml(&o.binary),
             xml(&o.home)
         )),
+        #[cfg(windows)]
+        Platform::Windows => windows::render(&o.binary, &o.home),
+        #[cfg(not(windows))]
         Platform::Windows => Err("spoke service unavailable on this platform"),
     }
 }
@@ -185,8 +208,17 @@ pub(crate) fn ensure_spoke_role(home: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Fail closed until platform file-privacy controls are verified.
-#[cfg(not(unix))]
+/// Create a protected Windows home and persist the spoke role before enrollment.
+#[cfg(windows)]
+pub(crate) fn ensure_spoke_role(home: &Path) -> Result<(), &'static str> {
+    crate::windows_store::ensure_directory(home).map_err(|_| "insecure spoke home")?;
+    crate::windows_store::create_or_read(home, "spoke", b"", 0)
+        .map(|_| ())
+        .map_err(|_| "insecure spoke role")
+}
+
+/// Fail closed on platforms without a private store.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn ensure_spoke_role(_home: &Path) -> Result<(), &'static str> {
     Err("spoke service unavailable on this platform")
 }
@@ -267,6 +299,10 @@ fn managed_file(o: &Options, body: &str) -> Result<PathBuf, &'static str> {
 pub(crate) fn install(o: &Options) -> Result<(), &'static str> {
     validate(o)?;
     ensure_spoke_role(&o.home)?;
+    #[cfg(windows)]
+    if o.platform == Platform::Windows {
+        return windows::stage_install(&o.binary, &o.home);
+    }
     let path = managed_file(o, &definition(o)?)?;
     let name = filename(o);
     match o.platform {
@@ -304,6 +340,8 @@ pub(crate) fn install(o: &Options) -> Result<(), &'static str> {
 pub(crate) fn status(o: &Options) -> Result<ServiceStatus, &'static str> {
     validate(o)?;
     let active = match o.platform {
+        #[cfg(windows)]
+        Platform::Windows => windows::stage_status(&o.binary, &o.home)?,
         Platform::Systemd => invoke(o, &["--user", "is-active", "--quiet", &filename(o)])?,
         Platform::Launchd => {
             let target = format!("gui/{}/{}", o.uid, label(o));
@@ -318,6 +356,7 @@ pub(crate) fn status(o: &Options) -> Result<ServiceStatus, &'static str> {
                     .lines()
                     .any(|line| line.trim() == "state = running")
         }
+        #[cfg(not(windows))]
         Platform::Windows => return Err("spoke service unavailable on this platform"),
     };
     Ok(if active {
@@ -332,6 +371,10 @@ pub(crate) fn status(o: &Options) -> Result<ServiceStatus, &'static str> {
 /// The spoke role remains set even after removal or an error.
 pub(crate) fn remove(o: &Options) -> Result<(), &'static str> {
     validate(o)?;
+    #[cfg(windows)]
+    if o.platform == Platform::Windows {
+        return windows::stage_remove(&o.binary, &o.home);
+    }
     let path = o.service_dir.join(filename(o));
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),

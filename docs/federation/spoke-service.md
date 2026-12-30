@@ -37,9 +37,11 @@ claim that Tor or the selected hub is available. Report those states from the
 running network service separately. A missing or failed manager reports an
 unavailable or registration failure and must not trigger local-daemon fallback.
 
-The implementation has mock-manager tests only. User systemd login behavior,
-launchd login and restart behavior, and service access to the configured Tor
-instance remain unverified on their actual supported platforms. Windows service
-registration currently fails closed, pending a verified user-scoped supervisor
-and file-privacy implementation. No platform is considered accepted by these
-fixtures alone.
+Windows staging uses a private NTFS profile and a per-home local named pipe.
+See the [Windows Tor procedure](windows-tor.md) and the
+[Windows supervisor staging procedure](windows-supervisor.md). Approval can
+be imported with `--no-service`. Task registration is opt-in.
+
+A mock manager and a controlled process restart check the lifecycle independently.
+A real systemd or launchd login, Task Scheduler startup and service access to Tor
+need separate native evidence. A fixture alone cannot qualify a platform.

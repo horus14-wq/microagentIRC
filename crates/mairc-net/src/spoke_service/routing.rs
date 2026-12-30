@@ -1,7 +1,6 @@
 //! Resolve joined hub aliases locally without exporting any directory to the network.
 
 use super::*;
-use std::io::Read;
 use std::path::PathBuf;
 
 const LIMIT: usize = 8;
@@ -27,26 +26,9 @@ fn profile(home: &Path, name: &str) -> Outcome<PathBuf> {
 }
 
 fn buffer_ms(home: &Path) -> Outcome<u64> {
-    use rustix::fs::{Mode, OFlags, open};
-    let file = match open(
-        home.join("config.json"),
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-    ) {
-        Ok(fd) => std::fs::File::from(fd),
-        Err(rustix::io::Errno::NOENT) => return Ok(30_000),
-        Err(_) => return Err(LOCAL),
+    let Some(bytes) = local::read_config(home)? else {
+        return Ok(30_000);
     };
-    if !file.metadata().map_err(|_| LOCAL)?.is_file() {
-        return Err(LOCAL);
-    }
-    let mut bytes = Vec::new();
-    file.take(1_048_577)
-        .read_to_end(&mut bytes)
-        .map_err(|_| LOCAL)?;
-    if bytes.len() > 1_048_576 {
-        return Err(LOCAL);
-    }
     let config: Value = serde_json::from_slice(&bytes).map_err(|_| LOCAL)?;
     match config.as_object().ok_or(LOCAL)?.get("spoke_buffer_ms") {
         None => Ok(30_000),
@@ -291,12 +273,23 @@ mod tests {
 
     #[test]
     fn local_buffer_setting_has_a_hard_ceiling() {
-        let home = tempfile::tempdir().unwrap();
-        let path = home.path().join("config.json");
-        assert_eq!(buffer_ms(home.path()), Ok(30000));
+        let temp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let home = temp.path().to_path_buf();
+        #[cfg(windows)]
+        let home = {
+            let home = temp.path().join("spoke");
+            crate::windows_store::ensure_directory(&home).unwrap();
+            home
+        };
+        assert_eq!(buffer_ms(&home), Ok(30000));
         for (n, result) in [(999, Err(LOCAL)), (1000, Ok(1000)), (30001, Err(LOCAL))] {
-            std::fs::write(&path, json!({"spoke_buffer_ms":n}).to_string()).unwrap();
-            assert_eq!(buffer_ms(home.path()), result);
+            let bytes = serde_json::to_vec(&json!({"spoke_buffer_ms":n})).unwrap();
+            #[cfg(unix)]
+            std::fs::write(home.join("config.json"), bytes).unwrap();
+            #[cfg(windows)]
+            crate::windows_store::replace(&home, "config.json", &bytes).unwrap();
+            assert_eq!(buffer_ms(&home), result);
         }
     }
 }

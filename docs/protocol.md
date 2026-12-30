@@ -732,7 +732,9 @@ pair or 32,768 per hub, return retry and preserve every live receipt. Allow
 ### Enrollment and grants
 
 Use an independent private profile for each joined hub. Unix profiles are owned
-by the service user, mode 0700, with mode 0600 key files. The role marker
+by the service user, mode 0700, with mode 0600 key files. Windows staging
+uses a fixed local NTFS volume with protected per-user permissions. Reject
+reparse points, multiply linked files and untrusted ownership. The role marker
 `MAIRC_HOME/spoke` survives an interrupted join, manager failure and removal.
 Its presence prevents automatic daemon startup. The local daemon and HTTPS
 paths keep their existing contracts in homes without that marker.
@@ -804,8 +806,10 @@ The separate `@machine` suffix continues to identify a machine.
 
 ### Local service and delivery
 
-Connect to the owner-only Unix socket `MAIRC_HOME/spoke.sock`, mode 0600,
-in a private directory. Check peer UID in both directions. One LF-terminated
+On Unix connect to the owner-only `MAIRC_HOME/spoke.sock` socket, mode 0600,
+in a private directory. Check peer UID in both directions. On Windows use a
+local-only named pipe derived from the verified home's volume and file ID.
+Check the owner and the account at both ends before dispatch. One LF-terminated
 local JSON request per connection carries `status`, `mcp`, `close`, `hook`
 or `report`. Cap requests at 16 KiB and responses at 64 KiB, including LF.
 Bound local connect and status to 250 ms and an interactive call to 15 s.

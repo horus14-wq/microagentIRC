@@ -75,6 +75,8 @@ fn execute(
     selected: Option<&str>,
 ) -> Result<Option<String>, &'static str> {
     let paths = crate::config::resolve_paths().map_err(|_| "spoke home unavailable")?;
+    // The Windows store creates the leaf with a protected DACL in one operation.
+    #[cfg(not(windows))]
     crate::config::ensure_home(&paths).map_err(|_| "spoke home unavailable")?;
     let home = std::path::absolute(&paths.home).map_err(|_| "spoke home unavailable")?;
     crate::install::spoke::ensure_spoke_role(&home)?;
@@ -221,11 +223,22 @@ fn service_action(home: &Path, op: &str, selected: Option<&str>) -> Result<(), &
             spoke::ensure_spoke_role(home)?;
             // Only this explicit role can operate the dedicated instance.
             let profile = profile_for(home, selected);
+            #[cfg(windows)]
+            crate::windows_store::read(&profile, "approval.json", LIMIT as usize)
+                .map_err(|_| "spoke enrollment incomplete")?;
+            #[cfg(not(windows))]
             if !profile.join("approval.json").is_file() {
                 return Err("spoke enrollment incomplete");
             }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(windows)]
+            if std::env::var_os("MAIRC_STAGE_WINDOWS_SUPERVISOR").as_deref()
+                != Some(std::ffi::OsStr::new("1"))
+            {
+                return Err("spoke service unavailable on this platform");
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             provision(&options.binary, home, &profile)?;
+            #[cfg(not(windows))]
             crate::create_dirs(&options.service_dir, 0o700)
                 .map_err(|_| "spoke service directory unavailable")?;
             spoke::install(&options)
@@ -242,7 +255,7 @@ fn service_action(home: &Path, op: &str, selected: Option<&str>) -> Result<(), &
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn provision(binary: &Path, home: &Path, profile: &Path) -> Result<(), &'static str> {
     const ERROR: &str = "Tor authorization unavailable";
     let input = serde_json::json!({"op":"provision", "profile":profile.to_str().ok_or(ERROR)?});

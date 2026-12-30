@@ -20,8 +20,17 @@ pub(crate) fn run(root: &Path) -> Result<(), &'static str> {
     crate::output(format_args!("{}", result?))
 }
 
-/// Fail closed on systems without the reviewed directory and socket backend.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+mod windows;
+
+/// Write the client authorization while the dedicated Tor instance is stopped.
+#[cfg(windows)]
+pub(crate) fn run(root: &Path) -> Result<(), &'static str> {
+    windows::run(root)
+}
+
+/// Fail closed on systems without a protected authorization backend.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn run(_root: &Path) -> Result<(), &'static str> {
     Err("Tor authorization requires Linux or macOS")
 }

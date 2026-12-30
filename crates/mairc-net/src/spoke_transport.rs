@@ -1,10 +1,10 @@
 //! One ordered, correlated request stream per authenticated machine connection.
 //! Agent seats, grant checks and routing belong to maircd, outside this transport.
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 use std::collections::HashSet;
 use std::future::poll_fn;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,23 +12,23 @@ use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use libp2p_core::muxing::StreamMuxerExt;
 use libp2p_yamux::Stream;
 use serde_json::Value;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 use tokio::time::{Instant, timeout_at};
 
 use crate::transport::{Connection, Role, drive};
 
 const VERSIONS: &[&str] = &["/mairc/spoke/1"];
 const MAX: usize = 16384;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 const CAP: usize = 16;
 const LIMIT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(120);
 const FAILED: &str = "spoke unavailable";
 const BAD: &str = "invalid spoke frame";
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 const BUSY: &str = "spoke busy";
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -137,16 +137,16 @@ where
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 type Sessions = Arc<Mutex<HashSet<String>>>;
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 struct Slot {
     session: String,
     sessions: Sessions,
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 impl Drop for Slot {
     fn drop(&mut self) {
         if let Ok(mut sessions) = self.sessions.lock() {
@@ -155,7 +155,7 @@ impl Drop for Slot {
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 struct Request {
     slot: Slot,
     deadline: Instant,
@@ -165,14 +165,14 @@ struct Request {
 }
 
 /// Handle for a single pinned hub. Clones share capacity and FIFO ordering.
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 #[derive(Clone)]
 pub(crate) struct Client {
     sessions: Sessions,
     queue: mpsc::Sender<Request>,
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 impl Client {
     /// Submit one bounded operation. The local session key enforces fair admission
     /// only. The authenticated application session still belongs in the body.
@@ -213,7 +213,7 @@ impl Client {
 /// Bind a queue to one authenticated connection. Run the returned worker while
 /// the client is in use. The first call must activate this machine. On failure
 /// discard the handle and explicitly reconnect without replaying queued calls.
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 pub(crate) fn connect(
     mut connection: Connection,
 ) -> (Client, impl Future<Output = Result<()>> + 'static) {
@@ -241,7 +241,7 @@ pub(crate) fn connect(
     (client, worker)
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 async fn dispatch<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     mut request: Request,

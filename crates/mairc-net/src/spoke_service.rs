@@ -3,18 +3,18 @@
 
 use std::path::Path;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod cache;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod link;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod local;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod routing;
 
 /// Serve one private home on the current thread. All jobs belong to the
 /// supervisor's local task set and are cancelled when the supervisor exits.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn run(home: &Path) -> Result<(), &'static str> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -24,12 +24,12 @@ pub(crate) fn run(home: &Path) -> Result<(), &'static str> {
 }
 
 /// Refuse startup without a reviewed private IPC backend.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn run(_home: &Path) -> Result<(), &'static str> {
     Err("spoke service requires Unix")
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use {
     crate::{
         buffer::{Buffer, Key},
@@ -45,19 +45,19 @@ use {
     tokio::sync::{Mutex, Notify},
 };
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const HUB: &str = "hub unavailable";
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const LOCAL: &str = "spoke service unavailable";
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const FRAME: usize = 16384;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 type Shared = Rc<RefCell<State>>;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 type Outcome<T> = Result<T, &'static str>;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 struct State {
     hub: String,
     tor: bool,
@@ -73,7 +73,7 @@ struct State {
     gates: HashMap<String, Rc<Mutex<()>>>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl State {
     fn new(hub: String) -> Shared {
         Rc::new(RefCell::new(Self {

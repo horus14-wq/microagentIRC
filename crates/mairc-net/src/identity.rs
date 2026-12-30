@@ -1,7 +1,7 @@
 //! Operator-only persistent identities for isolated transport profiles.
 //!
 //! Unix directory handles and no-follow opens keep profile operations anchored.
-//! Other platforms refuse operations until their privacy controls can be verified.
+//! Windows uses handle-relative opens and protected per-user security descriptors.
 
 use std::path::Path;
 
@@ -139,7 +139,50 @@ mod platform {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod platform {
+    use std::path::Path;
+
+    use libp2p_identity::{KeyType, Keypair};
+
+    use crate::windows_store;
+
+    const ERROR: &str = "invalid or inaccessible identity profile";
+    const KEY_NAME: &str = "identity.key";
+    const KEY_LIMIT: usize = 4096;
+
+    fn decode(bytes: &[u8]) -> Result<Keypair, &'static str> {
+        let key = Keypair::from_protobuf_encoding(bytes).map_err(|_| ERROR)?;
+        if key.key_type() != KeyType::Ed25519
+            || key.to_protobuf_encoding().map_err(|_| ERROR)? != bytes
+        {
+            return Err(ERROR);
+        }
+        Ok(key)
+    }
+
+    pub(super) fn init(profile: &Path) -> Result<Keypair, &'static str> {
+        windows_store::ensure_directory(profile).map_err(|_| ERROR)?;
+        if let Some(existing) =
+            windows_store::read_optional(profile, KEY_NAME, KEY_LIMIT).map_err(|_| ERROR)?
+        {
+            return decode(&existing);
+        }
+        let proposed = Keypair::generate_ed25519()
+            .to_protobuf_encoding()
+            .map_err(|_| ERROR)?;
+        let bytes = windows_store::create_or_read(profile, KEY_NAME, &proposed, KEY_LIMIT)
+            .map_err(|_| ERROR)?;
+        decode(&bytes)
+    }
+
+    pub(super) fn load(profile: &Path) -> Result<Keypair, &'static str> {
+        let bytes = windows_store::read(profile, KEY_NAME, KEY_LIMIT).map_err(|_| ERROR)?;
+        decode(&bytes)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod platform {
     use std::path::Path;
 
@@ -154,9 +197,10 @@ mod platform {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::{init, load};
@@ -168,10 +212,12 @@ mod tests {
         let first = init(&path).unwrap().public().to_peer_id();
         assert_eq!(first, init(&path).unwrap().public().to_peer_id());
         assert_eq!(first, load(&path).unwrap().public().to_peer_id());
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o700
         );
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(path.join("identity.key"))
                 .unwrap()
@@ -196,6 +242,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_nonprivate_modes_and_links() {
         let temp = tempfile::tempdir().unwrap();

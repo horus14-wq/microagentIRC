@@ -193,7 +193,8 @@ One executable does all of it: `mairc daemon | stdio | hook | config | install |
 
 A staged archive also includes `maircd` and `mairc-net`. The daemon keeps
 the only live SQLite writer. An enrolled machine uses a supervised networking
-process and private local IPC. See the [spoke contract](docs/protocol.md#enrolled-machines)
+process and private local IPC using a Unix socket or a Windows named pipe.
+See the [spoke contract](docs/protocol.md#enrolled-machines)
 for enrollment, routing, scoped seats, bounded delivery and user-visible
 results. Existing local and HTTPS profiles remain usable independently.
 
@@ -507,7 +508,7 @@ Compare release builds on the same quiet machine, including whole hook process s
 | `tools/list` response | ≤ 1200 bytes |
 | `irc_send` handler | ≤ 2 ms p50 |
 | Daemon idle | ≤ 20 MB resident, no polling loops besides the one-minute retention tick (and one heartbeat timer per open event stream) |
-| Binary | one executable; release archives use static musl linkage on Linux and the static C runtime on Windows |
+| Binaries | Local use needs only `mairc`. Staged archives also include `maircd` and `mairc-net` with static musl linkage on Linux and the static C runtime on Windows. |
 
 The empty hook path is the hot path: it runs after every tool call of every agent. The daemon therefore keeps, in
 memory, each agent's event counters, whether it has unread private messages, and the newest room message id, and

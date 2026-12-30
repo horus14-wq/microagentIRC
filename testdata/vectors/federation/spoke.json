@@ -1,5 +1,6 @@
 {
   "protocol": "/mairc/spoke/1",
+  "windows_pipe_prefix": "\\\\.\\pipe\\mairc-spoke-1-",
   "max_frame_bytes": 16384,
   "request_bytes": 16384,
   "reply_bytes": 65536,

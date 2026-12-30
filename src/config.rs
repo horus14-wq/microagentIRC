@@ -232,11 +232,24 @@ pub(crate) fn ensure_home(p: &Paths) -> Result<(), String> {
     crate::create_dirs(&p.home, 0o700).map_err(|e| path_err("mkdir", &p.home, &e))
 }
 
+fn read_settings(path: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(windows)]
+    if let Some(dir) = path.parent().filter(|p| crate::spoke::configured(p)) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        return crate::windows_store::read_optional(&std::path::absolute(dir)?, name, 64 * 1024)?
+            .ok_or_else(|| io::ErrorKind::NotFound.into());
+    }
+    fs::read(path)
+}
+
 /// Reads the settings file. A missing file returns the defaults and no error. Keys absent from the file keep
 /// their defaults. An unknown key or an invalid value is an error naming the key.
 pub(crate) fn load(path: &Path) -> Result<Settings, String> {
     let mut s = Settings::default();
-    let raw = match fs::read(path) {
+    let raw = match read_settings(path) {
         Ok(raw) => raw,
         Err(e) if is_not_found(&e) => return Ok(s),
         Err(e) => return Err(path_err("read", path, &e)),
@@ -267,6 +280,16 @@ pub(crate) fn save(path: &Path, s: &Settings, keys: &[&str]) -> Result<(), Strin
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    #[cfg(windows)]
+    if crate::spoke::configured(dir) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("unsafe or inaccessible private storage")?;
+        let dir = std::path::absolute(dir).map_err(|_| "unsafe or inaccessible private storage")?;
+        return crate::windows_store::replace(&dir, name, format!("{body}\n").as_bytes())
+            .map_err(str::to_owned);
+    }
     let mut attempt = 0u32;
     let (tmp, mut file) = loop {
         attempt += 1;
@@ -1424,6 +1447,28 @@ mod tests {
                 .unwrap()
                 .contains("unknown setting: bogus")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_spoke_settings_remain_private_across_replacement() {
+        use crate::windows_store::{create_or_read, ensure_directory, read};
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("spoke-home");
+        ensure_directory(&home).unwrap();
+        create_or_read(&home, "spoke", b"", 0).unwrap();
+        let path = home.join("config.json");
+        for milliseconds in [1_000, 10_000] {
+            let settings = Settings {
+                spoke_buffer_ms: milliseconds,
+                ..Settings::default()
+            };
+            save(&path, &settings, &["spoke_buffer_ms"]).unwrap();
+            let bytes = read(&home, "config.json", 64 * 1024).unwrap();
+            let fields: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(fields["spoke_buffer_ms"], milliseconds);
+        }
     }
 
     #[tokio::test]

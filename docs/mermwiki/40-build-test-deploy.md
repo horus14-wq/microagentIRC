@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: f9319ad7c86a5efefa31b91571d63076bc4e0ba2
+last_checked_commit: 688eec3331bac1408f8ee9025d8eac9fc395faf9
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -115,6 +115,7 @@ Installer and release checks must isolate HOME, USERPROFILE, application data an
 The Rust workspace and process checks run in `.github/workflows/ci.yml`. The wiki validator
 checks sources, footnotes and relative links.[^ci][^wiki] The dependency check enforces
 the reviewed crate list, bundled SQLite and registry checksums.[^deps]
+Windows CI exercises the private spoke pipe and enrollment in disposable homes.[^ci]
 CI checks licenses for every workspace member and generates the distributed notices
 for the full workspace.[^ci][^net]
 

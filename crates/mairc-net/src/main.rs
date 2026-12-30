@@ -1,6 +1,6 @@
 //! Operator proof and supervised pinned stream transport over a system Tor proxy.
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod buffer;
 mod dm;
 mod identity;
@@ -11,6 +11,8 @@ mod spoke_service;
 mod spoke_transport;
 mod tor_auth;
 mod transport;
+#[cfg(windows)]
+mod windows_store;
 
 use std::io::{self, Write};
 use std::net::SocketAddr;

@@ -4,6 +4,11 @@ use serde_json::{Value, json};
 use std::{io, path::Path, time::Duration};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
+#[cfg(windows)]
+mod pipe_name;
+#[cfg(windows)]
+mod windows;
+
 const MAX_LINE: usize = 16 * 1024;
 const CONNECT: Duration = Duration::from_millis(250);
 const CALL: Duration = Duration::from_secs(15);
@@ -58,12 +63,8 @@ pub(crate) async fn status(home: &Path, out: &mut dyn io::Write) -> i32 {
     i32::from(tor != "ready" || hub != "ready")
 }
 
-/// Send a bounded JSON request using a fresh authenticated local connection.
-///
-/// The overall deadline belongs to the caller. Returned errors are fixed protocol
-/// status strings and contain no peer-provided text.
 #[cfg(unix)]
-pub(crate) async fn request(home: &Path, value: &Value) -> Result<Value, &'static str> {
+async fn connect_unix(home: &Path) -> Result<tokio::net::UnixStream, &'static str> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let home_meta = std::fs::symlink_metadata(home).map_err(|_| UNAVAILABLE)?;
     let uid = unsafe { libc::geteuid() };
@@ -75,6 +76,22 @@ pub(crate) async fn request(home: &Path, value: &Value) -> Result<Value, &'stati
     if !meta.file_type().is_socket() || meta.uid() != uid || meta.mode() & 0o7777 != 0o600 {
         return Err(UNAVAILABLE);
     }
+    let stream = tokio::time::timeout(CONNECT, tokio::net::UnixStream::connect(socket))
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|_| UNAVAILABLE)?;
+    if stream.peer_cred().map_err(|_| UNAVAILABLE)?.uid() != uid {
+        return Err(UNAVAILABLE);
+    }
+    Ok(stream)
+}
+
+/// Send a bounded JSON request using a fresh authenticated local connection.
+///
+/// The overall deadline belongs to the caller. Returned errors are fixed protocol
+/// status strings and contain no peer-provided text.
+#[cfg(any(unix, windows))]
+pub(crate) async fn request(home: &Path, value: &Value) -> Result<Value, &'static str> {
     let mut routed;
     let value = if let Some(selected) = selected()? {
         routed = value.clone();
@@ -91,16 +108,15 @@ pub(crate) async fn request(home: &Path, value: &Value) -> Result<Value, &'stati
         return Err(UNAVAILABLE);
     }
     bytes.push(b'\n');
-    let stream = tokio::time::timeout(CONNECT, tokio::net::UnixStream::connect(socket))
+    #[cfg(unix)]
+    let mut stream = connect_unix(home).await?;
+    #[cfg(windows)]
+    let mut stream = tokio::time::timeout(CONNECT, windows::connect(home))
         .await
         .map_err(|_| UNAVAILABLE)?
         .map_err(|_| UNAVAILABLE)?;
-    if stream.peer_cred().map_err(|_| UNAVAILABLE)?.uid() != uid {
-        return Err(UNAVAILABLE);
-    }
-    let (read, mut write) = stream.into_split();
-    write.write_all(&bytes).await.map_err(|_| UNAVAILABLE)?;
-    let mut reader = BufReader::new(read);
+    stream.write_all(&bytes).await.map_err(|_| UNAVAILABLE)?;
+    let mut reader = BufReader::new(stream);
     let line = bounded_line(&mut reader, 64 * 1024)
         .await
         .map_err(|_| UNAVAILABLE)?
@@ -125,7 +141,7 @@ pub(crate) async fn request(home: &Path, value: &Value) -> Result<Value, &'stati
 }
 
 /// Return an unavailable status on platforms without the restricted local transport.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) async fn request(_home: &Path, _value: &Value) -> Result<Value, &'static str> {
     Err(UNAVAILABLE)
 }

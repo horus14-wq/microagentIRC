@@ -4,7 +4,7 @@ title: Configuration
 description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
 tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: 456798d3f9e2a99f124bb5da6f5aacb46e1b2089
+last_checked_commit: 688eec3331bac1408f8ee9025d8eac9fc395faf9
 last_checked_scope: src/config.rs, src/config, src/cli, testdata/vectors/config.default.json
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -25,7 +25,7 @@ sources:
 
 ## Federation limits
 
-The local operator can reduce hub limits through the existing get, set and unset commands. Spoke homes may shorten the buffer lease. Unknown settings and invalid cross-field combinations fail before a write.[^fed-controls]
+The local operator can reduce hub limits through the existing get, set and unset commands. Spoke homes may shorten the buffer lease. On a Windows spoke, configuration reads and replacements use the protected store and a 64 KiB limit.[^config] Unknown settings and invalid cross-field combinations fail before a write.[^fed-controls]
 
 
 ## Responsibility

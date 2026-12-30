@@ -42,11 +42,6 @@ def _exercise_network(binary, home, env):
     args = [binary, "init", profile]
     created = subprocess.run(args, cwd=home, env=env, stdin=subprocess.DEVNULL,
                              capture_output=True, encoding="utf-8", timeout=20, check=False)
-    if os.name == "nt":
-        if (created.returncode == 0 or profile.exists()
-                or "identity profiles are unsupported on this platform" not in created.stderr):
-            raise ValueError("Windows networking identity did not fail closed")
-        return
     created.check_returncode()
     peer = created.stdout.strip()
     if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{1,128}", peer):

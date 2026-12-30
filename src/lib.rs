@@ -20,6 +20,9 @@ mod shim;
 mod spoke;
 mod store;
 mod tools;
+#[cfg(windows)]
+#[path = "../crates/mairc-net/src/windows_store.rs"]
+mod windows_store;
 
 /// Configure the rustls provider before constructing any client, including isolated test clients.
 fn prepare_tls() {

@@ -45,7 +45,7 @@ pub(crate) struct Key {
 
 impl Key {
     /// Permit explicit cross-hub room calls only for the same bound seat and agent.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn same_sender(&self, other: &Self) -> bool {
         self.seat == other.seat && self.agent == other.agent
     }

@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: 688eec3331bac1408f8ee9025d8eac9fc395faf9
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -30,7 +30,7 @@ sources:
 
 ## Enrolled machines
 
-Approval registration selects user systemd or launchd. The protected role remains after a failed installation or service removal. See the [supervisor setup](../../federation/spoke-service.md) for platform evidence.[^spoke-service]
+Approval registration selects user systemd, launchd or the opt-in Windows staging task. The protected role remains after a failed installation or service removal. See the [supervisor setup](../../federation/spoke-service.md) for platform evidence.[^spoke-service]
 
 
 ## Responsibility

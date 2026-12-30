@@ -84,9 +84,17 @@ mod tests {
     #[tokio::test]
     async fn overrides_reload_unset_and_role_isolation() {
         let dir = tempfile::tempdir().unwrap();
+        #[cfg(not(windows))]
+        let home = dir.path().to_owned();
+        #[cfg(windows)]
+        let home = {
+            let home = dir.path().join("home");
+            crate::windows_store::ensure_directory(&home).unwrap();
+            home
+        };
         let p = Paths {
-            home: dir.path().into(),
-            config: dir.path().join("config.json"),
+            config: home.join("config.json"),
+            home,
             ..Default::default()
         };
         fs::write(&p.config, r#"{"keep_hours":7}"#).unwrap();
@@ -99,8 +107,18 @@ mod tests {
             (vec!["set", "federation_queue_peer", "16"], 1, 2),
             (vec!["set", "spoke_buffer_ms", "2000"], 0, 2),
         ] {
-            if calls == 2 {
+            if calls == 2 && !p.home.join("spoke").exists() {
+                #[cfg(not(windows))]
                 fs::write(p.home.join("spoke"), "").unwrap();
+                #[cfg(windows)]
+                {
+                    // The fixture explicitly transitions this home from the generic
+                    // Windows settings path to storage created for a private spoke.
+                    let config = fs::read(&p.config).unwrap();
+                    fs::remove_file(&p.config).unwrap();
+                    crate::windows_store::replace(&p.home, "config.json", &config).unwrap();
+                    crate::windows_store::create_or_read(&p.home, "spoke", b"", 0).unwrap();
+                }
             }
             let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
             let mut reload = || {

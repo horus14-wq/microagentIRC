@@ -87,6 +87,8 @@ pub(crate) struct Settings {
     /// Maximum ingress burst across the hub.
     pub federation_hub_burst: i64,
     /// Remote PMs and failure notices per hook or fresh spoke offer.
+    ///
+    /// The bound applies equally to Unix sockets and local Windows named pipes.
     pub federation_hook_lines: i64,
     /// Local freshness limit in milliseconds, capped by the hub grant.
     pub spoke_buffer_ms: i64,
