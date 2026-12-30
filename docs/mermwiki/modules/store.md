@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 5ef6bb64c3da4ba0fd83361141a69308cbce122e
+last_checked_commit: 7530c5ccf954ed1bebc72b7db712d3d63ed08a9c
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -15,6 +15,7 @@ sources:
   - { id: notices, resource: ../../../src/coord/store.rs, title: "src/coord/store.rs" }
   - { id: reviews, resource: ../../../src/coord/store.rs, title: "src/coord/store.rs" }
   - { id: review-test, resource: ../../../src/coord/store.rs, title: "src/coord/store.rs" }
+  - { id: return-seat, resource: ../../../assets/sql/federation-bindings.sql, title: "Machine seat recovery" }
   - { id: schema, resource: ../../../assets/sql/schema.sql, title: "assets/sql/schema.sql" }
   - { id: queries, resource: ../../../assets/sql/queries.sql, title: "assets/sql/queries.sql" }
   - { id: core, resource: ../../../src/core.rs, title: "src/core.rs" }
@@ -24,6 +25,10 @@ sources:
 ---
 
 # SQLite store
+
+## Legacy seat recovery
+
+A recovery from an existing legacy seat stores a digest of the approved move. Changing that seat deletes the proof. A successful return writes a replay receipt in the same transaction. Agent inbox rows and room cursors keep their original owner.[^return-seat]
 
 ## Federation limits
 
@@ -194,3 +199,4 @@ The store tests use temporary or in-memory databases and cover migrations, deliv
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^fed-controls]: [Federation limits](../../federation/controls.md)
+[^return-seat]: [Machine seat recovery](../../../assets/sql/federation-bindings.sql)

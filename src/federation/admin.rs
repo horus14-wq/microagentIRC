@@ -176,14 +176,17 @@ async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
     }
     let result = dispatch
         .call(move |server| {
-            let recovery = if value["op"] == "recover_machine" {
+            let recovery = if matches!(
+                value["op"].as_str(),
+                Some("recover_machine" | "restore_legacy_seat")
+            ) {
                 value["name"].as_str().map(str::to_owned)
             } else {
                 None
             };
             let result = command(&mut server.hub.db, server.hub.now, value);
             if let Some(agent) = recovery
-                && result.is_ok()
+                && result.as_ref().is_ok_and(|reply| reply["replayed"] != true)
             {
                 server.invalidate_recovered(&agent);
             }
@@ -268,6 +271,18 @@ fn command(db: &mut rusqlite::Connection, now: i64, request: Value) -> Result<Va
             )?;
             Ok(json!({"name":agent.name,"auditId":agent.audit_id}))
         }
+        "restore_legacy_seat" => {
+            let request = bindings::LegacyReturn {
+                peer: request["peer"].as_str().ok_or("invalid request")?,
+                generation: request["generation"].as_i64().ok_or("invalid request")?,
+                seat: request["seat"].as_str().ok_or("invalid request")?,
+                name: request["name"].as_str().ok_or("invalid request")?,
+                old_seat: request["oldSeat"].as_str().ok_or("invalid request")?,
+                audit_id: request["auditId"].as_str().ok_or("invalid request")?,
+            };
+            let replayed = bindings::restore_legacy(db, now, &request)?;
+            Ok(json!({"name":request.name, "auditId":request.audit_id, "replayed":replayed}))
+        }
         "initialize" => {
             let local = pairs::initialize(db, &field("display")?)?;
             Ok(json!({"hub_id":local.hub_id,"display":local.display,"handle":local.handle}))
@@ -335,5 +350,120 @@ fn command(db: &mut rusqlite::Connection, now: i64, request: Value) -> Result<Va
             Ok(json!({"hub_id":id,"generation":p.generation}))
         }
         _ => Err("invalid request".into()),
+    }
+}
+
+#[cfg(test)]
+mod return_tests {
+    use super::*;
+    use crate::federation::{
+        bindings::tests::{NOW, machine, setup},
+        delivery,
+        pairs::tests::{add_agent, fixture},
+    };
+    use rusqlite::{Connection, params};
+
+    fn prepare() -> (Connection, Value, Value) {
+        let mut db = fixture();
+        setup(&mut db);
+        delivery::migrate(&db).unwrap();
+        let grant = machine(&mut db, 0);
+        add_agent(&db, "Alice");
+        add_agent(&db, "Bob");
+        db.execute_batch(
+            "INSERT INTO agent_room VALUES('Alice','work',101);
+             INSERT INTO message(at_ms,sender,kind,body) VALUES(1,'Bob','pm','unread');
+             INSERT INTO delivery(message_id,recipient) VALUES(1,'Alice');",
+        )
+        .unwrap();
+        let cases: Value = serde_json::from_str(include_str!(
+            "../../testdata/vectors/federation/legacy-return.json"
+        ))
+        .unwrap();
+        let mut input = cases["input"].clone();
+        input["op"] = json!("recover_machine");
+        input["peer"] = json!(grant.peer);
+        input["generation"] = json!(grant.generation);
+        let approval = command(&mut db, NOW, input.clone()).unwrap();
+        input["auditId"] = approval["auditId"].clone();
+        input["op"] = cases["operation"].clone();
+        (db, input, cases)
+    }
+
+    fn seat(db: &Connection) -> String {
+        db.query_row("SELECT seat FROM agent WHERE name='Alice'", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_return_refuses_substitution_and_preserves_unread_state_and_cursors() {
+        let (mut db, input, cases) = prepare();
+        let initial = seat(&db);
+        for (key, value) in [
+            ("name", json!("Bob")),
+            ("seat", json!("other")),
+            ("peer", json!("OtherMachine")),
+            ("oldSeat", json!("other-seat")),
+            ("oldSeat", json!(initial)),
+            ("auditId", json!("a".repeat(32))),
+            ("generation", json!(77)),
+        ] {
+            let mut changed = input.clone();
+            changed[key] = value;
+            let result = command(&mut db, NOW, changed)
+                .unwrap_or_else(|_| json!({"error":"request refused"}));
+            assert_eq!(result, cases["refusal"]);
+            assert_eq!(seat(&db), initial);
+        }
+        db.execute("UPDATE agent SET seat='seat-Alice' WHERE name='Bob'", [])
+            .unwrap();
+        assert!(command(&mut db, NOW, input.clone()).is_err());
+        db.execute("UPDATE agent SET seat='seat-Bob' WHERE name='Bob'", [])
+            .unwrap();
+
+        for kind in ["result", "repeat"] {
+            let mut expected = cases[kind].clone();
+            expected["auditId"] = input["auditId"].clone();
+            let answer = command(&mut db, NOW, input.clone()).unwrap();
+            assert_eq!(answer, expected);
+        }
+        assert_eq!(seat(&db), "seat-Alice");
+        let summary: (i64,i64,i64) = db.query_row(
+            "SELECT (SELECT count(*) FROM federation_agent_binding),
+                    (SELECT count(*) FROM delivery WHERE recipient='Alice' AND delivered_ms IS NULL),
+                    (SELECT cursor FROM agent_room WHERE name='Alice' AND room='work')",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        ).unwrap();
+        assert_eq!(summary, (0, 1, 101));
+        db.execute("UPDATE agent SET seat='other' WHERE name='Alice'", [])
+            .unwrap();
+        db.execute("UPDATE agent SET seat='seat-Alice' WHERE name='Alice'", [])
+            .unwrap();
+        assert!(command(&mut db, NOW, input).is_err());
+    }
+
+    #[test]
+    fn legacy_return_requires_a_live_grant_and_reconciliation_of_active_offers() {
+        let (mut db, input, _) = prepare();
+        let generation = input["generation"].as_i64().unwrap();
+        db.execute("INSERT INTO federation_delivery_batch(position,binding_id,generation,expires_ms,retain_until_ms,has_more)
+            SELECT 'pos',binding_id,?1,?2,?3,0 FROM federation_agent_binding",
+            params![generation, NOW + 10, NOW + 100]).unwrap();
+        db.execute(
+            "INSERT INTO federation_delivery_item(position,delivery_id,ordinal,expires_ms)
+            VALUES('pos','first',1,?1)",
+            [NOW + 10],
+        )
+        .unwrap();
+        assert!(command(&mut db, NOW, input.clone()).is_err());
+        command(&mut db, NOW + 10, input).unwrap();
+        assert_eq!(seat(&db), "seat-Alice");
+
+        let (mut db, input, _) = prepare();
+        grants::revoke(&mut db, input["peer"].as_str().unwrap()).unwrap();
+        assert!(command(&mut db, NOW, input).is_err());
+        assert!(bindings::is_scoped_seat(&seat(&db)));
     }
 }

@@ -1,0 +1,11 @@
+{
+  "operation": "restore_legacy_seat",
+  "input": {
+    "seat": "remote:one",
+    "name": "Alice",
+    "oldSeat": "seat-Alice"
+  },
+  "result": { "name": "Alice", "replayed": false },
+  "repeat": { "name": "Alice", "replayed": true },
+  "refusal": { "error": "request refused" }
+}

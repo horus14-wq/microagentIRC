@@ -502,6 +502,7 @@ pub(crate) struct Hub {
     pub db: rusqlite::Connection,
     /// Enabled only on an explicitly configured hub after its private schema is ready.
     pub federation_enabled: bool,
+    /// Legacy restrictions also apply after an operator moves a seat back to its prior connection.
     /// A configured legacy role policy requires an explicit mapping before spoke admission.
     pub legacy_restricted: bool,
     /// The authenticated spoke coordinator owns private reads during a scoped MCP operation.

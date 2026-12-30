@@ -48,3 +48,22 @@ be imported with `--no-service`. Task registration is opt-in.
 A mock manager and a controlled process restart check the lifecycle independently.
 A real systemd or launchd login, Task Scheduler startup and service access to Tor
 need separate native evidence. A fixture alone cannot qualify a platform.
+
+## Return to a prior legacy seat
+
+Keep the exact recovery request and its `auditId` in the operator's private
+handover record. The database keeps a digest of the return inputs. A grant
+alone cannot recover the original seat. Do not include seat values, credentials
+or recovery records in logs or public evidence.
+
+To reverse a move, quiesce the selected spoke and account for delivered IDs
+and outstanding acknowledgments. Preserve the current hub and its receipts.
+Use the authenticated local operator socket and the
+[recovery contract](../protocol.md#enrollment-and-grants) to submit
+`restore_legacy_seat` before revoking the machine grant. Check the result
+for each name. If a return is refused, keep that name stopped, check for a
+live offer, changed grant, conflicting occupant or later move, and reconcile
+the current state. Never choose another destination or replace the current
+database with an earlier snapshot. Reopen each returned seat using the
+original forward and confirm private mail and room progress before completing
+the handover.

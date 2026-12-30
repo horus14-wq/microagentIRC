@@ -11,6 +11,9 @@ const SCHEMA: &str = include_str!("../../assets/sql/federation-bindings.sql");
 const SCOPED_PREFIX: &str = "@fedspoke-";
 const MAX_LOCAL_SEAT: usize = 512;
 
+mod return_seat;
+pub(crate) use return_seat::{LegacyReturn, restore_legacy};
+
 /// The named agent currently attached to one authenticated machine seat.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct BoundAgent {
@@ -242,6 +245,17 @@ pub(crate) fn recover(
     .map_err(sql)?;
     status::invalidate_owner(&tx, &stored)?;
     let agent = attach(&tx, peer, &key, stored, seat.hub_seat)?;
+    if !is_scoped_seat(old_hub_seat) {
+        let request = LegacyReturn {
+            peer,
+            generation,
+            seat: local_seat,
+            name: &agent.name,
+            old_seat: old_hub_seat,
+            audit_id: &agent.audit_id,
+        };
+        request.remember(&tx, false)?;
+    }
     tx.commit().map_err(sql)?;
     Ok(agent)
 }

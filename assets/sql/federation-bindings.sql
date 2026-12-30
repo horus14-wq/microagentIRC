@@ -19,3 +19,21 @@ BEGIN
     DELETE FROM federation_agent_binding
     WHERE agent_name = OLD.name AND hub_seat IS NOT NEW.seat;
 END;
+
+-- Only a move from an existing legacy seat can establish a return path.
+-- Keep a digest of the approved tuple, never the prior seat in clear text.
+CREATE TABLE IF NOT EXISTS federation_legacy_return (
+    agent_name TEXT PRIMARY KEY COLLATE NOCASE
+        REFERENCES agent(name) ON UPDATE CASCADE ON DELETE CASCADE,
+    proof TEXT NOT NULL,
+    restored INTEGER NOT NULL CHECK (restored IN (0, 1))
+) WITHOUT ROWID;
+
+-- Completion replaces the pending proof in the same transaction. Any later
+-- seat change invalidates that replay receipt, even a move away and back.
+CREATE TRIGGER IF NOT EXISTS federation_legacy_return_seat_changed
+AFTER UPDATE OF seat ON agent
+WHEN NEW.seat IS NOT OLD.seat
+BEGIN
+    DELETE FROM federation_legacy_return WHERE agent_name = OLD.name;
+END;

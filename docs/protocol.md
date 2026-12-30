@@ -785,6 +785,24 @@ operator, existing name or room rights. The hub scopes seats to the peer.
 Restoring a prior name from a different binding requires explicit
 `recover_machine` approval. Pending inbox entries remain at the hub.
 
+An operator returning a migrated agent to the old connection must first
+stop its spoke and reconcile pending delivery acknowledgments. On the same
+authenticated local operator socket send `op: restore_legacy_seat` with the
+original `peer`, integer `generation`, machine-local `seat`, `name`, exact
+`oldSeat` and the `auditId` returned by `recover_machine`. A recorded move
+from a legacy seat, a matching active grant, an unoccupied destination and
+no unexpired unacknowledged offer are required. Neither delegated sessions
+nor a machine grant can request this operation. Failure returns
+`{"error":"request refused"}` without changing ownership.
+
+The hub atomically restores the old seat, clears the machine binding and
+obsolete hook and delivery capabilities, and invalidates stale sessions.
+Unread mail and room cursors stay with the name. Success returns `name`,
+`auditId` and `replayed: false`. An exact retry while the grant and restored
+seat remain current returns `replayed: true` without invalidating sessions
+again. A later change of seat invalidates that proof, including a move away
+and back. See the [return vector](../testdata/vectors/federation/legacy-return.json).
+
 ### Spoke streams and routing
 
 Under Noise and Yamux, negotiate `/mairc/spoke/1` independently of the DM

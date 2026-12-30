@@ -166,6 +166,9 @@ The following describes the intended deployment. It does not change the existing
   Keys stay with their owners. The first authenticated connection activates the grant.
   A machine needs a separate grant for each hub and a seat binding to recover a name.
   Only the hubs can authorize a pairing. A machine grant gives no federation rights.
+  To reverse a move the operator needs the original recovery receipt and an
+  available prior legacy seat. Reconcile outstanding deliveries before
+  `restore_legacy_seat`. The hub preserves the current inbox and room cursors.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
