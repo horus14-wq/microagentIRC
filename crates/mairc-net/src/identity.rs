@@ -23,13 +23,221 @@ pub(crate) fn load(profile: &Path) -> Result<Keypair, &'static str> {
     platform::load(profile)
 }
 
+/// Publish complete files inside a verified, exclusively controlled Unix profile.
+#[cfg(unix)]
+pub(crate) mod private_file {
+    use std::fs::File;
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+
+    use rustix::fs::{AtFlags, Mode, OFlags, fstat, openat, renameat, statat, unlinkat};
+    use rustix::io::Errno;
+    use rustix::process::geteuid;
+
+    const ERROR: &str = "invalid or inaccessible identity profile";
+
+    /// Only an absent directory entry permits creation. Readers validate existing files.
+    pub(crate) fn absent(dir: &File, name: &str) -> Result<bool, &'static str> {
+        match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Ok(false),
+            Err(Errno::NOENT) => Ok(true),
+            Err(_) => Err(ERROR),
+        }
+    }
+
+    struct Stage<'a> {
+        dir: &'a File,
+        name: String,
+        file: File,
+    }
+
+    impl<'a> Stage<'a> {
+        fn open(dir: &'a File) -> Result<Self, &'static str> {
+            let mut random = [0u8; 16];
+            rand_core::RngCore::try_fill_bytes(&mut rand_core::OsRng, &mut random)
+                .map_err(|_| ERROR)?;
+            let name = format!(".join-{}", hex::encode(random));
+            let file = File::from(
+                openat(
+                    dir,
+                    name.as_str(),
+                    OFlags::WRONLY
+                        | OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    Mode::from_raw_mode(0o600),
+                )
+                .map_err(|_| ERROR)?,
+            );
+            Ok(Self { dir, name, file })
+        }
+
+        fn check_name(&self) -> Result<(), &'static str> {
+            let held = fstat(&self.file).map_err(|_| ERROR)?;
+            let entry = statat(self.dir, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                .map_err(|_| ERROR)?;
+            if held.st_uid != geteuid().as_raw()
+                || (held.st_dev, held.st_ino) != (entry.st_dev, entry.st_ino)
+            {
+                return Err(ERROR);
+            }
+            Ok(())
+        }
+
+        fn check_private(&self) -> Result<(), &'static str> {
+            self.check_name()?;
+            let meta = self.file.metadata().map_err(|_| ERROR)?;
+            if !meta.is_file()
+                || meta.mode() & 0o7777 != 0o600
+                || meta.uid() != geteuid().as_raw()
+                || meta.nlink() != 1
+            {
+                return Err(ERROR);
+            }
+            Ok(())
+        }
+
+        fn prepare(dir: &'a File, bytes: &[u8]) -> Result<Self, &'static str> {
+            let mut stage = Self::open(dir)?;
+            stage.check_private()?;
+            stage.file.write_all(bytes).map_err(|_| ERROR)?;
+            stage.file.sync_all().map_err(|_| ERROR)?;
+            Ok(stage)
+        }
+
+        fn discard(&mut self) -> Result<(), &'static str> {
+            if !self.name.is_empty() {
+                self.check_name()?;
+                unlinkat(self.dir, self.name.as_str(), AtFlags::empty()).map_err(|_| ERROR)?;
+                self.name.clear();
+            }
+            Ok(())
+        }
+
+        fn publish(mut self, name: &str) -> Result<(), &'static str> {
+            self.check_private()?;
+            // One rename cannot strand a two-link key after interruption. Never
+            // downgrade to a replacing rename when the filesystem lacks support.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let result = rustix::fs::renameat_with(
+                self.dir,
+                self.name.as_str(),
+                self.dir,
+                name,
+                rustix::fs::RenameFlags::NOREPLACE,
+            );
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let result = rustix::fs::linkat(
+                self.dir,
+                self.name.as_str(),
+                self.dir,
+                name,
+                AtFlags::empty(),
+            );
+            match result {
+                Ok(()) => {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    self.name.clear();
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                    self.discard()?;
+                }
+                // A concurrent winner must pass the same read checks as an old file.
+                Err(Errno::EXIST) => self.discard()?,
+                Err(_) => return Err(ERROR),
+            }
+            self.dir.sync_all().map_err(|_| ERROR)
+        }
+    }
+
+    impl Drop for Stage<'_> {
+        fn drop(&mut self) {
+            let _ = self.discard();
+        }
+    }
+
+    /// Install a new key or approval without replacing any existing entry.
+    ///
+    /// The caller must read and validate the winning file even on success.
+    pub(crate) fn create(dir: &File, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+        Stage::prepare(dir, bytes)?.publish(name)
+    }
+
+    /// Replace only an approval after the caller locks and verifies its previous contents.
+    pub(crate) fn replace_approval(dir: &File, bytes: &[u8]) -> Result<(), &'static str> {
+        let mut stage = Stage::prepare(dir, bytes)?;
+        stage.check_private()?;
+        renameat(dir, stage.name.as_str(), dir, "approval.json").map_err(|_| ERROR)?;
+        stage.name.clear();
+        dir.sync_all().map_err(|_| ERROR)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        #[test]
+        fn interruption_before_publication_leaves_only_an_ignored_stage() {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().canonicalize().unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            let dir = File::open(&path).unwrap();
+            let mut stage = Stage::open(&dir).unwrap();
+            stage.file.write_all(b"partial").unwrap();
+            stage.file.sync_all().unwrap();
+            // Simulate process exit before rename without leaking the descriptor.
+            let orphan = path.join(std::mem::take(&mut stage.name));
+            drop(stage);
+            assert!(absent(&dir, "identity.key").unwrap());
+            let key = crate::identity::init(&path).unwrap().public();
+            assert_eq!(key, crate::identity::init(&path).unwrap().public());
+            assert_eq!(fs::metadata(path.join("identity.key")).unwrap().nlink(), 1);
+            assert_eq!(fs::read(orphan).unwrap(), b"partial");
+        }
+
+        #[test]
+        fn two_prepared_writers_preserve_the_first_publication() {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = File::open(temp.path()).unwrap();
+            let first = Stage::prepare(&dir, b"first").unwrap();
+            let second = Stage::prepare(&dir, b"other").unwrap();
+            assert!(absent(&dir, "approval.json").unwrap());
+            first.publish("approval.json").unwrap();
+            let path = temp.path().join("approval.json");
+            let original = fs::metadata(&path).unwrap();
+            second.publish("approval.json").unwrap();
+            assert_eq!(fs::metadata(&path).unwrap().ino(), original.ino());
+            assert_eq!(original.nlink(), 1);
+            assert_eq!(fs::read(path).unwrap(), b"first");
+            assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+        }
+
+        #[test]
+        fn substituted_stage_is_never_published_or_unlinked() {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = File::open(temp.path()).unwrap();
+            let stage = Stage::prepare(&dir, b"original").unwrap();
+            let path = temp.path().join(&stage.name);
+            fs::rename(&path, temp.path().join("saved")).unwrap();
+            fs::write(&path, b"other").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(stage.publish("identity.key").is_err());
+            assert!(absent(&dir, "identity.key").unwrap());
+            assert_eq!(fs::read(path).unwrap(), b"other");
+        }
+    }
+}
+
 #[cfg(unix)]
 mod platform {
     use std::fs::File;
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Component, Path};
 
+    use super::private_file;
     use libp2p_identity::{KeyType, Keypair};
     use rustix::fs::{Mode, OFlags, mkdirat, openat};
     use rustix::io::Errno;
@@ -115,23 +323,13 @@ mod platform {
 
     pub(super) fn init(profile: &Path) -> Result<Keypair, &'static str> {
         let dir = open_profile(profile, true)?;
-        let mut file = match openat(
-            &dir,
-            KEY_NAME,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-        ) {
-            Ok(file) => File::from(file),
-            Err(Errno::EXIST) => return read_key(&dir),
-            Err(_) => return Err(ERROR),
-        };
-        check_key_file(&file)?;
-        let key = Keypair::generate_ed25519();
-        let encoded = key.to_protobuf_encoding().map_err(|_| ERROR)?;
-        file.write_all(&encoded).map_err(|_| ERROR)?;
-        file.sync_all().map_err(|_| ERROR)?;
-        dir.sync_all().map_err(|_| ERROR)?;
-        Ok(key)
+        if private_file::absent(&dir, KEY_NAME)? {
+            let encoded = Keypair::generate_ed25519()
+                .to_protobuf_encoding()
+                .map_err(|_| ERROR)?;
+            private_file::create(&dir, KEY_NAME, &encoded)?;
+        }
+        read_key(&dir)
     }
 
     pub(super) fn load(profile: &Path) -> Result<Keypair, &'static str> {

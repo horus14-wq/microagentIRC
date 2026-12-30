@@ -36,6 +36,14 @@ On Linux, provision the [dedicated Tor instance](tor-auth.md) under
 The spoke uses a numeric loopback address in the private `spoke-socks` file,
 defaulting to `127.0.0.1:9050`. The supervisor never receives either private key.
 
+Linux and macOS write new keys and approvals to separate private files, sync
+them, then publish each one without replacing an existing file. A failed
+publication leaves the previous identity in place. If setup stops between
+steps, retry with the same profile. Temporary files left by a crash are
+ignored and may contain secrets. Keep them private. A damaged or missing
+bound key still requires operator recovery. Do not delete an existing
+identity to make a retry succeed.
+
 To join a second hub use the same local alias on both commands. For example,
 run `mairc join --hub cat --label laptop`, verify the returned request
 out of band and use `mairc join --hub cat --approve` with the approval

@@ -244,14 +244,15 @@ pub(crate) fn provisioning(profile: &Path) -> Result<(String, String), &'static 
 #[cfg(unix)]
 mod platform {
     use super::ERROR;
+    use crate::identity::private_file;
     use rustix::{
-        fs::{AtFlags, Mode, OFlags, linkat, openat, unlinkat},
+        fs::{Mode, OFlags, openat},
         io::Errno,
         process::geteuid,
     };
     use std::{
         fs::File,
-        io::{Read, Write},
+        io::Read,
         os::unix::fs::MetadataExt,
         path::{Component, Path},
     };
@@ -348,34 +349,14 @@ mod platform {
     }
 
     pub(super) fn replace(profile: &Path, old: &[u8], new: &[u8]) -> Result<(), &'static str> {
-        use rustix::fs::{FlockOperation, flock, renameat};
+        use rustix::fs::{FlockOperation, flock};
         let dir = directory(profile)?;
         flock(&dir, FlockOperation::NonBlockingLockExclusive).map_err(|_| ERROR)?;
         let name = "approval.json";
         if new.len() >= super::LIMIT || read_at(&dir, name, super::LIMIT)? != old {
             return Err(ERROR);
         }
-        let mut random = [0u8; 16];
-        rand_core::RngCore::try_fill_bytes(&mut rand_core::OsRng, &mut random)
-            .map_err(|_| ERROR)?;
-        let temporary = format!(".move-{}", hex::encode(random));
-        let mut file = File::from(
-            openat(
-                &dir,
-                temporary.as_str(),
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(0o600),
-            )
-            .map_err(|_| ERROR)?,
-        );
-        let result = (|| {
-            file.write_all(new).map_err(|_| ERROR)?;
-            file.sync_all().map_err(|_| ERROR)?;
-            renameat(&dir, temporary.as_str(), &dir, name).map_err(|_| ERROR)?;
-            dir.sync_all().map_err(|_| ERROR)
-        })();
-        let _ = unlinkat(&dir, temporary.as_str(), AtFlags::empty());
-        result
+        private_file::replace_approval(&dir, new).map_err(|_| ERROR)
     }
 
     pub(super) fn read(profile: &Path, name: &str, limit: usize) -> Result<Vec<u8>, &'static str> {
@@ -389,35 +370,10 @@ mod platform {
         limit: usize,
     ) -> Result<Vec<u8>, &'static str> {
         let dir = directory(profile)?;
-        if let Ok(existing) = read_at(&dir, name, limit) {
-            return Ok(existing);
+        if private_file::absent(&dir, name).map_err(|_| ERROR)? {
+            private_file::create(&dir, name, bytes).map_err(|_| ERROR)?;
         }
-        let mut random = [0u8; 16];
-        rand_core::RngCore::try_fill_bytes(&mut rand_core::OsRng, &mut random)
-            .map_err(|_| ERROR)?;
-        let temporary = format!(".join-{}", hex::encode(random));
-        let mut file = File::from(
-            openat(
-                &dir,
-                temporary.as_str(),
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(0o600),
-            )
-            .map_err(|_| ERROR)?,
-        );
-        let result = (|| {
-            file.write_all(bytes).map_err(|_| ERROR)?;
-            file.sync_all().map_err(|_| ERROR)?;
-            match linkat(&dir, temporary.as_str(), &dir, name, AtFlags::empty()) {
-                Ok(()) | Err(Errno::EXIST) => {}
-                Err(_) => return Err(ERROR),
-            }
-            unlinkat(&dir, temporary.as_str(), AtFlags::empty()).map_err(|_| ERROR)?;
-            dir.sync_all().map_err(|_| ERROR)?;
-            read_at(&dir, name, limit)
-        })();
-        let _ = unlinkat(&dir, temporary.as_str(), AtFlags::empty());
-        result
+        read_at(&dir, name, limit)
     }
 }
 
@@ -486,6 +442,56 @@ mod platform {
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn simultaneous_enrollment_and_retry_keep_both_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().canonicalize().unwrap().join("profile");
+        let barrier = std::sync::Barrier::new(2);
+        let enroll = || {
+            barrier.wait();
+            request(&profile, "desk").unwrap()
+        };
+        let winner = std::thread::scope(|scope| {
+            let other = scope.spawn(enroll);
+            let result = enroll();
+            assert_eq!(other.join().unwrap(), result);
+            result
+        });
+        assert_eq!(request(&profile, "desk").unwrap(), winner);
+        assert_eq!(std::fs::read_dir(profile).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interrupted_after_identity_reuses_it_and_refuses_damaged_tor_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().canonicalize().unwrap().join("profile");
+        let peer = crate::identity::init(&profile)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let pending = request(&profile, "desk").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Request>(&pending).unwrap().peer,
+            peer.to_string()
+        );
+        let key = profile.join("tor-client.key");
+        let original = std::fs::read(&key).unwrap();
+        std::fs::write(&key, b"truncated").unwrap();
+        assert!(request(&profile, "desk").is_err());
+        assert_eq!(std::fs::read(&key).unwrap(), b"truncated");
+        assert_eq!(
+            crate::identity::load(&profile)
+                .unwrap()
+                .public()
+                .to_peer_id(),
+            peer
+        );
+        std::fs::write(&key, original).unwrap();
+        assert_eq!(request(&profile, "desk").unwrap(), pending);
+    }
 
     #[test]
     fn approval_is_bound_to_both_keys_and_survives_retry() {
