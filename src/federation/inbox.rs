@@ -370,7 +370,14 @@ pub(crate) fn prune(db: &mut Connection, now: i64) -> DbResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::federation::pairs::tests::{add_agent, approval, fixture, migrate_fixture};
+    use crate::federation::{
+        outbox,
+        pairs::{
+            PairApproval,
+            tests::{add_agent, approval, fixture, migrate_fixture},
+        },
+        wire,
+    };
 
     const NOW: i64 = 1_700_900_000_000;
 
@@ -568,6 +575,112 @@ mod tests {
         assert_eq!(rows(&db, "message"), 0);
         prune(&mut db, NOW + RECEIPT_KEEP_MS).unwrap();
         assert_eq!(rows(&db, "federation_inbox_receipt"), 0);
+    }
+
+    #[test]
+    fn paired_clock_offsets_do_not_extend_or_recreate_delivery_on_replay() {
+        const DAY_MS: i64 = 86_400_000;
+        let receiver_policy = Settings {
+            federation_ttl_s: 10,
+            ..Settings::default()
+        };
+        for offset in [-17 * DAY_MS, 42 * DAY_MS] {
+            let receiver_start = NOW + offset;
+            let mut sender = fixture();
+            let mut receiver = fixture();
+            add_agent(&sender, "Alice");
+            add_agent(&receiver, "Bob");
+
+            let sender_id = pairs::local(&sender).unwrap().unwrap().hub_id;
+            let receiver_id = pairs::local(&receiver).unwrap().unwrap().hub_id;
+            let destination = pairs::approve(
+                &mut sender,
+                &PairApproval {
+                    hub_id: receiver_id.clone(),
+                    ..approval(2)
+                },
+            )
+            .unwrap();
+            let origin = pairs::approve(
+                &mut receiver,
+                &PairApproval {
+                    hub_id: sender_id.clone(),
+                    ..approval(1)
+                },
+            )
+            .unwrap();
+            let id = outbox::enqueue(&mut sender, NOW, &receiver_id, "Alice", "Bob", "hello", 0)
+                .unwrap();
+
+            let mut attempt = |db: &mut Connection, elapsed| {
+                let send_at = NOW + elapsed;
+                let pending = outbox::mark_attempt(
+                    &mut sender,
+                    &id,
+                    destination.generation,
+                    send_at,
+                    send_at + 1000,
+                )
+                .unwrap()
+                .unwrap();
+                let payload = wire::request(&pending.dm).unwrap();
+                let dm = wire::receive(&payload, &sender_id, &receiver_id, 0).unwrap();
+                assert_eq!(dm.remaining_ms, (HORIZON_MS - elapsed) as u64);
+                ingest(
+                    db,
+                    receiver_start + elapsed,
+                    &origin.peer_id,
+                    origin.generation,
+                    &dm,
+                    512,
+                    &receiver_policy,
+                )
+                .unwrap()
+            };
+            let delivery_times = |db: &Connection| {
+                db.query_row(
+                    "SELECT m.at_ms, f.expires_ms FROM message m
+                     JOIN federation_message f ON f.message_id = m.id",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .unwrap()
+            };
+            let receipt_deadline = |db: &Connection| {
+                db.query_row(
+                    "SELECT retain_until_ms FROM federation_inbox_receipt",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+            };
+
+            let first = attempt(&mut receiver, 1000);
+            assert_eq!(first.outcome, InboxOutcome::Accepted);
+            assert!(first.durable && first.new_message && first.message_id.is_some());
+            let expires = receiver_start + 11_000;
+            let times = (receiver_start + 1000, expires);
+            let retain_until = receiver_start + 1000 + RECEIPT_KEEP_MS;
+            assert_eq!(delivery_times(&receiver), times);
+            assert_eq!(receipt_deadline(&receiver), retain_until);
+
+            let original_receipt = Ingest {
+                new_message: false,
+                ..first
+            };
+            assert_eq!(attempt(&mut receiver, 3000), original_receipt);
+            assert_eq!(delivery_times(&receiver), times);
+            assert_eq!(rows(&receiver, "delivery"), 1);
+            assert_eq!(rows(&receiver, "federation_inbox_receipt"), 1);
+            assert_eq!(receipt_deadline(&receiver), retain_until);
+
+            prune(&mut receiver, expires).unwrap();
+            assert_eq!(attempt(&mut receiver, 12_000), original_receipt);
+            assert_eq!(rows(&receiver, "message"), 0);
+            assert_eq!(rows(&receiver, "delivery"), 0);
+            assert_eq!(rows(&receiver, "federation_inbox_receipt"), 1);
+            assert_eq!(receipt_deadline(&receiver), retain_until);
+        }
     }
 
     #[test]
