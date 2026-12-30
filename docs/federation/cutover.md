@@ -60,3 +60,25 @@ The output identifies the staged binary hashes, bounded timing observations
 and which recovery steps ran. Keep these measurements separate from network
 qualification. The fixture uses a synthetic stdio runner and cannot authorize
 a live transition or retirement.
+
+### Return to the prior seats
+
+The Linux amd64 rehearsal with `--restore-seats` passed on 30 December 2026
+at `1f96b6a194fc93a7bec6e98ca4f34788fefd35ff`. It restored both names,
+verified the old forward and witness, preserved seven receipts and rejected
+the stale restore. The other spoke and unrelated forward remained available.
+The [archive record](upgrade-rehearsal.md#repeat-with-receipt-verified-binaries)
+identifies the executables used.
+
+| Loopback process check | One observation (ms) |
+| --- | ---: |
+| Start two shims and request the roster | 44.048 |
+| Request a warm roster | 3.775 |
+| Empty hook | 4.755 |
+| Reconnect and ping | 1049.399 |
+| Delivery after restart | 99.362 |
+
+A reconnect ping does not time recovery of a pending message. Each row
+contains one observation. None can establish a p95 or satisfy a real
+group's latency and recovery targets. The fixture retained the disposable
+credentials and reported no approved transition.
