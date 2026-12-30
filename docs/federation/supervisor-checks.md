@@ -52,6 +52,12 @@ default-target startup in a fresh user manager, IPC recovery after a
 five-second crash restart and repeated removal. No job started on the next
 manager restart. The default mode also tests refusal of a drop-in that
 changes the loaded definition. The earlier binary predates that check.
+
+The full default run on the same platform passed at
+`1f96b6a194fc93a7bec6e98ca4f34788fefd35ff` on 30 December. The
+manager refused the changed loaded unit and passed the registration,
+private default-target startup, restart and removal checks. The separate
+unit analyzer passed with the candidate both enabled and disabled.
 This fixture starts a native manager directly and cannot establish a
 successful interactive desktop login.
 
