@@ -3,11 +3,13 @@
 
 import argparse
 import asyncio
+from contextlib import closing
 import json
 import os
 import re
 import shutil
 import socket
+import sqlite3
 import sys
 import tempfile
 import time
@@ -179,6 +181,124 @@ finally:
     )
     wrapper.chmod(0o700)
     return str(wrapper), marker, release
+
+
+def hold_first_ingress_wrapper(root, executable, barrier):
+    """Pause one authenticated ingress event and its stream cancellation on private pipes."""
+    wrapper = root / "hold-first-ingress"
+    wrapper.write_text(
+        """#!/usr/bin/python3
+import json, socket, subprocess, sys, threading
+
+control = socket.socket(socket.AF_UNIX)
+control.settimeout(15)
+control.connect(%r)
+child = subprocess.Popen([%r, *sys.argv[1:]], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+held = None
+
+def forward():
+    global held
+    ready = None
+    for line in child.stdout:
+        event = json.loads(line)
+        if event.get('op') == 'ready':
+            ready = line
+        if event.get('op') == 'incoming' and held is None:
+            held = event['stream']
+            control.sendall(b'held\\n')
+            with control.makefile('rb') as trigger:
+                if trigger.readline(16) != b'release\\n':
+                    return
+            # Repeating the child's ready frame requests a route snapshot.
+            # Its reply proves the earlier ingress event was processed first.
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.write(ready)
+        else:
+            sys.stdout.buffer.write(line)
+        sys.stdout.buffer.flush()
+
+threading.Thread(target=forward, daemon=True).start()
+with control:
+    cancellation = False
+    try:
+        for line in sys.stdin.buffer:
+            command = json.loads(line)
+            if held is not None:
+                if command.get('op') == 'reply' and command.get('stream') == held:
+                    control.sendall(b'unexpected reply\\n')
+                if command.get('op') == 'routes' and not command['routes']:
+                    if not cancellation:
+                        cancellation = True
+                        control.sendall(b'cancel\\n')
+                        continue
+                    control.sendall(b'checked\\n')
+            child.stdin.write(line)
+            child.stdin.flush()
+    except (BrokenPipeError, OSError):
+        pass
+    finally:
+        child.stdin.close()
+        child.wait()
+"""
+        % (str(barrier), executable)
+    )
+    wrapper.chmod(0o700)
+    return str(wrapper)
+
+
+async def revoke_with_waiting_ingress(root, receiver, sender, sending_agent, net):
+    """Revoke the receiving pair before releasing the authenticated old stream to SQLite."""
+    loop = asyncio.get_running_loop()
+    connection = loop.create_future()
+
+    def connected(reader, writer):
+        if connection.done():
+            writer.close()
+        else:
+            connection.set_result((reader, writer))
+
+    barrier = root / "revoke.sock"
+    listener = await asyncio.start_unix_server(connected, path=barrier)
+    async with listener:
+        await receiver.stop()
+        receiver.net = hold_first_ingress_wrapper(root, net, barrier)
+        await receiver.start()
+        reader, writer = await asyncio.wait_for(connection, 10)
+        try:
+            recipient = await receiver.agent("alice", "Alice", "#all #work")
+            body = "in flight during receiving revoke"
+            started = time.monotonic()
+            queued = await asyncio.to_thread(
+                sending_agent.ok, "irc_send", {"to": "Alice@frog", "text": body}
+            )
+            assert re.fullmatch(re.escape(VECTOR["queue_prefix"]) + r"[0-9a-f]{32}", queued)
+            wire_id = queued[len(VECTOR["queue_prefix"]) :]
+            assert await asyncio.wait_for(reader.readline(), 10) == b"held\n"
+            before = (await receiver.admin("status"))["pairs"][0]
+            assert before["state"] == "active"
+            revoked = await receiver.admin("revoke", hub_id=sender.hub["hub_id"])
+            after = (await receiver.admin("status"))["pairs"][0]
+            assert after["state"] == "revoked" and after["generation"] == revoked["generation"]
+            assert after["generation"] > before["generation"]
+            assert await asyncio.wait_for(reader.readline(), 5) == b"cancel\n"
+            writer.write(b"release\n")
+            await writer.drain()
+            assert await asyncio.wait_for(reader.readline(), 5) == b"checked\n"
+            assert time.monotonic() - started < 30, "ingress must be admitted before its lease expires"
+            assert body not in await asyncio.to_thread(recipient.ok, "irc_read")
+            assert body not in await receiver.hook("alice")
+            database = (receiver.world.home / "mairc.db").as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(database, uri=True)) as db:
+                assert db.execute("SELECT 1 FROM message WHERE body = ?", (body,)).fetchone() is None
+                assert db.execute(
+                    "SELECT 1 FROM federation_inbox_receipt WHERE origin_hub_id = ? AND wire_id = ?",
+                    (sender.hub["hub_id"], wire_id),
+                ).fetchone() is None
+            return recipient
+        finally:
+            writer.close()
+            await writer.wait_closed()
 
 
 async def scenario(mairc, maircd, net, root):
@@ -362,12 +482,13 @@ async def scenario(mairc, maircd, net, root):
             )
             assert hook.startswith(VECTOR["hook_header"]) and hook.count(expected) == 1
             assert await a.hook("alice") == ""
-            await a.admin("revoke", hub_id=b.hub["hub_id"])
+            alice = await revoke_with_waiting_ingress(root, a, b, bob, net)
             text, failed = await asyncio.to_thread(
                 alice.call, "irc_send", {"to": "Bob@cat", "text": "after revoke"}
             )
             assert failed and not text.startswith(VECTOR["queue_prefix"])
             await asyncio.gather(a.stop(), b.stop())
+            a.net = net
             await asyncio.gather(a.start(), b.start())
             assert (await a.admin("status"))["pairs"][0]["state"] == "revoked"
             alice = await a.agent("alice", "Alice", "#all #work")
