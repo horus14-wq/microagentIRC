@@ -120,21 +120,46 @@ impl Router {
         }
 
         let peer = self.link(&dest)?;
+        let body = input["body"].take();
         let seat = input["seat"].as_str().ok_or(LOCAL)?;
-        let session = delegated_session(
-            &source,
-            &peer,
-            seat,
-            input["session"].as_str().ok_or(LOCAL)?,
-            Instant::now(),
-        )?;
-        let original = input["session"].take();
-        input["session"] = session.into();
-        let mut output = local::request(&peer, input).await.map_err(|_| HUB)?;
+        let original = input["session"].as_str().ok_or(LOCAL)?;
+        let target = &peer;
+        let mut output = with_delegation(&source, target, seat, original, |session| async move {
+            link::mcp_locked(target, seat, &session, body).await
+        })
+        .await?;
         // A qualified room call must never rebind the issuing shim to the other session.
-        output["session"] = original;
+        output["session"] = original.into();
         Ok(output)
     }
+}
+
+async fn with_delegation<F: Future<Output = Outcome<Value>>>(
+    source: &Shared,
+    peer: &Shared,
+    seat: &str,
+    token: &str,
+    call: impl FnOnce(String) -> F,
+) -> Outcome<Value> {
+    let expected = delegated_session(source, peer, seat, token, Instant::now())?;
+    // A->B and B->A must acquire their seat gates in the same order. Local
+    // requests take a single gate and do not recursively enter the router.
+    let (first, second) = match source.borrow().hub.cmp(&peer.borrow().hub) {
+        std::cmp::Ordering::Less => (source, peer),
+        std::cmp::Ordering::Greater => (peer, source),
+        std::cmp::Ordering::Equal => return Err(HUB),
+    };
+    let first = first.borrow_mut().gate(seat)?;
+    let second = second.borrow_mut().gate(seat)?;
+    let _first = first.lock().await;
+    let _second = second.lock().await;
+    // A close, transfer or expiry may have happened while either gate was
+    // busy. Never substitute a new destination session for the one selected.
+    let current = delegated_session(source, peer, seat, token, Instant::now())?;
+    if current != expected {
+        return Err(HUB);
+    }
+    call(current).await.map_err(|_| HUB)
 }
 
 fn delegated_session(
@@ -269,6 +294,89 @@ mod tests {
             delegated_session(&a, &b, "seat", "a", now + Duration::from_secs(2)),
             Err(HUB)
         );
+    }
+
+    fn named(hub: char, session: &str) -> Shared {
+        let hub = hub.to_string().repeat(32);
+        let state = State::new(hub.clone());
+        let key = Key::new(&hub, "seat", "Alice").unwrap();
+        state.borrow_mut().status = "ready";
+        state.borrow_mut().seats.insert(
+            "seat".into(),
+            cache::Seat::new(
+                key,
+                session.into(),
+                Instant::now() + Duration::from_secs(30),
+            ),
+        );
+        state
+    }
+
+    async fn assert_waiting<F: Future>(mut future: std::pin::Pin<&mut F>) {
+        std::future::poll_fn(|cx| {
+            assert!(future.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn queued_room_call_rechecks_both_sessions_before_forwarding() {
+        for change in ["closed", "expired", "replaced", "revoked"] {
+            let source = named('b', "from");
+            let peer = named('a', "to");
+            let gate = peer.borrow_mut().gate("seat").unwrap();
+            let guard = gate.lock().await;
+            let mut queued =
+                std::pin::pin!(with_delegation(&source, &peer, "seat", "from", |_| async {
+                    panic!("stale call forwarded")
+                },));
+            assert_waiting(queued.as_mut()).await;
+            match change {
+                "closed" => {
+                    source.borrow_mut().seats.clear();
+                }
+                "expired" => {
+                    source.borrow_mut().seats.get_mut("seat").unwrap().until = Instant::now();
+                }
+                "replaced" => {
+                    peer.borrow_mut().seats.get_mut("seat").unwrap().session = "replacement".into();
+                }
+                _ => source.borrow_mut().reset("revoked"),
+            }
+            drop(guard);
+            assert_eq!(queued.await, Err(HUB));
+        }
+    }
+
+    #[tokio::test]
+    async fn opposite_room_routes_use_one_lock_order_and_release_on_cancel() {
+        let a = named('a', "a");
+        let b = named('b', "b");
+        let gate = b.borrow_mut().gate("seat").unwrap();
+        let hold = gate.lock().await;
+        {
+            let mut reverse = std::pin::pin!(with_delegation(&b, &a, "seat", "b", |_| async {
+                panic!("cancelled call forwarded")
+            },));
+            assert_waiting(reverse.as_mut()).await;
+            // Both directions first take a's gate, even though b is the issuer.
+            assert!(a.borrow_mut().gate("seat").unwrap().try_lock().is_err());
+        }
+        let mut forward =
+            std::pin::pin!(with_delegation(&a, &b, "seat", "a", |session| async move {
+                Ok(json!(session))
+            },));
+        assert_waiting(forward.as_mut()).await;
+        let mut reverse =
+            std::pin::pin!(with_delegation(&b, &a, "seat", "b", |session| async move {
+                Ok(json!(session))
+            },));
+        assert_waiting(reverse.as_mut()).await;
+        drop(hold);
+        let (one, two) = tokio::join!(forward, reverse);
+        assert_eq!(one.unwrap(), "b");
+        assert_eq!(two.unwrap(), "a");
     }
 
     #[test]

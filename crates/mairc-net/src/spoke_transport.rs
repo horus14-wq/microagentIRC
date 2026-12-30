@@ -161,7 +161,7 @@ struct Request {
     deadline: Instant,
     bytes: Vec<u8>,
     activation: bool,
-    reply: oneshot::Sender<Result<Value>>,
+    reply: oneshot::Sender<Result<(std::time::Instant, Value)>>,
 }
 
 /// Handle for a single pinned hub. Clones share capacity and FIFO ordering.
@@ -177,6 +177,18 @@ impl Client {
     /// Submit one bounded operation. The local session key enforces fair admission
     /// only. The authenticated application session still belongs in the body.
     pub(crate) async fn call(&self, session: &str, body: Value) -> Result<Value> {
+        self.call_with_start(session, body)
+            .await
+            .map(|(_, reply)| reply)
+    }
+
+    /// Return the instant before network I/O with the response. Waiting behind
+    /// other seats counts against the call deadline but cannot age a new offer.
+    pub(crate) async fn call_with_start(
+        &self,
+        session: &str,
+        body: Value,
+    ) -> Result<(std::time::Instant, Value)> {
         if session.is_empty() || session.len() > 256 {
             return Err(BAD);
         }
@@ -256,6 +268,7 @@ async fn dispatch<S: AsyncRead + AsyncWrite + Unpin>(
                 return Err(BAD);
             }
         } else if !request.reply.is_closed() && Instant::now() < request.deadline {
+            let started = Instant::now().into_std();
             let result = timeout_at(request.deadline, async {
                 write(stream, id, &request.bytes).await?;
                 read(stream, id).await
@@ -264,7 +277,7 @@ async fn dispatch<S: AsyncRead + AsyncWrite + Unpin>(
             .map_err(|_| FAILED)??;
             let rejected = id == 1 && result.get("ok") != Some(&Value::Bool(true));
             drop(request.slot);
-            let _ = request.reply.send(Ok(result));
+            let _ = request.reply.send(Ok((started, result)));
             if rejected {
                 return Err(FAILED);
             }
@@ -337,6 +350,57 @@ mod tests {
                 assert_eq!(read(&mut client, 1).await.unwrap(), json!({"ok":false}));
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn offer_age_excludes_queue_wait_but_includes_network_delay() {
+        let (queue, mut rx) = mpsc::channel(CAP);
+        let client = Client {
+            queue,
+            sessions: Sessions::default(),
+        };
+        let (stream, remote) = tokio::io::duplex(512);
+        let start = Instant::now();
+        let activation = client.call("grant", json!({"op":"activate"}));
+        let mut activation = std::pin::pin!(activation);
+        // Enqueue activation first. Advance the test clock while the next
+        // seat waits for its turn and again after its request is on the wire.
+        poll_fn(|cx| {
+            assert!(activation.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        let first = rx.recv().await.unwrap();
+        let mut stream = stream.compat();
+        let mut remote = remote.compat();
+        let mut worker = std::pin::pin!(dispatch(&mut stream, first, &mut rx));
+        let calls = async {
+            let pending = client.call_with_start("seat", json!({"op":"prefetch"}));
+            let (active, reply) = tokio::join!(activation, pending);
+            active.unwrap();
+            reply.unwrap()
+        };
+        let server = async {
+            assert_eq!(read(&mut remote, 1).await.unwrap()["op"], "activate");
+            tokio::time::advance(Duration::from_secs(3)).await;
+            write(&mut remote, 1, br#"{"ok":true}"#).await.unwrap();
+            assert_eq!(read(&mut remote, 2).await.unwrap()["op"], "prefetch");
+            tokio::time::advance(Duration::from_millis(250)).await;
+            write(&mut remote, 2, br#"{"ok":true}"#).await.unwrap();
+        };
+        let ((sent, reply), ()) = tokio::select! {
+            result = &mut worker => panic!("unexpected worker exit: {result:?}"),
+            result = async { tokio::join!(biased; calls, server) } => result,
+        };
+        assert_eq!(reply["ok"], true);
+        assert_eq!(
+            sent.duration_since(start.into_std()),
+            Duration::from_secs(3)
+        );
+        assert_eq!(
+            Instant::now().into_std().duration_since(sent),
+            Duration::from_millis(250)
+        );
     }
 
     #[tokio::test(start_paused = true)]

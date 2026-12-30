@@ -99,14 +99,15 @@ pub(super) async fn maintain(state: Shared, home: &Path, profile: &Path) {
     }
 }
 
-async fn remote(state: &Shared, seat: &str, body: Value) -> Outcome<Value> {
+async fn remote(state: &Shared, seat: &str, body: Value) -> Outcome<(Instant, Value)> {
     let (client, epoch) = {
         let s = state.borrow();
         (s.client.clone().ok_or(s.status)?, s.epoch)
     };
     let session = body["session"].as_str().ok_or(LOCAL)?.to_owned();
-    let result = client.call(seat, body).await.map_err(|_| HUB)?;
-    apply_reply(&mut state.borrow_mut(), epoch, seat, &session, result)
+    let (started, result) = client.call_with_start(seat, body).await.map_err(|_| HUB)?;
+    let reply = apply_reply(&mut state.borrow_mut(), epoch, seat, &session, result)?;
+    Ok((started, reply))
 }
 
 fn apply_reply(
@@ -182,13 +183,12 @@ async fn refresh(state: &Shared, seat: &str) -> Outcome<()> {
             lane.ack = None;
         }
     }
-    let start = Instant::now();
     let offset = state.borrow().seats.get(seat).ok_or(LOCAL)?.topic_offset;
     let mut request = json!({"op":"prefetch","seat":seat,"session":session});
     if offset != 0 {
         request["topicOffset"] = json!(offset);
     }
-    let mut answer = remote(state, seat, request).await?;
+    let (start, mut answer) = remote(state, seat, request).await?;
     let mut s = state.borrow_mut();
     let lease = s.lease;
     let until = start + lease;
@@ -206,7 +206,18 @@ async fn refresh(state: &Shared, seat: &str) -> Outcome<()> {
     Ok(())
 }
 
+fn rotate_seats(seats: &mut [String], next: &mut usize) {
+    if seats.is_empty() {
+        return;
+    }
+    seats.sort_unstable();
+    *next %= seats.len();
+    seats.rotate_left(*next);
+    *next += 1;
+}
+
 pub(super) async fn prefetch(state: Shared) {
+    let mut next = 0;
     let wake = state.borrow().refresh.clone();
     loop {
         let period = match state.borrow().lease {
@@ -214,13 +225,16 @@ pub(super) async fn prefetch(state: Shared) {
             lease => (lease / 2).clamp(Duration::from_millis(100), Duration::from_secs(2)),
         };
         tokio::select! { _=wake.notified()=>{}, _=sleep(period)=>{} }
-        let seats = {
+        let mut seats = {
             let s = state.borrow();
             if s.client.is_none() {
                 continue;
             }
             s.seats.keys().cloned().collect::<Vec<_>>()
         };
+        // Rotate which seat gets first access even when repeated refreshes
+        // coincide with a full transport queue.
+        rotate_seats(&mut seats, &mut next);
         // Leave capacity for foreground sessions. Hook lookups never take a
         // gate and never await connection establishment or a remote response.
         for group in seats.chunks(4) {
@@ -240,12 +254,22 @@ pub(super) async fn prefetch(state: Shared) {
 }
 
 pub(super) async fn mcp(state: &Shared, seat: &str, session: &str, body: Value) -> Outcome<Value> {
-    let read = body["method"] == "tools/call"
-        && body.pointer("/params/name").and_then(Value::as_str) == Some("irc_read");
     let gate = state.borrow_mut().gate(seat)?;
     let _lock = gate.lock().await;
-    let started = Instant::now();
-    let response = remote(
+    mcp_locked(state, seat, session, body).await
+}
+
+/// Forward one MCP operation while the caller holds this seat's gate.
+/// Cross-hub routing also holds the issuing seat's gate until completion.
+pub(super) async fn mcp_locked(
+    state: &Shared,
+    seat: &str,
+    session: &str,
+    body: Value,
+) -> Outcome<Value> {
+    let read = body["method"] == "tools/call"
+        && body.pointer("/params/name").and_then(Value::as_str) == Some("irc_read");
+    let (started, response) = remote(
         state,
         seat,
         json!({"op":"mcp","seat":seat,"session":session,"body":body}),
@@ -380,6 +404,19 @@ pub(super) async fn close(state: &Shared, seat: &str, session: &str) -> Outcome<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_rotates_the_first_slot_across_chunk_boundaries_and_shrinking_sets() {
+        let mut next = 0;
+        let mut seats = ["b", "e", "a", "c", "d"].map(String::from);
+        for head in ["a", "b", "c", "d", "e", "a"] {
+            rotate_seats(&mut seats, &mut next);
+            assert_eq!(seats[0], head);
+        }
+        rotate_seats(&mut [], &mut next);
+        rotate_seats(&mut seats[..1], &mut next);
+        assert_eq!(next, 1);
+    }
 
     #[test]
     fn invalid_session_reply_to_late_close_preserves_successor_and_pending_delivery() {
