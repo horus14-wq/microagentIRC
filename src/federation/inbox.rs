@@ -407,6 +407,114 @@ mod tests {
         .unwrap()
     }
 
+    // Seed actual attributed, unread deliveries with the protocol's byte
+    // accounting. Avoid hundreds of unrelated rate-limit reservations.
+    fn seed_unread(db: &mut Connection, index: usize, bytes: usize) {
+        let pair = pairs::approve(db, &approval(index)).unwrap();
+        let tx = db.transaction().unwrap();
+        let mut left = bytes;
+        let mut n = 100;
+        while left > 0 {
+            let size = left.min(4096);
+            let mut dm = request(&tx, n);
+            dm.origin.clone_from(&pair.hub_id);
+            dm.text.clear();
+            dm.text = "x".repeat(size - dm.immutable_bytes().len());
+            assert_eq!(dm.immutable_bytes().len(), size);
+            insert_message(&tx, &dm, "Bob", &pair.handle, NOW, size as i64, 5000).unwrap();
+            left -= size;
+            n += 1;
+        }
+        tx.commit().unwrap();
+    }
+
+    #[test]
+    fn unread_byte_limits_admit_exact_fit_and_release_only_consumed_or_expired_bytes() {
+        assert_eq!((PEER_UNREAD_BYTES, HUB_UNREAD_BYTES), (262_144, 1_048_576));
+        for global in [false, true] {
+            let mut db = fixture();
+            add_agent(&db, "Bob");
+            let exact = request(&db, 1);
+            let charge = exact.immutable_bytes().len();
+            if global {
+                pairs::approve(&mut db, &approval(1)).unwrap();
+                for index in 2..=4 {
+                    seed_unread(&mut db, index, PEER_UNREAD_BYTES as usize);
+                }
+            }
+            seed_unread(
+                &mut db,
+                if global { 5 } else { 1 },
+                PEER_UNREAD_BYTES as usize - charge,
+            );
+            let mut over = request(&db, 2);
+            over.text.push('!');
+            let prior = rows(&db, "delivery");
+            assert_eq!(
+                deliver(&mut db, NOW, &over),
+                Ingest::unrecorded(InboxOutcome::Retry)
+            );
+            assert_eq!(rows(&db, "delivery"), prior);
+            assert_eq!(rows(&db, "federation_inbox_receipt"), 0);
+            let accepted = deliver(&mut db, NOW, &exact);
+            assert!(accepted.new_message);
+            assert_eq!(rows(&db, "delivery"), prior + 1);
+            assert_eq!(
+                deliver(&mut db, NOW, &exact).message_id,
+                accepted.message_id
+            );
+            assert_eq!(rows(&db, "federation_inbox_receipt"), 1);
+            let mut another = request(&db, 3);
+            another.origin = approval(6).hub_id;
+            pairs::approve(&mut db, &approval(6)).unwrap();
+            assert_eq!(deliver(&mut db, NOW, &another).new_message, !global);
+            if global {
+                // The delivery need not be physically pruned before it stops
+                // consuming the shared budget.
+                assert_eq!(
+                    deliver(&mut db, NOW + 4999, &over).outcome,
+                    InboxOutcome::Retry
+                );
+                assert!(deliver(&mut db, NOW + 5000, &over).new_message);
+            } else {
+                db.execute(
+                    "UPDATE delivery SET delivered_ms=?1 WHERE message_id=(SELECT min(message_id) FROM delivery)",
+                    [NOW],
+                ).unwrap();
+                assert!(deliver(&mut db, NOW, &over).new_message);
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_ceiling_counts_local_and_remote_unread_without_displacing_either() {
+        let mut db = fixture();
+        add_agent(&db, "Bob");
+        pairs::approve(&mut db, &approval(1)).unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<499)
+             INSERT INTO message(at_ms,sender,kind,body) SELECT 1,'Alice','pm','local' FROM ids;
+             INSERT INTO delivery(message_id,recipient) SELECT id,'Bob' FROM message;",
+        )
+        .unwrap();
+        let first = request(&db, 1);
+        let next = request(&db, 2);
+        assert!(deliver(&mut db, NOW, &first).new_message);
+        assert_eq!(
+            deliver(&mut db, NOW, &next),
+            Ingest::unrecorded(InboxOutcome::Retry)
+        );
+        assert_eq!(rows(&db, "delivery"), 500);
+        assert_eq!(rows(&db, "federation_inbox_receipt"), 1);
+        db.execute(
+            "UPDATE delivery SET delivered_ms=?1 WHERE message_id=1",
+            [NOW],
+        )
+        .unwrap();
+        assert!(deliver(&mut db, NOW, &next).new_message);
+        assert_eq!(rows(&db, "delivery"), 501);
+    }
+
     #[test]
     fn accepted_replay_survives_restart_and_message_pruning() {
         let directory = tempfile::tempdir().unwrap();
