@@ -130,6 +130,56 @@ mod tests {
     use tokio_util::compat::TokioAsyncReadCompatExt;
 
     #[tokio::test]
+    async fn version_vectors_negotiate_the_expected_common_protocol() {
+        const V1: &str = "/mairc/federation/dm/1";
+        const V2: &str = "/mairc/federation/dm/2";
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Case {
+            dial: Vec<String>,
+            listen: Vec<String>,
+            expected: String,
+        }
+        fn protocol(value: &str) -> &'static str {
+            match value {
+                V1 => V1,
+                V2 => V2,
+                _ => panic!("unsupported test vector protocol"),
+            }
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../testdata/vectors/federation/versions.json"
+        ))
+        .unwrap();
+        assert_eq!(VERSIONS, &[V1]);
+        assert!(!cases.is_empty());
+        for case in cases {
+            let dial: Vec<_> = case.dial.iter().map(|v| protocol(v)).collect();
+            let listen: Vec<_> = case.listen.iter().map(|v| protocol(v)).collect();
+            let (a, b) = tokio::io::duplex(512);
+            let (actual, accepted) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    let mut dialer = a.compat();
+                    let mut listener = b.compat();
+                    tokio::join!(
+                        select(&mut dialer, Role::Dial, &dial),
+                        select(&mut listener, Role::Accept, &listen),
+                    )
+                })
+                .await
+                .expect("version negotiation timed out");
+            if case.expected == "incompatible" {
+                assert_eq!(actual, Err("incompatible"));
+                assert!(accepted.is_err());
+            } else {
+                let expected = protocol(&case.expected);
+                assert_eq!(actual, Ok(expected));
+                assert_eq!(accepted, Ok(expected));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn overlap_disjoint_and_disconnect() {
         let old = &["/test/old"][..];
         let new = &["/test/new"][..];

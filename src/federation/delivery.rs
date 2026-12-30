@@ -573,6 +573,56 @@ mod tests {
     }
 
     #[test]
+    fn inbound_render_vector_matches_real_delivery_and_structured_origin() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../testdata/vectors/federation/inbound-render.json"
+        ))
+        .unwrap();
+        let mut db = fixture();
+        setup(&mut db);
+        migrate(&db).unwrap();
+        let grant = machine(&mut db, 0);
+        agent(&mut db, &grant, "primary-seat", "Bob");
+        let local = message(&db, "Bob", "hello", None);
+        let remote = message(&db, "Bob", "hello", Some(NOW + 20_000));
+        let id = |value: &str| value.strip_prefix("pm:").unwrap().parse::<i64>().unwrap();
+        db.execute(
+            "UPDATE message SET machine = 'desk' WHERE id IN (?1, ?2)",
+            params![id(&local), id(&remote)],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE federation_message SET origin_hub_id = ?2, origin_handle = ?3
+             WHERE message_id = ?1",
+            params![
+                id(&remote),
+                vector["origin"]["hubId"].as_str().unwrap(),
+                vector["origin"]["handle"].as_str().unwrap(),
+            ],
+        )
+        .unwrap();
+
+        let batch = read(&mut db, &grant, NOW, None);
+        assert_eq!(batch.items.len(), 2);
+        assert_eq!(batch.items[0].id, local);
+        assert_eq!(batch.items[0].line, vector["local"].as_str().unwrap());
+        assert!(batch.items[0].origin.is_none());
+        assert!(
+            serde_json::to_value(&batch.items[0])
+                .unwrap()
+                .get("origin")
+                .is_none()
+        );
+        assert_eq!(batch.items[1].id, remote);
+        assert_eq!(batch.items[1].line, vector["remote"].as_str().unwrap());
+        assert_eq!(
+            serde_json::to_value(&batch.items[1].origin).unwrap(),
+            vector["origin"]
+        );
+        assert_eq!(pending(&db, "Bob"), 2);
+    }
+
+    #[test]
     fn fresh_offer_uses_local_hub_limit_without_consuming_overflow() {
         let mut db = fixture();
         setup(&mut db);
