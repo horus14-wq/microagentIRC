@@ -98,7 +98,7 @@ jobs:
             scripts.federation.test_sizing scripts.federation.test_measure \
             scripts.federation.test_migrate scripts.federation.test_rehearse \
             scripts.federation.test_rollback_probe scripts.federation.test_cohort \
-            scripts.federation.test_canary
+            scripts.federation.test_canary scripts.federation.test_retire_group
 
   notices:
     name: Check dependencies and collect notices

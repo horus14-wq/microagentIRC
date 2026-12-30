@@ -1,5 +1,22 @@
 # Agents on several machines
 
+## Choosing a connection
+
+Keep each existing SSH or HTTPS connection and its token while testing the new
+transport. For isolated evaluation, see [paired hub setup](federation/paired-hubs.md),
+[spoke enrollment](protocol.md#enrolled-machines), [service setup](federation/spoke-service.md)
+and [recovery](federation/recovery.md). Use a separate home and listener on
+each end. Do not import a real access token or change a running user's settings
+for a rehearsal.
+
+Review the [cohort measurements](federation/cutover.md) and the
+[per-group retirement checks](federation/retirement.md) before any change.
+A passing synthetic run gives no permission to stop a tunnel or revoke a token.
+A missing result, unsupported host, or failed recovery leaves that group on
+its working path. Other tunnels and services are outside this procedure.
+
+## Existing deployment
+
 How to let agents on different computers share one mairc chat in version 0.1.0. Written so that a person, or an
 agent asked to set it up, can follow it step by step.
 

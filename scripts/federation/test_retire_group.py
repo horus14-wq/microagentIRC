@@ -1,0 +1,252 @@
+"""Offline retirement tests using only invented labels, evidence and operator records."""
+
+from contextlib import redirect_stdout
+from copy import deepcopy
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import canary
+import retire_group as gate
+from test_cohort import NOW, SHA, document
+
+
+def _encode(value):
+    return json.dumps(value, separators=(",", ":")).encode()
+
+
+def _hash(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _flags(names):
+    return dict.fromkeys(names, True)
+
+
+def _fixture():
+    cohort = document()
+    group = cohort["groups"][0]
+    binaries = group["candidate_binary_sha256"]
+    common = {"group": "group1", "candidate_sha": SHA}
+    observed = {**common, "conditions": group["tor"]["conditions"], "binary_sha256": binaries, "config_sha256": "d" * 64,
+                "operator_approval": True, "result": "passed"}
+    snapshot = {**common, "manifest_sha256": "e" * 64}
+    targets = {"ssh_forward": ["mairc-group1-ssh-legacy"],
+               "https_hub": ["mairc-group1-https-ref"], "spoke_token": ["mairc-group1-token-old"]}
+    resources = [
+        {"group": "group1", "hub": "hub1", "spoke": "spoke1", "kind": kind, "id": name,
+         "state": state, "mairc_only": True, "in_use": False}
+        for (kind, [name]), state in zip(targets.items(), ("stopped", "disabled", "superseded"))
+    ]
+    data = {
+        "cohort": cohort,
+        "rehearsal": {"source": "rehearsal1", "captured_ms": 9000,
+                      "report": {"candidate_sha": SHA, "binary_sha256": binaries, "result": "passed"},
+                      "checks": _flags(["clean_tree", "clean_overlay", "no_overlay", "provenance_verified"])},
+        "canary": {**observed, "source": "staging1", "captured_ms": 9100, "kind": "observed_staging",
+                   "live_transition": False, "approval_source": "canary-ok", "checks": _flags(gate._STAGING)},
+        "backup": {**snapshot, "source": "snapshot1", "captured_ms": 9200, "verified_ms": 9300, "verified": True},
+        "recovery": {**snapshot, "source": "restore1", "captured_ms": 9400, "checks": _flags(gate._RECOVERY)},
+        "transition": {
+            **observed, **snapshot, "source": "transition1", "kind": "observed_transition",
+            "live_transition": True, "approval_source": "transition-ok", "stopped_ms": 9500,
+            "captured_ms": 9600, "checks": _flags(gate._CONTINUITY), "resources": resources,
+            "continuity": {"seats_before": {"seat1": "a", "seat2": "b"}, "seats_after": {"seat1": "a", "seat2": "b"},
+                           "pending": ["r1", "r2"], "delivered": ["r2", "r1"], "consumed": ["r0"], "replayed": []},
+        },
+    }
+    approval = {**common, "operator": "fixture", "source": "review1", "action": "retire_mairc_group",
+                "approved": True, "approved_ms": 9700, "expires_ms": 10500, "max_backup_age_ms": 800,
+                "targets": targets}
+    # Simulate distinct input documents without shared object references.
+    return json.loads(_encode(data)), approval
+
+
+def _inputs(data, approval):
+    raw = data if isinstance(data, bytes) else _encode(data)
+    record = _encode({**approval, "evidence_sha256": _hash(raw)})
+    return raw, record, _hash(record)
+
+
+def _assess(data, approval, group="group1", sha=SHA, now=NOW):
+    return gate.assess(*_inputs(data, approval), group, sha, now)
+
+
+class Retirement(unittest.TestCase):
+    """Prove that failure always preserves the prior path and token."""
+
+    def assertRetained(self, report):
+        """Check every refusal for retention and absence of authorizable targets."""
+        self.assertEqual(report["result"], "retain")
+        self.assertEqual(report["old_path"], "retain")
+        self.assertEqual(report["token"], "retain")
+        self.assertEqual(report["targets"], {})
+        self.assertIs(report["actions_performed"], False)
+
+    def test_only_selected_group_and_named_resources_can_pass(self):
+        """A failed unrelated group remains separate even when this group passes."""
+        data, approval = _fixture()
+        other = deepcopy(data["cohort"]["groups"][0])
+        other.update(group="group2", supported=False)
+        data["cohort"]["groups"].append(other)
+        original = deepcopy((data, approval))
+        with patch("socket.socket", side_effect=AssertionError("socket")), \
+                patch("subprocess.Popen", side_effect=AssertionError("child")):
+            report = _assess(data, approval)
+        self.assertEqual(report, {"result": "permitted_for_operator", "group": "group1",
+                                  "candidate_sha": SHA, "targets": approval["targets"], "actions_performed": False})
+        self.assertEqual((data, approval), original)
+        self.assertRetained(_assess(data, approval, group="group2"))
+        self.assertRetained(_assess(data, approval, sha="b" * 40))
+        self.assertRetained(_assess(data, approval, now=NOW + 1))
+
+    def test_approval_and_exact_bytes_are_pinned(self):
+        """Reject stale, missing, pre-transition and altered approvals or evidence."""
+        data, approval = _fixture()
+        evidence, record, pin = _inputs(data, approval)
+        for inputs in ((evidence + b" ", record, pin), (evidence, record + b" ", pin),
+                       (evidence, record, "f" * 64), (evidence, b"", pin)):
+            self.assertRetained(gate.assess(*inputs, "group1", SHA, NOW))
+        for key, bad in (("approved", 1), ("approved", False), ("operator", ""), ("action", "stop"),
+                         ("group", "other"), ("candidate_sha", "b" * 40), ("approved_ms", 9599),
+                         ("expires_ms", NOW), ("approved_ms", NOW + 1), ("max_backup_age_ms", True)):
+            with self.subTest(key=key, bad=bad):
+                self.assertRetained(_assess(data, {**approval, key: bad}))
+        for key in approval:
+            self.assertRetained(_assess(data, {k: v for k, v in approval.items() if k != key}))
+
+    def test_synthetic_rehearsal_never_substitutes_for_observations(self):
+        """The real output of the model cannot be passed as an actual group record."""
+        data, approval = _fixture()
+        simulation = canary.exercise(data["cohort"], "group1", SHA, NOW)
+        for key in ("canary", "transition"):
+            self.assertRetained(_assess({**data, key: simulation}, approval))
+            for field, value in (("result", "synthetic_pass"), ("kind", "simulation"),
+                                 ("operator_approval", False), ("live_transition", key != "transition"),
+                                 ("binary_sha256", {}), ("config_sha256", "f" * 64), ("conditions", {})):
+                changed = deepcopy(data)
+                changed[key][field] = value
+                self.assertRetained(_assess(changed, approval))
+        for key in data:
+            self.assertRetained(_assess({k: v for k, v in data.items() if k != key}, approval))
+
+    def test_recompute_eligibility_and_bind_clean_candidate(self):
+        """Failed samples, duplicate groups and mismatched binary receipts cannot pass."""
+        data, approval = _fixture()
+        row = data["cohort"]["groups"][0]
+        for patch_group in ({"supported": False}, {"captured_ms": 1000}, {"valid_until_ms": NOW - 1},
+                            {"candidate_sha": "b" * 40}, {"rehearsal": {}}, {"tor": {}},
+                            {"old": {"metrics": {}}}, {"result": "synthetic_pass"}):
+            changed = deepcopy(data)
+            changed["cohort"]["groups"][0].update(patch_group)
+            self.assertRetained(_assess(changed, approval))
+        for key, value in (("source", "wrong"), ("captured_ms", 8999), ("report", {"result": "failed"})):
+            changed = deepcopy(data)
+            changed["rehearsal"][key] = value
+            self.assertRetained(_assess(changed, approval))
+        changed = deepcopy(data)
+        changed["rehearsal"]["report"]["binary_sha256"]["mairc-net"] = "f" * 64
+        self.assertRetained(_assess(changed, approval))
+        data["cohort"]["groups"].append(row)
+        self.assertRetained(_assess(data, approval))
+
+    def test_every_check_and_evidence_binding_is_mandatory(self):
+        """Reject every single failed or missing flag, even with repinned evidence."""
+        data, approval = _fixture()
+        for stage in ("rehearsal", "canary", "recovery", "transition"):
+            for key in data[stage]["checks"]:
+                with self.subTest(stage=stage, key=key):
+                    changed = deepcopy(data)
+                    changed[stage]["checks"][key] = False
+                    self.assertRetained(_assess(changed, approval))
+                    del changed[stage]["checks"][key]
+                    self.assertRetained(_assess(changed, approval))
+        for stage in ("canary", "backup", "recovery", "transition"):
+            for key, value in (("group", "other"), ("candidate_sha", "a" * 64), ("captured_ms", True)):
+                changed = deepcopy(data)
+                changed[stage][key] = value
+                self.assertRetained(_assess(changed, approval))
+        for stage, key, value in (("backup", "verified", 1), ("backup", "captured_ms", 9199),
+                                  ("backup", "verified_ms", 9199), ("recovery", "captured_ms", 9501),
+                                  ("recovery", "manifest_sha256", "f" * 64),
+                                  ("transition", "manifest_sha256", "f" * 64), ("transition", "stopped_ms", 9601)):
+            changed = deepcopy(data)
+            changed[stage][key] = value
+            self.assertRetained(_assess(changed, approval))
+
+    def test_receipts_and_identities_must_reconcile(self):
+        """Reject missing, replayed or duplicated receipt IDs and swapped seat bindings."""
+        for key, value in (("seats_after", {"seat1": "b", "seat2": "a"}), ("pending", []),
+                           ("consumed", ["r1"]), ("delivered", ["r2"]), ("delivered", ["r1", "r2", "r1"]),
+                           ("replayed", ["r0"]), ("pending", ["r1", "r1"])):
+            data, approval = _fixture()
+            data["transition"]["continuity"][key] = value
+            self.assertRetained(_assess(data, approval))
+
+    def test_shared_live_and_unrelated_resources_are_rejected(self):
+        """Even a pinned list cannot select running, cross-group or arbitrary services."""
+        for key, value in (("kind", "service"), ("kind", "ssh"), ("in_use", True), ("in_use", 0),
+                           ("mairc_only", False), ("group", "group2"), ("spoke", "other"), ("hub", "other"),
+                           ("state", "running"), ("id", "sshd"), ("id", "mairc-group2-ssh-net"),
+                           ("id", "mairc-group1-ssh-*"), ("id", "mairc-group1-ssh-../outside")):
+            data, approval = _fixture()
+            data["transition"]["resources"][0][key] = value
+            if key == "id":
+                approval["targets"]["ssh_forward"] = [value]
+            self.assertRetained(_assess(data, approval))
+        for kind in gate._RESOURCES:
+            data, approval = _fixture()
+            approval["targets"][kind] *= 2
+            self.assertRetained(_assess(data, approval))
+            approval["targets"][kind].clear()
+            self.assertRetained(_assess(data, approval))
+        data, approval = _fixture()
+        data["transition"]["resources"] = data["transition"]["resources"][2:]
+        approval["targets"].update(ssh_forward=[], https_hub=[])
+        self.assertRetained(_assess(data, approval))
+
+    def test_malformed_untrusted_json_is_refused_without_echo(self):
+        """Reject duplicate keys, unknown fields, nonfinite values and malformed types."""
+        data, approval = _fixture()
+        raw = _encode(data)
+        for value in (raw.replace(b'"verified":true', b'"verified":false,"verified":true'),
+                      raw.replace(b'"ok":1000', b'"ok":1e999'), raw.replace(b'"ok":1000', b'"ok":NaN'),
+                      b'{"x":' + b'[' * 1500, b'\xff', b' ' * (gate._LIMIT + 1),
+                      {**data, "unreviewed": "private-value"}, {**data, "backup": []}):
+            result = _assess(value, approval)
+            self.assertRetained(result)
+            self.assertNotIn("private-value", str(result))
+
+    def test_cli_only_reads_evidence_and_uses_current_time(self):
+        """Exercise the CLI without touching profiles, opening sockets or starting children."""
+        with TemporaryDirectory() as root:
+            directory = Path(root).resolve()
+            evidence, record, pin = _inputs(*_fixture())
+            source = directory / "evidence.json"
+            approval = directory / "approval.json"
+            source.write_bytes(evidence)
+            approval.write_bytes(record)
+            args = [str(source), "--approval", str(approval), "--approval-sha256", pin,
+                    "--group", "group1", "--candidate-sha", SHA]
+            for now, status in ((NOW, 0), (NOW + 1, 1)):
+                out = io.StringIO()
+                with redirect_stdout(out), patch("time.time_ns", return_value=now * 1_000_000), \
+                        patch("socket.socket", side_effect=AssertionError("socket")), \
+                        patch("subprocess.Popen", side_effect=AssertionError("child")):
+                    self.assertEqual(gate.main(args), status)
+                self.assertIs(json.loads(out.getvalue())["actions_performed"], False)
+            self.assertEqual({p: p.read_bytes() for p in directory.iterdir()}, {source: evidence, approval: record})
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(gate.main([root, *args[1:]]), 1)
+                self.assertEqual(gate.main([]), 1)
+                self.assertEqual(gate.main(args + ["--now-ms", str(NOW)]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

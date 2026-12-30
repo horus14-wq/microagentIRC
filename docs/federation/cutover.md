@@ -1,5 +1,9 @@
 # Cohort eligibility and synthetic canary
 
+The [per-group retirement gate](retirement.md) requires separate observed
+results and explicit approval for the exact candidate and resources. Keep the
+existing connection and credentials after any synthetic run.
+
 These tools assess supplied staged evidence and exercise an in-memory model. They do not modify a service, tunnel, token, profile or machine, and they do not grant operator approval. A group with missing, stale, unsupported, failed or mismatched evidence retains its existing working path. Do not use the synthetic result as evidence that an actual canary, runner integration, tunnel transition or receipt recovery has passed.
 
 `cohort.py` reads one JSON document and requires the expected candidate SHA separately:
