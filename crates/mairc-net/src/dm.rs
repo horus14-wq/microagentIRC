@@ -67,8 +67,20 @@ pub(crate) async fn select<S: AsyncRead + AsyncWrite + Unpin>(
 /// Open a fresh stream for one attempt. Each direction has an independent
 /// connection budget, so a stalled inbound attempt cannot block outbound calls.
 pub(crate) async fn transaction<T, F>(
+    connection: Connection,
+    role: Role,
+    operation: impl FnOnce(&'static str, Stream) -> F,
+) -> Result<T, &'static str>
+where
+    F: Future<Output = Result<T, &'static str>>,
+{
+    transaction_with_versions(connection, role, VERSIONS, operation).await
+}
+
+async fn transaction_with_versions<T, F>(
     mut connection: Connection,
     role: Role,
+    versions: &[&'static str],
     operation: impl FnOnce(&'static str, Stream) -> F,
 ) -> Result<T, &'static str>
 where
@@ -81,7 +93,7 @@ where
     .await
     .map_err(|_| FAILED)?;
     let result = drive(&mut connection, async {
-        let protocol = select(&mut stream, role, VERSIONS).await?;
+        let protocol = select(&mut stream, role, versions).await?;
         operation(protocol, stream).await
     })
     .await?;
@@ -127,7 +139,132 @@ pub(crate) async fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::authenticate;
+    use libp2p_identity::Keypair;
+    use std::time::Duration;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::timeout;
     use tokio_util::compat::TokioAsyncReadCompatExt;
+
+    async fn pinned_connections(
+        listener: &TcpListener,
+        dialer: &Keypair,
+        recipient: &Keypair,
+    ) -> (Connection, Connection) {
+        let dial = async {
+            let socket = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            socket.set_nodelay(true).unwrap();
+            authenticate(socket, dialer, recipient.public().to_peer_id(), Role::Dial)
+                .await
+                .unwrap()
+        };
+        let accept = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            socket.set_nodelay(true).unwrap();
+            authenticate(
+                socket,
+                recipient,
+                dialer.public().to_peer_id(),
+                Role::Accept,
+            )
+            .await
+            .unwrap()
+        };
+        tokio::join!(dial, accept)
+    }
+
+    #[tokio::test]
+    async fn pinned_dm_recovers_from_disjoint_versions_in_either_direction() {
+        let current = Keypair::generate_ed25519();
+        let newer = Keypair::generate_ed25519();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let newer_only: &[&str] = &["/mairc/federation/dm/2"];
+        let overlapping: &[&str] = &[newer_only[0], VERSIONS[0]];
+        let frame: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../testdata/vectors/federation/frames.json"
+        ))
+        .unwrap();
+        let request = hex::decode(frame["frame"].as_str().unwrap()).unwrap();
+        let ack = hex::decode(frame["replies"]["accepted"].as_str().unwrap()).unwrap();
+        let request = &request[4..];
+        let ack = &ack[4..];
+
+        timeout(Duration::from_secs(10), async {
+            for (
+                dialer,
+                recipient,
+                incompatible_dial,
+                incompatible_listen,
+                compatible_dial,
+                compatible_listen,
+            ) in [
+                (
+                    &current,
+                    &newer,
+                    VERSIONS,
+                    newer_only,
+                    VERSIONS,
+                    overlapping,
+                ),
+                (
+                    &newer,
+                    &current,
+                    newer_only,
+                    VERSIONS,
+                    overlapping,
+                    VERSIONS,
+                ),
+            ] {
+                let (outbound, inbound) = pinned_connections(&listener, dialer, recipient).await;
+                let unexpected = |_: &'static str, _: Stream| async {
+                    Err::<(), _>("incompatible peers reached the application")
+                };
+                let (refused, listener_error) = tokio::join!(
+                    transaction_with_versions(outbound, Role::Dial, incompatible_dial, unexpected),
+                    transaction_with_versions(
+                        inbound,
+                        Role::Accept,
+                        incompatible_listen,
+                        unexpected
+                    ),
+                );
+                assert_eq!(refused, Err("incompatible"));
+                assert_eq!(listener_error, Err(FAILED));
+
+                // An overlapping offer resumes the exchange under the same pins.
+                let (outbound, inbound) = pinned_connections(&listener, dialer, recipient).await;
+                let (answered, received) = tokio::join!(
+                    transaction_with_versions(
+                        outbound,
+                        Role::Dial,
+                        compatible_dial,
+                        |version, mut stream| async move {
+                            assert_eq!(version, VERSIONS[0]);
+                            write(&mut stream, request).await?;
+                            read(&mut stream).await
+                        }
+                    ),
+                    transaction_with_versions(
+                        inbound,
+                        Role::Accept,
+                        compatible_listen,
+                        |version, mut stream| async move {
+                            assert_eq!(version, VERSIONS[0]);
+                            let body = read(&mut stream).await?;
+                            write(&mut stream, ack).await?;
+                            Ok(body)
+                        }
+                    ),
+                );
+                assert_eq!(answered.unwrap().as_slice(), ack);
+                assert_eq!(received.unwrap().as_slice(), request);
+            }
+        })
+        .await
+        .expect("pinned DM version exchanges timed out");
+    }
 
     #[tokio::test]
     async fn version_vectors_negotiate_the_expected_common_protocol() {
