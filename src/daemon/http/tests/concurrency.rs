@@ -362,6 +362,108 @@ async fn filtered_stream_observes_revocation_and_shutdown_while_idle() {
 }
 
 #[tokio::test]
+async fn authenticated_http_clients_cannot_inject_private_network_events() {
+    let mut f = fixture();
+    let bob = f.attach(HUB, "seat-bob");
+    assert_eq!(
+        f.tool(HUB, &bob, "irc_name", json!({"name":"Bob"})).await,
+        "you are Bob"
+    );
+    let mut events = crate::federation::dispatch::fixture_ingress(
+        &mut f.server.hub,
+        &mut f.server.federation,
+        1,
+    );
+    let event = events.pop().unwrap();
+    for (token, status) in [
+        ("", 401),
+        ("Bearer operator-fixture", 401),
+        (PC, 404),
+        (HUB, 404),
+    ] {
+        f.send(input("/v1/federation", token, event.clone()), status);
+    }
+    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"incoming","arguments":event}});
+    let reply = f.send(input("/mcp", HUB, call).with("mcp-session-id", &bob), 200);
+    assert!(text(reply).await.contains("unknown tool: incoming"));
+    assert_eq!(
+        f.tool(HUB, &bob, "irc_read", json!({})).await,
+        "nothing new"
+    );
+    // Exactly the same event is valid on the authenticated child path.
+    f.server
+        .federation
+        .poll(&mut f.server.hub, Some(event))
+        .unwrap();
+    assert!(f.server.federation.committed());
+    assert_eq!(
+        f.tool(HUB, &bob, "irc_read", json!({})).await,
+        "pm Alice [hub DemoHub-1]: remote 1"
+    );
+}
+
+#[tokio::test]
+async fn federated_read_and_hook_contend_for_each_delivery_once_in_both_orders() {
+    for hook_first in [true, false] {
+        let mut f = fixture();
+        let bob = f.attach(HUB, "seat-bob");
+        let alice = f.attach(HUB, "seat-alice");
+        for (id, name) in [(&bob, "Bob"), (&alice, "Alice")] {
+            assert_eq!(
+                f.tool(HUB, id, "irc_name", json!({"name":name})).await,
+                format!("you are {name}")
+            );
+        }
+        let events = crate::federation::dispatch::fixture_ingress(
+            &mut f.server.hub,
+            &mut f.server.federation,
+            8,
+        );
+        for event in events {
+            f.server
+                .federation
+                .poll(&mut f.server.hub, Some(event))
+                .unwrap();
+            assert!(f.server.federation.committed());
+        }
+        let (d, owner) = Dispatch::start(f.server, || 1_800_000_000_000);
+        let read = d.invoke(HUB, &bob, "irc_read", json!({}));
+        let hook = d.request(input("/v1/hook", HUB, json!({"name":"Bob"})));
+        // Both requests target the same SQLite owner. Bias the first poll
+        // to cover each queue order without scheduling sleeps.
+        let (history, hook) = if hook_first {
+            let (hook, history) = tokio::join!(biased; hook, read);
+            (history, hook)
+        } else {
+            tokio::join!(biased; read, hook)
+        };
+        assert_eq!(hook.status().as_u16(), if hook_first { 200 } else { 204 });
+        let hooked = text(hook).await;
+        assert_eq!(hooked.lines().count(), if hook_first { 5 } else { 0 });
+        let received = hooked.lines().chain(history.lines()).collect::<Vec<_>>();
+        let expected = (1..=8)
+            .map(|i| format!("pm Alice [hub DemoHub-1]: remote {i}"))
+            .collect::<Vec<_>>();
+        assert_eq!(received, expected);
+        for id in [&alice, &bob] {
+            assert_eq!(
+                d.invoke(HUB, id, "irc_read", json!({})).await,
+                "nothing new"
+            );
+        }
+        assert_eq!(
+            d.request(input("/v1/hook", HUB, json!({"name":"Bob"})))
+                .await
+                .status(),
+            204
+        );
+        drop(d);
+        timeout(WAIT, owner).await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn readers_and_hooks_collect_every_private_message_exactly_once_under_load() {
     const WORKERS: usize = 8;
     const ROUNDS: usize = 50;
