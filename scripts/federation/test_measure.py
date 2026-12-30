@@ -6,6 +6,7 @@ import os
 import signal
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -119,6 +120,16 @@ class MeasurementTests(unittest.TestCase):
                 self.assertEqual(set(readers), {name for name, in db.execute(
                     "SELECT name FROM agent WHERE seat IS NOT NULL")})
 
+    def test_contention_writers_are_not_fanout_members_or_readers(self):
+        """Reserved writer identities stay outside the measured fanout room."""
+        readers = workloads.roster(self.home, 100, 100, 42, ["Alice", *workloads.WRITER_NAMES], workloads.WRITER_NAMES)
+        self.assertEqual(len(readers), 95)
+        self.assertTrue(set(readers).isdisjoint(workloads.WRITER_NAMES))
+        with closing(sqlite3.connect(self.home / "mairc.db")) as db:
+            members = {name for name, in db.execute("SELECT name FROM agent_room WHERE room='all'")}
+        self.assertEqual(len(members), 96)
+        self.assertTrue(members.isdisjoint(workloads.WRITER_NAMES))
+
     def test_pace_outside_timing(self):
         """Each accepted send restores a token before the next phase starts."""
         args = SimpleNamespace(samples=30, faults=True)
@@ -145,6 +156,22 @@ class MeasurementTests(unittest.TestCase):
         metrics["enqueue"] = measure.percentiles([("ok", 1)] * 12 + [("refusal", 1)])
         report = dict(phase=None, phases=phases, metrics=metrics)
         self.assertIsNone(measure.evidence_failure(args, report))
+        args.contention = True
+        phases["room"]["delivered"] = 93
+        phases["contention"].update(writers=4, attempts=4, successful_responses=4, committed_messages=4)
+        phases["contention_settle"].update(observations=4, settled=True)
+        metrics["room_hook"] = measure.percentiles([("ok", 1)] * 93)
+        metrics["contention_write"] = measure.percentiles([("ok", 1)] * 4)
+        self.assertIsNone(measure.evidence_failure(args, report))
+        phases["contention_settle"]["settled"] = False
+        self.assertEqual(measure.evidence_failure(args, report), "contention_settle")
+        phases["contention_settle"]["settled"] = True
+        phases["contention"]["committed_messages"] = 3
+        self.assertEqual(measure.evidence_failure(args, report), "contention")
+        args.contention = False
+        phases["room"]["delivered"] = 97
+        metrics["room_hook"] = measure.percentiles([("ok", 1)] * 97)
+        metrics["contention_write"] = measure.percentiles([])
         phases["writer"]["missed_snapshots"] = 1
         self.assertEqual(measure.evidence_failure(args, report), "snapshot")
         phases["writer"]["missed_snapshots"] = 0
@@ -156,6 +183,45 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(measure.evidence_failure(args, report), "room_delivery")
         del phases["room"]
         self.assertEqual(measure.evidence_failure(args, report), "checkpoint")
+
+    def test_opt_in_writers_compete_and_settle_without_real_processes(self):
+        """Four independent clients start together and report every burst outcome."""
+        barrier = threading.Barrier(4)
+        lock = threading.Lock()
+        counts = {"messages": 0}
+        class Client:
+            def __init__(self):
+                self.first = True
+            def call(self, tool, args):
+                self_test.assertEqual((tool, args["to"]), ("irc_send", "#stress"))
+                if self.first:
+                    self.first = False
+                    barrier.wait(timeout=2)
+                with lock:
+                    counts["messages"] += 1
+                return ("sent", False)
+        class FakeRecorder:
+            def __init__(self):
+                self.phases, self.samples, self.phase = {}, {"contention_write": []}, None
+            def add(self, metric, duration, status):
+                self.samples[metric].append((status, duration))
+            def observe(self):
+                snap = {"messages":counts["messages"], "queued":0, "queued_bytes":0}
+                self.phases[self.phase].setdefault("initial", snap.copy())
+                self.phases[self.phase]["latest"] = snap
+            def change(self, phase):
+                self.phase = phase
+                self.phases[phase] = {}
+                self.observe()
+        self_test = self
+        rec = FakeRecorder()
+        hub = SimpleNamespace(agent=AsyncMock(side_effect=[Client() for _ in range(4)]))
+        with patch.object(asyncio, "sleep", AsyncMock()):
+            asyncio.run(workloads._contention(SimpleNamespace(samples=2), rec, hub))
+        burst, tail = rec.phases["contention"], rec.phases["contention_settle"]
+        self.assertEqual((burst["writers"], burst["attempts"], burst["successful_responses"], burst["committed_messages"]), (4, 8, 8, 8))
+        self.assertEqual((tail["observations"], tail["settled"]), (4, True))
+        self.assertEqual(len(rec.samples["contention_write"]), 8)
 
     def test_profile_helper_paths(self):
         """Exercise the real parity home and child environment with no listeners or children."""

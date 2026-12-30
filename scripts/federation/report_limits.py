@@ -17,10 +17,10 @@ METRICS = (
     "local_hook", "room_write", "room_hook", "enqueue", "cold_queued_accepted",
     "repeat_queued_accepted", "healthy_beside_slow", "drain_accepted",
     "retry_accepted", "spoke_cold_ready", "spoke_warm_read", "buffered_hook",
-    "empty_hook", "reconnect_first_delivery", "status_probe", "sampler", "timer",
+    "empty_hook", "reconnect_first_delivery", "contention_write", "status_probe", "sampler", "timer",
 )
 STATES = ("ok", "refusal", "timeout", "missing", "failed")
-PHASES = ("setup", "spokes", "reconnect", "quiet", "writer", "room", "paired",
+PHASES = ("setup", "spokes", "reconnect", "quiet", "writer", "room", "contention", "contention_settle", "paired",
           "offline", "recovery", "loss", "shutdown")
 ROLES = ("fixture", "maircd", "mairc", "net", "spoke")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
@@ -77,6 +77,9 @@ def summarize(data):
         raise ValueError("invalid workload")
     if type(workload["faults"]) is not bool or type(workload["spokes"]) is not int or not 0 <= workload["spokes"] <= 8:
         raise ValueError("invalid workload")
+    contention = workload.get("contention", False)
+    if type(contention) is not bool:
+        raise ValueError("invalid workload")
     for name in ("readers", "seed", "seconds", "memory_mib"):
         if type(workload[name]) is not int or workload[name] < 0:
             raise ValueError("invalid workload")
@@ -96,7 +99,8 @@ def summarize(data):
         if name in recorded and recorded[name] != metrics[name]:
             raise ValueError("summary disagrees with samples")
     expected = {"local_hook": samples, "room_write": samples * 4,
-                "cold_queued_accepted": 1, "repeat_queued_accepted": samples}
+                "cold_queued_accepted": 1, "repeat_queued_accepted": samples,
+                "contention_write": samples * 4 if contention else 0}
     if workload["faults"]:
         expected.update(healthy_beside_slow=1, drain_accepted=8, retry_accepted=1)
     if workload["spokes"]:
@@ -112,6 +116,8 @@ def summarize(data):
         required.update(("offline", "recovery", "loss"))
     if workload["spokes"]:
         required.update(("spokes", "reconnect"))
+    if contention:
+        required.update(("contention", "contention_settle"))
     phase_summary = {}
     for name in PHASES:
         phase = phases.get(name)
@@ -122,7 +128,8 @@ def summarize(data):
         entry = {}
         for key in ("duration_ms", "missed_snapshots", "socks_attempts", "refusals",
                     "committed_messages_per_s", "readers", "delivered", "deliveries_per_s",
-                    "pacing_ms"):
+                    "pacing_ms", "writers", "attempts", "successful_responses", "committed_messages",
+                    "burst_ms", "observations", "observation_window_ms"):
             if key in phase:
                 entry[key] = _number(phase[key])
         for key in ("wal_delta_bytes", "db_delta_bytes"):
@@ -131,10 +138,11 @@ def summarize(data):
                 if type(val) is not int:
                     raise ValueError("invalid file size delta")
                 entry[key] = val
-        if "quota_ok" in phase:
-            if type(phase["quota_ok"]) is not bool:
-                raise ValueError("invalid quota result")
-            entry["quota_ok"] = phase["quota_ok"]
+        for key in ("quota_ok", "settled"):
+            if key in phase:
+                if type(phase[key]) is not bool:
+                    raise ValueError("invalid phase result")
+                entry[key] = phase[key]
         for snap in ("initial", "peak", "latest"):
             if snap in phase:
                 entry[snap] = {key: _number(phase[snap][key]) for key in
@@ -181,7 +189,9 @@ def summarize(data):
            for k, count in expected.items()):
         failures.append("planned sample count incomplete")
     room = phase_summary.get("room", {})
-    if room.get("readers") != room.get("delivered") or metrics["room_hook"]["ok"] != room.get("readers") or metrics["room_hook"]["attempts"] != room.get("readers"):
+    eligible = min(workload["readers"], n - workload["spokes"] - 1 - int(workload["faults"]) - 4 * int(contention))
+    if (room.get("readers") != eligible or room.get("readers") != room.get("delivered")
+            or metrics["room_hook"]["ok"] != room.get("readers") or metrics["room_hook"]["attempts"] != room.get("readers")):
         failures.append("room fan-out incomplete")
     if any(metrics[k]["timeout"] or metrics[k]["failed"] or metrics[k]["missing"]
            or (k != "enqueue" and metrics[k]["refusal"]) for k in METRICS):
@@ -196,15 +206,23 @@ def summarize(data):
         failures.append("quota check incomplete")
     if workload["faults"] and phase_summary.get("recovery", {}).get("latest", {}).get("queued") != 0:
         failures.append("recovery backlog remains")
+    if contention:
+        burst = phase_summary.get("contention", {})
+        if (burst.get("writers") != 4 or burst.get("attempts") != samples * 4
+                or burst.get("successful_responses") != samples * 4 or burst.get("committed_messages") != samples * 4):
+            failures.append("contention burst incomplete")
+        settle = phase_summary.get("contention_settle", {})
+        if settle.get("observations") != 4 or settle.get("settled") is not True:
+            failures.append("contention quiet observations incomplete")
     return {
         "agents_per_hub": n, "workload": {key: workload[key] for key in
-            ("samples", "seed", "faults", "spokes", "readers", "seconds", "load_per_cpu", "memory_mib")},
+            ("samples", "seed", "faults", "spokes", "readers", "seconds", "load_per_cpu", "memory_mib")} | {"contention": contention},
         "binary_sha256": hashes, "complete": not failures, "limitations": failures,
         "stop": data.get("stop") if data.get("stop") in
             (None, "elapsed", "load", "memory", "processes", "shutdown", "fixture", "interrupted") else "other",
         "cleanup_ok": data.get("cleanup_ok") is True,
         "failure": data.get("failure") if data.get("failure") in
-            (None, "fixture", "checkpoint", "snapshot", "room_delivery", "admission", "backlog", *METRICS) else "other",
+            (None, "fixture", "checkpoint", "snapshot", "room_delivery", "admission", "backlog", "contention", "contention_settle", *METRICS) else "other",
         "elapsed_s": _number(data.get("elapsed_s", 0)),
         "peak_processes": _number(data.get("peak_processes", 0)),
         "peak_load_per_cpu": _number(data.get("peak_load_per_cpu", 0)),

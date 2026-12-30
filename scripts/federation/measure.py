@@ -18,12 +18,12 @@ from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-STAGES = ("setup", "quiet", "writer", "room", "paired", "offline", "recovery",
+STAGES = ("setup", "quiet", "writer", "room", "contention", "contention_settle", "paired", "offline", "recovery",
           "loss", "spokes", "reconnect", "shutdown")
 METRICS = ("local_hook", "room_write", "room_hook", "enqueue", "cold_queued_accepted",
            "repeat_queued_accepted", "healthy_beside_slow", "drain_accepted", "retry_accepted",
            "spoke_cold_ready", "spoke_warm_read", "buffered_hook", "empty_hook",
-           "reconnect_first_delivery", "status_probe", "sampler", "timer")
+           "reconnect_first_delivery", "contention_write", "status_probe", "sampler", "timer")
 STATES = ("ok", "refusal", "timeout", "missing", "failed")
 LIMITS = ("elapsed", "load", "memory", "processes", "shutdown", "fixture", "interrupted")
 
@@ -271,6 +271,8 @@ def evidence_failure(args, report):
         required.extend(("offline", "recovery", "loss"))
     if args.spokes:
         required.extend(("spokes", "reconnect"))
+    if getattr(args, "contention", False):
+        required.extend(("contention", "contention_settle"))
     if report.get("phase", "missing") is not None or any(
             "duration_ms" not in phases.get(k, {}) or
             (k not in ("setup", "shutdown") and "latest" not in phases[k])
@@ -278,11 +280,20 @@ def evidence_failure(args, report):
         return "checkpoint"
     if any(phases[k].get("missed_snapshots", 0) for k in required):
         return "snapshot"
-    readers = min(args.readers, args.agents - args.spokes - 1 - int(args.faults))
+    readers = min(args.readers, args.agents - args.spokes - 1 - int(args.faults)
+                  - 4 * int(getattr(args, "contention", False)))
     if phases["room"].get("delivered") != readers:
         return "room_delivery"
     if args.faults and not phases["offline"].get("quota_ok"):
         return "admission"
+    if getattr(args, "contention", False):
+        burst = phases["contention"]
+        if (burst.get("writers") != 4 or burst.get("attempts") != 4 * args.samples
+                or burst.get("successful_responses") != 4 * args.samples
+                or burst.get("committed_messages") != 4 * args.samples):
+            return "contention"
+        if phases["contention_settle"].get("observations") != 4 or phases["contention_settle"].get("settled") is not True:
+            return "contention_settle"
     if phases["loss" if args.faults else "paired"]["latest"].get("queued") != 0:
         return "backlog"
     expected = {
@@ -291,6 +302,7 @@ def evidence_failure(args, report):
         "enqueue": args.samples + 1 + (10 if args.faults else 0),
         "spoke_cold_ready": args.spokes, "spoke_warm_read": args.samples * args.spokes,
         "buffered_hook": args.spokes * 2, "reconnect_first_delivery": args.spokes,
+        "contention_write": 4 * args.samples if getattr(args, "contention", False) else 0,
     }
     if args.faults:
         expected.update(healthy_beside_slow=1, drain_accepted=8, retry_accepted=1)
@@ -313,7 +325,7 @@ def measure(args):
               "binary_sha256": builds,
               "workload": {key: getattr(args, key) for key in (
                   "agents", "samples", "seed", "faults", "spokes", "readers",
-                  "seconds", "load_per_cpu", "memory_mib")},
+                  "seconds", "load_per_cpu", "memory_mib", "contention")},
               "host": {"cpu_count": os.cpu_count(), "arch": platform.machine(),
                        "affinity_count": len(os.sched_getaffinity(0)),
                        "ram_mib": os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2**20,
@@ -403,6 +415,7 @@ def arguments():
     parser.add_argument("--memory-mib", type=int, default=512)
     parser.add_argument("--load-per-cpu", type=float, default=1.5)
     parser.add_argument("--faults", action="store_true")
+    parser.add_argument("--contention", action="store_true", help="run a bounded four-writer burst and quiet tail")
     args = parser.parse_args()
     if not (1 <= args.readers <= 10000 and 5 <= args.seconds <= 600 and
             64 <= args.memory_mib <= 2048 and 0 < args.load_per_cpu <= 4):

@@ -12,13 +12,14 @@ from pathlib import Path
 
 CLOCK = time.monotonic_ns
 BODY = "x" * 64
+WRITER_NAMES = ("WriterA", "WriterB", "WriterC", "WriterD")
 
 
 def _ms(start):
     return (CLOCK() - start) / 1_000_000
 
 
-def roster(home, count, readers, seed, reserved=()):
+def roster(home, count, readers, seed, reserved=(), excluded_rooms=()):
     """Populate dormant room members offline and choose a repeatable reader subset."""
     db = home / "mairc.db"
     if db.exists():
@@ -38,6 +39,8 @@ def roster(home, count, readers, seed, reserved=()):
         conn.executemany("INSERT INTO agent(name,seat,last_seen_ms) VALUES(?,?,?)",
                          ((name, f"bench{i}", now) for i, name in enumerate(names)))
         conn.execute("INSERT INTO agent_room(name,room) SELECT name,'all' FROM agent")
+        conn.executemany("DELETE FROM agent_room WHERE name=? AND room='all'",
+                         ((name,) for name in excluded_rooms))
     return random.Random(seed).sample(names, min(readers, len(names)))
 
 
@@ -147,6 +150,54 @@ async def _rooms(args, rec, a, alice, readers):
     successes = sum(await asyncio.gather(*(consumer() for _ in range(4))))
     rec.phases["room"].update(readers=len(readers), delivered=successes,
                               deliveries_per_s=successes * 1000 / _ms(start))
+
+
+async def _contention(args, rec, a):
+    """Time one bounded simultaneous application-write burst and its quiet tail."""
+    clients = [await a.agent(f"writer{i}", name) for i, name in enumerate(WRITER_NAMES)]
+    rec.change("contention")
+    release = asyncio.Event()
+
+    async def writer(client):
+        await release.wait()
+        for i in range(args.samples):
+            start = CLOCK()
+            try:
+                _, error = await asyncio.to_thread(client.call, "irc_send", {"to":"#stress", "text":f"{i} {BODY}"})
+                status = "failed" if error else "ok"
+            except TimeoutError:
+                status = "timeout"
+            except Exception:
+                # Fixture exceptions can contain private payloads; retain only a status.
+                status = "failed"
+            rec.add("contention_write", _ms(start), status)
+
+    tasks = [asyncio.create_task(writer(client)) for client in clients]
+    start = CLOCK()
+    release.set()
+    await asyncio.gather(*tasks)
+    duration = _ms(start)
+    rec.observe()
+    record = rec.phases["contention"]
+    delta = record["latest"]["messages"] - record["initial"]["messages"]
+    responses = rec.samples["contention_write"]
+    record.update(writers=len(clients), attempts=len(responses),
+                  successful_responses=sum(status == "ok" for status, _ in responses),
+                  committed_messages=delta, burst_ms=duration,
+                  committed_messages_per_s=delta * 1000 / duration if duration else 0)
+    rec.change("contention_settle")
+    start = CLOCK()
+    observed = []
+    for index in range(4):
+        if index:
+            await asyncio.sleep(0.25)
+        rec.observe()
+        snap = rec.phases["contention_settle"].get("latest")
+        if snap is not None:
+            observed.append((snap["messages"], snap["queued"], snap["queued_bytes"]))
+    rec.phases["contention_settle"].update(
+        observations=len(observed), observation_window_ms=_ms(start),
+        settled=len(observed) == 4 and len(set(observed)) == 1 and observed[-1][1:] == (0, 0))
 
 
 async def _enqueue(rec, client, to, index):
@@ -322,7 +373,8 @@ async def run(args, rec):
 
     sampler = asyncio.create_task(monitor())
     aliases = ("frog", "cat", "owl") if args.faults else ("frog", "cat")
-    reserved = [["Alice"] + (["Carol"] if args.faults else []), ["Bob"], ["Alice"]]
+    reserved = [["Alice"] + (["Carol"] if args.faults else []) +
+                (list(WRITER_NAMES) if args.contention else []), ["Bob"], ["Alice"]]
     async with server:
         try:
             for i, alias in enumerate(aliases):
@@ -332,7 +384,8 @@ async def run(args, rec):
                 hubs.append(hub)
                 assert hub.world.home.resolve().is_relative_to(rec.root)
                 count = args.agents - (args.spokes if i == 0 else 0)
-                chosen = roster(hub.world.home, count, args.readers, args.seed, reserved[i])
+                chosen = roster(hub.world.home, count, args.readers, args.seed, reserved[i],
+                                WRITER_NAMES if i == 0 and args.contention else ())
                 if i == 0:
                     readers = chosen
                 hub.peer = await fixture._init(args.net, hub.profile)
@@ -359,6 +412,8 @@ async def run(args, rec):
                 await asyncio.gather(*(spoke.stop() for spoke in spokes))
                 spokes.clear()
             await _rooms(args, rec, a, alice, readers)
+            if args.contention:
+                await _contention(args, rec, a)
             await _paired(args, rec, alice)
             if args.faults:
                 alice = await _faults(args, rec, fixture, a, alice)

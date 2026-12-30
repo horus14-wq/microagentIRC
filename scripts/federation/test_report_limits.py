@@ -83,6 +83,22 @@ class CapacityReport(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(result))
         self.assertEqual(report.compare([data], "1" * 40)["database_file_bytes"], {"100": 4096})
 
+    def test_contention_phase_is_optional_but_must_be_complete_when_enabled(self):
+        """A missing, failed or unsettled opt-in burst remains explicitly incomplete."""
+        data = self.sample()
+        data["workload"]["contention"] = True
+        data["raw"]["contention_write"] = [["ok", 1]] * 4
+        data["phases"]["contention"] = {"writers":4, "attempts":4, "successful_responses":4,
+                                         "committed_messages":4, "burst_ms":5, "committed_messages_per_s":800}
+        data["phases"]["contention_settle"] = {"observations":4, "settled":False,
+                                                "observation_window_ms":750}
+        result = report.summarize(data)
+        self.assertEqual(result["metrics"]["contention_write"]["ok"], 4)
+        self.assertIn("contention quiet observations incomplete", result["limitations"])
+        data["phases"]["contention_settle"]["settled"] = True
+        data["phases"]["contention"]["committed_messages"] = 3
+        self.assertIn("contention burst incomplete", report.summarize(data)["limitations"])
+
 
 if __name__ == "__main__":
     unittest.main()
