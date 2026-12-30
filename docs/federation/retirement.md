@@ -84,7 +84,7 @@ chronological order is cohort evidence and rehearsal, canary, backup capture, ba
 recovery, old-path stop, transition observations, final retirement approval, check time.
 The CLI uses the system clock. Replaying the check at an earlier time is unavailable.
 
-For a new rehearsal, retain `prior.archive_sha256` and `prior.binary_sha256` in the reviewed report. An older report with the three original fields remains readable. Before approving one, verify the prior archive and executable digests in the corresponding independent evidence. The review digest covers the complete evidence file, including any prior hashes in the report.
+Retain `prior.archive_sha256` and `prior.binary_sha256` in the reviewed report. An older report with only the three original fields remains historical evidence but is insufficient for this gate. To use it, independently verify both prior hashes and include them in an explicitly upgraded reviewed report, or repeat the rehearsal. The review digest covers the complete evidence file, including both prior hashes.
 
 Both observed records require the common fields, `kind`, `live_transition`, `result` equal to
 `passed`, `operator_approval` true, `approval_source`, `conditions` matching the selected Tor

@@ -175,12 +175,12 @@ def _rehearsal(record, selected):
         "candidate_sha": selected["candidate_sha"],
         "binary_sha256": selected["candidate_binary_sha256"], "result": "passed",
     }
-    if type(report) is dict and "prior" in report:
-        prior = report["prior"]
-        _fields(prior, {"archive_sha256", "binary_sha256"})
-        _digest(prior["archive_sha256"])
-        _digest(prior["binary_sha256"])
-        expected["prior"] = prior
+    _require(type(report) is dict and "prior" in report, "rehearsal_mismatch")
+    prior = report["prior"]
+    _fields(prior, {"archive_sha256", "binary_sha256"})
+    _digest(prior["archive_sha256"])
+    _digest(prior["binary_sha256"])
+    expected["prior"] = prior
     _require(report == expected, "rehearsal_mismatch")
     _all_passed(record["checks"], {"clean_tree", "clean_overlay", "no_overlay", "provenance_verified"})
 

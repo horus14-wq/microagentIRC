@@ -47,7 +47,8 @@ def _fixture():
     data = {
         "cohort": cohort,
         "rehearsal": {"source": "rehearsal1", "captured_ms": 9000,
-                      "report": {"candidate_sha": SHA, "binary_sha256": binaries, "result": "passed"},
+                      "report": {"candidate_sha": SHA, "binary_sha256": binaries, "result": "passed",
+                                 "prior": {"archive_sha256": "a" * 64, "binary_sha256": "b" * 64}},
                       "checks": _flags(["clean_tree", "clean_overlay", "no_overlay", "provenance_verified"])},
         "canary": {**observed, "source": "staging1", "captured_ms": 9100, "kind": "observed_staging",
                    "live_transition": False, "approval_source": "canary-ok", "checks": _flags(gate._STAGING)},
@@ -96,15 +97,30 @@ class Retirement(unittest.TestCase):
         report["prior"] = {"archive_sha256": "a" * 64, "binary_sha256": "b" * 64}
         _, approval_raw, approval_pin = _inputs(data, approval)
         self.assertEqual(_assess(data, approval)["result"], "permitted_for_operator")
+        legacy = deepcopy(data)
+        del legacy["rehearsal"]["report"]["prior"]
+        self.assertRetained(_assess(legacy, approval))
         for wrong in ({"archive_sha256": "c" * 64}, {"binary_sha256": "d" * 64}):
             changed = deepcopy(data)
             changed["rehearsal"]["report"]["prior"].update(wrong)
             result = gate.assess(_encode(changed), approval_raw, approval_pin, "group1", SHA, NOW)
             self.assertRetained(result)
             self.assertEqual(result["reason"], "review_digest_mismatch")
-        for wrong in ({"archive_sha256": "a" * 64}, {"archive_sha256": "wrong", "binary_sha256": "b" * 64}):
+        for wrong in ({"archive_sha256": "a" * 64}, {"binary_sha256": "b" * 64},
+                      {"archive_sha256": "wrong", "binary_sha256": "b" * 64}):
             report["prior"] = wrong
             self.assertRetained(_assess(data, approval))
+
+    def test_failed_measurements_keep_old_path_even_with_review(self):
+        """A newly reviewed failed measurement cannot qualify the group for retirement."""
+        for metric, mutation in (("send", {"p95_ms": 100000, "p99_ms": 100000}),
+                                 ("hook_cold", {"p95_ms": 100000, "p99_ms": 100000}),
+                                 ("reconnect_first_delivery", {"p95_ms": 100000, "p99_ms": 100000}),
+                                 ("recovery", {"attempts": 1001, "timeout": 1})):
+            with self.subTest(metric=metric):
+                data, approval = _fixture()
+                data["cohort"]["groups"][0]["tor"]["metrics"][metric].update(mutation)
+                self.assertRetained(_assess(data, approval))
 
     def test_only_selected_group_and_named_resources_can_pass(self):
         """A failed unrelated group remains separate even when this group passes."""
