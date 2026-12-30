@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::transport::{self, Role};
@@ -25,6 +25,7 @@ const BAD: &str = "invalid controller frame";
 const FAILED: &str = "controller unavailable";
 const FRAME: usize = 24576;
 const CAP: usize = 32;
+const HANDSHAKES: usize = 8;
 const IO: Duration = Duration::from_secs(5);
 const LEASE: Duration = Duration::from_secs(30);
 type Outcome<T> = Result<T, &'static str>;
@@ -218,6 +219,20 @@ struct Hub {
     grants: Vec<Rc<Grant>>,
     jobs: Vec<Job>,
     serial: u64,
+    dm_slots: Arc<Semaphore>,
+    machine_slots: Arc<Semaphore>,
+}
+
+// A persistent machine link cannot borrow a DM slot. Inbound and outbound
+// DMs share both their global budget and the same four slots per pairing.
+fn reserve(
+    global: &Arc<Semaphore>,
+    peer: &Arc<Semaphore>,
+) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
+    Some((
+        global.clone().try_acquire_owned().ok()?,
+        peer.clone().try_acquire_owned().ok()?,
+    ))
 }
 
 impl Hub {
@@ -319,12 +334,9 @@ impl Hub {
         if self.jobs.iter().any(|j| j.id.as_ref() == Some(&id)) {
             return Ok(None);
         }
-        let Ok(slot) = pair.slots.clone().try_acquire_owned() else {
+        let Some(slot) = reserve(&self.dm_slots, &pair.slots) else {
             return Ok(Some(result(&pair.route, &id, Err("busy"))));
         };
-        if self.jobs.len() >= CAP {
-            return Ok(Some(result(&pair.route, &id, Err("busy"))));
-        }
         let key = self.key.clone();
         let proxy = self.proxy;
         let binding = Binding::default();
@@ -361,20 +373,23 @@ impl Hub {
     }
 
     fn accept(&mut self, socket: TcpStream) {
+        // Only unauthenticated sockets consume the handshake budget. A job
+        // must acquire its role's permits before recording a verified pin.
         if (self.pairs.is_empty() && self.grants.is_empty())
-            || self.jobs.len() >= CAP
             || self
                 .jobs
                 .iter()
                 .filter(|j| j.binding.pair.get().is_none() && j.binding.grant.get().is_none())
                 .count()
-                >= 8
+                >= HANDSHAKES
         {
             return;
         }
         let key = self.key.clone();
         let pairs = self.pairs.clone();
         let grants = self.grants.clone();
+        let machine_slots = self.machine_slots.clone();
+        let dm_slots = self.dm_slots.clone();
         let binding = Binding::default();
         let task = binding.clone();
         let (tx, rx) = oneshot::channel::<Vec<u8>>();
@@ -385,7 +400,7 @@ impl Hub {
                 LEASE,
                 transport::pinned(socket, &key, Role::Accept, |peer| {
                     if let Some(grant) = grants.iter().find(|g| g.pin == peer) {
-                        let Ok(permit) = grant.slot.clone().try_acquire_owned() else {
+                        let Some(permit) = reserve(&machine_slots, &grant.slot) else {
                             return false;
                         };
                         slot = Some(permit);
@@ -394,7 +409,7 @@ impl Hub {
                     let Some(pair) = pairs.iter().find(|p| p.pin == peer) else {
                         return false;
                     };
-                    let Ok(permit) = pair.slots.clone().try_acquire_owned() else {
+                    let Some(permit) = reserve(&dm_slots, &pair.slots) else {
                         return false;
                     };
                     slot = Some(permit);
@@ -544,6 +559,8 @@ pub(crate) async fn serve(key: Keypair, address: SocketAddr, proxy: SocketAddr) 
         grants: Vec::new(),
         jobs: Vec::new(),
         serial: 0,
+        dm_slots: Arc::new(Semaphore::new(CAP)),
+        machine_slots: Arc::new(Semaphore::new(CAP)),
     };
     let (tx, mut rx) = mpsc::channel(1);
     let mut input = std::pin::pin!(commands(tx));
@@ -568,6 +585,92 @@ pub(crate) async fn serve(key: Keypair, address: SocketAddr, proxy: SocketAddr) 
 mod tests {
     use super::*;
 
+    #[test]
+    fn full_spoke_population_preserves_bounded_dm_capacity_and_cancel_releases_it() {
+        let mut hub = Hub {
+            key: Rc::new(Keypair::generate_ed25519()),
+            proxy: "127.0.0.1:1".parse().unwrap(),
+            pairs: vec![],
+            grants: vec![],
+            jobs: vec![],
+            serial: 0,
+            dm_slots: Arc::new(Semaphore::new(CAP)),
+            machine_slots: Arc::new(Semaphore::new(CAP)),
+        };
+        let peer = || {
+            Keypair::generate_ed25519()
+                .public()
+                .to_peer_id()
+                .to_string()
+        };
+        hub.replace(
+            (0..9)
+                .map(|i| Route {
+                    hub: format!("{i:032x}"),
+                    peer: peer(),
+                    generation: 1,
+                    onion: format!("{}.onion:4278", "a".repeat(56)),
+                })
+                .collect(),
+        )
+        .unwrap();
+        hub.machines(
+            (0..CAP)
+                .map(|_| Machine {
+                    peer: peer(),
+                    generation: 1,
+                })
+                .collect(),
+        )
+        .unwrap();
+        // Unpolled futures model established links. No test socket is opened.
+        for grant in &hub.grants {
+            let slot = reserve(&hub.machine_slots, &grant.slot).unwrap();
+            let binding = Binding::default();
+            assert!(binding.grant.set(grant.clone()).is_ok());
+            hub.jobs.push(Job {
+                id: None,
+                stream: 0,
+                binding,
+                waiting: false,
+                body: None,
+                work: Box::pin(async move {
+                    let _slot = slot;
+                    std::future::pending().await
+                }),
+            });
+        }
+        assert_eq!(hub.machine_slots.available_permits(), 0);
+        for id in 0..CAP {
+            let route = format!("{:032x}", id / 4);
+            assert!(hub.open(format!("{id:032x}"), route, 1).unwrap().is_none());
+            if id == 3 {
+                // A fifth exchange for one pairing cannot spend a global slot.
+                assert!(
+                    hub.open("f".repeat(32), "0".repeat(32), 1)
+                        .unwrap()
+                        .is_some()
+                );
+                assert_eq!(hub.dm_slots.available_permits(), CAP - 4);
+            }
+        }
+        assert_eq!(hub.dm_slots.available_permits(), 0);
+        let ninth = format!("{:032x}", 8);
+        assert!(
+            hub.open("e".repeat(32), ninth.clone(), 1)
+                .unwrap()
+                .is_some()
+        );
+        hub.command(Command::Cancel { id: "0".repeat(32) }).unwrap();
+        assert!(hub.open("e".repeat(32), ninth, 1).unwrap().is_none());
+        hub.machines(vec![]).unwrap();
+        assert_eq!(hub.machine_slots.available_permits(), CAP);
+        assert_eq!(hub.dm_slots.available_permits(), 0);
+        hub.replace(vec![]).unwrap();
+        assert!(hub.jobs.is_empty());
+        assert_eq!(hub.dm_slots.available_permits(), CAP);
+    }
+
     #[tokio::test]
     async fn pinned_spoke_correlates_two_sessions_and_drops_revoked_stream() {
         let machine = Keypair::generate_ed25519();
@@ -583,6 +686,8 @@ mod tests {
             grants: vec![],
             jobs: vec![],
             serial: 0,
+            dm_slots: Arc::new(Semaphore::new(CAP)),
+            machine_slots: Arc::new(Semaphore::new(CAP)),
         };
         let grant = Machine {
             peer: peer.clone(),
@@ -634,8 +739,11 @@ mod tests {
                 assert_eq!(event["generation"], 2);
                 assert_eq!(event["stream"], stream);
                 if stream == 4 {
+                    assert_eq!(hub.machine_slots.available_permits(), CAP - 1);
+                    assert_eq!(hub.dm_slots.available_permits(), CAP);
                     hub.machines(vec![]).unwrap();
                     assert!(hub.jobs.is_empty());
+                    assert_eq!(hub.machine_slots.available_permits(), CAP);
                     break;
                 }
                 hub.machines(vec![grant.clone()]).unwrap();
