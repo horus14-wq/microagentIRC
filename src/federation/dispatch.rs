@@ -169,6 +169,9 @@ impl Driver {
         ) else {
             return Ok(());
         };
+        if stream == 0 {
+            return Ok(());
+        }
         let Some(pair) = pairs::by_peer(&hub.db, peer)?.filter(|p| matches_route(event, p)) else {
             return Ok(());
         };
@@ -348,6 +351,32 @@ impl Driver {
     }
 }
 
+/// Create approved input for daemon tests at the private IPC boundary.
+/// The caller owns an isolated database with an existing Bob recipient.
+#[cfg(test)]
+pub(crate) fn fixture_ingress(hub: &mut Hub, driver: &mut Driver, count: u64) -> Vec<Value> {
+    crate::federation::migrate(&hub.db).unwrap();
+    let local = pairs::initialize(&mut hub.db, "LocalHub").unwrap();
+    let pair = pairs::approve(&mut hub.db, &pairs::tests::approval(1)).unwrap();
+    hub.federation_enabled = true;
+    driver.poll(hub, Some(json!({"op":"ready"}))).unwrap();
+    (1..=count)
+        .map(|index| {
+            let dm = crate::core::FederatedDm {
+                id: format!("{index:032x}"),
+                origin: pair.hub_id.clone(),
+                destination: local.hub_id.clone(),
+                sender: "Alice".into(),
+                recipient: "bob".into(),
+                text: format!("remote {index}"),
+                remaining_ms: 8000,
+            };
+            json!({"op":"incoming","version":VERSION,"stream":index,"generation":pair.generation,
+            "peer":pair.peer_id,"hub":pair.hub_id,"wire":wire::request(&dm).unwrap(),"age_ms":0})
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +538,41 @@ mod tests {
         };
         json!({"op":"incoming","version":VERSION,"stream":4,"generation":pair.generation,"peer":pair.peer_id,
             "hub":pair.hub_id,"wire":wire::request(&dm).unwrap(),"age_ms":age})
+    }
+
+    #[test]
+    fn ingress_requires_a_live_child_and_current_nonzero_stream_context() {
+        let (mut hub, mut driver, pair, _) = setup();
+        let valid = inbound(&hub, &pair, 0);
+        start(&mut driver, &mut hub);
+        for (key, bad) in [
+            ("stream", json!(0)),
+            ("peer", json!("Unpaired")),
+            ("hub", json!("f".repeat(32))),
+            ("generation", json!(pair.generation + 1)),
+        ] {
+            let mut event = valid.clone();
+            event[key] = bad;
+            assert!(driver.poll(&mut hub, Some(event)).unwrap().is_empty());
+            assert!(!driver.committed());
+        }
+        driver.reset();
+        assert!(
+            driver
+                .poll(&mut hub, Some(valid.clone()))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!driver.committed());
+        start(&mut driver, &mut hub);
+        assert!(
+            driver
+                .poll(&mut hub, Some(valid))
+                .unwrap()
+                .iter()
+                .any(|m| m["op"] == "reply")
+        );
+        assert!(driver.committed());
     }
 
     #[test]

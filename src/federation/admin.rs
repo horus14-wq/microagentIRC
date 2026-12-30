@@ -134,11 +134,14 @@ pub(crate) async fn serve(endpoint: Endpoint, dispatch: Dispatch) {
 pub(crate) async fn serve(_endpoint: Endpoint, _dispatch: Dispatch) {}
 
 #[cfg(unix)]
+fn operator_principal(stream: &UnixStream, owner: libc::uid_t) -> bool {
+    stream.peer_cred().is_ok_and(|cred| cred.uid() == owner)
+}
+
+#[cfg(unix)]
 async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
-    if !stream
-        .peer_cred()
-        .is_ok_and(|c| c.uid() == unsafe { libc::geteuid() })
-    {
+    // SAFETY: geteuid takes no arguments and has no side effects.
+    if !operator_principal(&stream, unsafe { libc::geteuid() }) {
         return;
     }
     let (read, mut write) = stream.into_split();
@@ -350,6 +353,27 @@ fn command(db: &mut rusqlite::Connection, now: i64, request: Value) -> Result<Va
             Ok(json!({"hub_id":id,"generation":p.generation}))
         }
         _ => Err("invalid request".into()),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn operator_socket_requires_matching_principal_and_has_no_ingress_command() {
+    let (stream, _client) = UnixStream::pair().unwrap();
+    // Compare the real kernel peer credential with two expected owners.
+    // No UID switch or alternate user account is required.
+    let owner = stream.peer_cred().unwrap().uid();
+    assert!(operator_principal(&stream, owner));
+    assert!(!operator_principal(&stream, owner.wrapping_add(1)));
+
+    let mut db = pairs::tests::fixture();
+    let fixtures: Value =
+        serde_json::from_str(include_str!("../../testdata/vectors/federation/ipc.json")).unwrap();
+    for event in fixtures["events"].as_array().unwrap() {
+        assert_eq!(
+            command(&mut db, 1, event.clone()).unwrap_err(),
+            "invalid request"
+        );
     }
 }
 

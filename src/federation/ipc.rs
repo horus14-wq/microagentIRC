@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
+    process::{Child, ChildStdin, ChildStdout, Command},
     time,
 };
 
@@ -102,6 +102,50 @@ pub(crate) async fn supervise(config: Network, dispatch: Dispatch) {
     }
 }
 
+// Transfer the private endpoints with the child into each queued job.
+// A frame already read into memory may outlive the process that sent it.
+struct Channel {
+    child: Child,
+    input: BufReader<ChildStdout>,
+    output: ChildStdin,
+}
+
+impl Channel {
+    fn connected(&mut self) -> bool {
+        let status = self.child.try_wait();
+        #[cfg(unix)]
+        {
+            connected_unix(status, self.input.get_ref(), &self.output)
+        }
+        #[cfg(not(unix))]
+        {
+            matches!(status, Ok(None))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn connected_unix(
+    status: std::io::Result<Option<std::process::ExitStatus>>,
+    input: &impl std::os::fd::AsFd,
+    output: &impl std::os::fd::AsFd,
+) -> bool {
+    use std::os::fd::AsRawFd;
+    if !matches!(status, Ok(None)) {
+        return false;
+    }
+    // Ask only about errors and hangups. A connected pipe may legitimately
+    // have a backlog or have no space for the next response yet.
+    let mut fds = [input.as_fd(), output.as_fd()].map(|fd| libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    });
+    // SAFETY: both descriptors remain borrowed during this zero-timeout
+    // poll, and the array has exactly two writable pollfd entries.
+    unsafe { libc::poll(fds.as_mut_ptr(), 2, 0) == 0 }
+}
+
 async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
     let mut child = Command::new(&config.executable)
         .arg("hub")
@@ -116,8 +160,12 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
         .spawn()
         .map_err(|_| ())?;
     let input = child.stdout.take().ok_or(())?;
-    let mut output = child.stdin.take().ok_or(())?;
-    let mut reader = BufReader::new(input);
+    let output = child.stdin.take().ok_or(())?;
+    let mut channel = Channel {
+        child,
+        input: BufReader::new(input),
+        output,
+    };
     let mut tick = time::interval(Duration::from_secs(1));
     let mut pending = Vec::new();
     let mut partial_since = None;
@@ -130,7 +178,7 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
             _ = dispatch.stop.cancelled() => break,
             _ = tick.tick() => None,
             _ = dispatch.federation_changed.notified() => None,
-            line = bounded_line(&mut reader, &mut pending) => Some(line?),
+            line = bounded_line(&mut channel.input, &mut pending) => Some(line?),
         };
         let queued = time::Instant::now();
         let first_byte = partial_since.unwrap_or(queued);
@@ -138,8 +186,11 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
             return Err(());
         }
         partial_since = (!pending.is_empty()).then_some(first_byte);
-        let messages = dispatch
+        let (live, messages) = dispatch
             .call(move |server| {
+                if !channel.connected() {
+                    return Err(());
+                }
                 // Compute the age inside the serialized owner. This includes
                 // time blocked in the child, the pipe and the dispatch queue.
                 let event =
@@ -148,25 +199,25 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
                 if server.federation.committed() && result.is_ok() {
                     server.wake();
                 }
-                result
+                result.map(|messages| (channel, messages)).map_err(|_| ())
             })
             .await
-            .ok_or(())?
-            .map_err(|_| ())?;
+            .ok_or(())??;
+        channel = live;
         for message in messages {
             let mut bytes = serde_json::to_vec(&message).map_err(|_| ())?;
             if bytes.len() + 1 > MAX_LINE {
                 return Err(());
             }
             bytes.push(b'\n');
-            time::timeout(Duration::from_secs(5), output.write_all(&bytes))
+            time::timeout(Duration::from_secs(5), channel.output.write_all(&bytes))
                 .await
                 .map_err(|_| ())?
                 .map_err(|_| ())?;
         }
     }
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+    let _ = channel.child.kill().await;
+    let _ = channel.child.wait().await;
     Ok(())
 }
 
@@ -211,6 +262,41 @@ async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
 mod tests {
     use super::*;
     use tokio::io::{AsyncWriteExt, BufReader};
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_frame_loses_authority_after_child_exit_or_either_pipe_closes() {
+        use std::io::{Read, Write, pipe};
+        for close_sender in [true, false] {
+            let (mut input, mut sender) = pipe().unwrap();
+            let (receiver, output) = pipe().unwrap();
+            const FRAME: &[u8] = b"{\"op\":\"ready\"}\n";
+            sender.write_all(FRAME).unwrap();
+            let mut queued = [0; FRAME.len()];
+            input.read_exact(&mut queued).unwrap();
+            assert_eq!(&queued, FRAME);
+            // Additional buffered bytes must not disguise a hangup.
+            sender.write_all(FRAME).unwrap();
+            assert!(connected_unix(Ok(None), &input, &output));
+            // An inherited pipe can remain connected after child exit.
+            assert!(!connected_unix(
+                Ok(Some(std::process::ExitStatus::default())),
+                &input,
+                &output
+            ));
+            assert!(!connected_unix(
+                Err(std::io::Error::other("unknown status")),
+                &input,
+                &output
+            ));
+            if close_sender {
+                drop(sender);
+            } else {
+                drop(receiver);
+            }
+            assert!(!connected_unix(Ok(None), &input, &output));
+        }
+    }
 
     #[test]
     fn lease_charges_pipe_and_dispatch_wait_and_rejects_missing_or_future_starts() {
