@@ -1,0 +1,30 @@
+# Cohort eligibility and synthetic canary
+
+These tools assess supplied staged evidence and exercise an in-memory model. They do not modify a service, tunnel, token, profile or machine, and they do not grant operator approval. A group with missing, stale, unsupported, failed or mismatched evidence retains its existing working path. Do not use the synthetic result as evidence that an actual canary, runner integration, tunnel transition or receipt recovery has passed.
+
+`cohort.py` reads one JSON document and requires the expected candidate SHA separately:
+
+```sh
+python3 scripts/federation/cohort.py /absolute/cohort-evidence.json \
+  --candidate-sha CANDIDATE_COMMIT_SHA --now-ms ASSESSMENT_UNIX_MILLISECONDS
+```
+
+The document contains `candidate_sha`, a nonempty `supported_platforms` list, a `policy` object and a `groups` array. Each group specifies `group`, `source`, `candidate_sha`, `platform`, `runner`, `hub`, `spoke`, `network`, `supported`, `captured_ms`, and `valid_until_ms`. Group and source identifiers are short public labels, not addresses, secrets or profile paths. Include a `rehearsal` object with its own `source`, `candidate_sha`, `captured_ms`, and boolean `migration`, `rollback`, and `receipt_recovery` results. These must refer to actual staged evidence, including the upgrade and rollback rehearsal, not this synthetic canary.
+
+Each group has `old` and `tor` objects containing their own `source`, `captured_ms` and `metrics`, plus identical `conditions`. The group must record `candidate_binary_sha256` for `mairc`, `maircd` and `mairc-net`; the Tor evidence must independently record the same map as `binary_sha256`. The matched condition fields are `platform`, `runner`, `hub`, `spoke`, `network`, `payload`, and `load`. Use the same host conditions and workload, and document the actual old-path and Tor connection lifecycles in the evidence source. Each path requires `send`, `read_buffered`, `read_hub`, `who`, `queue_commit`, and `remote_acceptance` measurements. The old path additionally needs `hook_local`; the Tor path needs `hook_warm`, `hook_cold`, `hook_disconnected`, `reconnect_first_delivery`, and `recovery`. A metric uses `measure.py`'s numeric summary fields `attempts`, `ok`, `timeout`, `refusal`, `missing`, `failed`, `p50_ms`, `p95_ms`, and `p99_ms`. Counts must add up, quantiles must be finite and ordered, and the configured minimum successful sample count must be at least 1,000. All unsuccessful attempts remain in the error-rate denominator.
+
+The `policy` names its evidence `source`, `minimum_samples`, `max_age_ms`, `warm_p95_delta_ms`, `warm_p99_delta_ms`, `extra_error_fraction`, `hook_p95_delta_ms`, `hook_p99_delta_ms`, `reconnect_p95_ms`, and `recovery_p95_ms`. The original warm deltas are 250 ms for p95, 750 ms for p99, and 0.001 extra error fraction. Different warm limits require a `revision` with public `source` and `reason`; do not silently relax a failed budget. Hook, reconnect and recovery limits have no invented defaults: supply recorded evidence-based limits. Each group and rehearsal must be no older than `max_age_ms`, and group evidence must also be within its explicit validity interval. Recovery measurements with any failed attempts are conservatively ineligible.
+
+`paired_spoke.py` emits samples with `count`, `success`, `errors`, `timeouts`, `missing`, `unclassified` and percentile fields. `cohort.comparison_metric` maps that shape into the common count format without inferring other metrics. Its staging diagnostic can identify an exclusive Tor buffered-delivery read or delivery refresh when the expected DM arrived and the sequence advanced exactly once. Mixed or unclassified reads do not become successes. The HTTPS reference has no equivalent cache classification, and the paired-spoke topology does not measure federated queue commit or acceptance. The loopback workload in `measure.py` also does not by itself supply a matched real-network HTTPS cohort. Do not relabel unclassified reads, combine unrelated conditions, or fill unknown values with zero. The default staged runs have far fewer than 1,000 successes and therefore remain ineligible.
+
+The assessment prints the source, fixed-label reasons and retention decision for each group. The input and source labels are claims supplied by the operator; the program does not authenticate provenance or verify an archive from this JSON. Check the underlying measurements, binary hashes, provenance, proposed limits and rehearsal records separately. Eligibility means only that the supplied data passes these checks. Actual canary entry still requires explicit operator approval and a verified backup and recovery plan.
+
+The separate synthetic check accepts the same evidence document and one eligible group:
+
+```sh
+python3 scripts/federation/canary.py /absolute/cohort-evidence.json \
+  --candidate-sha CANDIDATE_COMMIT_SHA --group PUBLIC_GROUP_LABEL \
+  --now-ms ASSESSMENT_UNIX_MILLISECONDS
+```
+
+It creates no subprocesses or sockets. Its in-memory fixture models two selected seats, an unrelated spoke and tunnel, a verified synthetic backup, pending delivery, durable consumption, a wrong-peer refusal, restart, a new accepted write and failback. A successful result says `synthetic_pass`, `live_transition: false` and `operator_approval: false`. It uses existing measurements only; it produces no new performance evidence and proves nothing about real tunnel isolation or real binaries. The approved staged canary must still use the exact selected binaries and configuration, prove runner and identity continuity, observe old-path stop and restoration, and attach actual migration and receipt-recovery observations before a later retirement decision.
