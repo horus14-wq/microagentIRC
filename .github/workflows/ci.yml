@@ -94,6 +94,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             python scripts/test_federation_limits.py "${bundle[@]}"
             python scripts/federation/process_canary.py --mairc "$stage/mairc" --restore-seats
+            python -B -c 'import sys; from scripts.federation.test_process_canary import check_interruption; check_interruption(sys.argv[1])' "$stage/mairc"
           fi
       - name: Check offline federation controllers and recovery fixtures
         if: runner.os == 'Linux'

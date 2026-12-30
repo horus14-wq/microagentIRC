@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 367a9e274917e6a13dbaf0f6507fd960d5267b84
+last_checked_commit: f5a3b0f99c272b77c76e64986fd650069d59d2b1
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -50,7 +50,9 @@ Use the [service setup](../federation/spoke-service.md) and [Tor procedure](../f
 
 The Linux job also checks quota isolation, expiry and a two-seat process
 canary. It uses temporary loopback forwards and verifies the original seats
-after reversing their bindings. This exercise has no live operator authority.[^cutover]
+after reversing their bindings. An interrupted run also checks that the old
+forward reopens and three pending writes survive the return. This exercise
+has no live operator authority.[^cutover]
 
 Use the rollout record to distinguish synthetic capacity results, isolated
 two-network measurements and a decision for an operator's group. Every

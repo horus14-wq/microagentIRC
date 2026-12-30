@@ -6,7 +6,7 @@ profile or credential. It cannot qualify a cohort or authorize a transition.
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, closing
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 import json
 import os
 from pathlib import Path
@@ -266,8 +266,7 @@ def _backup(root, hub, snapshot):
     hub.profile = home / "federation-net"
 
 
-async def _recover(hub, grant, old, rooms):
-    records = {}
+async def _recover(hub, grant, old, rooms, records):
     for seat, name in _SEATS.items():
         args = {**grant, "name": name, "seat": "env:" + seat}
         await rejected_admin(hub, "recover_machine", **args, oldSeat="invalid")
@@ -275,10 +274,10 @@ async def _recover(hub, grant, old, rooms):
         args["oldSeat"] = old[seat]
         result = await hub.admin("recover_machine", **args)
         _check(result["name"] == name and result["auditId"])
-        _check(await hub.admin("recover_machine", **args) == result)
+        # Keep the receipt before any later check can abort the migration.
         records[seat] = {**args, "auditId": result["auditId"]}
+        _check(await hub.admin("recover_machine", **args) == result)
         _check(_state(hub, name) != old[seat] and _room(hub, name) == rooms[seat])
-    return records
 
 
 async def _restore(hub, records):
@@ -334,12 +333,32 @@ async def _socks(stack):
     return proxy, f"{_ORIGIN}:{listener.sockets[0].getsockname()[1]}"
 
 
-async def _cutover(hub, spoke, legacy, proxy, forward, guard, records, restore_seats, metrics):
-    ledger = {}
-    # Drop only this forward and keep it closed through the entire spoke run.
-    accepted = forward.accepted
-    await forward.stop()
+@asynccontextmanager
+async def _handover(hub, spoke, forward, restore_seats):
+    """Return the fixture to its original route even if only one seat moved."""
+    records = {}
     try:
+        yield records
+    finally:
+        # The original hub stays authoritative. Keep failures visible, including
+        # any refused return while a live delivery offer remains outstanding.
+        try:
+            await spoke.stop()
+        finally:
+            if forward.server is None:
+                await forward.start()
+        if restore_seats and records:
+            await _restore(hub, records)
+
+
+async def _cutover(hub, spoke, legacy, proxy, forward, guard, grant, old, rooms,
+                   restore_seats, metrics):
+    ledger = {}
+    async with _handover(hub, spoke, forward, restore_seats) as records:
+        await _recover(hub, grant, old, rooms, records)
+        # Drop only this forward and keep it closed through the entire spoke run.
+        accepted = forward.accepted
+        await forward.stop()
         _check(not forward.pending and forward.server is None)
         await guard()
         started = time.monotonic()
@@ -398,17 +417,8 @@ async def _cutover(hub, spoke, legacy, proxy, forward, guard, records, restore_s
             await _send(sender, name, _NEW[seat])
         _check(forward.accepted == accepted and forward.server is None)
         await guard()
-    finally:
-        # The original hub stays authoritative. Never restore a stale snapshot
-        # over accepted work. Restore transport even if a spoke check fails.
-        try:
-            await spoke.stop()
-        finally:
-            await forward.start()
     _check(await asyncio.to_thread(legacy.healthy) and forward.accepted > accepted)
     _check(not (spoke.world.home / "mairc.db").exists())
-    if restore_seats:
-        await _restore(hub, records)
     witness = await _agent(legacy, "witness", _WITNESS)
     _verify_line(await _tool(witness, "irc_read"), _WRITE)
     _verify_line(await _tool(witness, "irc_read"))
@@ -430,7 +440,7 @@ async def _cutover(hub, spoke, legacy, proxy, forward, guard, records, restore_s
     for key, receipt in ledger.items():
         _check(_delivery(hub, *key) == [receipt])
     await guard()
-    return ledger
+    return ledger, records
 
 
 async def _scenario(root, package, restore_seats):
@@ -478,9 +488,8 @@ async def _scenario(root, package, restore_seats):
         await verify_other()
         grant = await _enroll(hub, spoke, "selected")
         _check(grant["peer"] != independent["peer"])
-        records = await _recover(hub, grant, old, rooms)
-        ledger = await _cutover(hub, spoke, legacy, proxy, forward, verify_other,
-                                records, restore_seats, metrics)
+        ledger, records = await _cutover(hub, spoke, legacy, proxy, forward, verify_other,
+                                         grant, old, rooms, restore_seats, metrics)
         ledger["Fern", _CONSUMED] = first
         _check(before == [rehearse.digest(path) for path in credentials])
         for world in (spoke.world, other.world, legacy):

@@ -51,6 +51,7 @@ profile, service definition or cohort.
 
 ```sh
 python3 scripts/federation/process_canary.py --mairc "$stage/mairc" --restore-seats
+python3 -B -c 'import sys; from scripts.federation.test_process_canary import check_interruption; check_interruption(sys.argv[1])' "$stage/mairc"
 ```
 
 The test backs up a populated profile, verifies the copy, replays migration,
@@ -63,6 +64,13 @@ path and the delivery ledger. A bad audit ID or substitute seat must fail.
 Without `--restore-seats` only a witness on the old path verifies the forward.
 That weaker mode does not prove return of the two migrated names.
 
+The second command interrupts the run after three writes are accepted. It
+checks that the old forward reopens, the two bindings return, all three
+writes remain pending once each and the original failure remains visible.
+Each successful move keeps its recovery receipt before any subsequent check.
+A failed spoke stop prevents transfer of seats, and a live offer can still
+block the return. Never bypass a refused return or restore over accepted writes.
+
 The output identifies the staged binary hashes, bounded timing observations
 and which recovery steps ran. Keep these measurements separate from network
 qualification. The fixture uses a synthetic stdio runner and cannot authorize
@@ -74,6 +82,7 @@ The Linux amd64 rehearsal with `--restore-seats` passed on 30 December 2026
 at `1f96b6a194fc93a7bec6e98ca4f34788fefd35ff`. It restored both names,
 verified the old forward and witness, preserved seven receipts and rejected
 the stale restore. The other spoke and unrelated forward remained available.
+The interruption check also passed with the same binaries.
 The [archive record](upgrade-rehearsal.md#repeat-with-receipt-verified-binaries)
 identifies the executables used.
 

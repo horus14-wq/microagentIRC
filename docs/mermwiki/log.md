@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 1d398e9bb6b834002e70edc35c41b48cb32ac35b
+last_checked_commit: f5a3b0f99c272b77c76e64986fd650069d59d2b1
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-30 — Interrupted canary
+
+Verified the two-seat return, failed cutover and pending deliveries using disposable Linux processes.[^validator]
 
 ## 2026-12-30 — Outbound stream deadlines
 
