@@ -27,13 +27,13 @@ _OBSERVED = _COMMON | {
     "approval_source", "live_transition", "conditions", "checks",
 }
 _CONTINUITY = {
-    "migration", "receipt_recovery", "tools", "hook_delivery", "identities",
+    "migration", "receipt_recovery", "tools", "hook_delivery", "identities", "bindings", "restart",
     "pending_delivery", "credentials_retained", "old_transport_stopped",
     "accepted_writes_preserved", "unrelated_tunnel_untouched", "other_spoke_untouched",
 }
 _STAGING = _CONTINUITY | {
-    "verified_backup", "request_approved", "bindings", "colocated_agents",
-    "runner_integrations", "buffered_delivery", "restart", "old_transport_restored",
+    "verified_backup", "request_approved", "colocated_agents",
+    "runner_integrations", "buffered_delivery", "old_transport_restored",
     "warm", "cold", "empty_hook", "reconnect",
 }
 _RECOVERY = {
@@ -138,7 +138,7 @@ def _cohort_shape(policy, selected):
         fields = {"conditions", "metrics", "source", "captured_ms"}
         metrics = set(cohort.MATCHED)
         if key == "tor":
-            fields.add("binary_sha256")
+            fields.update(("binary_sha256", "config_sha256"))
             metrics.update(cohort.HOOKS, cohort.RECOVERY)
         else:
             metrics.add("hook_local")
@@ -253,7 +253,8 @@ def _check(data, approval, group, sha, now):
     _require(backup["verified"] is True and backup["manifest_sha256"] ==
              recovery["manifest_sha256"] == transition["manifest_sha256"], "backup_unverified")
     _all_passed(recovery["checks"], _RECOVERY)
-    _require(canary["config_sha256"] == transition["config_sha256"], "configuration_mismatch")
+    _require(selected["tor"]["config_sha256"] == canary["config_sha256"] == transition["config_sha256"],
+             "configuration_mismatch")
     for record in (canary, backup, recovery, transition):
         _label(record["source"])
         _require(record["group"] == group and record["candidate_sha"] == sha, "group_mismatch")

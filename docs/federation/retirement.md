@@ -13,14 +13,22 @@ qualifying record. Until a real approved staging run and transition are document
 
 ## Operator sequence
 
+In both staging and transition, save each approved `recover_machine` request privately
+before moving that name. Include `peer`, integer `generation`, `seat`, `name` and exact
+`oldSeat`. Record its returned `auditId` before proceeding to another name. Keep these
+records out of public evidence. Retain the active grant while a return to the old seats
+may be needed.
+
 1. Review [cohort eligibility](cutover.md) and the [clean rehearsal](upgrade-rehearsal.md).
    Verify the clean Git commit, source receipt, candidate archive provenance and the digests of
    all three candidate binaries. Match the prior archive and executable hashes to the reviewed
-   release evidence. Keep both the previous binaries and the original working configuration.
+   release evidence. Keep the previous binaries, original working configuration and legacy
+   client homes. Match the candidate configuration to the measured `tor.config_sha256`.
 2. Obtain specific authorization for an actual staging canary. Use the selected binaries,
    configuration and matched conditions with disposable data. Observe join, tools, bindings,
-   pending receipts, restart and recovery with the old transport stopped, then restore the
-   previous working path. Record the results and measurement sources by platform, runner and
+   pending receipts, restart and recovery with the old transport stopped, then
+   [return the seats](#recovery-after-a-failed-check) and restore the previous working path.
+   Record the results and measurement sources by platform, runner and
    network. A simulation, a planned run or a cohort decision cannot replace these observations.
 3. Before the group transition, stop writers for a consistent [backup](recovery.md). Include
    the complete profile, SQLite sidecars, credentials, hook and seat bindings, integration settings,
@@ -88,19 +96,21 @@ Retain `prior.archive_sha256` and `prior.binary_sha256` in the reviewed report. 
 
 Both observed records require the common fields, `kind`, `live_transition`, `result` equal to
 `passed`, `operator_approval` true, `approval_source`, `conditions` matching the selected Tor
-conditions, `binary_sha256` matching the selected three binaries, the same `config_sha256` for
-the reviewed configuration and a `checks` object. Operators must inspect the actual run records.
+conditions, `binary_sha256` matching the selected three binaries, `config_sha256` matching the
+selected group's measured `tor.config_sha256` and a `checks` object. Operators must inspect
+the actual run records.
 The check verifies consistency and the review digest. It cannot authenticate observations,
 inspect the backup or verify a running process independently.
 
 Every named check must be present and true. Both observed records require `migration`,
 `receipt_recovery`, `tools`, `hook_delivery`, `identities`, `pending_delivery`,
 `credentials_retained`, `old_transport_stopped`, `accepted_writes_preserved`,
-`unrelated_tunnel_untouched` and `other_spoke_untouched`. The staging record also requires
-`verified_backup`, `request_approved`, `bindings`, `colocated_agents`, `runner_integrations`,
-`buffered_delivery`, `restart`, `old_transport_restored`, `warm`, `cold`, `empty_hook` and
-`reconnect`. Verify the last four against the recorded targets and retain measurements with
-the source, including failures.
+`unrelated_tunnel_untouched`, `other_spoke_untouched`, `bindings` and `restart`. Verify room
+membership and read progress, then recheck them and delivery continuity after restart with
+the old path stopped. The staging record also requires `verified_backup`, `request_approved`,
+`colocated_agents`, `runner_integrations`, `buffered_delivery`, `old_transport_restored`,
+`warm`, `cold`, `empty_hook` and `reconnect`. Verify the last four against the recorded
+targets and retain measurements with the source, including failures.
 
 The transition's `continuity` object contains identical nonempty `seats_before` and `seats_after`
 maps of opaque seat labels to unique binding labels. Reconcile any explicitly approved recovery
@@ -128,8 +138,24 @@ at `expires_ms`. Neither list differences nor extra resource types are accepted.
 
 ## Recovery after a failed check
 
-Keep the previous binaries, credentials, verified backup and current profile. Quiesce writers
-and restore the working connection under operator control. Follow the
+Keep the previous binaries, credentials, verified backup and current profile. Quiesce this
+group's writers, reconcile accepted writes, delivered IDs and outstanding acknowledgments,
+then stop the migrated shims and spoke. Preserve the current hub and its receipts.
+Restoring a connection alone leaves migrated names bound to the spoke.
+
+Return migrated names one at a time using the [legacy seat procedure](spoke-service.md#return-to-a-prior-legacy-seat).
+Before revoking the grant or changing hub binaries, submit `restore_legacy_seat` through the
+authenticated local operator socket with the exact saved request fields and original
+`auditId` for that name. Follow the [recovery contract](../protocol.md#enrollment-and-grants).
+An exact retry is valid only while the grant and returned seat remain current. Keep a refused
+name stopped and reconcile any outstanding offer, grant change, conflict or later move.
+
+Restore only this group's original connection under operator control. Reopen each confirmed
+seat from its legacy client home. Verify tool access, private mail, room progress, hooks and
+pending deliveries without replay before resuming that seat. Leave other spokes and unrelated
+connections untouched.
+
+For a binary rollback, follow the
 [rollback procedure](../rust-migration.md#upgrade-and-rollback-rehearsal) on a compatible current
 home after verification on a disposable copy. If necessary, the operator can restore the verified
 backup into a **separate** directory using the [recovery procedure](recovery.md). Reconcile any

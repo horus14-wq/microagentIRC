@@ -141,9 +141,11 @@ def assess(group, candidate_sha, now_ms, supported_platforms, policy):
         reasons.append("rehearsal_missing_or_failed")
     old, tor = group.get("old"), group.get("tor")
     if (not _fields(old, {"source", "captured_ms", "conditions", "metrics"})
-            or not _fields(tor, {"source", "captured_ms", "conditions", "metrics", "binary_sha256"})):
+            or not _fields(tor, {"source", "captured_ms", "conditions", "metrics", "binary_sha256", "config_sha256"})):
         reasons.append("matched_measurements_missing")
         return result
+    if not isinstance(tor["config_sha256"], str) or not HASH.fullmatch(tor["config_sha256"]):
+        reasons.append("tor_configuration_invalid")
     for label, path in (("old", old), ("tor", tor)):
         path_source = path.get("source")
         captured = path.get("captured_ms")

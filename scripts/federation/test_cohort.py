@@ -39,6 +39,7 @@ def document():
                           "migration":True, "rollback":True, "receipt_recovery":True},
              "old":{"conditions":conditions.copy(), "metrics":old, "source":"old1", "captured_ms":9000},
              "tor":{"conditions":conditions.copy(), "metrics":tor, "source":"tor1", "captured_ms":9000,
+                    "config_sha256":"d" * 64,
                     "binary_sha256":{"mairc":"a" * 64, "maircd":"b" * 64, "mairc-net":"c" * 64}}}
     return {"candidate_sha":SHA, "supported_platforms":["linux"], "groups":[group],
             "policy":{"source":"policy1", "minimum_samples":1000, "max_age_ms":5000,
@@ -79,6 +80,23 @@ class Assessment(unittest.TestCase):
                 self.assertFalse(result["eligible"])
                 self.assertEqual(result["old_path"], "retain")
                 self.assertIn(reason, result["reasons"])
+
+    def test_tor_measurements_require_a_configuration_digest_per_group(self):
+        """Retain groups missing the measured configuration or recording an invalid hash."""
+        for value in (None, True, {}, "", "a" * 63, "A" * 64, "z" * 64, "a" * 65):
+            with self.subTest(value=value):
+                data = document()
+                group = deepcopy(data["groups"][0])
+                group["group"] = "group2"
+                data["groups"].append(group)
+                if value is None:
+                    del group["tor"]["config_sha256"]
+                else:
+                    group["tor"]["config_sha256"] = value
+                first, second = cohort.evaluate(data, NOW, SHA)["decisions"]
+                self.assertTrue(first["eligible"])
+                self.assertFalse(second["eligible"])
+                self.assertEqual(second["old_path"], "retain")
 
     def test_limits_and_documented_revisions(self):
         """Reject slow tails, excess error rates and unrecorded threshold changes."""

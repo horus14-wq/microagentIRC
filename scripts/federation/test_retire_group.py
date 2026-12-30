@@ -34,7 +34,8 @@ def _fixture():
     group = cohort["groups"][0]
     binaries = group["candidate_binary_sha256"]
     common = {"group": "group1", "candidate_sha": SHA}
-    observed = {**common, "conditions": group["tor"]["conditions"], "binary_sha256": binaries, "config_sha256": "d" * 64,
+    observed = {**common, "conditions": group["tor"]["conditions"], "binary_sha256": binaries,
+                "config_sha256": group["tor"]["config_sha256"],
                 "operator_approval": True, "result": "passed"}
     snapshot = {**common, "manifest_sha256": "e" * 64}
     targets = {"ssh_forward": ["mairc-group1-ssh-legacy"],
@@ -188,6 +189,29 @@ class Retirement(unittest.TestCase):
         self.assertRetained(_assess(changed, approval))
         data["cohort"]["groups"].append(row)
         self.assertRetained(_assess(data, approval))
+
+    def test_both_trials_must_match_the_measured_configuration(self):
+        """Even agreement between approved trials cannot qualify an unmeasured configuration."""
+        data, approval = _fixture()
+        data["canary"]["config_sha256"] = data["transition"]["config_sha256"] = "f" * 64
+        report = _assess(data, approval)
+        self.assertRetained(report)
+        self.assertEqual(report["reason"], "configuration_mismatch")
+        del data["cohort"]["groups"][0]["tor"]["config_sha256"]
+        self.assertRetained(_assess(data, approval))
+
+    def test_binding_and_restart_observations_required_in_each_trial(self):
+        """Require fresh proof during transition even after a successful staging check."""
+        for stage in ("canary", "transition"):
+            for check in ("bindings", "restart"):
+                with self.subTest(stage=stage, check=check):
+                    data, approval = _fixture()
+                    checks = data[stage]["checks"]
+                    self.assertIs(checks[check], True)
+                    checks[check] = False
+                    self.assertRetained(_assess(data, approval))
+                    del checks[check]
+                    self.assertRetained(_assess(data, approval))
 
     def test_every_check_and_evidence_binding_is_mandatory(self):
         """Reject every single failed or missing flag, even with repinned evidence."""
