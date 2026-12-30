@@ -75,8 +75,11 @@ Without `--restore-seats` only a witness on the old path verifies the forward.
 That weaker mode does not prove return of the two migrated names.
 
 The second command interrupts the run after three writes are accepted. It
-checks that the old forward reopens, the two bindings return, all three
-writes remain pending once each and the original failure remains visible.
+checks that the old forward reopens, both bindings and room cursors return,
+and all three writes remain pending once each. Fresh clients then use the
+old forward to consume those writes. They check for replay and compare the
+seven receipt IDs and the four earlier consumption times. The test also
+checks the unrelated forward and spoke, and preserves the original failure.
 Each successful move keeps its recovery receipt before any subsequent check.
 A failed spoke stop prevents transfer of seats, and a live offer can still
 block the return. Never bypass a refused return or restore over accepted writes.
@@ -108,3 +111,25 @@ A reconnect ping does not time recovery of a pending message. Each row
 contains one observation. None can establish a p95 or satisfy a real
 group's latency and recovery targets. The fixture retained the disposable
 credentials and reported no approved transition.
+
+### Interrupted return and receipt verification
+
+The [Linux amd64 package at `8e1f2de`](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+passed the normal return and two runs of the extended interruption check on
+30 December 2026. The fixture used a synthetic stdio runner over loopback.
+On each interrupted run the three outstanding writes were still present
+after transfer back. Two hooks and one explicit read delivered those three
+writes. All seven receipt IDs survived. The four earlier delivery timestamps
+stayed unchanged, and subsequent reads did not replay any of the seven.
+
+| Normal return on loopback | One observation (ms) | Qualification |
+| --- | ---: | --- |
+| Start two shims and request the roster | 40.815 | Cold diagnostic only |
+| Request a warm roster | 3.393 | No matched HTTPS tail comparison |
+| Empty hook | 5.269 | See the [30-call comparison](hook-latency.md#repeat-after-spoke-recovery-changes) |
+| Reconnect and ping | 1060.511 | First pending delivery requires a separate measurement |
+| Delivery after restart | 157.187 | One recovery, insufficient for a percentile |
+
+The [per-group record](rollout-status.md#per-group-decisions) retains each
+existing transport. No group had the matched, approved observations required
+to use this rehearsal as a real cutover.
