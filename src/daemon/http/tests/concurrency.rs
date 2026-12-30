@@ -440,12 +440,21 @@ async fn federated_read_and_hook_contend_for_each_delivery_once_in_both_orders()
         };
         assert_eq!(hook.status().as_u16(), if hook_first { 200 } else { 204 });
         let hooked = text(hook).await;
-        assert_eq!(hooked.lines().count(), if hook_first { 5 } else { 0 });
-        let received = hooked.lines().chain(history.lines()).collect::<Vec<_>>();
         let expected = (1..=8)
             .map(|i| format!("pm Alice [hub DemoHub-1]: remote {i}"))
             .collect::<Vec<_>>();
-        assert_eq!(received, expected);
+        if hook_first {
+            // The local pagination notice is separate from the five remote
+            // lines. It must advertise precisely the unread remainder.
+            assert_eq!(
+                hooked,
+                format!("{}\npm: 3 more, irc_read", expected[..5].join("\n"))
+            );
+            assert_eq!(history, expected[5..].join("\n"));
+        } else {
+            assert!(hooked.is_empty());
+            assert_eq!(history, expected.join("\n"));
+        }
         for id in [&alice, &bob] {
             assert_eq!(
                 d.invoke(HUB, id, "irc_read", json!({})).await,
