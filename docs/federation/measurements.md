@@ -83,9 +83,15 @@ PY
 
 | Registered agents per hub | Full controlled workload | Approved Tor observations |
 |---:|---|---|
-| 100 | Pending staged run | Untested |
-| 1,000 | Pending staged run | Untested |
-| 10,000 | Pending staged run | Untested |
+| 100 | 86/86 room deliveries, four writers committed 120/120 | No public-network load test |
+| 1,000 | 986/986 room deliveries, four writers committed 120/120 | No public-network load test |
+| 10,000 | 9,986/9,986 room deliveries, four writers committed 120/120 | No public-network load test |
+
+These [controlled measurements](capacity-results.md#durable-queue-and-concurrent-writes)
+include `--contention` in addition to the command above. See the
+[separate two-host comparison](spoke-comparison.md#verified-buffered-and-hub-reads)
+for real Tor timings. It exercises one enrolled machine and supplies no
+evidence about a large population's Tor traffic.
 
 The [sizing model](sizing.md) gives synthetic examples. Keep loopback measurements separate from approved Tor staging. For sensitivity runs, convert independently measured cold and warm exchange percentiles to positive whole seconds by rounding up and pass them as `--cold` and `--warm` to the model's `run` command. Compare observed reconnect arrival windows against the model's reconnect scenarios. A delivery latency alone cannot establish a reconnect arrival distribution.
 

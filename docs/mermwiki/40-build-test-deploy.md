@@ -4,12 +4,13 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 1f96b6a194fc93a7bec6e98ca4f34788fefd35ff
+last_checked_commit: 1a062aa087ae5391d501ce4ef889426e43d7ff5a
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
   - { id: rollout, resource: ../federation/rollout-status.md, title: "Federation rollout record" }
+  - { id: capacity, resource: ../federation/capacity-results.md, title: "Controlled Linux measurements" }
   - { id: cutover, resource: ../federation/cutover.md, title: "Staged canary" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
@@ -55,6 +56,12 @@ Use the rollout record to distinguish synthetic capacity results, isolated
 two-network measurements and a decision for an operator's group. Every
 unmeasured group keeps its working path. A build or a smoke test alone
 does not authorize a cutover.[^rollout]
+
+The controlled Linux workload runs three hubs at the same population.
+It separates room delivery from a four-writer burst. Use the recorded
+reader count, elapsed time and queue drain when deciding whether to split
+busy rooms. The largest test has 10,000 registered agents per hub and
+eight reconnecting spokes.[^capacity]
 
 ## Paired private messages
 
@@ -187,3 +194,4 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^spoke-service]: [Enrolled machines](../protocol.md)
 [^cutover]: [Staged canary](../federation/cutover.md)
 [^rollout]: [Federation rollout record](../federation/rollout-status.md)
+[^capacity]: [Controlled Linux measurements](../federation/capacity-results.md)

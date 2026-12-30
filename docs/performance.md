@@ -4,7 +4,8 @@
 
 Start with the [controlled Linux measurements](federation/capacity-results.md).
 Three hubs were populated with 100, 1,000 and 10,000 registered agents **each**.
-The tests used eight reconnecting spokes and at most 26 concurrent processes.
+The durable queue tests used eight reconnecting spokes. The highest sampled
+process count across the three sizes was 32, including fixture processes.
 The upper point exercises a large directory and room. It gives no assurance
 that a hub can serve 10,000 simultaneous connections.
 
@@ -17,10 +18,12 @@ that a hub can serve 10,000 simultaneous connections.
 | Should a group switch? | Use the [same-host comparison](federation/spoke-comparison.md) and [current decisions](federation/rollout-status.md). |
 
 For example, one post each second to 1,000 active readers would require
-about 1,000 deliveries each second. In the initial 1,000-agent fixture,
-990 eligible readers took 1.95 s for a single post. A one-second fan-out
-budget would already miss at that point. The [sizing example](federation/sizing.md) gives the offered load. The
-fixture measures a single burst and cannot establish a sustained rate.
+about 1,000 deliveries each second. In the 1,000-agent fixture, one post
+took 1.59 s for 986 eligible readers with four other seats set aside for
+a later writer burst. In the earlier run, 990 readers took 1.95 s.
+Both observations miss a one-second fan-out budget. The
+[sizing example](federation/sizing.md) gives the offered load.
+Each run measures a single burst and cannot establish a sustained rate.
 Split independent high-volume rooms across owning hubs and repeat with
 the expected traffic mix before adding another group.
 

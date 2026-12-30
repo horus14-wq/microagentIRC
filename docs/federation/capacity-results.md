@@ -1,6 +1,111 @@
 # Bounded federation measurements
 
-These are synthetic Linux measurements, not deployment qualification or a maximum supported population. The operator attested clean staged revision `688eec3331bac1408f8ee9025d8eac9fc395faf9`; the reports record binary hashes but do not prove which revision produced those binaries. The later FULL-sync build has not been measured. The reports use a loopback SOCKS stand-in and real Noise, not Tor or a wide-area network. No deployment latency, throughput, memory, or capacity targets were supplied, so there is no target pass/fail conclusion.
+## Durable queue and concurrent writes
+
+On 30 December 2026 we repeated the three sizes at
+`1f96b6a194fc93a7bec6e98ca4f34788fefd35ff` with full synchronous
+federation commits. The Linux amd64 stage used the
+[same receipts and binary digests](upgrade-rehearsal.md#repeat-with-receipt-verified-binaries)
+as the upgrade check. The [sanitized reports](results/linux-capacity-1f96b6a.json)
+include workload settings, failure counts, every phase's sampled queue and
+storage statistics and process memory by role.
+
+Each size ran once with three hubs at that population **per hub**, eight
+spokes, four room readers at a time, four additional writers, 30 repeats,
+seed 42 and the bounded failure scenarios. The host had 12 logical CPUs
+available and 48,169 MiB of memory. The same runner used the loopback
+SOCKS fixture with real Noise throughout. No public relay carried the load.
+The watchdog allowed 300 s, 48 processes, 512 MiB summed RSS and 1.5 load
+per CPU. All three runs completed without a guard stop or missed snapshot
+and cleaned up successfully. The shared host became busier near the end
+of the largest run. Differences between these single runs cannot be
+attributed to a single code change.
+
+**Room delivery is the first constraint in the one-post-per-second example.**
+The phase took 0.271 s at 100, 1.589 s at 1,000 and 14.812 s at 10,000.
+The middle size is the first measured point above one second. Even the
+reader loop alone reached only 662 deliveries/s for 986 eligible readers
+there. A group needing all readers caught up each second should split
+independent busy rooms across hubs and measure both halves under the same
+load. There is no tested boundary between these three sizes. This example
+does not set a deployment target.
+
+### Latencies
+
+Each cell contains successes/attempts followed by nearest-rank p50 / p95 /
+p99 in ms. The queue phase deliberately sends a ninth pending message past
+the sender cap. Each size had that one expected refusal and no timeouts,
+missing samples or other failures. The [workload definitions](measurements.md)
+distinguish hook processes from HTTP reader calls. The small samples give
+descriptive tails only.
+
+| Measurement | 100 | 1,000 | 10,000 |
+| --- | ---: | ---: | ---: |
+| Local hook | 30/30 · 9.703 / 17.722 / 18.536 | 30/30 · 7.206 / 11.102 / 11.492 | 30/30 · 6.678 / 8.901 / 14.160 |
+| Serial room send | 120/120 · 4.372 / 8.496 / 12.222 | 120/120 · 3.542 / 7.058 / 8.569 | 120/120 · 2.508 / 5.237 / 7.666 |
+| Room reader | 86/86 · 6.771 / 10.998 / 17.664 | 986/986 · 5.588 / 10.295 / 12.825 | 9,986/9,986 · 5.316 / 10.748 / 15.113 |
+| Four concurrent writers | 120/120 · 4.397 / 7.949 / 18.587 | 120/120 · 5.063 / 10.477 / 13.436 | 120/120 · 2.549 / 7.007 / 8.871 |
+| DM queue reply | 41/42 · 4.882 / 13.447 / 18.466 | 41/42 · 4.626 / 7.900 / 10.179 | 41/42 · 4.031 / 7.544 / 8.403 |
+| Repeated queue to acceptance | 30/30 · 68.401 / 121.633 / 123.479 | 30/30 · 64.752 / 121.006 / 123.981 | 30/30 · 58.918 / 117.450 / 119.232 |
+| Offline drain | 8/8 · 210.407 / 217.305 / 217.305 | 8/8 · 270.911 / 330.028 / 330.028 | 8/8 · 227.544 / 286.715 / 286.715 |
+| Spoke cold ready | 8/8 · 114.639 / 126.683 / 126.683 | 8/8 · 96.299 / 106.123 / 106.123 | 8/8 · 102.290 / 108.808 / 108.808 |
+| Established spoke read | 240/240 · 24.011 / 35.862 / 43.430 | 240/240 · 24.210 / 38.823 / 47.498 | 240/240 · 18.868 / 33.069 / 42.922 |
+| Buffered hook | 16/16 · 14.867 / 24.777 / 24.777 | 16/16 · 8.507 / 12.837 / 12.837 | 16/16 · 8.302 / 20.002 / 20.002 |
+| First delivery after reconnect | 8/8 · 1,140.706 / 1,148.602 / 1,148.602 | 8/8 · 1,109.641 / 1,113.309 / 1,113.309 | 8/8 · 1,110.276 / 1,114.452 / 1,114.452 |
+| Status probe | 629/629 · 4.494 / 7.807 / 11.229 | 631/631 · 4.330 / 8.023 / 11.439 | 629/629 · 3.485 / 7.988 / 12.561 |
+| Resource sampler | 433/433 · 4.474 / 7.593 / 11.614 | 437/437 · 4.375 / 7.465 / 13.875 | 484/484 · 5.173 / 9.400 / 16.375 |
+
+| Single observation (ms) | 100 | 1,000 | 10,000 |
+| --- | ---: | ---: | ---: |
+| First queue to acceptance | 60.231 | 62.663 | 61.623 |
+| Healthy peer while another is unavailable | 62.467 | 116.022 | 64.650 |
+| Recovery after lost reply | 30,235.620 | 30,190.688 | 30,170.390 |
+
+All eight offline items settled after the route returned. The healthy peer
+progressed while the other was blocked. Losing a reply caused another
+attempt after roughly 30 s and exactly one new remote receipt at each size.
+The initial send is the first call in that phase, with no forced Tor circuit.
+
+### Costs and throughput
+
+All four writers received successful replies to all 120 requests in each
+burst. The message table grew by exactly 120 rows. Four subsequent snapshots
+found a constant message count and no queue backlog. The quiet interval is
+too short to establish sustained performance. The writer rates include MCP
+overhead through the daemon. One writer targets the main room and four
+writers share a separate stress room. The reader rate times only the reader
+loop, while the room phase also covers sending the marker and recording state.
+
+| Resource or workload | 100 | 1,000 | 10,000 |
+| --- | ---: | ---: | ---: |
+| Elapsed time (s) | 102.589 | 103.584 | 116.292 |
+| Initial / peak load per CPU | 0.526 / 0.580 | 0.596 / 0.755 | 0.645 / 1.290 |
+| Peak process count | 32 | 31 | 30 |
+| Room phase (s) | 0.271 | 1.589 | 14.812 |
+| Reader deliveries/s | 552.6 | 662.4 | 678.2 |
+| Single writer rows/s | 204.1 | 247.3 | 353.3 |
+| Four writers rows/s | 768.1 | 641.2 | 1,272.5 |
+| Write burst (ms) | 156.223 | 187.150 | 94.306 |
+| Quiet observation window (ms) | 783.301 | 770.775 | 772.667 |
+| Peak queue entries / bytes | 8 / 1,552 | 9 / 1,748 | 8 / 1,552 |
+| Peak WAL bytes | 7,712,736 | 7,704,496 | 7,704,496 |
+| Peak main database bytes | 475,136 | 827,392 | 4,059,136 |
+| Peak concurrent RSS (KiB) | 263,944 | 234,904 | 227,564 |
+| Peak fixture RSS (KiB) | 59,664 | 43,444 | 45,284 |
+| Peak maircd RSS (KiB) | 37,300 | 39,104 | 49,680 |
+| Peak mairc RSS (KiB) | 140,600 | 112,008 | 102,192 |
+| Peak net RSS (KiB) | 15,816 | 15,652 | 15,892 |
+| Peak spoke RSS (KiB) | 41,316 | 41,440 | 41,660 |
+
+The WAL and main files are sampled sums across all three hubs. Checkpoints
+can move bytes between them. The concurrent RSS peak sums sampled processes
+at one time. Each role peaks independently, and processes can share resident
+pages. None of these measurements establishes a maximum simultaneous client
+count, a disk quota or the database's write ceiling.
+
+## Earlier baseline without the writer burst
+
+These are synthetic Linux measurements, not deployment qualification or a maximum supported population. The operator attested clean staged revision `688eec3331bac1408f8ee9025d8eac9fc395faf9`; the reports record binary hashes but do not prove which revision produced those binaries. The reports use a loopback SOCKS stand-in and real Noise, not Tor or a wide-area network. No deployment latency, throughput, memory, or capacity targets were supplied, so there is no target pass/fail conclusion.
 
 Each run used three hubs, respectively 100, 1,000, or 10,000 registered agents per hub, eight spokes, 30 repeated samples, seed 42, fault exercises and a 300-second deadline. Registration is not simultaneous active clients. The room exercise used four workers. The host had 12 available CPUs and 48,169 MiB memory. The safety watchdog limits were 48 processes, 512 MiB aggregate RSS and load of 1.5 per CPU; no sampled crossing was reported. All runs completed and cleaned up, with no missed snapshots. Peak processes were 31, 29 and 26; peak load per CPU was 0.883504, 1.014771 and 1.102132. Elapsed times were 101.659, 104.143 and 117.185 seconds.
 
@@ -55,11 +160,11 @@ for size in 100 1000 10000; do
   python3 -B -m scripts.federation.measure \
     --mairc "$stage/mairc" --maircd "$stage/maircd" --mairc-net "$stage/mairc-net" \
     --agents "$size" --readers "$size" --seed 42 --samples 30 --spokes 8 \
-    --faults --seconds 300 > "$out/$size.json"
+    --faults --contention --seconds 300 > "$out/$size.json"
 done
 python3 -B -m scripts.federation.report_limits --revision "$revision" \
   "$out/100.json" "$out/1000.json" "$out/10000.json" > "$out/comparison.json"
 )
 ```
 
-The reporter recomputes nearest-rank quantiles from raw successful samples, validates the reported summaries and matching binary hashes, and prints only allowlisted aggregate fields. It marks incomplete exercises and excludes failed samples from latency percentiles while preserving their counts. Compare the refreshed FULL-sync results separately; do not attribute these baseline observations to it.
+The reporter recomputes nearest-rank quantiles from raw successful samples, validates the reported summaries and matching binary hashes, and prints only allowlisted aggregate fields. It marks incomplete exercises and excludes failed samples from latency percentiles while preserving their counts. The command includes the concurrent writer phase used for the durable queue run. Omit `--contention` only to repeat the earlier workload with four more eligible readers per hub.
