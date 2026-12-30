@@ -148,6 +148,9 @@ async fn handle(router: &routing::Router, stream: &mut platform::Stream) -> Outc
 
 /// Accept bounded local calls while the per-hub workers reconnect independently.
 pub(super) async fn serve(home: &Path) -> Outcome<()> {
+    #[cfg(unix)]
+    let mut listener = platform::Listener::bind(home).await?;
+    #[cfg(windows)]
     let mut listener = platform::Listener::bind(home)?;
     let router = routing::Router::open(home)?;
     let mut calls = tokio::task::JoinSet::new();

@@ -14,6 +14,15 @@ fn reason(value: &Value) -> &'static str {
     }
 }
 
+fn dial_result(
+    state: &Shared,
+    result: Result<tokio::net::TcpStream, transport::DialError>,
+) -> Outcome<tokio::net::TcpStream> {
+    let tor = result.is_ok() || matches!(result, Err(transport::DialError::Refused(_)));
+    state.borrow_mut().tor = tor;
+    result.map_err(|_| if tor { HUB } else { TOR })
+}
+
 async fn online(state: &Shared, profile: &Path, socks: std::net::SocketAddr) -> Outcome<()> {
     let key = identity::load(profile).map_err(|_| HUB)?;
     let (pin, onion, hub) = join::route(profile).map_err(|_| HUB)?;
@@ -22,11 +31,10 @@ async fn online(state: &Shared, profile: &Path, socks: std::net::SocketAddr) -> 
     }
     let (host, port) = onion.rsplit_once(':').ok_or(HUB)?;
     let port = port.parse().map_err(|_| HUB)?;
-    let socket = timeout(crate::LIMIT, transport::dial(socks, host, port))
+    let reply = timeout(crate::LIMIT, transport::dial_classified(socks, host, port))
         .await
-        .map_err(|_| TOR)?
         .map_err(|_| TOR)?;
-    state.borrow_mut().tor = true;
+    let socket = dial_result(state, reply)?;
     socket.set_nodelay(true).map_err(|_| HUB)?;
     let connection = timeout(
         Duration::from_secs(30),
@@ -404,6 +412,22 @@ pub(super) async fn close(state: &Shared, seat: &str, session: &str) -> Outcome<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_refusal_reports_tor_ready_without_a_hub_connection() {
+        let state = State::new("a".repeat(32));
+        let rejected =
+            transport::DialError::Refused(async_socks5::UnsuccessfulReply::Unassigned(0xf4));
+        assert_eq!(dial_result(&state, Err(rejected)).unwrap_err(), HUB);
+        assert!(state.borrow().tor);
+        assert_eq!(state.borrow().status, HUB);
+
+        assert_eq!(
+            dial_result(&state, Err(transport::DialError::Proxy)).unwrap_err(),
+            TOR
+        );
+        assert!(!state.borrow().tor);
+    }
 
     #[test]
     fn polling_rotates_the_first_slot_across_chunk_boundaries_and_shrinking_sets() {

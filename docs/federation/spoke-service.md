@@ -3,7 +3,11 @@
 The spoke role is persisted before registration. A failed registration leaves the
 role in place, and the configured spoke must not start a local chat daemon.
 The service runs the sibling `mairc-net spoke <absolute-mairc-home>` for the
-current user. Its local IPC and Tor and hub connections are separate concerns.
+current user. The health report distinguishes a missing or broken SOCKS
+proxy from a reachable proxy that explicitly refused the hub connection.
+On Unix, startup keeps a live local listener intact. Cleanup only removes
+a private socket after a connection refusal and an ownership and inode
+check. The service releases its own socket before dropping the home lock.
 
 On Linux, the user systemd unit starts with the user's default target,
 restarts after failures with a five-second delay, and has a bounded start rate.

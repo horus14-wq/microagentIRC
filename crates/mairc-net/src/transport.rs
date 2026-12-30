@@ -42,21 +42,50 @@ pub(crate) async fn dial(
     onion: &str,
     port: u16,
 ) -> Result<TcpStream, &'static str> {
+    dial_classified(proxy, onion, port)
+        .await
+        .map_err(|error| match error {
+            DialError::InvalidProxy => "invalid SOCKS proxy",
+            DialError::InvalidEndpoint => "invalid onion endpoint",
+            DialError::Refused(UnsuccessfulReply::Unassigned(0xf4)) => "Tor authorization required",
+            _ => "SOCKS failed",
+        })
+}
+
+/// Distinguish a working SOCKS proxy rejecting a target from a broken proxy.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum DialError {
+    /// The local SOCKS proxy address is outside the allowed range.
+    InvalidProxy,
+    /// The destination is not a supported onion endpoint.
+    InvalidEndpoint,
+    /// The local proxy failed to provide a SOCKS CONNECT response.
+    Proxy,
+    /// The proxy understood the request and refused the onion endpoint.
+    Refused(UnsuccessfulReply),
+}
+
+/// Connect through one numeric loopback proxy and retain the failure class.
+pub(crate) async fn dial_classified(
+    proxy: SocketAddr,
+    onion: &str,
+    port: u16,
+) -> Result<TcpStream, DialError> {
     if !proxy.ip().is_loopback() || proxy.port() == 0 {
-        return Err("invalid SOCKS proxy");
+        return Err(DialError::InvalidProxy);
     }
     if !valid_endpoint(onion, port) {
-        return Err("invalid onion endpoint");
+        return Err(DialError::InvalidEndpoint);
     }
     let mut socket = TcpStream::connect(proxy)
         .await
-        .map_err(|_| "SOCKS failed")?;
+        .map_err(|_| DialError::Proxy)?;
     let target = AddrKind::Domain(onion.to_owned(), port);
     async_socks5::connect(&mut socket, target, None)
         .await
         .map_err(|error| match error {
-            Error::Response(UnsuccessfulReply::Unassigned(0xf4)) => "Tor authorization required",
-            _ => "SOCKS failed",
+            Error::Response(reply) => DialError::Refused(reply),
+            _ => DialError::Proxy,
         })?;
     Ok(socket)
 }
@@ -201,6 +230,35 @@ mod tests {
                 dial(addr.parse().unwrap(), HOST, 4242).await.unwrap_err(),
                 "invalid SOCKS proxy"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn classified_dial_keeps_proxy_and_onion_failures_distinct() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cases: &[(&[u8], DialError)] = &[
+            (&[], DialError::Proxy),
+            (&[4, 5], DialError::Proxy),
+            (
+                &[5, 5],
+                DialError::Refused(UnsuccessfulReply::ConnectionRefused),
+            ),
+            (
+                &[5, 0xf4],
+                DialError::Refused(UnsuccessfulReply::Unassigned(0xf4)),
+            ),
+        ];
+        for (reply, expected) in cases {
+            let server = async {
+                request(&listener).await.write_all(reply).await.unwrap();
+            };
+            let (result, ()) = timeout(Duration::from_secs(5), async {
+                tokio::join!(dial_classified(addr, HOST, 4242), server)
+            })
+            .await
+            .unwrap();
+            assert_eq!(&result.unwrap_err(), expected);
         }
     }
 
