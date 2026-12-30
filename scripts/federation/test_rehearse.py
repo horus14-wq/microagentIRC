@@ -1,5 +1,7 @@
 """Exercise upgrade rehearsal guards using synthetic files and no processes."""
 
+from contextlib import redirect_stdout
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -69,7 +71,8 @@ class RehearsalGuards(unittest.TestCase):
         valid = receipt(sha, tree)
         rehearse.check_receipt(valid, sha, tree)
         for value in ("", valid + valid, valid.replace(sha, "f" * 40),
-                      valid.replace('"command_exit_code": 0', '"command_exit_code": 1')):
+                      valid.replace('"command_exit_code": 0', '"command_exit_code": 1'),
+                      valid.replace('"command_exit_code": 0', '"command_exit_code": 1, "command_exit_code": 0')):
             with self.subTest(value=value[:20]), self.assertRaises(rehearse.Refusal):
                 rehearse.check_receipt(value, sha, tree)
 
@@ -91,9 +94,78 @@ class RehearsalGuards(unittest.TestCase):
             rehearse.unpack(link, self.root / "link-out", {"mairc"})
         self.assertFalse((self.root.parent / "mairc").exists())
 
+    def test_prior_archive_refuses_wrong_or_missing_pin_before_starting_children(self):
+        """A differently packaged version-equivalent fixture must fail before extraction or Git."""
+        expected = self.root / "expected.tar.gz"
+        substitute = self.root / "substitute.tar.gz"
+        archive(expected, ["release/mairc"])
+        archive(substitute, ["release/mairc"])
+        pin = rehearse.digest(expected)
+        self.assertNotEqual(pin, rehearse.digest(substitute))
+        args = ["rehearse.py", "--candidate-archive", str(expected), "--prior-archive", str(substitute),
+                "--source", str(self.root), "--sha", "a" * 40, "--rch-stderr", str(self.root / "receipt")]
+        output = io.StringIO()
+        with patch.object(rehearse.subprocess, "run", side_effect=AssertionError("child")) as child, \
+                patch.object(rehearse.tarfile, "open", side_effect=AssertionError("extract")) as extract:
+            with patch.object(sys, "argv", args + ["--prior-archive-sha256", pin]), redirect_stdout(output):
+                self.assertEqual(rehearse.main(), 1)
+            with patch.object(sys, "argv", args), patch.object(sys, "stderr", io.StringIO()), \
+                    self.assertRaises(SystemExit) as missing:
+                rehearse.main()
+            self.assertEqual(missing.exception.code, 2)
+            child.assert_not_called()
+            extract.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue())["result"], "failed")
+        self.assertNotIn(str(self.root), output.getvalue())
+
+    def test_prior_archive_uses_only_the_verified_copy(self):
+        """Changing the source pathname after checksum validation cannot change extraction."""
+        original = self.root / "original.tar.gz"
+        replacement = self.root / "replacement.tar.gz"
+        archive(original, ["stable/mairc"])
+        archive(replacement, ["other/mairc"])
+        pin = rehearse.digest(original)
+        open_tar = tarfile.open
+
+        def replace_and_open(*args, **kwargs):
+            replacement.replace(original)
+            return open_tar(*args, **kwargs)
+
+        with patch.object(rehearse.tarfile, "open", side_effect=replace_and_open):
+            binary = rehearse.unpack_prior(original, self.root / "prior", pin)
+        self.assertEqual(binary.read_bytes(), b"fixture stable/mairc")
+        self.assertNotEqual(rehearse.digest(original), pin)
+
+    def test_success_reports_the_verified_prior_archive_and_its_executable(self):
+        """Keep the candidate digests and attach precise prior release provenance."""
+        prior = self.root / "prior.tar.gz"
+        candidate = self.root / "candidate.tar.gz"
+        log = self.root / "receipt.log"
+        sha, tree = "a" * 40, "b" * 40
+        archive(prior, ["stable/mairc"])
+        archive(candidate, ["release/mairc", "release/maircd", "release/mairc-net"])
+        log.write_text(receipt(sha, tree))
+        pin = rehearse.digest(prior)
+        args = ["rehearse.py", "--candidate-archive", str(candidate), "--prior-archive", str(prior),
+                "--prior-archive-sha256", pin, "--source", str(self.root), "--sha", sha,
+                "--rch-stderr", str(log)]
+        output = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(output), \
+                patch.object(rehearse, "source_tree", return_value=tree), \
+                patch.object(rehearse, "verify_content"), patch.object(rehearse, "run_profiles") as exercise:
+            self.assertEqual(rehearse.main(), 0)
+            exercise.assert_awaited_once()
+        report = json.loads(output.getvalue())
+        self.assertEqual(report, {
+            "result": "passed", "candidate_sha": sha,
+            "binary_sha256": {name: hashlib.sha256(f"fixture release/{name}".encode()).hexdigest()
+                              for name in ("mairc", "maircd", "mairc-net")},
+            "prior": {"archive_sha256": pin,
+                      "binary_sha256": hashlib.sha256(b"fixture stable/mairc").hexdigest()},
+        })
+
     def test_source_blobs_detect_added_changed_and_executable_files(self):
         """Compare complete receipt contents against one synthetic batched Git response."""
-        import hashlib
         raw = b"abc"
         oid = b"a" * 40
         listing = b"100644 blob " + oid + b"\tfile.txt\0"

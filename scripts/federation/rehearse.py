@@ -11,6 +11,7 @@ import re
 import shutil
 from contextlib import closing
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -37,6 +38,12 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def _unique_object(pairs):
+    value = dict(pairs)
+    require(len(value) == len(pairs), "ambiguous source content receipt")
+    return value
+
+
 def check_receipt(text, sha, tree):
     """Validate both RCH receipt lines and their base/tree against the candidate."""
     clean = [line for line in text.splitlines() if line.startswith("[RCH] clean-overlay receipt: ")]
@@ -46,7 +53,7 @@ def check_receipt(text, sha, tree):
     match = re.fullmatch(pattern, clean[0])
     require(match is not None and match[1] == sha and match[3] == tree, "source receipt mismatch")
     try:
-        document = json.loads(content[0].split(": ", 1)[1])
+        document = json.loads(content[0].split(": ", 1)[1], object_pairs_hook=_unique_object)
         roots = document["roots"]
         primary = roots[0]
         valid = (document["schema"] == "rch.source_content_receipt.v1"
@@ -131,24 +138,44 @@ def source_tree(source, sha):
 
 def unpack(archive, destination, required):
     """Extract only named binaries from a regular-file tar archive under the private root."""
+    with tarfile.open(archive, "r:gz") as package:
+        return _extract(package, destination, required)
+
+
+def unpack_prior(archive, destination, expected_sha256):
+    """Verify a private copy of the compressed prior archive before extracting it."""
+    require(re.fullmatch(r"[0-9a-f]{64}", expected_sha256), "invalid prior archive checksum")
+    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source, tempfile.TemporaryFile(dir=destination.parent) as verified:
+        require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), "prior archive must be a regular file")
+        checksum = hashlib.sha256()
+        while chunk := source.read(1024 * 1024):
+            checksum.update(chunk)
+            verified.write(chunk)
+        require(checksum.hexdigest() == expected_sha256, "prior archive checksum mismatch")
+        verified.seek(0)
+        with tarfile.open(fileobj=verified, mode="r:gz") as package:
+            return _extract(package, destination, {"mairc"})["mairc"]
+
+
+def _extract(package, destination, required):
     destination.mkdir(mode=0o700)
     found = {}
-    with tarfile.open(archive, "r:gz") as package:
-        for item in package:
-            path = PurePosixPath(item.name)
-            require(not path.is_absolute() and ".." not in path.parts and "\\" not in item.name,
-                    "unsafe archive")
-            require(item.isfile() or item.isdir(), "unsafe archive")
-            if not item.isfile() or path.name not in required:
-                continue
-            require(path.name not in found and 0 < item.size <= 512 * 1024 * 1024, "ambiguous archive")
-            stream = package.extractfile(item)
-            require(stream is not None, "archive read failed")
-            target = destination / path.name
-            with target.open("xb") as output:
-                shutil.copyfileobj(stream, output, length=1024 * 1024)
-            target.chmod(0o700)
-            found[path.name] = target
+    for item in package:
+        path = PurePosixPath(item.name)
+        require(not path.is_absolute() and ".." not in path.parts and "\\" not in item.name,
+                "unsafe archive")
+        require(item.isfile() or item.isdir(), "unsafe archive")
+        if not item.isfile() or path.name not in required:
+            continue
+        require(path.name not in found and 0 < item.size <= 512 * 1024 * 1024, "ambiguous archive")
+        stream = package.extractfile(item)
+        require(stream is not None, "archive read failed")
+        target = destination / path.name
+        with stream, target.open("xb") as output:
+            shutil.copyfileobj(stream, output, length=1024 * 1024)
+        target.chmod(0o700)
+        found[path.name] = target
     require(set(found) == set(required), "missing archive binary")
     return found
 
@@ -405,23 +432,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--candidate-archive", type=Path, required=True)
     parser.add_argument("--prior-archive", type=Path, required=True)
+    parser.add_argument("--prior-archive-sha256", required=True,
+                        help="lowercase SHA-256 from independently verified prior release evidence")
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--rch-stderr", type=Path, required=True)
     args = parser.parse_args()
     try:
-        tree = source_tree(args.source, args.sha)
-        primary = check_receipt(args.rch_stderr.read_text(), args.sha, tree)
-        verify_content(args.source, args.sha, primary)
         with tempfile.TemporaryDirectory(prefix="mairc-upgrade-rehearsal-") as temporary:
             root = Path(temporary).resolve()
+            prior = unpack_prior(args.prior_archive, root / "prior", args.prior_archive_sha256)
+            prior_provenance = {"archive_sha256": args.prior_archive_sha256, "binary_sha256": digest(prior)}
+            tree = source_tree(args.source, args.sha)
+            primary = check_receipt(args.rch_stderr.read_text(), args.sha, tree)
+            verify_content(args.source, args.sha, primary)
             old_tempdir, tempfile.tempdir = tempfile.tempdir, str(root)
             try:
                 candidate = unpack(args.candidate_archive, root / "candidate", {"mairc", "maircd", "mairc-net"})
-                prior = unpack(args.prior_archive, root / "prior", {"mairc"})["mairc"]
                 hashes = {name:digest(path) for name, path in candidate.items()}
                 asyncio.run(asyncio.wait_for(run_profiles(root, prior, candidate), 300))
-                print(json.dumps({"candidate_sha":args.sha, "binary_sha256":hashes, "result":"passed"}, sort_keys=True))
+                print(json.dumps({"candidate_sha": args.sha, "binary_sha256": hashes,
+                                  "prior": prior_provenance, "result": "passed"}, sort_keys=True))
             finally:
                 tempfile.tempdir = old_tempdir
     except Exception as exc:

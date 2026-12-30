@@ -89,6 +89,23 @@ class Retirement(unittest.TestCase):
         self.assertEqual(report["targets"], {})
         self.assertIs(report["actions_performed"], False)
 
+    def test_rehearsal_prior_provenance_is_validated_and_covered_by_the_review(self):
+        """Accept a pinned rehearsal while retaining the old path after any unreviewed change."""
+        data, approval = _fixture()
+        report = data["rehearsal"]["report"]
+        report["prior"] = {"archive_sha256": "a" * 64, "binary_sha256": "b" * 64}
+        _, approval_raw, approval_pin = _inputs(data, approval)
+        self.assertEqual(_assess(data, approval)["result"], "permitted_for_operator")
+        for wrong in ({"archive_sha256": "c" * 64}, {"binary_sha256": "d" * 64}):
+            changed = deepcopy(data)
+            changed["rehearsal"]["report"]["prior"].update(wrong)
+            result = gate.assess(_encode(changed), approval_raw, approval_pin, "group1", SHA, NOW)
+            self.assertRetained(result)
+            self.assertEqual(result["reason"], "review_digest_mismatch")
+        for wrong in ({"archive_sha256": "a" * 64}, {"archive_sha256": "wrong", "binary_sha256": "b" * 64}):
+            report["prior"] = wrong
+            self.assertRetained(_assess(data, approval))
+
     def test_only_selected_group_and_named_resources_can_pass(self):
         """A failed unrelated group remains separate even when this group passes."""
         data, approval = _fixture()

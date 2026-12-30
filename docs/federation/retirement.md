@@ -15,7 +15,8 @@ qualifying record. Until a real approved staging run and transition are document
 
 1. Review [cohort eligibility](cutover.md) and the [clean rehearsal](upgrade-rehearsal.md).
    Verify the clean Git commit, source receipt, candidate archive provenance and the digests of
-   all three binaries. Keep both the previous binaries and the original working configuration.
+   all three candidate binaries. Match the prior archive and executable hashes to the reviewed
+   release evidence. Keep both the previous binaries and the original working configuration.
 2. Obtain specific authorization for an actual staging canary. Use the selected binaries,
    configuration and matched conditions with disposable data. Observe join, tools, bindings,
    pending receipts, restart and recovery with the old transport stopped, then restore the
@@ -71,7 +72,7 @@ The evidence document has precisely these six members.
 | Member | Required contents |
 | --- | --- |
 | `cohort` | The complete [assessment input](cutover.md), including its measurement summaries and policy. The selected group must appear once and remain eligible at check time. Other groups confer no authority. |
-| `rehearsal` | `source` and `captured_ms` matching the selected rehearsal, `report` containing the exact successful `rehearse.py` output with candidate SHA and three binary hashes, and `checks` containing `clean_tree`, `clean_overlay`, `no_overlay`, `provenance_verified`. |
+| `rehearsal` | `source` and `captured_ms` matching the selected rehearsal, `report` containing the exact successful `rehearse.py` output with candidate SHA, three candidate binary hashes, and the `prior` archive and executable hashes, and `checks` containing `clean_tree`, `clean_overlay`, `no_overlay`, `provenance_verified`. |
 | `canary` | The observed staging record below with `kind` equal to `observed_staging` and `live_transition` false. |
 | `backup` | Common fields plus `manifest_sha256`, `verified_ms` and `verified` true. |
 | `recovery` | Common fields plus the same `manifest_sha256` and `checks` containing `restore_verified`, `integrity`, `credentials`, `identities`, `receipt_recovery`, `accepted_writes_preserved`, `no_replay`, `prior_path_verified`. |
@@ -82,6 +83,8 @@ and `captured_ms`. Each source identifies the corresponding reviewed record. The
 chronological order is cohort evidence and rehearsal, canary, backup capture, backup verification,
 recovery, old-path stop, transition observations, final retirement approval, check time.
 The CLI uses the system clock. Replaying the check at an earlier time is unavailable.
+
+For a new rehearsal, retain `prior.archive_sha256` and `prior.binary_sha256` in the reviewed report. An older report with the three original fields remains readable. Before approving one, verify the prior archive and executable digests in the corresponding independent evidence. The review digest covers the complete evidence file, including any prior hashes in the report.
 
 Both observed records require the common fields, `kind`, `live_transition`, `result` equal to
 `passed`, `operator_approval` true, `approval_source`, `conditions` matching the selected Tor
