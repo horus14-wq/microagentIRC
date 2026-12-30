@@ -46,6 +46,13 @@ def _exercise_network(binary, home, env):
     peer = created.stdout.strip()
     if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{1,128}", peer):
         raise ValueError("invalid networking identity")
+    if os.name == "nt":
+        loaded = subprocess.run(
+            [binary, "peer", profile], cwd=home, env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, encoding="utf-8", timeout=20, check=True,
+        )
+        if loaded.stdout.strip() != peer or loaded.stderr:
+            raise ValueError("networking identity changed on reload")
     result = subprocess.run(
         [binary, "hub", profile, "127.0.0.1:0", "127.0.0.1:1"],
         cwd=home, env=env, input="", capture_output=True, encoding="utf-8", timeout=20, check=True,
@@ -113,6 +120,10 @@ def verify(binary, expected, bundle=False):
                 raise ValueError(f"{executable.name} version differs from tag")
         if bundle:
             _exercise_network(network_binary, home, env)
+            if os.name == "nt":
+                from test_windows_spoke import verify as verify_windows_spoke
+
+                verify_windows_spoke(binary)
 
         clients = ["--only", "codex,gemini"]
         run(binary, "install", *clients, "--dry-run", "--yes")

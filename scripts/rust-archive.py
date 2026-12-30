@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -51,9 +52,16 @@ def archive(binary, platform, architecture, licenses, output, native):
                 for member, path in files.items():
                     bundle.write(path, member)
         else:
+            def tar_metadata(info):
+                # Windows chmod cannot represent an executable mode for the
+                # extensionless Unix programs in cross-target archives.
+                if os.name == "nt" and info.name in BINARIES:
+                    info.mode = 0o755
+                return info
+
             with tarfile.open(candidate, "w:gz") as bundle:
                 for member, path in files.items():
-                    bundle.add(path, member, recursive=False)
+                    bundle.add(path, member, recursive=False, filter=tar_metadata)
         subprocess.run([sys.executable, ROOT / "scripts/check-release-assets.py",
                         "--archive", candidate], check=True)
         if windows:

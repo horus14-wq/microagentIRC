@@ -455,8 +455,11 @@ mod tests {
     #[test]
     fn approval_is_bound_to_both_keys_and_survives_retry() {
         let parent = tempfile::tempdir().unwrap();
-        let first = parent.path().join("first");
-        let second = parent.path().join("second");
+        // macOS temporary directories often begin with /var, a symlink.
+        // Resolve the disposable parent, keeping production no-follow checks.
+        let root = parent.path().canonicalize().unwrap();
+        let first = root.join("first");
+        let second = root.join("second");
         let first_request: Request =
             serde_json::from_str(&request(&first, "desk 1").unwrap()).unwrap();
         let second_request: Request =
@@ -531,7 +534,7 @@ mod tests {
     #[test]
     fn malformed_limits_and_labels_are_rejected() {
         let parent = tempfile::tempdir().unwrap();
-        let profile = parent.path().join("profile");
+        let profile = parent.path().canonicalize().unwrap().join("profile");
         assert!(request(&profile, "bad\nlabel").is_err());
         assert!(request(&profile, &"a".repeat(41)).is_err());
         request(&profile, "").unwrap();

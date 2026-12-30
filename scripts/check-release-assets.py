@@ -38,6 +38,23 @@ def checksum_entries(path):
     return entries
 
 
+def _windows_machine(archive, name, arch):
+    # ARM64 Windows can run x64 programs under emulation. Check the PE
+    # signature and COFF machine field on each sibling before native smoke.
+    machine = {"amd64": 0x8664, "arm64": 0xAA64}[arch]
+    with archive.open(name) as source:
+        dos = source.read(64)
+        offset = int.from_bytes(dos[60:64], "little")
+        if len(dos) != 64 or dos[:2] != b"MZ" or not 64 <= offset <= 1_048_576:
+            raise ValueError(f"invalid Windows executable header in {name}")
+        source.read(offset - 64)
+        header = source.read(26)
+        if (len(header) != 26 or header[:4] != b"PE\x00\x00"
+                or int.from_bytes(header[4:6], "little") != machine
+                or header[24:26] != b"\x0b\x02"):
+            raise ValueError(f"expected {arch} PE32+ executable in {name}")
+
+
 def check_archive(path):
     """Require exactly the named regular files and all three nonempty executables."""
     match = ARCHIVE_NAME.fullmatch(path.name)
@@ -54,6 +71,10 @@ def check_archive(path):
                 kind = stat.S_IFMT(member.external_attr >> 16)
                 if member.is_dir() or kind not in (0, stat.S_IFREG) or member.file_size == 0:
                     raise ValueError(f"invalid ZIP member {member.filename} in {path.name}")
+            if len(names) != len(expected) or set(names) != expected:
+                raise ValueError(f"missing, duplicate or unexpected member in {path.name}")
+            for name in sorted(executables):
+                _windows_machine(archive, name, match[2])
             bad = archive.testzip()
             if bad:
                 raise ValueError(f"corrupt ZIP member {bad} in {path.name}")
