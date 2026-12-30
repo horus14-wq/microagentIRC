@@ -53,3 +53,10 @@ previously approved key received `0xF5`. No shared Tor process was restarted.
 
 The observed denials apply after the verified restart. A reload acknowledgment
 alone does not establish revocation.
+
+A second online run with the same isolated Linux Tor package and
+`mairc-net` from `1f96b6a194fc93a7bec6e98ca4f34788fefd35ff`
+also passed. It checked both reload acknowledgments, the loaded client
+entry, authorized access and unauthorized denial, then final-client
+shutdown and denial of both probes after guard restart. The smoke test
+did not contact an operator's Tor service.
