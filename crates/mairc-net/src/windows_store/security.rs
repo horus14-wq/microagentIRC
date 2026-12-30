@@ -36,6 +36,10 @@ use windows_sys::Win32::{
 
 use super::denied;
 
+// OWNER RIGHTS is an ACE trustee referring to the object's current owner.
+// It is never evidence of actual ownership or a private descriptor.
+const OWNER_RIGHTS: &str = "S-1-3-4";
+
 struct Local(*mut c_void);
 
 impl Drop for Local {
@@ -238,6 +242,7 @@ impl User {
     }
 
     // SAFETY: header must point to an ACE obtained from GetAce on a live validated ACL.
+    // The enclosing descriptor's actual owner must already have passed check().
     unsafe fn check_ace(&self, header: *const ACE_HEADER, private: bool) -> io::Result<()> {
         // SAFETY: Read only the common header until the ACE type and size are checked.
         let header_value = unsafe { *header };
@@ -273,8 +278,11 @@ impl User {
             | FILE_WRITE_EA
             | GENERIC_WRITE
             | GENERIC_ALL;
+        // CPython v3.12.10 Modules/posixmodule.c:5031 grants OW full
+        // access on mode-0700 temp directories. On an ancestor, check()
+        // already verified who that trustee denotes on this exact handle.
         if (private && (flags != 0 || mask != FILE_ALL_ACCESS || sid != self.sid))
-            || (!private && mask & REDIRECT != 0 && !self.trusted(&sid))
+            || (!private && mask & REDIRECT != 0 && sid != OWNER_RIGHTS && !self.trusted(&sid))
         {
             return Err(denied());
         }
@@ -289,10 +297,8 @@ mod tests {
     use std::{os::windows::ffi::OsStrExt, path::Path};
     use windows_sys::Win32::Security::{PROTECTED_DACL_SECURITY_INFORMATION, SetFileSecurityW};
 
-    fn expose(path: &Path, mask: &str) {
-        let user = User::current().unwrap();
-        let descriptor =
-            Local::from_sddl(&format!("D:P(A;;FA;;;{})(A;;{mask};;;WD)", user.sid)).unwrap();
+    fn set_dacl(path: &Path, sddl: &str) {
+        let descriptor = Local::from_sddl(sddl).unwrap();
         let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: Both buffers outlive the call on this disposable fixture.
         assert_ne!(
@@ -305,6 +311,57 @@ mod tests {
             },
             0
         );
+    }
+
+    fn expose(path: &Path, mask: &str) {
+        let user = User::current().unwrap();
+        set_dacl(path, &format!("D:P(A;;FA;;;{})(A;;{mask};;;WD)", user.sid));
+    }
+
+    #[test]
+    fn python_temp_owner_rights_require_a_trusted_ancestor_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("python-temp");
+        let profile = parent.join("network");
+        ensure_directory(&parent).unwrap();
+        let dir = open_directory(&parent).unwrap();
+        set_dacl(
+            &parent,
+            "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)",
+        );
+        let mut user = User::current().unwrap();
+        assert!(!user.trusted(OWNER_RIGHTS));
+        user.ancestor(dir.as_handle()).unwrap();
+        assert!(open_directory(&parent).is_err());
+        ensure_directory(&profile).unwrap();
+        replace(&profile, "key", b"first").unwrap();
+        assert_eq!(read(&profile, "key", 8).unwrap(), b"first");
+
+        // Model a different caller without assigning a foreign owner, which
+        // would require elevated privileges. Only the owner check can fail.
+        user.sid = "S-1-5-21-1-2-3-1234".into();
+        assert!(user.ancestor(dir.as_handle()).is_err());
+
+        // OW must not exempt any other trustee on the same ancestor.
+        set_dacl(
+            &parent,
+            "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)(A;;0x40;;;WD)",
+        );
+        assert!(open_directory(&profile).is_err());
+    }
+
+    #[test]
+    fn owner_rights_never_substitute_for_a_private_file_or_directory_ace() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().join("network");
+        ensure_directory(&profile).unwrap();
+        replace(&profile, "key", b"first").unwrap();
+        set_dacl(&profile.join("key"), "D:P(A;;FA;;;OW)");
+        assert!(read(&profile, "key", 8).is_err());
+        assert!(replace(&profile, "key", b"next").is_err());
+        set_dacl(&profile, "D:P(A;;FA;;;OW)");
+        assert!(open_directory(&profile).is_err());
+        assert!(ensure_directory(&profile).is_err());
     }
 
     #[test]
