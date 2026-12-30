@@ -78,7 +78,7 @@ pub(crate) fn request(profile: &Path, label: &str) -> Result<String, &'static st
     if !label_ok(label) {
         return Err(ERROR);
     }
-    #[cfg(windows)]
+    #[cfg(any(unix, windows))]
     platform::check_pending(profile)?;
     let identity = crate::identity::init(profile)?;
     let secret = StaticSecret::from(private_key(profile, true)?);
@@ -256,30 +256,65 @@ mod platform {
         path::{Component, Path},
     };
 
-    fn directory(path: &Path) -> Result<File, &'static str> {
+    fn optional_directory(path: &Path) -> Result<Option<File>, &'static str> {
         if !path.is_absolute() {
             return Err(ERROR);
         }
         let mut dir = File::open("/").map_err(|_| ERROR)?;
-        for part in path.components().skip(1) {
+        let parts: Vec<_> = path.components().collect();
+        if parts.len() < 2 {
+            return Err(ERROR);
+        }
+        for (index, part) in parts.iter().enumerate().skip(1) {
             let Component::Normal(name) = part else {
                 return Err(ERROR);
             };
-            dir = File::from(
-                openat(
-                    &dir,
-                    name,
-                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )
-                .map_err(|_| ERROR)?,
-            );
+            dir = match openat(
+                &dir,
+                *name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) {
+                Ok(fd) => File::from(fd),
+                Err(Errno::NOENT) if index + 1 == parts.len() => return Ok(None),
+                Err(_) => return Err(ERROR),
+            };
         }
         let meta = dir.metadata().map_err(|_| ERROR)?;
         if !meta.is_dir() || meta.mode() & 0o7777 != 0o700 || meta.uid() != geteuid().as_raw() {
             return Err(ERROR);
         }
-        Ok(dir)
+        Ok(Some(dir))
+    }
+
+    fn directory(path: &Path) -> Result<File, &'static str> {
+        optional_directory(path)?.ok_or(ERROR)
+    }
+
+    // Enrollment is serialized by the caller's exclusive profile ownership.
+    // A missing profile is a new enrollment; an existing malformed entry is
+    // never treated as absent. Preserve both keys once an approval is bound.
+    pub(super) fn check_pending(profile: &Path) -> Result<(), &'static str> {
+        let Some(dir) = optional_directory(profile)? else {
+            return Ok(());
+        };
+        let exists = |name| match openat(
+            &dir,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(_) => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
+            Err(_) => Err(ERROR),
+        };
+        if exists("approval.json")? {
+            super::route(profile)?;
+        } else if exists("tor-client.key")? {
+            read_at(&dir, "tor-client.key", 32)?;
+            crate::identity::load(profile)?;
+        }
+        Ok(())
     }
 
     fn read_at(dir: &File, name: &str, limit: usize) -> Result<Vec<u8>, &'static str> {
@@ -496,11 +531,14 @@ mod tests {
         assert_eq!(route(&first).unwrap(), expected);
     }
 
-    #[cfg(windows)]
     #[test]
     fn missing_bound_keys_are_never_regenerated_by_a_request() {
         let parent = tempfile::tempdir().unwrap();
-        let profile = parent.path().join("profile");
+        #[cfg(unix)]
+        let root = parent.path().canonicalize().unwrap();
+        #[cfg(windows)]
+        let root = parent.path().to_path_buf();
+        let profile = root.join("profile");
         let pending: Request = serde_json::from_str(&request(&profile, "").unwrap()).unwrap();
         let approval = Approval {
             v: 1,
@@ -508,7 +546,7 @@ mod tests {
             auth: pending.auth,
             hub: "a".repeat(32),
             onion: format!("{}.onion:4278", "a".repeat(56)),
-            pin: crate::identity::init(&parent.path().join("second"))
+            pin: crate::identity::init(&root.join("second"))
                 .unwrap()
                 .public()
                 .to_peer_id()
@@ -521,14 +559,39 @@ mod tests {
         for name in ["identity.key", "tor-client.key"] {
             let key = profile.join(name);
             let backup = profile.join("held");
+            let approval_before = std::fs::read(profile.join("approval.json")).unwrap();
+            let original_key = std::fs::read(&key).unwrap();
             std::fs::rename(&key, &backup).unwrap();
             assert!(request(&profile, "").is_err());
             assert!(approve(&profile, &line, 10_000).is_err());
             assert!(route(&profile).is_err());
             assert!(!key.exists());
+            assert_eq!(std::fs::read(&backup).unwrap(), original_key);
+            assert_eq!(
+                std::fs::read(profile.join("approval.json")).unwrap(),
+                approval_before
+            );
             std::fs::rename(backup, key).unwrap();
             route(&profile).unwrap();
         }
+    }
+
+    #[test]
+    fn missing_identity_in_pending_request_is_not_replaced() {
+        let parent = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let root = parent.path().canonicalize().unwrap();
+        #[cfg(windows)]
+        let root = parent.path().to_path_buf();
+        let profile = root.join("profile");
+        request(&profile, "").unwrap();
+        let key = profile.join("identity.key");
+        let backup = profile.join("held");
+        std::fs::rename(&key, &backup).unwrap();
+        assert!(request(&profile, "").is_err());
+        assert!(!key.exists());
+        std::fs::rename(backup, key).unwrap();
+        request(&profile, "").unwrap();
     }
 
     #[test]
@@ -541,5 +604,19 @@ mod tests {
         assert!(approve(&profile, b"{\"v\":1,\"v\":1}\n", 1).is_err());
         assert!(approve(&profile, &vec![b'x'; LIMIT + 1], 1).is_err());
         assert!(approve(&profile, b"{}", 1).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn request_rejects_a_symlinked_profile_ancestor() {
+        use std::os::unix::fs::symlink;
+
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap();
+        let alias = root.join("alias");
+        symlink(&root, &alias).unwrap();
+        assert!(request(&alias.join("profile"), "").is_err());
+        assert!(!root.join("profile").exists());
+        assert!(request(&root.join("profile"), "").is_ok());
     }
 }
