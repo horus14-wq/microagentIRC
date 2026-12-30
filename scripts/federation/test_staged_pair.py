@@ -32,6 +32,8 @@ async def stop_checked(hub):
 
 async def validate(root, hubs, net, proxy, host):
     """Check migrated local state, pairing, replay and recovered spoke identity."""
+    if not __debug__:
+        raise RuntimeError("staged validation requires enabled assertions")
     a, b = hubs
     for hub in hubs:
         under(root, hub.world.home)
@@ -47,10 +49,11 @@ async def validate(root, hubs, net, proxy, host):
     alice = await a.agent("alice", "Alice", "#all #work")
     bob = await b.agent("bob", "Bob")
     local_bob = await a.agent("bob", "Bob")
-    before = await asyncio.to_thread(local_bob.ok, "irc_read")
-    assert "pending before migration" in before
-    assert "pending before migration" not in await asyncio.to_thread(local_bob.ok, "irc_read")
-    assert "hook before migration" in await a.hook("carol")
+    for recipient in (local_bob, bob):
+        before = await asyncio.to_thread(recipient.ok, "irc_read")
+        assert before.count("pending before migration") == 1
+        assert "pending before migration" not in await asyncio.to_thread(recipient.ok, "irc_read")
+    assert (await a.hook("carol")).count("hook before migration") == 1
     local_room = await asyncio.to_thread(alice.ok, "irc_who", {"prefix":"#work"})
     remote_room = await asyncio.to_thread(bob.ok, "irc_who", {"prefix":"#work"})
     assert "room on a" in local_room and "room on b" not in local_room
@@ -65,13 +68,16 @@ async def validate(root, hubs, net, proxy, host):
         line = await wait_for(lambda: asyncio.to_thread(receiver.ok, "irc_read"),
                               lambda value: "after migration" in value, "post-migration delivery")
         assert line.count("after migration") == 1 and remote_hub.hub["handle"] in line
+        assert "after migration" not in await asyncio.to_thread(receiver.ok, "irc_read")
     b_alice = await b.agent("alice", "Alice", "#all #work")
     sent = await asyncio.to_thread(b_alice.ok, "irc_send", {"to":"Bob@peer", "text":"reverse after migration"})
     assert re.fullmatch(r"queued [0-9a-f]{32}", sent)
     await wait_for(lambda: asyncio.to_thread(b_alice.ok, "irc_dm_status", {"id":sent[7:]}),
                    lambda value: value == "accepted", "reverse acceptance")
-    await wait_for(lambda: asyncio.to_thread(local_bob.ok, "irc_read"),
-                   lambda value: "reverse after migration" in value, "reverse delivery")
+    line = await wait_for(lambda: asyncio.to_thread(local_bob.ok, "irc_read"),
+                          lambda value: "reverse after migration" in value, "reverse delivery")
+    assert line.count("reverse after migration") == 1 and b.hub["handle"] in line
+    assert "reverse after migration" not in await asyncio.to_thread(local_bob.ok, "irc_read")
 
     # Suppress a real response after the remote transaction committed.
     await stop_checked(a)
@@ -81,8 +87,9 @@ async def validate(root, hubs, net, proxy, host):
     alice = await a.agent("alice", "Alice", "#all #work")
     sent = await asyncio.to_thread(alice.ok, "irc_send", {"to":"Bob@peer", "text":"replayed after migration"})
     assert re.fullmatch(r"queued [0-9a-f]{32}", sent)
-    await wait_for(lambda: asyncio.to_thread(bob.ok, "irc_read"),
-                   lambda value: "replayed after migration" in value, "first delivery")
+    line = await wait_for(lambda: asyncio.to_thread(bob.ok, "irc_read"),
+                          lambda value: "replayed after migration" in value, "first delivery")
+    assert line.count("replayed after migration") == 1 and a.hub["handle"] in line
     await wait_for(lambda: asyncio.to_thread(dropped.exists), bool, "dropped acknowledgment")
     await asyncio.gather(stop_checked(a), stop_checked(b))
     release.touch(mode=0o600)
@@ -112,6 +119,7 @@ async def validate(root, hubs, net, proxy, host):
     await a.admin("configure_endpoint", onion=host("a") + ":4278", pin=a.peer)
     spoke = Spoke(root, a.world.bins.cli, original_net, a.proxy)
     try:
+        under(root, spoke.world.home)
         code, data = await command(original_net, ["join-request", spoke.profile, "rehearsal"], spoke.env, spoke.world.work)
         assert code == 0
         request = json.loads(data)
@@ -145,8 +153,10 @@ async def validate(root, hubs, net, proxy, host):
         await spoke.stop()
         await spoke.start()
         client = await spoke.agent("carol", "Carol")
-        await wait_for(lambda: asyncio.to_thread(client.ok, "irc_read"),
-                       lambda text: "pending at recovery" in text, "recovered pending delivery")
+        line = await wait_for(lambda: asyncio.to_thread(client.ok, "irc_read"),
+                              lambda text: "pending at recovery" in text, "recovered pending delivery")
+        assert line.count("pending at recovery") == 1
+        assert "pending at recovery" not in await asyncio.to_thread(client.ok, "irc_read")
         assert not (spoke.world.home / "mairc.db").exists()
     finally:
         await spoke.stop()
