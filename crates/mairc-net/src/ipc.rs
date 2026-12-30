@@ -535,9 +535,48 @@ fn pipes() -> bool {
         .all(|stat| stat.is_ok_and(|s| FileType::from_raw_mode(s.st_mode) == FileType::Fifo))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn controller_pipe(handle: &impl std::os::windows::io::AsHandle) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+        System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
+    };
+
+    let raw = handle.as_handle().as_raw_handle();
+    // Windows reports sockets as FILE_TYPE_PIPE too. Require a local pipe
+    // query to succeed on either end. CreatePipe uses a uniquely named pipe
+    // and stdout can be a write-only handle without FILE_READ_ATTRIBUTES.
+    // The parent authenticates the child by creating both private pipes. A
+    // reported PID identifies the handle type, never the caller's authority.
+    let mut pid = 0;
+    // SAFETY: The caller retains the handle. Both functions write at most
+    // one u32 and do not retain a pointer after returning.
+    unsafe {
+        GetFileType(raw) == FILE_TYPE_PIPE
+            && (GetNamedPipeServerProcessId(raw, &mut pid) != 0
+                || GetNamedPipeClientProcessId(raw, &mut pid) != 0)
+            && pid != 0
+    }
+}
+
+#[cfg(windows)]
+fn pipes() -> bool {
+    controller_pipe(&std::io::stdin()) && controller_pipe(&std::io::stdout())
+}
+
+#[cfg(not(any(unix, windows)))]
 fn pipes() -> bool {
     false
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn controller_requires_two_real_pipe_ends_and_rejects_files() {
+    let (read, write) = std::io::pipe().unwrap();
+    assert!(controller_pipe(&read));
+    assert!(controller_pipe(&write));
+    assert!(!controller_pipe(&tempfile::tempfile().unwrap()));
 }
 
 /// Serve only the inherited controller and a loopback Tor forwarding target.

@@ -34,7 +34,12 @@ share the locked libc clock_gettime binding on Unix for the receiver-local lease
 The Windows build uses GetTickCount64 from the existing windows-sys package. For Windows the networking
 crate also imports the existing pinned windows-sys 0.61.2 directly. The two
 executables share handle-relative NTFS operations, security descriptor checks,
-process tokens, and local pipe support. The client uses GetSystemDirectoryW to
+process tokens and local pipe support. The networking controller rejects files,
+console handles and sockets. It requires a Windows pipe type and a successful
+[pipe process query](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid)
+because [GetFileType](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfiletype)
+also classifies sockets as pipes. The supervisor creates the private handles
+and validates the child separately. The client uses GetSystemDirectoryW to
 resolve the staging supervisor. These target-specific imports add no new registry
 package. Review the Windows import listing for all three executables. The spoke
 supervisor also requires Windows PowerShell and Task Scheduler at runtime.
