@@ -224,7 +224,7 @@ fn service_action(home: &Path, op: &str, selected: Option<&str>) -> Result<(), &
             if !profile.join("approval.json").is_file() {
                 return Err("spoke enrollment incomplete");
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             provision(&options.binary, home, &profile)?;
             crate::create_dirs(&options.service_dir, 0o700)
                 .map_err(|_| "spoke service directory unavailable")?;
@@ -242,7 +242,7 @@ fn service_action(home: &Path, op: &str, selected: Option<&str>) -> Result<(), &
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn provision(binary: &Path, home: &Path, profile: &Path) -> Result<(), &'static str> {
     const ERROR: &str = "Tor authorization unavailable";
     let input = serde_json::json!({"op":"provision", "profile":profile.to_str().ok_or(ERROR)?});

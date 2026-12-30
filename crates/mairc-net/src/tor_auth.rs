@@ -5,14 +5,14 @@ use std::path::Path;
 
 /// Process one bounded operator request. A successful control command does
 /// not prove descriptor publication or revocation. Report restart requirements.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn run(root: &Path) -> Result<(), &'static str> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "runtime unavailable")?;
     let result = runtime.block_on(async {
-        tokio::time::timeout(std::time::Duration::from_secs(15), linux::execute(root))
+        tokio::time::timeout(std::time::Duration::from_secs(15), platform::execute(root))
             .await
             .map_err(|_| "Tor authorization deadline expired; retry")?
     });
@@ -21,15 +21,16 @@ pub(crate) fn run(root: &Path) -> Result<(), &'static str> {
 }
 
 /// Fail closed on systems without the reviewed directory and socket backend.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn run(_root: &Path) -> Result<(), &'static str> {
-    Err("Tor authorization requires Linux")
+    Err("Tor authorization requires Linux or macOS")
 }
 
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod platform {
     use std::fs::File;
     use std::io::{Read, Write};
+    #[cfg(target_os = "linux")]
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Component, Path, PathBuf};
@@ -94,7 +95,13 @@ mod linux {
         Ok(dir)
     }
 
-    fn instance(root: &Path) -> Result<File> {
+    fn trusted_parent(uid: u32, mode: u32, user: u32) -> bool {
+        // A sticky system temporary directory protects the caller's existing
+        // entry. Every child must independently pass the owner check.
+        (uid == user || uid == 0) && (mode & 0o022 == 0 || (uid == 0 && mode & 0o1000 != 0))
+    }
+
+    fn walk(root: &Path, check_parents: bool) -> Result<File> {
         let mut parts = root.components();
         if parts.next() != Some(Component::RootDir) || root.parent().is_none() {
             return Err(PRIVATE);
@@ -104,12 +111,34 @@ mod linux {
             let Component::Normal(name) = part else {
                 return Err(PRIVATE);
             };
+            if check_parents {
+                let m = dir.metadata().map_err(|_| PRIVATE)?;
+                if !trusted_parent(m.uid(), m.mode(), geteuid().as_raw()) {
+                    return Err(PRIVATE);
+                }
+            }
             dir = directory(&dir, name.to_str().ok_or(PRIVATE)?, false)?;
         }
-        let dir = private(dir)?;
+        private(dir)
+    }
+
+    fn instance(root: &Path) -> Result<File> {
+        let dir = walk(root, cfg!(target_os = "macos"))?;
         flock(&dir, FlockOperation::NonBlockingLockExclusive)
             .map_err(|_| "Tor authorization busy")?;
         Ok(dir)
+    }
+
+    // A case-insensitive lookup can match an entry with a different suffix.
+    // Only count a guard, or modify an entry, under its exact reserved name.
+    #[cfg(any(target_os = "macos", test))]
+    fn exact_entry(dir: &File, name: &str) -> Result<()> {
+        for entry in rustix::fs::Dir::read_from(dir).map_err(|_| PRIVATE)? {
+            if entry.map_err(|_| PRIVATE)?.file_name().to_bytes() == name.as_bytes() {
+                return Ok(());
+            }
+        }
+        Err(PRIVATE)
     }
 
     fn read(dir: &File, name: &str) -> Result<Option<Vec<u8>>> {
@@ -123,6 +152,8 @@ mod linux {
             Err(Errno::NOENT) => return Ok(None),
             Err(_) => return Err(PRIVATE),
         };
+        #[cfg(target_os = "macos")]
+        exact_entry(dir, name)?;
         let m = file.metadata().map_err(|_| PRIVATE)?;
         if !m.is_file()
             || m.nlink() != 1
@@ -278,6 +309,28 @@ mod linux {
         Ok(())
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    fn check_endpoint(dir: &File, root: &Path, expected: (u64, u64)) -> Result<()> {
+        // macOS connects by pathname. Rewalk without following symlinks on
+        // either side of connect, before disclosing the control credential.
+        use std::os::unix::fs::FileTypeExt;
+        let current = walk(root, true)?;
+        let a = current.metadata().map_err(|_| PRIVATE)?;
+        let b = dir.metadata().map_err(|_| PRIVATE)?;
+        if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+            return Err(PRIVATE);
+        }
+        let m = std::fs::symlink_metadata(root.join("control")).map_err(|_| PRIVATE)?;
+        if !m.file_type().is_socket()
+            || m.uid() != geteuid().as_raw()
+            || m.mode() & 0o077 != 0
+            || (m.dev(), m.ino()) != expected
+        {
+            return Err(PRIVATE);
+        }
+        Ok(())
+    }
+
     async fn connect(dir: &File, root: &Path, client: bool) -> Result<Control> {
         let stat = statat(dir, "control", AtFlags::SYMLINK_NOFOLLOW).map_err(|_| APPLY)?;
         if FileType::from_raw_mode(stat.st_mode) != FileType::Socket
@@ -289,9 +342,20 @@ mod linux {
         let cookie = read(dir, "cookie")?
             .filter(|c| c.len() == 32)
             .ok_or(PRIVATE)?;
+        #[cfg(target_os = "linux")]
         let socket = UnixStream::connect(format!("/proc/self/fd/{}/control", dir.as_raw_fd()))
             .await
             .map_err(|_| APPLY)?;
+        #[cfg(target_os = "macos")]
+        let socket = {
+            let expected = (stat.st_dev as u64, stat.st_ino);
+            check_endpoint(dir, root, expected)?;
+            let socket = UnixStream::connect(root.join("control"))
+                .await
+                .map_err(|_| APPLY)?;
+            check_endpoint(dir, root, expected)?;
+            socket
+        };
         if socket.peer_cred().map_err(|_| APPLY)?.uid() != geteuid().as_raw() {
             return Err(PRIVATE);
         }
@@ -386,5 +450,69 @@ mod linux {
         }
         acknowledged(&mut control, "SIGNAL RELOAD").await?;
         Ok("reload requested; restart required")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::{
+            fs::{PermissionsExt, symlink},
+            net::UnixListener,
+        };
+
+        #[test]
+        fn guard_name_requires_an_exact_directory_entry() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = File::open(tmp.path()).unwrap();
+            std::fs::write(tmp.path().join("mairc-guard.AUTH"), b"").unwrap();
+            exact_entry(&dir, "mairc-guard.AUTH").unwrap();
+            assert!(exact_entry(&dir, GUARD).is_err());
+        }
+
+        #[test]
+        fn only_trusted_ancestors() {
+            assert!(trusted_parent(0, 0o755, 501));
+            assert!(trusted_parent(0, 0o1777, 501));
+            assert!(trusted_parent(501, 0o700, 501));
+            assert!(!trusted_parent(502, 0o700, 501));
+            assert!(!trusted_parent(501, 0o770, 501));
+            assert!(!trusted_parent(0, 0o777, 501));
+        }
+
+        #[test]
+        fn pathname_connection_rejects_changed_directory_socket_or_link() {
+            let tmp = tempfile::tempdir_in(if cfg!(target_os = "macos") {
+                "/private/tmp"
+            } else {
+                "/tmp"
+            })
+            .unwrap();
+            let root = tmp.path().canonicalize().unwrap().join("a");
+            let make_root = || {
+                std::fs::create_dir(&root).unwrap();
+                std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            };
+            make_root();
+            let dir = walk(&root, true).unwrap();
+            let path = root.join("control");
+            let _listener = UnixListener::bind(&path).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let m = path.metadata().unwrap();
+            let id = (m.dev(), m.ino());
+            check_endpoint(&dir, &root, id).unwrap();
+            assert!(check_endpoint(&dir, &root, (id.0, id.1 ^ 1)).is_err());
+            let old = root.with_file_name("b");
+            std::fs::rename(&root, &old).unwrap();
+            symlink(&old, &root).unwrap();
+            assert!(check_endpoint(&dir, &root, id).is_err());
+            std::fs::remove_file(&root).unwrap();
+            make_root();
+            std::fs::rename(old.join("control"), &path).unwrap();
+            assert!(check_endpoint(&dir, &root, id).is_err());
+            let new_dir = walk(&root, true).unwrap();
+            std::fs::rename(&path, root.join("other")).unwrap();
+            symlink("other", &path).unwrap();
+            assert!(check_endpoint(&new_dir, &root, id).is_err());
+        }
     }
 }

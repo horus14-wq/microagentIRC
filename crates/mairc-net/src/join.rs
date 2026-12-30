@@ -217,7 +217,7 @@ pub(crate) fn route(profile: &Path) -> Result<(PeerId, String, String), &'static
 ///
 /// Only an operator-scoped Tor provisioning path may consume the second value.
 /// Never log or print it. This function does not activate a grant or contact Tor.
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 pub(crate) fn provisioning(profile: &Path) -> Result<(String, String), &'static str> {
     let bytes = platform::read(profile, "approval.json", LIMIT)?;
     let approval: Approval = serde_json::from_slice(&bytes).map_err(|_| ERROR)?;

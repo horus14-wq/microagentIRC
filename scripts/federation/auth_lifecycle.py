@@ -1,4 +1,4 @@
-"""Exercise a staged Linux Tor package and mairc-net using disposable profiles."""
+"""Exercise a staged Linux or macOS Tor package and mairc-net using disposable profiles."""
 
 import argparse
 import json
@@ -283,9 +283,9 @@ def _stop(_signal, _frame):
 
 
 def _run(args):
-    report = {"platform": "linux", "online": args.online, "passed": False, "step": "setup"}
+    report = {"platform": sys.platform, "online": args.online, "passed": False, "step": "setup"}
     try:
-        _require(sys.platform == "linux" and 5 <= args.seconds <= 600)
+        _require(sys.platform in ("linux", "darwin") and 5 <= args.seconds <= 600)
         for key in ("net", "tor"):
             path = getattr(args, key)
             _require(path.is_absolute() and path.is_file() and os.access(path, os.X_OK))

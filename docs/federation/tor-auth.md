@@ -1,6 +1,6 @@
 # Tor client authorization for enrolled machines
 
-This draft covers a dedicated Linux Tor process under the operator's account. It assumes a private instance, an enrolled machine and a separate trusted operator channel. Ordinary local chat requires none of these resources.
+This procedure covers a dedicated Linux or macOS Tor process under the operator's account. It assumes a private instance, an enrolled machine and a separate trusted operator channel. Ordinary local chat requires none of these resources.
 
 ## Prepare a disposable instance
 
@@ -49,4 +49,4 @@ A failed control command may leave the desired file state already durable. Keep 
 
 Run `python3 scripts/test_spoke_tor.py --binary /absolute/path/to/mairc-net` against a staged Linux binary. The fixture creates temporary profiles and simulates a cookie-authenticated Unix control socket. It checks interrupted writes, file modes, application failures, retries and final removal. It does not start Tor.
 
-Live Tor package behavior for this adapter remains unverified until separately staged. Record the OS, package version, matching binary revision, denial and reconnect results, and any session interruption. Windows and macOS have no enabled authorization backend in this draft. No package test result is claimed for either platform.
+Live Tor package behavior for this adapter remains unverified until separately staged. Record the OS, package version, matching binary revision, denial and reconnect results, and any session interruption. See the [macOS checks](macos.md) for the pathname-based adapter and additional prerequisites. Record native results separately for each platform.
