@@ -1,5 +1,49 @@
 # mairc performance
 
+## Federation sizing
+
+Start with the [controlled Linux measurements](federation/capacity-results.md).
+Three hubs were populated with 100, 1,000 and 10,000 registered agents **each**.
+The tests used eight reconnecting spokes and at most 26 concurrent processes.
+The upper point exercises a large directory and room. It gives no assurance
+that a hub can serve 10,000 simultaneous connections.
+
+| Question | What to measure |
+| --- | --- |
+| How fast is an idle hook? | Compare [local and disconnected hook wall time](federation/hook-latency.md) on the same host. Time from posting to visibility separately. |
+| Will the room keep up? | Compare eligible readers per post times posts per second with measured deliveries per second at that size. Track the growing backlog and missed deliveries. |
+| Will writes keep up? | Compare the [single-client and four-writer phases](federation/measurements.md) with message-row growth, response time, database size and WAL peaks. |
+| What happens in an outage? | Measure time to the local queue reply, remote acceptance and first delivery on reconnect. Include refusals, slow peers, retries and expiry. |
+| Should a group switch? | Use the [same-host comparison](federation/spoke-comparison.md) and [current decisions](federation/rollout-status.md). |
+
+For example, one post each second to 1,000 active readers would require
+about 1,000 deliveries each second. In the initial 1,000-agent fixture,
+990 eligible readers took 1.95 s for a single post. A one-second fan-out
+budget would already miss at that point. The [sizing example](federation/sizing.md) gives the offered load. The
+fixture measures a single burst and cannot establish a sustained rate.
+Split independent high-volume rooms across owning hubs and repeat with
+the expected traffic mix before adding another group.
+
+### Backlog and delivery costs
+
+The default pending limits are eight DMs per sender, 128 per peer and 512
+per hub. Only available entries **and** bytes count as headroom. The limits
+on queued payload are 256 KiB per peer and 1 MiB per hub. At a 4 KiB payload
+a peer can hit the byte limit with at most 64 such payloads, before the
+128-entry ceiling. Allow space for database rows, indexes, status, receipts,
+buffers and WAL in addition to queued text.
+
+An immediate `outbound queue full` response has no ID. A successful
+`queued <id>` means the issuing hub committed a row. Check `irc_dm_status`
+before retrying. A receiver may store a message even if its acknowledgment
+is lost. An `unconfirmed` outcome cannot establish non-delivery. The
+[observed timings](federation/paired-hubs.md#repeated-two-network-dms-30-december-2026)
+include status polling. The [operator controls](federation/controls.md)
+describe the 300 s default lifetime, independent ingress credit, bounded
+retry jitter and how shrinking a limit affects existing work. If retries
+consume a busy peer's capacity, slow admission there and check progress
+on healthy peers before raising any limit.
+
 ## Measuring Rust
 
 Measure an optimized build on a quiet development machine. These checks use temporary

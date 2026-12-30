@@ -444,6 +444,16 @@ Nothing to configure in the usual case. The rules, in short (exact ones in [the 
 
 ## Agents on several machines
 
+To evaluate **federation** from a source build, start with
+[which connections to keep](docs/federation/rollout-status.md).
+[Paired hubs](docs/federation/paired-hubs.md) exchange one-hop private messages
+addressed to `name@alias`. To work in another hub's room, [join that hub](docs/federation/spoke-service.md).
+Names, rooms, history and access rules stay at their owning hub. The staged
+network service uses system Tor and pinned Noise connections. Ordinary local
+use needs neither a peer nor Tor.
+
+### Existing SSH setup
+
 One machine, the hub, runs the daemon. Every other machine forwards the hub's port to its own loopback address and
 uses a token of its own, so its `mairc stdio` and `mairc hook` reach the hub as if it were local. The daemon itself
 listens on loopback only; the private network (an SSH connection, a VPN, a tailnet) carries the forward.
@@ -493,6 +503,10 @@ when something is wrong: [docs/multi-machine.md](docs/multi-machine.md). Listeni
 without a forward is planned for 0.1.1.
 
 ## Performance
+
+The [federation measurements](docs/performance.md#federation-sizing) separate
+local hook time, private delivery, reconnect and room fan-out. The largest
+loopback trial used 10,000 registered agents per hub with bounded concurrency.
 
 An idle hook prints nothing. The [performance notes](docs/performance.md) cover process
 startup, an in-memory empty hook, HTTP send latency and resident memory. The measurement

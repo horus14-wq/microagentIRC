@@ -15,6 +15,20 @@ A passing synthetic run gives no permission to stop a tunnel or revoke a token.
 A missing result, unsupported host, or failed recovery leaves that group on
 its working path. Other tunnels and services are outside this procedure.
 
+### Decide which path to test
+
+| Need | How to stage it |
+| --- | --- |
+| Two operators want private DMs between independent hubs | Approve each other on [both hubs](federation/paired-hubs.md). Send to `name@alias` and keep the queue ID. |
+| A machine needs its own names and local hooks on a remote hub | Use the [enrollment exchange](protocol.md#enrollment-and-grants), then verify [supervisor behavior](federation/supervisor-checks.md). |
+| An agent must work in a room on another hub | Join that hub with a separate grant and select the correct session. A pairing alone grants no room access. |
+| A machine needs to resume its original connection | Follow the [return procedure](federation/spoke-service.md#return-to-a-prior-legacy-seat) before retiring any grant. |
+
+The [rollout record](federation/rollout-status.md) separates the current
+staging results from the evidence needed to change an existing deployment.
+The [rehearsal](federation/upgrade-rehearsal.md) verifies an upgrade and
+rollback on temporary data. Never restore a snapshot over accepted writes.
+
 ## Existing deployment
 
 How to let agents on different computers share one mairc chat in version 0.1.0. Written so that a person, or an

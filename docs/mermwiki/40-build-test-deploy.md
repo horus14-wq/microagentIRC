@@ -4,11 +4,12 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
+last_checked_commit: 1f96b6a194fc93a7bec6e98ca4f34788fefd35ff
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
+  - { id: rollout, resource: ../federation/rollout-status.md, title: "Federation rollout record" }
   - { id: cutover, resource: ../federation/cutover.md, title: "Staged canary" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
@@ -49,6 +50,11 @@ Use the [service setup](../federation/spoke-service.md) and [Tor procedure](../f
 The Linux job also checks quota isolation, expiry and a two-seat process
 canary. It uses temporary loopback forwards and verifies the original seats
 after reversing their bindings. This exercise has no live operator authority.[^cutover]
+
+Use the rollout record to distinguish synthetic capacity results, isolated
+two-network measurements and a decision for an operator's group. Every
+unmeasured group keeps its working path. A build or a smoke test alone
+does not authorize a cutover.[^rollout]
 
 ## Paired private messages
 
@@ -180,3 +186,4 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../protocol.md)
 [^cutover]: [Staged canary](../federation/cutover.md)
+[^rollout]: [Federation rollout record](../federation/rollout-status.md)

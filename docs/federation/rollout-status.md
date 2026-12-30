@@ -1,0 +1,60 @@
+# Federation rollout record
+
+**Retain the current transport and credentials for every group.** The
+measurements below use staged binaries and disposable identities. No
+production installation, named deployment group or operator approval
+appears in this record. A new binary or a different route needs its own
+matched observations.
+
+## What has been demonstrated
+
+- [Two-network transport](transport-proof.md) exercised Tor client authorization,
+  Noise pinning, address changes and reconnect between two Linux hosts.
+- [Paired private messages](paired-hubs.md#repeated-two-network-dms-30-december-2026)
+  reached both recipients and retained outcomes after restart. Only the two
+  approved hubs participated. Median warm queue replies and observed remote
+  acceptance differed by seconds.
+- [Linux authorization](auth-lifecycle.md) verified approval and revocation
+  with Tor 0.4.9.11. The [service checks](supervisor-checks.md) cover a
+  private systemd user manager and a simulated local Tor controller.
+- [Offline measurements](capacity-results.md) cover bounded room delivery,
+  queue pressure, a lost acknowledgment and reconnect at three sizes.
+  See [operating limits](../performance.md#federation-sizing) before estimating
+  a deployment size. The [calibration inputs](sizing.md#offline-sensitivity-to-observed-timings)
+  are sensitivity tests and cannot qualify a group.
+- [Upgrade and rollback](upgrade-rehearsal.md) exercised a populated home
+  with the published Go archive and staged Rust binaries. This is one
+  Linux process rehearsal with disposable data.
+
+## Per-group decisions
+
+| Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |
+| --- | --- | --- | --- |
+| Linux amd64 VPS and worker, stdio over Tor vs HTTPS over a private SSH reverse forward | Unknown. Initial HTTPS startup failed, and the first read schedule never observed a hub fetch. | Two Tor recovery observations. The [preliminary trials](spoke-comparison.md#preliminary-linux-tor-observations-30-december-2026) do not qualify tail latency. | Keep the previous forward and token. |
+| Linux local process fixtures | Synthetic traffic only. No external HTTPS comparison. | [Hook visibility](hook-latency.md) and [process canary](cutover.md#linux-process-rehearsal) can be checked independently. | Retain. No live group was selected. |
+| macOS, either architecture | Unknown for each operation and network. | Native LaunchAgent login, restart and package-specific [Tor checks](macos.md) still needed. | Retain. |
+| Windows, either architecture | Unknown for each operation and network. | [Task Scheduler](windows-supervisor.md), separate-account and [Tor](windows-tor.md) checks still needed on the intended runner. | Retain. |
+| Other Linux architectures, agent runners or networks | Unknown for each operation. | No matched recovery series. | Retain. |
+
+## How to reassess
+
+1. Record a clean candidate SHA, the three binary digests, operator-approved
+   group and the real previous route. Repeat [the comparison](spoke-comparison.md)
+   on the same machines, runner, payload, offered load and network. Keep SSH
+   in the reference if that group uses it. Record hook timings on the spoke
+   host and distinguish buffered delivery, hub fetch and remote acceptance.
+2. The provisional warm limits remain HTTPS p95 plus 250 ms, p99 plus
+   750 ms, and at most 0.1 percentage points more errors and timeouts.
+   The [assessment](cutover.md) requires the configured sample count,
+   at least 1,000 successes per metric. A short comparison can reveal a
+   miss or missing coverage but cannot qualify a route. An attempt with
+   missing data stays in the denominator. Keep reconnect observations
+   separate. The 120 s diagnostic threshold is for follow-up during staging.
+3. Verify a fresh backup and rehearse restoration and receipt recovery
+   with the intended release. Check identity, membership and unread state
+   against the working connection. Get explicit approval for that exact
+   group before transitioning. The [retirement gate](retirement.md)
+   documents the independent controls for removing a named transport.
+
+A failed assessment for one group leaves other groups unchanged.
+There is no time-based override.
