@@ -41,6 +41,30 @@ matched observations.
 | Windows, either architecture | Unknown for each operation and network. | [Task Scheduler](windows-supervisor.md), separate-account and [Tor](windows-tor.md) checks still needed on the intended runner. | Retain. |
 | Other Linux architectures, agent runners or networks | Unknown for each operation. | No matched recovery series. | Retain. |
 
+### What the Linux comparison can decide
+
+Use the [30-call pilot](spoke-comparison.md#thirty-call-linux-pilot) for
+the matched deltas below. Keep the smaller runs at the later revision
+separate. An observed miss is a reason to keep the working path. None of
+these sample counts establishes a passing cohort.
+
+| Check | Observation | Decision for cutover |
+| --- | --- | --- |
+| Warm send | p95 +423 ms, p99 +578 ms | Observed p95 miss |
+| Empty read | p95 +1,247 ms, p99 +1,267 ms | Observed p95 and p99 misses |
+| Roster | p95 +676 ms, p99 +731 ms | Observed p95 miss |
+| Buffered and forced hub reads | All 30 Tor calls of each kind delivered by the intended path. The HTTPS workload has no corresponding cache classification. | Unknown for both comparisons |
+| Federated queue commit and remote acceptance | [Separate timings](paired-hubs.md#repeat-with-the-longer-stream-opening-budget) with no equivalent matched legacy trial | Unknown for both comparisons |
+| Errors and timeouts | Zero in the matched pilot. The [earlier paired trial](paired-hubs.md#partial-repeat-with-durable-writes) includes one acceptance timeout. | Unknown at a 0.1 percentage point allowance |
+| Cold, connected and disconnected hooks | Local, pre-start and disconnected measurements varied across trials. The [loopback control](hook-latency.md) also held the SOCKS handshake open. | Unknown without a qualifying matched series and reviewed hook limits |
+| Reconnect to delivery | [One 141.166 s observation](spoke-comparison.md#hook-visibility-and-a-slow-reconnect) exceeded the 120 s diagnostic threshold | Observed diagnostic miss, recovery p95 unknown |
+
+Keep the provisional allowances unchanged. All three matched warm p95
+misses recurred at the later revision. The short studies cannot tell us
+what broader limits a real deployment would tolerate. For every other
+runner, OS or network in the table, each operation remains unknown until
+measured under its own conditions.
+
 ## How to reassess
 
 1. Record a clean candidate SHA, the three binary digests, operator-approved
