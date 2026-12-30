@@ -23,13 +23,42 @@ The fake-clock checks cover the five-second restart delay and the five-start all
 | --- | --- |
 | Linux definition | The staged CLI renders the same scoped unit twice. The systemd analyzer can verify the user unit on the test host. |
 | Linux fixture supervisor | First fixture startup, late availability, abnormal exit, delayed restart, and both IPC failure and recovery around that restart. |
-| Linux native user manager | First interactive login, registration retry and idempotent installation or removal through a real user manager remain unverified here. |
+| Linux native user manager | The isolated manager exercises registration, default-target startup, restart and removal. Interactive login needs a separate test. |
 | macOS | The candidate's launchd plist is checked statically. An isolated GUI user or VM still needs to exercise bootstrap at login, failed registration, restart and removal. |
-| Windows | Native spoke registration is unavailable in the current implementation. Archived executable version and fail-closed checks do not provide supervisor evidence. |
+| Windows | The Task Scheduler adapter is opt-in for staging. A native logon and restart remain unverified. |
 | Live Tor and hub | This fixture measures local behavior with deliberately disconnected Tor. Use separate disposable integration evidence for real Tor and hub recovery. |
 
 A native Linux run needs a dedicated disposable account or an isolated private user manager. Check first login, repeated registration, restart throttling, partial enrollment, failed registration and removal in that environment. Record the candidate revision, OS and supervisor version alongside the outcomes.
 
-## Windows feasibility
+## Isolated native Linux lifecycle
 
-A future Windows implementation can use a per-user Task Scheduler login task with an interactive, non-elevated principal and a per-profile identifier. It needs an exact action and ownership check before update or removal, a bounded native retry policy and failure reporting that preserves the spoke role. Before enabling registration, give the profile, key files and role marker owner-scoped access controls. Restricted local IPC needs remote-client rejection and explicit same-user authentication at both ends. Exercise these controls and login, crash and rollback behavior on native Windows with a disposable user before recording support.
+Use an ordinary account with a delegated cgroup v2 directory, the
+distribution Python, systemd and bubblewrap. The harness binds a fresh
+child cgroup, masks the host buses and uses private user, process, cgroup,
+mount and network namespaces. It never invokes the host's user manager.
+It fails if it cannot prepare the sandbox. The synthetic Tor controller
+only serves the temporary supervisor profile.
+
+```sh
+umask 077
+/usr/bin/python3 -B scripts/federation/linux_user_manager.py --mairc "$stage/mairc"
+```
+
+On 30 December 2026, Linux amd64 with systemd 259 and the staged
+`688eec3331bac1408f8ee9025d8eac9fc395faf9` binaries passed the
+`--lifecycle-only` run. The test observed a failed registration before
+manager startup, successful retry, repeat installation with the same PID,
+default-target startup in a fresh user manager, IPC recovery after a
+five-second crash restart and repeated removal. No job started on the next
+manager restart. The default mode also tests refusal of a drop-in that
+changes the loaded definition. The earlier binary predates that check.
+This fixture starts a native manager directly and cannot establish a
+successful interactive desktop login.
+
+## Windows staging
+
+The [Windows supervisor procedure](windows-supervisor.md) covers registration
+with a disposable non-elevated account. The explicit staging flag is required.
+A successful archive check can exercise the private named pipes, enrollment,
+and protected storage. Separate native evidence is required for Task Scheduler
+permissions, real logon, restart policy, and safe removal.

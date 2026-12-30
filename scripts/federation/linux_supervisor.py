@@ -59,7 +59,7 @@ def _cgroup():
     return Path("/sys/fs/cgroup") / suffix
 
 
-def _arguments(*, simulation):
+def _arguments(*, simulation, writable_process_state=False):
     # Require each namespace explicitly. No --*-try options, shared networking,
     # host home, /etc, /run or writable bind mounts.
     args = [
@@ -67,9 +67,17 @@ def _arguments(*, simulation):
         "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
         "--unshare-cgroup", "--unshare-net", "--cap-drop", "ALL",
         "--ro-bind", "/usr/lib", "/usr/lib", "--symlink", "usr/lib", "/lib",
-        "--proc", "/proc", "--remount-ro", "/proc", "--dev", "/dev",
         "--dir", "/tmp", "--dir", "/run/systemd/system", "--dir", "/empty",
     ]
+    args += ["--proc", "/proc", "--dev", "/dev"]
+    if writable_process_state:
+        # The native manager adjusts its own descendants through the PID-private
+        # proc mount. Hide the global control subtrees and privileged host devices.
+        for path in ("/proc/sys", "/proc/irq", "/proc/fs", "/proc/bus"):
+            args += ["--tmpfs", path, "--remount-ro", path]
+        args += ["--ro-bind", "/dev/null", "/proc/sysrq-trigger"]
+    else:
+        args += ["--remount-ro", "/proc"]
     if simulation:
         args += ["--ro-bind", str(_cgroup()), "/sys/fs/cgroup"]
     if Path("/usr/lib64").is_dir():

@@ -126,6 +126,18 @@ class LinuxSupervisor(unittest.TestCase):
                 with self.assertRaises(check.supervisor.CheckError):
                     check._cgroup()
 
+    def test_native_proc_exposes_private_process_state_only(self):
+        """Keep global process-system controls masked for native service launches."""
+        args = check._arguments(simulation=False, writable_process_state=True)
+        self.assertIn("--unshare-pid", args)
+        self.assertIn("--unshare-net", args)
+        self.assertIn("--unshare-cgroup", args)
+        self.assertIn("/proc", [args[i + 1] for i, item in enumerate(args) if item == "--proc"])
+        protected = {args[i + 1] for i, item in enumerate(args) if item == "--remount-ro"}
+        self.assertEqual(protected, {"/proc/sys", "/proc/irq", "/proc/fs", "/proc/bus"})
+        self.assertIn(("/dev/null", "/proc/sysrq-trigger"),
+                      [tuple(args[i + 1:i + 3]) for i, item in enumerate(args) if item == "--ro-bind"])
+
     @patch.object(os, "geteuid", return_value=0, create=True)
     @patch.object(subprocess, "run")
     def test_no_elevated_execution(self, run, user):
