@@ -60,6 +60,8 @@ class MeasurementTests(unittest.TestCase):
         client = Mock()
         client.call.return_value = ("private refusal at 127.0.0.1", True)
         self.assertIsNone(asyncio.run(workloads._enqueue(rec, client, "private", 0)))
+        client.call.return_value = ("outbound queue full", True)
+        self.assertIsNone(asyncio.run(workloads._enqueue(rec, client, "private", 1)))
         rec.change(None)
         raw = (self.home / "report").read_text()
         for secret in ("private", "127.0.0.1", str(self.home)):
@@ -69,6 +71,7 @@ class MeasurementTests(unittest.TestCase):
                          dict(agents=100, messages=0, queued=1, queued_bytes=9,
                               receipts=1, attempts=3, wal_bytes=0))
         self.assertEqual(measure.percentiles(data["raw"]["enqueue"])["refusal"], 1)
+        self.assertEqual(measure.percentiles(data["raw"]["enqueue"])["failed"], 1)
 
     def test_roster_scale(self):
         """Each size produces one room membership per agent and bounded readers."""
@@ -89,6 +92,76 @@ class MeasurementTests(unittest.TestCase):
                     self.assertEqual(count.fetchone(), (size,))
                 with self.assertRaises(ValueError):
                     workloads.roster(home, size, 32, 42)
+
+    def test_saturated_readers(self):
+        """Saturating the 10k run excludes enrolled machines and reserved local names."""
+        for size in (100, 1000, 10000):
+            home = self.home / str(size)
+            home.mkdir()
+            (home / "config.json").write_text('{"private_enabled": false, "listen": "local"}')
+            readers = workloads.roster(home, size - 8, size, 42, ["Alice", "Carol"])
+            self.assertEqual(len(readers), size - 10)
+            config = json.loads((home / "config.json").read_text())
+            self.assertTrue(config["private_enabled"])
+            self.assertEqual(config["private_cooldown_s"], 0)
+            self.assertEqual(config["listen"], "local")
+            with closing(sqlite3.connect(home / "mairc.db")) as db:
+                self.assertEqual(set(readers), {name for name, in db.execute(
+                    "SELECT name FROM agent WHERE seat IS NOT NULL")})
+
+    def test_pace_outside_timing(self):
+        """Each accepted send restores a token before the next phase starts."""
+        args = SimpleNamespace(samples=30, faults=True)
+        rec = measure.Recorder(self.home)
+        client = Mock()
+        client.call.side_effect = [("queued " + "a" * 32, False), ("accepted", False)] * 31
+        with patch.object(asyncio, "sleep", AsyncMock()) as pause:
+            asyncio.run(workloads._paired(args, rec, client))
+        self.assertEqual([call.args for call in pause.await_args_list], [(2.01,)] * 31)
+        self.assertEqual(len(rec.samples["repeat_queued_accepted"]), 30)
+
+    def test_partial_evidence(self):
+        """Successful worker exit alone cannot qualify a censored measurement."""
+        args = SimpleNamespace(samples=1, faults=True, spokes=1, readers=100, agents=100)
+        phases = {k: {"duration_ms": 1, "latest": {"queued": 0}} for k in measure.STAGES}
+        phases["room"]["delivered"] = 97
+        phases["offline"]["quota_ok"] = True
+        counts = dict(local_hook=1, room_write=4, room_hook=97, cold_queued_accepted=1,
+                      repeat_queued_accepted=1, enqueue=12, spoke_cold_ready=1,
+                      spoke_warm_read=1, buffered_hook=2, reconnect_first_delivery=1,
+                      healthy_beside_slow=1, drain_accepted=8, retry_accepted=1)
+        metrics = {k: measure.percentiles([("ok", 1)] * counts.get(k, 0))
+                   for k in measure.METRICS}
+        metrics["enqueue"] = measure.percentiles([("ok", 1)] * 12 + [("refusal", 1)])
+        report = dict(phase=None, phases=phases, metrics=metrics)
+        self.assertIsNone(measure.evidence_failure(args, report))
+        metrics["buffered_hook"] = measure.percentiles([("ok", 1), ("timeout", 20)])
+        self.assertEqual(measure.evidence_failure(args, report), "buffered_hook")
+        phases["offline"]["quota_ok"] = False
+        self.assertEqual(measure.evidence_failure(args, report), "admission")
+        phases["room"]["delivered"] -= 1
+        self.assertEqual(measure.evidence_failure(args, report), "room_delivery")
+        del phases["room"]
+        self.assertEqual(measure.evidence_failure(args, report), "checkpoint")
+
+    def test_profile_helper_paths(self):
+        """Exercise the real parity home and child environment with no listeners or children."""
+        from scripts import parity
+
+        with patch.object(tempfile, "tempdir", str(self.home)), \
+                patch.object(parity, "quiet_port", return_value=12345), \
+                patch.dict(os.environ, measure.isolated_env(self.home), clear=True):
+            binary = str(Path(__file__).resolve())
+            run = parity.Run(parity.Bins(*([binary] * 4)), "spoke", self.home / "logs")
+            child = parity.child_env(run.home, run.work)
+            self.assertTrue(run.home.resolve().is_relative_to(self.home))
+            self.assertTrue(run.work.resolve().is_relative_to(self.home))
+            self.assertEqual(child["MAIRC_HOME"], str(run.home))
+            for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMPDIR"):
+                self.assertEqual(child[key], str(run.work))
+            self.assertEqual(len(workloads.roster(run.home, 100, 100, 42, ["Alice"])), 99)
+            config = json.loads((run.home / "config.json").read_text())
+            self.assertEqual(config["listen"], "127.0.0.1:12345")
 
     def test_isolation_and_safety(self):
         """Replace ambient paths and reject excessive elapsed time, load, RSS or children."""

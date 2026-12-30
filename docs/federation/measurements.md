@@ -2,7 +2,7 @@
 
 This harness runs staged Linux binaries in temporary homes. All transport uses a loopback SOCKS stand-in forwarding approved fixture destinations to loopback listeners. Noise authentication, application protocols, daemon SQLite storage, MCP shims and hook executables are real. The harness has no option for a public Tor endpoint or an existing hub.
 
-Run from the repository root with Python 3.11 or newer and assertions enabled. Supply absolute paths to three reviewed binaries from the same staged build. Use a private output directory and run one size at a time on a quiet machine.
+Run from the repository root with Python 3.11 or newer and assertions enabled. Supply absolute paths to three reviewed binaries from the same staged build. Use a private output directory and run one size at a time on a quiet machine. Use a short temporary path such as `/tmp` for Linux Unix sockets. The loss fixture requires an executable temporary filesystem and `/usr/bin/python3` for its disposable controller wrapper.
 
 ```sh
 python3 -B -m unittest scripts.federation.test_measure
@@ -20,9 +20,9 @@ do
 done
 ```
 
-Check the smoke result before proceeding. The default run uses 32 sampled room readers, three repeats, no faults and no spokes. Each profile reaches the requested number of registered members in one room after optional spoke enrollment. The script seeds memberships in the base schema before daemon startup, leaving local reserved names unbound. Spokes claim new names before the room tests, then disconnect to isolate the writer and reader workloads. Only a bounded subset of the roster opens long-lived shims. A 10,000-member profile does not demonstrate 10,000 concurrent clients.
+Check the smoke result before proceeding. The CLI exits successfully only when `complete` is true. A watchdog stop or interruption sets `stop`. A fixture error or incomplete workload sets `failure` to a fixed label. Keep both fields with the report. The default run uses 32 sampled room readers, three repeats, no faults and no spokes. Each profile reaches the requested number of registered members in one room after optional spoke enrollment. The script seeds memberships in the base schema before daemon startup, leaving local reserved names unbound. Spokes claim new names before the room tests, then disconnect to isolate the writer and reader workloads. The reader count is capped by eligible seeded names. Exclude Alice, Carol when faults are enabled, and the enrolled machines. The loop above exercises 90, 990 and 9990 distinct readers respectively. The fixture explicitly enables room and private sends with zero sender cooldown and checks both channels every event. Only a bounded subset of the roster opens long-lived shims. A 10,000-member profile does not demonstrate 10,000 concurrent clients.
 
-The parent samples the worker tree every 100 ms. The watchdog stops at the elapsed limit, above 48 processes, above 512 MiB summed RSS or above a one-minute load average of 1.5 per logical CPU by default. These are sampling guards, so short spikes can escape observation. Use a dedicated cgroup for hard host limits. The worker has a private process group, temporary HOME, application data, configuration, runtime and daemon directories. The parent escalates from TERM to KILL after two seconds and checks disappearance for another two seconds. A non-null `stop`, a false `cleanup_ok`, a missing phase or an incomplete checkpoint disqualifies a complete run. Retain the partial report and state the first limit encountered. Fixture failures may carry a numeric workload source line. Raw exceptions and child output stay private.
+The parent samples the worker tree every 100 ms. The watchdog stops at the elapsed limit, above 48 processes, above 512 MiB summed RSS or above a one-minute load average of 1.5 per logical CPU by default. These are sampling guards, so short spikes can escape observation. Use a dedicated cgroup for hard host limits. The worker has a private process group, temporary HOME, application data, configuration, runtime and daemon directories. The parent escalates from TERM to KILL after two seconds and checks disappearance for another two seconds. A non-null `failure`, a non-null `stop`, a false `cleanup_ok`, a missing phase or an incomplete checkpoint disqualifies a complete run. Retain the partial report and state the first limit encountered. Fixture failures may carry a numeric workload source line. Raw exceptions and child output stay private.
 
 ## What each phase measures
 
@@ -38,7 +38,7 @@ The parent samples the worker tree every 100 ms. The watchdog stops at the elaps
 | spokes | Enroll up to eight machines, start concurrently, perform explicit reads, then offer a private message per machine | Cold process-to-ready, fresh hub read over an established transport, and successful buffered hook execution |
 | reconnect | Cut all spoke streams, enqueue a new private message for each machine and release together | Time from route restoration to first observed marker per spoke, including retry and hook polling at 100 ms |
 
-The writer phase measures an application path through SQLite's single writer. Fan-out includes HTTP, room history rendering and per-member cursor writes. Compare them independently. Repeated paired sends can open new connections. Only the established spoke read is classified as warm. A buffered hook duration covers one successful invocation. Reconnect includes the wait for availability. Empty hook attempts are recorded separately. Poll intervals and scheduling add observation delay.
+The writer phase measures an application path through SQLite's single writer. Fan-out includes HTTP, room history rendering and per-member cursor writes. Compare them independently. Repeated paired sends can open new connections. After each acceptance, the worker waits 2010 ms before the next paired send or offline burst. This restores one default peer token at 30 per minute. The paired phase includes the actual wait in `pacing_ms`, while enqueue and acceptance latencies exclude it. A complete offline phase requires eight successful admissions followed by the exact queue-full refusal, acceptance on the healthy route and a full drain before the reply-loss probe. Only the established spoke read is classified as warm. A buffered hook duration covers one successful invocation. Reconnect includes the wait for availability. Empty hook attempts are recorded separately. Poll intervals and scheduling add observation delay.
 
 ## Report format
 
@@ -60,7 +60,7 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob("[0-9]*.json")):
     for k, m in d["metrics"].items():
         print(n, k, f"{m['ok']}/{m['attempts']}", *(m[i] for i in (
             "p50_ms", "p95_ms", "p99_ms", "refusal", "timeout", "failed", "missing")), sep="\t")
-    print(n, d["host"], d["peak_load_per_cpu"], d["stop"], d["cleanup_ok"])
+    print(n, d["host"], d["peak_load_per_cpu"], d["stop"], d["failure"], d["complete"], d["cleanup_ok"])
     for name, p in d["phases"].items():
         print(n, name, p, d["rss_kib"].get(name, {}))
 PY

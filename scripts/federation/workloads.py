@@ -20,15 +20,17 @@ def _ms(start):
 
 def roster(home, count, readers, seed, reserved=()):
     """Populate dormant room members offline and choose a repeatable reader subset."""
-    config = home / "config.json"
-    config.write_text(json.dumps(dict(json.loads(config.read_text()),
-                                      check_room_every=1, check_private_every=1)))
-    schema = Path(__file__).resolve().parents[2] / "assets/sql/schema.sql"
-    names = [f"Member{i:05}" for i in range(count - len(reserved))]
-    now = time.time_ns() // 1_000_000
     db = home / "mairc.db"
     if db.exists():
         raise ValueError("expected empty profile")
+    config = home / "config.json"
+    config.write_text(json.dumps(dict(json.loads(config.read_text()),
+                                      check_room_every=1, check_private_every=1,
+                                      private_enabled=True, public_enabled=True,
+                                      private_cooldown_s=0, public_cooldown_s=0)))
+    schema = Path(__file__).resolve().parents[2] / "assets/sql/schema.sql"
+    names = [f"Member{i:05}" for i in range(count - len(reserved))]
+    now = time.time_ns() // 1_000_000
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.executescript(schema.read_text())
         conn.executemany("INSERT INTO agent(name,last_seen_ms) VALUES(?,?)",
@@ -36,7 +38,7 @@ def roster(home, count, readers, seed, reserved=()):
         conn.executemany("INSERT INTO agent(name,seat,last_seen_ms) VALUES(?,?,?)",
                          ((name, f"bench{i}", now) for i, name in enumerate(names)))
         conn.execute("INSERT INTO agent_room(name,room) SELECT name,'all' FROM agent")
-    return random.Random(seed).sample(names, min(readers, count))
+    return random.Random(seed).sample(names, min(readers, len(names)))
 
 
 class Gate:
@@ -151,7 +153,11 @@ async def _enqueue(rec, client, to, index):
     start = CLOCK()
     text, error = await asyncio.to_thread(client.call, "irc_send", {"to": to, "text": f"{index} {BODY}"})
     queued = CLOCK()
-    status = "refusal" if error else "ok" if re.fullmatch("queued [0-9a-f]{32}", text) else "failed"
+    status = "failed"
+    if error and text == "outbound queue full":
+        status = "refusal"
+    elif not error and re.fullmatch("queued [0-9a-f]{32}", text):
+        status = "ok"
     rec.add("enqueue", (queued - start) / 1_000_000, status)
     return (text[7:], queued) if status == "ok" else None
 
@@ -177,20 +183,43 @@ async def _accepted(rec, client, item, metric):
     return False
 
 
+async def _paired(args, rec, alice):
+    # The default pair refills one token every 2 s. Wait after each observed
+    # acceptance, outside both measured spans. Leave a full bucket for faults.
+    rec.change("paired")
+    stage = rec.phases["paired"]
+    stage["pacing_ms"] = 0
+    for i in range(args.samples + 1):
+        metric = "cold_queued_accepted" if i == 0 else "repeat_queued_accepted"
+        if not await _accepted(rec, alice, await _enqueue(rec, alice, "Bob@cat", i), metric):
+            raise RuntimeError("paired delivery failed")
+        if i < args.samples or args.faults:
+            then = CLOCK()
+            await asyncio.sleep(2.01)
+            stage["pacing_ms"] += _ms(then)
+
+
 async def _faults(args, rec, fixture, a, alice):
     rec.change("offline")
     target = fixture._host("b")
     rec.proxy.pause(target)
     backlog = [await _enqueue(rec, alice, "Bob@cat", i) for i in range(9)]
     rec.observe()
-    rec.phases["offline"]["refusals"] = backlog.count(None)
+    outcomes = [status for status, _ in rec.samples["enqueue"][-9:]]
+    rec.phases["offline"]["refusals"] = outcomes.count("refusal")
+    rec.phases["offline"]["quota_ok"] = outcomes == ["ok"] * 8 + ["refusal"]
     carol = await a.agent("carol", "Carol")
-    await _accepted(rec, carol, await _enqueue(rec, carol, "Alice@owl", 0), "healthy_beside_slow")
+    healthy = await _enqueue(rec, carol, "Alice@owl", 0)
+    if not await _accepted(rec, carol, healthy, "healthy_beside_slow"):
+        raise RuntimeError("healthy delivery failed")
     rec.change("recovery")
     rec.proxy.release(target)
     for item in filter(None, backlog):
         if not await _accepted(rec, alice, item, "drain_accepted"):
             raise RuntimeError("incomplete drain")
+    rec.observe()
+    if rec.phases["recovery"]["latest"]["queued"]:
+        raise RuntimeError("pending after drain")
     rec.change("loss")
     before = rec.phases["loss"]["initial"]["receipts"]
     await a.stop()
@@ -221,6 +250,7 @@ async def _spokes(args, rec, fixture, a, alice, spokes):
     await a.admin("configure_endpoint", onion=host + ":4278", pin=a.peer)
     for i in range(args.spokes):
         spoke = s.Spoke(rec.root, args.mairc, args.net, a.proxy)
+        assert spoke.world.home.resolve().is_relative_to(rec.root)
         spokes.append(spoke)
         code, request = await s.command(args.net, ["join-request", spoke.profile, f"desk{i}"],
                                         spoke.env, spoke.world.work)
@@ -297,14 +327,15 @@ async def run(args, rec):
                 hub = fixture.Hub(rec.root, letter, args.mairc, args.maircd, args.net,
                                   address, fixture.quiet_port())
                 hubs.append(hub)
-                assert hub.world.home.is_relative_to(rec.root)
+                assert hub.world.home.resolve().is_relative_to(rec.root)
                 count = args.agents - (args.spokes if i == 0 else 0)
                 chosen = roster(hub.world.home, count, args.readers, args.seed, reserved[i])
                 if i == 0:
                     readers = chosen
                 hub.peer = await fixture._init(args.net, hub.profile)
+                while hub.listen == hub.world.port:
+                    hub.listen = fixture.quiet_port()
                 rec.proxy.targets[fixture._host(letter)] = hub.listen
-                assert hub.listen != hub.world.port
                 await hub.start()
                 hub.hub = await hub.admin("initialize", display=alias.title() + "Hub")
                 rec.homes.append(hub.world.home)
@@ -325,11 +356,7 @@ async def run(args, rec):
                 await asyncio.gather(*(spoke.stop() for spoke in spokes))
                 spokes.clear()
             await _rooms(args, rec, a, alice, readers)
-            rec.change("paired")
-            for i in range(args.samples + 1):
-                metric = "cold_queued_accepted" if i == 0 else "repeat_queued_accepted"
-                if not await _accepted(rec, alice, await _enqueue(rec, alice, "Bob@cat", i), metric):
-                    raise RuntimeError("paired delivery failed")
+            await _paired(args, rec, alice)
             if args.faults:
                 alice = await _faults(args, rec, fixture, a, alice)
             rec.observe()

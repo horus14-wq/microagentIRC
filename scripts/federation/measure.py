@@ -194,6 +194,9 @@ def _worker(args, root):
         os.dup2(sink.fileno(), 2)
     os.environ.clear()
     os.environ.update(isolated_env(root))
+    # The network profile initializer inherits cwd and the worker environment.
+    # Run() creates each disposable home with mkdtemp under this root.
+    os.chdir(root)
     tempfile.tempdir = str(root)
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -251,6 +254,43 @@ def _cleanup(pid, reaped):
 
 def _load():
     return os.getloadavg()[0] / (os.cpu_count() or 1)
+
+
+def evidence_failure(args, report):
+    """Identify incomplete phases or unsuccessful observations after a clean exit."""
+    phases = report.get("phases", {})
+    required = ["setup", "quiet", "writer", "room", "paired", "shutdown"]
+    if args.faults:
+        required.extend(("offline", "recovery", "loss"))
+    if args.spokes:
+        required.extend(("spokes", "reconnect"))
+    if report.get("phase", "missing") is not None or any(
+            "duration_ms" not in phases.get(k, {}) or
+            (k not in ("setup", "shutdown") and "latest" not in phases[k])
+            for k in required):
+        return "checkpoint"
+    readers = min(args.readers, args.agents - args.spokes - 1 - int(args.faults))
+    if phases["room"].get("delivered") != readers:
+        return "room_delivery"
+    if args.faults and not phases["offline"].get("quota_ok"):
+        return "admission"
+    if phases["loss" if args.faults else "paired"]["latest"].get("queued") != 0:
+        return "backlog"
+    expected = {
+        "local_hook": args.samples, "room_write": args.samples * 4, "room_hook": readers,
+        "cold_queued_accepted": 1, "repeat_queued_accepted": args.samples,
+        "enqueue": args.samples + 1 + (10 if args.faults else 0),
+        "spoke_cold_ready": args.spokes, "spoke_warm_read": args.samples * args.spokes,
+        "buffered_hook": args.spokes * 2, "reconnect_first_delivery": args.spokes,
+    }
+    if args.faults:
+        expected.update(healthy_beside_slow=1, drain_accepted=8, retry_accepted=1)
+    for metric, sample in report["metrics"].items():
+        refusals = int(metric == "enqueue" and args.faults)
+        if (sample["refusal"] != refusals or sample["ok"] + refusals != sample["attempts"]
+                or sample["ok"] != expected.get(metric, sample["ok"])):
+            return metric
+    return None
 
 
 def measure(args):
@@ -318,6 +358,9 @@ def measure(args):
                 data = json.loads((root / "report").read_text())
         report["elapsed_s"] = round(time.monotonic() - start, 3)
     report.update(data)
+    failure = "fixture" if reason == "fixture" else None
+    if failure:
+        reason = None
     report.update(cleanup_ok=cleanup, stop=reason if cleanup else "shutdown", peak_processes=maximum)
     report["metrics"] = {k: percentiles(data.get("raw", {}).get(k, [])) for k in METRICS}
     report["rss_kib"] = {
@@ -325,6 +368,10 @@ def measure(args):
                        "samples": len(series)} for role, series in roles.items()}
         for phase, roles in memory.items()
     }
+    if not failure and not report["stop"]:
+        failure = evidence_failure(args, report)
+    report["failure"] = failure
+    report["complete"] = not (failure or report["stop"])
     return report
 
 
@@ -361,7 +408,7 @@ def main():
         raise SystemExit("requires Linux and enabled Python assertions")
     result = measure(arguments())
     print(json.dumps(result, separators=(",", ":"), allow_nan=False))
-    return int(bool(result["stop"]))
+    return int(not result["complete"])
 
 
 if __name__ == "__main__":
