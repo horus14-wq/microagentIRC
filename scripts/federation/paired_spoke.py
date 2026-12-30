@@ -58,8 +58,15 @@ class BoundedChannel:
             data.extend(part)
         require(data.count(b"\n") == 1, "endpoint framing failed")
         value = json.loads(data)
-        require(isinstance(value, dict) and value.get("ok") is True, "endpoint operation failed")
+        # A complete negative response also releases the request slot. The
+        # teardown must still run, and only the local operation name is public.
         self.in_flight = False
+        if (operation == "client_start" and isinstance(value, dict)
+                and value.get("ok") is False and value.get("error") in
+                ("client_initialize_failed", "client_name_failed")):
+            raise paired_proof._Failure("endpoint operation failed for client_start: " + value["error"])
+        require(isinstance(value, dict) and value.get("ok") is True,
+                "endpoint operation failed for " + operation)
         return value
 
 
@@ -101,7 +108,11 @@ def controller(command):
                 status = process.wait(timeout=3)
             clean = False
         process.stdout.close()
-        require(clean and status == 0, "endpoint cleanup unconfirmed")
+        if not clean or status != 0:
+            if sys.exc_info()[0] is not None:
+                event("endpoint cleanup unconfirmed")
+            else:
+                raise paired_proof._Failure("endpoint cleanup unconfirmed")
 
 
 def sample_limit(samples, extended, online):
@@ -238,6 +249,10 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
         spoke.call("https_probe", timeout=30)
         for mode, target in (("tor", "TorAgent"), ("https", "HttpsAgent")):
             budget()
+            if mode == "https":
+                # A reconnect trial may have kept the reverse forward idle for
+                # several minutes. Confirm it still reaches the staged hub.
+                spoke.call("https_probe", timeout=15)
             spoke.call("client_start", mode=mode, timeout=90)
             cold, cold_overhead = measured(spoke, kind="send")
             event("first_send_after_setup", transport=mode, **{k:cold[k] for k in ("outcome", "elapsed_ms")})

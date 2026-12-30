@@ -168,12 +168,18 @@ class Endpoint(application_endpoint._Application):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=True)
         openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
                 "-subj", "/CN=temporary root", "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
                 "-keyout", "ca.key", "-out", "ca.pem")
         openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
                 "-subj", "/CN=127.0.0.1", "-keyout", "server.key", "-out", "server.csr")
         tor_stage._write(certdir / "ext", b"subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
         openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-days", "1",
                 "-out", "server.pem", "-extfile", "ext", "-CAcreateserial")
+        try:
+            openssl("verify", "-x509_strict", "-purpose", "sslserver", "-verify_ip", "127.0.0.1",
+                    "-CAfile", "ca.pem", "server.pem")
+        except subprocess.CalledProcessError:
+            raise tor_stage._StageError("tls_identity_failed") from None
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(certdir / "server.pem", certdir / "server.key")
         loop = asyncio.new_event_loop()
@@ -210,8 +216,11 @@ class Endpoint(application_endpoint._Application):
         self.https_home.mkdir(mode=0o700)
         tor_stage._write(self.https_home / "ca.pem", ca.encode())
         tor_stage._write(self.https_home / "token", token.encode())
-        tor_stage._write(self.https_home / "config.json", json.dumps({"hub":f"https://127.0.0.1:{port}",
-                                                                     "hook_timeout_ms":1000}).encode())
+        # Preserve isolation even if the shim rejects the remote settings.
+        _, fallback, _ = proof_endpoint._allocate_ports()
+        config = {"hub": f"https://127.0.0.1:{port}", "listen": f"127.0.0.1:{fallback}",
+                  "hook_timeout_ms": 1000}
+        tor_stage._write(self.https_home / "config.json", json.dumps(config).encode())
 
     def https_probe(self, request):
         """Wait for the pinned loopback HTTPS forward without exposing its target."""
@@ -247,11 +256,17 @@ class Endpoint(application_endpoint._Application):
         self.agent = subprocess.Popen([str(self.client), "stdio"], cwd=self.scratch, env=env,
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       start_new_session=True)
-        deadline = tor_stage._deadline(request, 60)
-        self._rpc("initialize", {"protocolVersion":"2025-06-18", "capabilities":{},
-                                  "clientInfo":{"name":"comparison","version":"1"}}, deadline)
-        self._rpc("notifications/initialized", {}, deadline, notification=True)
-        require(self._tool("irc_name", {"name":name}, deadline) == f"you are {name}", "application_tool_failed")
+        step = "client_initialize_failed"
+        try:
+            deadline = tor_stage._deadline(request, 60)
+            self._rpc("initialize", {"protocolVersion":"2025-06-18", "capabilities":{},
+                                      "clientInfo":{"name":"comparison","version":"1"}}, deadline)
+            self._rpc("notifications/initialized", {}, deadline, notification=True)
+            step = "client_name_failed"
+            require(self._tool("irc_name", {"name":name}, deadline) == f"you are {name}", step)
+        except (tor_stage._StageError, TimeoutError, OSError, ValueError):
+            self.client_stop({})
+            raise tor_stage._StageError(step) from None
         self.agent_name = name
         self.client_mode = mode
 
@@ -307,7 +322,8 @@ class Endpoint(application_endpoint._Application):
                 if mode == "https":
                     env["SSL_CERT_FILE"] = str(home / "ca.pem")
                 done = subprocess.run([str(self.client), "hook", "--client", "plain"], cwd=self.scratch,
-                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+                                      env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=15)
                 require(done.returncode == 0 and done.stdout == b"", "application_tool_failed")
             else:
                 require(self.agent is not None, "application_state_invalid")
@@ -344,19 +360,38 @@ class Endpoint(application_endpoint._Application):
         running, self.running = self.running, None
         running.close()
 
+    async def _drain_tls(self):
+        # The event loop is private to this proxy. Cancel open TCP relays and
+        # handshake tasks before closing the loop, including after probe failure.
+        if self.tls_server is not None:
+            self.tls_server.close()
+        pending = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    def _close_tls(self):
+        if self.tls_loop is None:
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._drain_tls(), self.tls_loop).result(timeout=5)
+        finally:
+            self.tls_loop.call_soon_threadsafe(self.tls_loop.stop)
+            self.tls_thread.join(timeout=5)
+            if not self.tls_thread.is_alive():
+                self.tls_loop.close()
+            self.tls_loop = self.tls_thread = self.tls_server = None
+
     def stop(self):
         """Stop the TLS proxy and staged spoke before the normal application cleanup."""
         self.client_stop({})
         if self.spoke is not None:
             tor_stage._terminate(self.spoke)
             self.spoke = None
-        if self.tls_loop is not None:
-            self.tls_loop.call_soon_threadsafe(self.tls_server.close)
-            self.tls_loop.call_soon_threadsafe(self.tls_loop.stop)
-            self.tls_thread.join(timeout=5)
-            self.tls_loop.close()
-            self.tls_loop = self.tls_thread = self.tls_server = None
-        super().stop()
+        try:
+            self._close_tls()
+        finally:
+            super().stop()
 
 
 OPERATIONS = {**application_endpoint._OPERATIONS,

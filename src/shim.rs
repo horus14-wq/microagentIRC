@@ -31,6 +31,7 @@ const OWN_INIT: &str = concat!(
 );
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
+const HTTPS_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Runs `mairc stdio` with arguments after the subcommand name.
 ///
@@ -412,6 +413,19 @@ fn shim_client(no_redirect: bool) -> Result<Client, String> {
     builder.build().map_err(|err| err.to_string())
 }
 
+fn health_request(client: &Client, base_url: &str) -> Result<Request, reqwest::Error> {
+    let mut request = client.get(format!("{base_url}{HEALTH_PATH}")).build()?;
+    // TLS over an SSH forward may take multiple network round trips on a cold
+    // connection. Local HTTP keeps its short failure-detection bound.
+    let timeout = if request.url().scheme() == "https" {
+        HTTPS_HEALTH_TIMEOUT
+    } else {
+        HEALTH_TIMEOUT
+    };
+    *request.timeout_mut() = Some(timeout);
+    Ok(request)
+}
+
 type StreamEntry = (u64, AbortHandle);
 type OpenStreamMap = HashMap<Vec<u8>, StreamEntry>;
 type OpenStreams = Arc<Mutex<OpenStreamMap>>;
@@ -468,11 +482,7 @@ where
     }
 
     async fn healthy(&self) -> bool {
-        let request = self
-            .client
-            .get(format!("{}{HEALTH_PATH}", self.options.base_url))
-            .timeout(HEALTH_TIMEOUT)
-            .build();
+        let request = health_request(&self.client, &self.options.base_url);
         let Ok(request) = request else {
             return false;
         };
@@ -1714,6 +1724,24 @@ mod tests {
         let response = shim.post(&[], false, Some(&modern)).await.unwrap();
         assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
         assert!(destination.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn health_deadline_distinguishes_configured_https_from_local_http() {
+        let client = shim_client(false).unwrap();
+        for (base, expected) in [
+            ("http://127.0.0.1:4242", Duration::from_millis(500)),
+            ("http://[::1]:4242", Duration::from_millis(500)),
+            ("https://127.0.0.1:4242", Duration::from_secs(2)),
+            ("https://example.test", Duration::from_secs(2)),
+            ("HTTPS://example.test", Duration::from_secs(2)),
+        ] {
+            let request = health_request(&client, base).unwrap();
+            assert_eq!(request.method(), Method::GET);
+            assert_eq!(request.url().path(), HEALTH_PATH);
+            assert_eq!(request.timeout(), Some(&expected), "{base}");
+        }
+        assert!(health_request(&client, "not a URL").is_err());
     }
 
     #[tokio::test]

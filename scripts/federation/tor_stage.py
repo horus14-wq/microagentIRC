@@ -225,6 +225,10 @@ def _private_environment(home, temporary):
     return {
         "HOME": str(home),
         "USERPROFILE": str(home),
+        "APPDATA": str(home),
+        "LOCALAPPDATA": str(home),
+        "XDG_STATE_HOME": str(home),
+        "XDG_RUNTIME_DIR": str(home),
         "XDG_CONFIG_HOME": str(home),
         "XDG_DATA_HOME": str(home),
         "XDG_CACHE_HOME": str(home),

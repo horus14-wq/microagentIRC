@@ -4,10 +4,12 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paired_spoke
 import spoke_endpoint
 
@@ -229,6 +231,87 @@ class Controller(unittest.TestCase):
         with patch.object(paired_spoke.select, "select", return_value=([], [], [])), \
                 self.assertRaises(paired_spoke.paired_proof._Failure):
             channel.call("status")
+
+    def test_negative_response_releases_slot_and_redacts_errors(self):
+        """A complete negative frame permits teardown without exposing remote details."""
+        input_file, output_file = Mock(), Mock()
+        input_file.fileno.return_value, output_file.fileno.return_value = 10, 11
+        channel = paired_spoke.BoundedChannel(SimpleNamespace(stdin=input_file, stdout=output_file))
+        with patch.object(paired_spoke.select, "select", side_effect=lambda r, w, e, t:(r, w, [])), \
+                patch.object(paired_spoke.os, "write", side_effect=lambda fd, data:len(data)), \
+                patch.object(paired_spoke.os, "read", side_effect=[b'{"ok":false,"error":"PRIVATE"}\n', b'{"ok":true}\n']):
+            with self.assertRaises(paired_spoke.paired_proof._Failure) as caught:
+                channel.call("client_start", mode="https")
+            self.assertNotIn("PRIVATE", str(caught.exception))
+            self.assertFalse(channel.in_flight)
+            self.assertTrue(channel.call("teardown")["ok"])
+
+    def test_negative_response_triggers_controller_teardown(self):
+        """Controller teardown is sent after a complete rejected operation."""
+        process = Mock()
+        process.stdin.fileno.return_value = 10
+        process.stdout.fileno.return_value = 11
+        process.poll.return_value = None
+        process.wait.return_value = 0
+        writes = []
+        def write(_fd, data):
+            writes.append(bytes(data))
+            return len(data)
+        with patch.object(paired_spoke.subprocess, "Popen", return_value=process), \
+                patch.object(paired_spoke.os, "set_blocking"), \
+                patch.object(paired_spoke.select, "select", side_effect=lambda r, w, e, t:(r, w, [])), \
+                patch.object(paired_spoke.os, "write", side_effect=write), \
+                patch.object(paired_spoke.os, "read", side_effect=[b'{"ok":false}\n', b'{"ok":true}\n']), \
+                self.assertRaises(paired_spoke.paired_proof._Failure):
+            with paired_spoke.controller(["fixture"]) as channel:
+                channel.call("client_start", mode="https")
+        self.assertEqual([json.loads(item)["op"] for item in writes], ["client_start", "teardown"])
+        process.wait.assert_called_once()
+
+    def test_https_client_failure_cleans_process_and_has_bounded_diagnostic(self):
+        """Failed initialization stops the shim and exposes no private response."""
+        endpoint = spoke_endpoint.Endpoint.__new__(spoke_endpoint.Endpoint)
+        endpoint.role, endpoint.agent = "spoke", None
+        endpoint.scratch = Path("/synthetic")
+        endpoint.client = Path("/synthetic/mairc")
+        endpoint.spoke_home = endpoint.https_home = endpoint.hub_home = Path("/synthetic")
+        process = Mock()
+        endpoint._rpc = Mock(side_effect=spoke_endpoint.tor_stage._StageError("PRIVATE"))
+        with patch.object(Path, "is_dir", return_value=True), \
+                patch.object(spoke_endpoint.subprocess, "Popen", return_value=process) as start, \
+                patch.object(spoke_endpoint.tor_stage, "_terminate") as terminate, \
+                self.assertRaises(spoke_endpoint.tor_stage._StageError) as caught:
+            endpoint.client_start({"mode":"https"})
+        self.assertEqual(str(caught.exception), "client_initialize_failed")
+        terminate.assert_called_once_with(process)
+        self.assertIsNone(endpoint.agent)
+        self.assertEqual(start.call_args.kwargs["stdin"], spoke_endpoint.subprocess.PIPE)
+        self.assertEqual(start.call_args.kwargs["env"]["SSL_CERT_FILE"], "/synthetic/ca.pem")
+
+    def test_hooks_do_not_inherit_controller_stdin(self):
+        """A hook sees EOF and cannot consume the controller's private frames."""
+        endpoint = spoke_endpoint.Endpoint.__new__(spoke_endpoint.Endpoint)
+        endpoint.scratch = endpoint.spoke_home = endpoint.https_home = endpoint.hub_home = Path("/synthetic")
+        endpoint.client = Path("/synthetic/mairc")
+        with patch.object(spoke_endpoint.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"")) as run:
+            self.assertEqual(endpoint.measure({"kind":"hook", "mode":"https"})["outcome"], "ok")
+        self.assertEqual(run.call_args.kwargs["stdin"], spoke_endpoint.subprocess.DEVNULL)
+
+    def test_tls_verification_failure_stops_before_starting_proxy(self):
+        """Require strict server-purpose and IP validation without inheriting stdin."""
+        endpoint = spoke_endpoint.Endpoint.__new__(spoke_endpoint.Endpoint)
+        endpoint.role, endpoint.daemon, endpoint.tls_loop = "hub", object(), None
+        endpoint.root = endpoint.scratch = Path("/synthetic")
+        failure = spoke_endpoint.subprocess.CalledProcessError(1, "openssl")
+        with patch.object(Path, "mkdir"), patch.object(spoke_endpoint.tor_stage, "_write"), \
+                patch.object(spoke_endpoint.subprocess, "run", side_effect=[None, None, None, failure]) as run, \
+                self.assertRaises(spoke_endpoint.tor_stage._StageError) as caught:
+            endpoint.tls_start({})
+        self.assertEqual(str(caught.exception), "tls_identity_failed")
+        self.assertIn("-x509_strict", run.call_args.args[0])
+        self.assertIn("-verify_ip", run.call_args.args[0])
+        self.assertEqual(run.call_args.kwargs["stdin"], spoke_endpoint.subprocess.DEVNULL)
+        self.assertIsNone(endpoint.tls_loop)
 
 
 if __name__ == "__main__":

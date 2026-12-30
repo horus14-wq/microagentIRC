@@ -4,7 +4,7 @@ title: Stdio shim
 description: mairc stdio - a stateless stdio MCP server per agent that forwards every line to the daemon over HTTP, starts the daemon when it is down and survives daemon restarts.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: 688eec3331bac1408f8ee9025d8eac9fc395faf9
+last_checked_commit: ce4ead3c3d90d3cc95c8d12611ba0e556ce88420
 last_checked_scope: src/shim.rs, src/lib.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -20,6 +20,13 @@ sources:
 
 In a home marked `spoke`, stdio connects to the private Unix socket or local Windows named pipe. It retains the session for the chosen hub, reinitializes an expired session on a later call and never autostarts a local daemon.[^spoke-service]
 
+
+## Health checks
+
+The stdio shim gives a configured HTTPS health request two seconds for
+connection setup, TLS and the response. A local HTTP health check has a
+500 ms deadline. The shim can try twice at startup and once before a request
+while the daemon is down. Normal MCP calls and hooks keep their own deadlines.[^shim]
 
 ## Responsibility
 

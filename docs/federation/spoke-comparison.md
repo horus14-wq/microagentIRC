@@ -25,3 +25,24 @@ The default is five samples per operation and ordinary runs are capped at 30. An
 Percentiles from the default short run are descriptive only. The comparator requires at least 1,000 successful observations in each cohort before applying provisional warm differences of HTTPS p95 plus 250 ms, p99 plus 750 ms, and 0.1 percentage points extra error or timeout rate. An extended run can still be insufficient because failures, missing deliveries and mixed or unclassified reads do not become successes. Record the executable digests, sample counts, host platform and network cohort, date, failures, observed bounds and unknowns alongside any evidence. The printed platform fields do not identify the hosts or record network conditions automatically.
 
 No results have been collected by this document. Treat untested platforms, the actual Tor supervisor behavior, the absence of a distinct direct HTTPS baseline, unavailable read diagnostics, mixed classifications, and any failed stage as unresolved. The limits are provisional and are not measured production guarantees.
+
+## Cold connection diagnostic, 30 December 2026
+
+Two preliminary trials on the Linux VPS and Linux worker reached the staged
+hub over a private HTTPS reverse forward, but the Rust `688eec3` stdio client
+could not initialize. The same client, certificate procedure and proxy
+initialized locally. The first remote trial also exposed a missing key-usage
+extension on the temporary CA. The fixture now validates both the CA and
+the loopback certificate without changing the client's trust policy.
+
+A separate run over that forward timed six fresh connections to `/healthz`.
+One 500 ms socket timeout failed after 504.2 ms. With a two-second socket
+timeout the five successes took 765.0–785.9 ms overall, including
+507.5–527.8 ms to connect and negotiate TLS. These are Python diagnostic
+timings, outside the operation samples. The original Rust request deadline
+of 500 ms could expire before the first HTTP byte.
+
+Configured HTTPS health probes now have a two-second deadline. An unreachable
+hub can use two such probes at startup and one more while handling a request.
+Local HTTP still uses 500 ms. Neither warm MCP calls nor hook deadlines changed.
+Record results on either side of this change separately.
