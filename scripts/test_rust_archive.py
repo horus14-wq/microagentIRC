@@ -38,6 +38,16 @@ def _pe(arch):
     return bytes(header)
 
 
+def _elf(arch, *, image=3, entry=4096):
+    # Inert ELF64 header for an executable or a static position-independent build.
+    header = bytearray(64)
+    header[:7] = b"\x7fELF\x02\x01\x01"
+    header[16:18] = image.to_bytes(2, "little")
+    header[18:20] = {"amd64": b"\x3e\x00", "arm64": b"\xb7\x00"}[arch]
+    header[24:32] = entry.to_bytes(8, "little")
+    return bytes(header)
+
+
 def _macho(arch):
     # Minimal inert 64-bit Mach-O executable header.
     header = bytearray(32)
@@ -173,7 +183,7 @@ class RustArchive(unittest.TestCase):
             elif platform == "darwin":
                 executable.write_bytes(_macho(arch))
             else:
-                executable.write_text(f"fixture for {name}\n", encoding="utf-8")
+                executable.write_bytes(_elf(arch, image=2 if name == "mairc" else 3))
             executable.chmod(0o755)
         return target / ("mairc" + suffix)
 
@@ -326,6 +336,19 @@ class RustArchive(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         exercise(self.root / "mairc-net.exe", self.root, {})
+
+    def test_linux_requires_matching_elf_for_each_executable(self):
+        """Check Linux targets independently of host emulation or executable mode."""
+        for name in PROGRAMS:
+            for label, invalid in [("wrong CPU", _elf("amd64")), ("object", _elf("arm64", image=1)),
+                                   ("short header", _elf("arm64")[:-1]), ("no entry", _elf("arm64", entry=0))]:
+                with self.subTest(program=name, reason=label):
+                    binary = self._build_outputs("linux", "arm64")
+                    binary.with_name(name).write_bytes(invalid)
+                    result = self._archive("linux", "arm64", binary)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"expected arm64 ELF executable in {name}", result.stderr)
+                    self.assertFalse((self.out / "mairc_linux_arm64.tar.gz").exists())
 
     def test_unix_archive_rejects_missing_executable_mode(self):
         """Tar members need owner execute permission on every host."""

@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 3a893b7feee5539d4619fc2cc258769615c752a4
+last_checked_commit: 28e1bb2488b3e244e5c0add0046baa0946dae1bf
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -157,9 +157,11 @@ and leaves graceful shutdown unverified.[^ci][^verify]
 CI checks licenses for every workspace member and generates the distributed notices
 for the full workspace.[^ci][^net]
 
-For all three executables the archive validator checks the Windows PE
-machine and 64-bit image format, or the Mac Mach-O CPU and executable
-type. On macOS CI also checks each dependency path and rejects dynamic
+The archive validator checks the target CPU of all three executables in
+the Linux ELF, Windows PE and Mac Mach-O headers. Linux accepts executable
+and position-independent images with a nonzero entry address. Windows and
+macOS require the 64-bit image format for the selected CPU.
+On macOS CI also checks each dependency path and rejects dynamic
 SQLite imports, including those under system directories. Native execution
 alone cannot prove the target architecture when emulation is available.[^ci]
 

@@ -55,6 +55,19 @@ def _windows_machine(archive, name, arch):
             raise ValueError(f"expected {arch} PE32+ executable in {name}")
 
 
+def _linux_machine(archive, member, arch):
+    # The supported targets use 64-bit little-endian ELF. Static PIE uses
+    # ET_DYN, so check the entry address as well as the image type.
+    cpu = {"amd64": 62, "arm64": 183}[arch]
+    with archive.extractfile(member) as source:
+        header = source.read(64)
+    if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01"
+            or int.from_bytes(header[16:18], "little") not in (2, 3)
+            or int.from_bytes(header[18:20], "little") != cpu
+            or int.from_bytes(header[24:32], "little") == 0):
+        raise ValueError(f"expected {arch} ELF executable in {member.name}")
+
+
 def _darwin_machine(archive, member, arch):
     # A per-target build must contain a thin Mach-O executable. Rosetta can
     # otherwise make a mislabeled x86-64 member pass smoke on Apple silicon.
@@ -106,6 +119,7 @@ def check_archive(path):
                 raise ValueError(f"corrupt ZIP member {bad} in {path.name}")
             notices = archive.read("THIRD-PARTY.txt") if "THIRD-PARTY.txt" in names else b""
     else:
+        check_machine = _darwin_machine if match[1] == "darwin" else _linux_machine
         with tarfile.open(path, "r:gz") as archive:
             members = archive.getmembers()
             names = [member.name for member in members]
@@ -113,8 +127,8 @@ def check_archive(path):
                 if (not member.isfile() or member.size == 0
                         or (member.name in executables and not member.mode & stat.S_IXUSR)):
                     raise ValueError(f"invalid tar member {member.name} in {path.name}")
-                if match[1] == "darwin" and member.name in executables:
-                    _darwin_machine(archive, member, match[2])
+                if member.name in executables:
+                    check_machine(archive, member, match[2])
             notices = b""
             if "THIRD-PARTY.txt" in names:
                 with archive.extractfile("THIRD-PARTY.txt") as source:
