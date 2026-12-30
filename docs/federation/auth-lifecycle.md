@@ -38,3 +38,18 @@ python3 -I -B scripts/federation/auth_lifecycle.py --tor "$tor" --mairc-net "$ne
 The enrolled client must reach the disposable loopback backend. An independent clean client must receive the Tor extended missing-authorization reply `0xF4`. After revocation and restart the clean probe must again receive `0xF4`, and a fresh instance using the revoked key must receive `0xF5`. Unexpected access fails immediately. Generic connection failures and propagation delays cannot establish denial. A timeout or any other failure leaves that check unproven. This fixture carries no application traffic and does not assess throughput or deployment capacity.
 
 A disconnected run cannot establish public-network denial, successful publication, descriptor propagation or post-revocation access. Linux package observations apply only to the combinations actually exercised. Windows and macOS remain untested by this fixture.
+
+## Linux observation on 30 December 2026
+
+The online fixture passed on Linux amd64 with the isolated Tor 0.4.9.11
+package and `mairc-net` from the RCH release build at
+`688eec3331bac1408f8ee9025d8eac9fc395faf9`. The approval and provisioning
+control requests both received a reload acknowledgment. The fixture
+restarted the dedicated processes and verified the client entry was
+loaded. The enrolled client reached the test backend and the unapproved
+client received `0xF4`. Revocation shut down the dedicated service and the
+guard survived restart. The fresh probe still received `0xF4` and the
+previously approved key received `0xF5`. No shared Tor process was restarted.
+
+The observed denials apply after the verified restart. A reload acknowledgment
+alone does not establish revocation.
