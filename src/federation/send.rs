@@ -86,7 +86,7 @@ mod tests {
     use crate::{
         core::{MachinePolicy, Settings},
         federation::pairs::tests::{add_agent, approval, fixture},
-        mcp::Server,
+        mcp::{Reply, Server},
     };
     use serde_json::{Value, json};
 
@@ -106,6 +106,21 @@ mod tests {
         (hub, session, Server::federated())
     }
 
+    fn call_reply(
+        server: &Server,
+        hub: &mut Hub,
+        s: &mut Session,
+        name: &str,
+        args: Value,
+        modern: bool,
+    ) -> Reply {
+        let mut request = json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":args}});
+        if modern {
+            request["params"]["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}});
+        }
+        server.handle(hub, s, request.to_string().as_bytes())
+    }
+
     fn call(
         server: &Server,
         hub: &mut Hub,
@@ -114,11 +129,7 @@ mod tests {
         args: Value,
         modern: bool,
     ) -> Value {
-        let mut request = json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":args}});
-        if modern {
-            request["params"]["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}});
-        }
-        let reply = server.handle(hub, s, request.to_string().as_bytes());
+        let reply = call_reply(server, hub, s, name, args, modern);
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
         assert!(body["result"].is_object(), "{body}");
         body["result"].clone()
@@ -194,6 +205,70 @@ mod tests {
             }
             s.seat = "other".into();
             assert_eq!(lookup(&mut hub, &s, id).unwrap_err(), "unknown message");
+        }
+    }
+
+    #[test]
+    fn terminal_dm_status_matches_frozen_bytes_in_both_dialects() {
+        use outbox::Settlement;
+
+        let vector: Value = serde_json::from_str(include_str!(
+            "../../testdata/vectors/federation/tool-status.json"
+        ))
+        .unwrap();
+        let cases = [
+            (true, Some(Settlement::Accepted)),
+            (true, Some(Settlement::DefinitivelyRejected)),
+            (false, None),
+            (true, None),
+        ];
+        let states = vector["states"].as_array().unwrap();
+        assert_eq!(states.len(), cases.len() + 1);
+        for ((attempted, result), state) in cases.into_iter().zip(&states[1..]) {
+            let state = state.as_str().unwrap();
+            let (mut hub, mut session, server) = context();
+            let pair = pairs::resolve(&hub.db, "Hub1").unwrap().unwrap();
+            let id = queue(&mut hub, &session, "Bob@Hub1", "hello").unwrap();
+            let now = hub.now;
+            if attempted {
+                assert!(
+                    outbox::mark_attempt(&mut hub.db, &id, pair.generation, now, now + 1000)
+                        .unwrap()
+                        .is_some()
+                );
+            }
+            if let Some(result) = result {
+                assert!(outbox::settle(&mut hub.db, &id, pair.generation, now, result).unwrap());
+            } else {
+                hub.now += outbox::HORIZON_MS;
+            }
+
+            for modern in [false, true] {
+                let reply = call_reply(
+                    &server,
+                    &mut hub,
+                    &mut session,
+                    "irc_dm_status",
+                    json!({"id":id}),
+                    modern,
+                );
+                let expected = if modern {
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":7,"result":{{"resultType":"complete","content":[{{"type":"text","text":"{state}"}}],"structuredContent":{{"federationMessageId":"{id}","outcome":"{state}"}}}}}}"#
+                    )
+                } else {
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":7,"result":{{"content":[{{"type":"text","text":"{state}"}}]}}}}"#
+                    )
+                };
+                assert_eq!(reply.status, 200);
+                assert_eq!(reply.modern, modern);
+                assert_eq!(
+                    reply.body.as_slice(),
+                    expected.as_bytes(),
+                    "{state}, modern={modern}"
+                );
+            }
         }
     }
 
