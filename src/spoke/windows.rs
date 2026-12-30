@@ -120,7 +120,22 @@ mod tests {
         assert!(bytes.is_empty());
         drop(broad);
 
-        let mut protected = private_instance(&name).unwrap();
+        // Dropping an overlapped pipe cancels its reads. The I/O driver
+        // still owns the old handle until it consumes those completions.
+        // Wait for exclusive ownership without allowing a second instance
+        // of a pipe that was created with a different security descriptor.
+        let mut protected = timeout(Duration::from_secs(5), async {
+            loop {
+                match private_instance(&name) {
+                    Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                        tokio::task::yield_now().await;
+                    }
+                    result => break result.unwrap(),
+                }
+            }
+        })
+        .await
+        .expect("the broad pipe must release its last handle");
         let response = json!({"ok":true,"service":"ready","tor":"unavailable","hub":"unavailable"});
         let exchange = async {
             protected.connect().await.unwrap();
