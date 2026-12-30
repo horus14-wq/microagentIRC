@@ -166,3 +166,27 @@ pinned a third identity and refused the mismatched endpoint. Version overlap
 in both directions uses synthetic stream peers in `overlap_disjoint_and_disconnect`.
 One version ships in this candidate. These measurements make no claim about
 sustained throughput, warm spoke latency or production eligibility.
+
+## Repeated two-network DMs, 30 December 2026
+
+With Linux amd64 staged release binaries from `688eec3331bac1408f8ee9025d8eac9fc395faf9`
+and Tor 0.4.9.11, the VPS and the build worker exchanged ten private
+messages in each direction. Run `paired_dm.py` as described above with
+`--online --samples 10 --seconds 600`. Each receiver checked each message.
+All 20 attempts were accepted and observed. There were zero errors and
+zero timeouts. After both hubs restarted the sender still saw the outcome
+and the recipient did not see an already consumed message again.
+
+| Direction | First queue reply | First observed acceptance | Subsequent queue reply p50 / p95 / p99 | Subsequent acceptance p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | ---: |
+| VPS to worker | 4.342 ms | 12.654 s | 4.906 / 13.166 / 13.166 ms | 3.510 / 3.892 / 3.892 s |
+| Worker to VPS | 6.323 ms | 11.024 s | 12.505 / 67.857 / 67.857 ms | 5.177 / 5.583 / 5.583 s |
+
+The issuing host timed both events from the initial call. After the queue
+reply, the median additional wait for observed acceptance was 3.507 s
+forward and 5.167 s in reverse. Status polling contributes to these times.
+The first send used the ordinary connection lifecycle. Subsequent sends
+are nine observations per direction, so p95 and p99 are both the maximum.
+There was no sustained load, simultaneous send burst or estimate of user
+read time. Paired acceptance and an ordinary spoke tool call measure
+different operations.
