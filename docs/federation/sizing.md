@@ -116,7 +116,7 @@ The following rows use the first busy peer, 1,260 offers and 388 refusals each. 
 | Tor spoke second, combined | 10 | 8 | 2 | 43 | 490 | 374 | 8 | 102 |
 | Loopback, combined | 10 | 1 | 1 | 2 | 599 | 266 | 7 | 76 |
 
-Both paired directions delivered every actual message. The model repeatedly applies a constant cold delay until a success warms the route. If that delay exceeds the attempt deadline every attempt times out. The 20-second case shows sensitivity to this assumption. The same effect leaves the quiet peer with zero acknowledgments under the first combined spoke case and 42 under the second. Recovery bounds apply only to the two stalled peers. These simulated failures do not establish a new deadline.
+Both directions delivered all messages in the `688eec3` calibration run. The [partial repeat with durable writes](paired-hubs.md#partial-repeat-with-durable-writes) includes a timeout and is excluded from these original inputs. The model repeatedly applies a constant cold delay until a success warms the route. If that delay exceeds the attempt deadline every attempt times out. The 20-second case shows sensitivity to this assumption. The same effect leaves the quiet peer with zero acknowledgments under the first combined spoke case and 42 under the second. Recovery bounds apply only to the two stalled peers. These simulated failures do not establish a new deadline.
 
 ### Repeat with the durable build
 

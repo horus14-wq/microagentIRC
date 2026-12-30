@@ -68,17 +68,26 @@ def _command(directory, host=None, identity=None):
     ]
 
 
-def _delivery(node, target, label, *, budget=None):
+def _delivery(node, target, label, *, budget=None, phase=None, sample=None):
     """Measure sender-local queue reply and first observed acceptance from the same start."""
-    options = {"timeout": 240}
+    deadline = time.monotonic() + 240
     if budget is not None:
-        options = _budget(budget)
-    elapsed = node.call("app_measure", target=target, **options)
-    queued, accepted = elapsed["queued_us"], elapsed["accepted_us"]
-    _require(
-        type(queued) is int and type(accepted) is int and 0 <= queued <= accepted,
-        "invalid timing",
-    )
+        deadline = min(deadline, budget)
+    options = _budget(deadline)
+    if phase:
+        phase("queue")
+    queued = node.call("app_queue", target=target, **options)["queued_us"]
+    _require(type(queued) is int and queued >= 0, "invalid timing")
+    if sample:
+        sample("queue", queued)
+    _event("queue committed", direction=label, queued_us=queued)
+    options = _budget(deadline)
+    if phase:
+        phase("acceptance")
+    accepted = node.call("app_accepted", **options)["accepted_us"]
+    _require(type(accepted) is int and accepted >= queued, "invalid timing")
+    if sample:
+        sample("acceptance", accepted)
     _event(label, queued_us=queued, accepted_us=accepted)
     return queued, accepted
 
@@ -135,6 +144,8 @@ def _measure(nodes, hubs, samples, seconds):
             "timeouts": 0,
             "cold": None,
             "warm": [],
+            "operations": {name: {"attempts": 0, "success": 0, "errors": 0, "timeouts": 0}
+                           for name in ("queue", "acceptance", "receipt")},
         }
         for label, *_ in directions
     }
@@ -147,11 +158,34 @@ def _measure(nodes, hubs, samples, seconds):
         seconds=seconds,
         pace_seconds=_PACE_SECONDS,
         cold_definition="first send in each direction; no forced reconnect",
+        acceptance_definition="sender-local first poll after controller round trip",
     )
     try:
         for index in range(samples):
             for label, source, receiver, target, sender, handle in directions:
                 state = stats[label]
+                current = None
+                point = {"queued_us": None, "accepted_us": None, "queue_to_accept_us": None}
+
+                def phase(name):
+                    nonlocal current
+                    current = name
+                    state["operations"][name]["attempts"] += 1
+
+                def sample(name, value):
+                    nonlocal current
+                    state["operations"][name]["success"] += 1
+                    current = None
+                    if name == "queue":
+                        point["queued_us"] = value
+                        if index == 0:
+                            state["cold"] = point
+                        else:
+                            state["warm"].append(point)
+                    else:
+                        point["accepted_us"] = value
+                        point["queue_to_accept_us"] = value - point["queued_us"]
+
                 try:
                     if last_send is not None:
                         pause = _PACE_SECONDS - (time.monotonic() - last_send)
@@ -164,28 +198,27 @@ def _measure(nodes, hubs, samples, seconds):
                     _budget(deadline)
                     last_send = time.monotonic()
                     state["attempts"] += 1
-                    queued, accepted = _delivery(source, target, label, budget=deadline)
+                    _delivery(source, target, label, budget=deadline, phase=phase, sample=sample)
                     state["accepted"] += 1
+                    options = _budget(deadline)
+                    phase("receipt")
                     receiver.call(
-                        "app_receive", sender=sender, handle=handle, **_budget(deadline)
+                        "app_receive", sender=sender, handle=handle, **options
                     )
+                    state["operations"]["receipt"]["success"] += 1
+                    current = None
                     state["completed"] += 1
-                    point = {
-                        "queued_us": queued,
-                        "accepted_us": accepted,
-                        "queue_to_accept_us": accepted - queued,
-                    }
-                    if index == 0:
-                        state["cold"] = point
-                    else:
-                        state["warm"].append(point)
                 except BaseException as error:
                     state["errors"] += 1
-                    if isinstance(error, paired_proof._Failure) and (
+                    timed_out = isinstance(error, paired_proof._Failure) and (
                         "timed out" in str(error)
                         or "deadline_expired" in str(error)
                         or "deadline expired" in str(error)
-                    ):
+                    )
+                    if current is not None:
+                        state["operations"][current]["errors"] += 1
+                        state["operations"][current]["timeouts"] += int(timed_out)
+                    if timed_out:
                         state["timeouts"] += 1
                     raise
         complete = True
@@ -194,6 +227,8 @@ def _measure(nodes, hubs, samples, seconds):
             warm = state.pop("warm")
             all_samples = ([state["cold"]] if state["cold"] is not None else []) + warm
             keys = ("queued_us", "accepted_us", "queue_to_accept_us")
+            for operation in state["operations"].values():
+                operation["missing"] = samples - operation["attempts"]
             _event(
                 "measurement summary",
                 direction=label,
@@ -201,11 +236,11 @@ def _measure(nodes, hubs, samples, seconds):
                 **state,
                 warm_samples=len(warm),
                 all_percentiles_us={
-                    key: _percentiles([point[key] for point in all_samples])
+                    key: _percentiles([point[key] for point in all_samples if point[key] is not None])
                     for key in keys
                 },
                 warm_percentiles_us={
-                    key: _percentiles([point[key] for point in warm]) for key in keys
+                    key: _percentiles([point[key] for point in warm if point[key] is not None]) for key in keys
                 },
             )
 

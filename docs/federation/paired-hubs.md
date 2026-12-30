@@ -166,6 +166,18 @@ Use `paired_dm.py` with the same arguments as `paired_proof.py`. Verify offline
 first, then use `--online` only on the approved isolated networks. The controller
 exchanges public facts over authenticated SSH and reports only the stage outcomes.
 
+Current repeated measurements issue separate `app_queue` and `app_accepted` requests
+under one absolute 240-second per-message deadline and the overall measurement deadline.
+Both timings still start on the sender's monotonic clock. Acceptance is first polled
+after the queue result crosses the controller and the next request returns, so this
+round trip can delay observation; compare it with older combined-request results only
+with that difference in mind. The controller reports a successful queue immediately,
+even if acceptance or receipt later fails. Per-direction summaries count attempted,
+successful, failed and timed-out queue, acceptance and receipt operations; `missing`
+counts planned operations never attempted. Timeouts are included in errors. Partial
+samples retain only observed timings and do not qualify the delivery proof as complete.
+Identifiers, message contents and raw endpoint errors are excluded from the report.
+
 ## Two-network result, 29 December 2026
 
 Staged Linux amd64 binaries from `9de39e1bd1fe1d71418012757860a448eb2e0ca9`
@@ -223,3 +235,25 @@ are nine observations per direction, so p95 and p99 are both the maximum.
 There was no sustained load, simultaneous send burst or estimate of user
 read time. Paired acceptance and an ordinary spoke tool call measure
 different operations.
+
+## Partial repeat with durable writes
+
+A second run on 30 December 2026 used staged Linux amd64 binaries from
+`1f96b6a194fc93a7bec6e98ca4f34788fefd35ff`, Tor 0.4.9.11, the same two hosts
+and the earlier combined queue and acceptance request. Of 20 planned messages,
+six were attempted, five reached their recipients and one timed out waiting for
+acceptance. The remaining 14 were never sent. The controller stopped before
+the restart check.
+
+| Direction | Attempts | Accepted and read | First queue reply | First observed acceptance | Later observed acceptances |
+| --- | ---: | ---: | ---: | ---: | --- |
+| VPS to worker | 3 | 3 | 4.490 ms | 108.581 s | 2.667 s, 2.050 s |
+| Worker to VPS | 3 | 2 | 9.559 ms | 70.095 s | 2.856 s, one timeout |
+
+The third reverse message was queued on the worker with zero recorded
+transmission attempts when checked more than 210 seconds after submission.
+The sender did not confirm acceptance by the 240-second deadline. The combined
+request did not return a queue timing for that message. Delivery beyond the
+deadline is unknown. The observation does not identify the cause or establish
+a usable delivery bound. The split measurements above retain the queue result
+if acceptance times out in a later trial.

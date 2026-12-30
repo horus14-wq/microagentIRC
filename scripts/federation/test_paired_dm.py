@@ -44,6 +44,8 @@ class FakeEndpoint:
             return {"facts": self.facts}
         if op == "app_measure":
             return {"queued_us": 150, "accepted_us": 123456}
+        if op == "app_queue":
+            return {"queued_us": 150}
         if op == "app_accepted":
             return {"accepted_us": 123456}
         if op == "app_start":
@@ -69,14 +71,14 @@ class Controller(unittest.TestCase):
                 },
                 True,
             )
-        self.assertEqual(output.getvalue().count('"queued_us": 150'), 2)
+        self.assertEqual(output.getvalue().count('"queued_us": 150'), 4)
         self.assertEqual(output.getvalue().count('"accepted_us": 123456'), 2)
         for node in (a, b):
             operations = [op for op, _ in node.calls]
             self.assertLess(operations.index("approve"), operations.index("start"))
-            self.assertLess(operations.index("app_pair"), operations.index("app_measure"))
+            self.assertLess(operations.index("app_pair"), operations.index("app_queue"))
             self.assertLess(
-                operations.index("app_measure"), operations.index("app_stop")
+                operations.index("app_queue"), operations.index("app_stop")
             )
             self.assertEqual(operations.count("app_start"), 2)
             self.assertIn("app_empty", operations)
@@ -111,7 +113,7 @@ class Controller(unittest.TestCase):
             paired_dm._exercise(nodes, {"net_sha256": "n"}, False, samples=10, seconds=600)
         for node in nodes:
             self.assertNotIn("start", [op for op, _ in node.calls])
-            self.assertNotIn("app_measure", [op for op, _ in node.calls])
+            self.assertNotIn("app_queue", [op for op, _ in node.calls])
 
     def test_wrong_binary_stops_before_approval(self):
         """Hash mismatch stops before network or peer approval is enabled."""
@@ -176,7 +178,7 @@ class RepeatedMeasurement(unittest.TestCase):
             self.assertEqual(result["errors"], 0)
             self.assertEqual(result["timeouts"], 0)
         for endpoint in (self.a, self.b):
-            self.assertEqual(sum(op == "app_measure" for op, _ in endpoint.calls), 3)
+            self.assertEqual(sum(op == "app_queue" for op, _ in endpoint.calls), 3)
             self.assertEqual(sum(op == "app_receive" for op, _ in endpoint.calls), 3)
             self.assertNotIn(endpoint.hub["hub_id"], out.getvalue())
             self.assertNotIn(endpoint.facts["onion"], out.getvalue())
@@ -187,7 +189,7 @@ class RepeatedMeasurement(unittest.TestCase):
         from unittest.mock import patch
 
         def fail(op, **fields):
-            raise paired_dm.paired_proof._Failure("A app_measure deadline_expired")
+            raise paired_dm.paired_proof._Failure("A app_queue deadline_expired")
 
         self.a.call = fail
         out = io.StringIO()
@@ -202,6 +204,79 @@ class RepeatedMeasurement(unittest.TestCase):
         self.assertFalse(summaries[0]["complete"])
         self.assertEqual(summaries[1]["attempts"], 0)
         self.assertEqual(self.b.calls, [])
+
+    def test_queued_sample_survives_acceptance_timeout_without_private_data(self):
+        """Keep the successful queue timing, count the timeout and stop sending."""
+        import json
+        from unittest.mock import patch
+
+        original = self.a.call
+        def fail_acceptance(op, **fields):
+            if op == "app_accepted":
+                raise paired_dm.paired_proof._Failure("A app_accepted deadline_expired")
+            return original(op, **fields)
+        self.a.call = fail_acceptance
+        output = io.StringIO()
+        with patch.object(paired_dm.time, "monotonic", self.clock), contextlib.redirect_stdout(output):
+            with self.assertRaises(paired_dm.paired_proof._Failure):
+                paired_dm._measure([self.a, self.b], self.hubs, 3, 60)
+        reports = [json.loads(line) for line in output.getvalue().splitlines()]
+        forward = next(item for item in reports if item.get("stage") == "measurement summary"
+                       and item.get("direction") == "forward")
+        self.assertEqual(forward["cold"], {"queued_us": 150, "accepted_us": None,
+                                            "queue_to_accept_us": None})
+        self.assertEqual(forward["all_percentiles_us"]["queued_us"]["p95"], 150)
+        self.assertIsNone(forward["all_percentiles_us"]["accepted_us"])
+        self.assertEqual(forward["operations"]["queue"],
+                         {"attempts": 1, "success": 1, "errors": 0, "timeouts": 0, "missing": 2})
+        self.assertEqual(forward["operations"]["acceptance"],
+                         {"attempts": 1, "success": 0, "errors": 1, "timeouts": 1, "missing": 2})
+        self.assertEqual(forward["operations"]["receipt"]["missing"], 3)
+        self.assertFalse(self.b.calls)
+        for secret in (self.a.hub["hub_id"], self.a.facts["onion"], self.a.facts["auth_public_key"],
+                       "deadline_expired"):
+            self.assertNotIn(secret, output.getvalue())
+
+    def test_two_operations_share_the_240_second_deadline(self):
+        """The acceptance request receives only the remaining per-message budget."""
+        from unittest.mock import patch
+        original = self.a.call
+        def slow(op, **fields):
+            if op == "app_queue":
+                self.now += 100
+            return original(op, **fields)
+        self.a.call = slow
+        with patch.object(paired_dm.time, "monotonic", self.clock), contextlib.redirect_stdout(io.StringIO()):
+            paired_dm._delivery(self.a, "Bob", "forward")
+        calls = dict(self.a.calls)
+        self.assertEqual(calls["app_queue"]["timeout"], 240)
+        self.assertEqual(calls["app_accepted"]["timeout"], 140)
+        self.assertEqual(calls["app_accepted"]["_controller_deadline"], 340)
+
+    def test_deadline_between_operations_keeps_queue_without_claiming_a_poll(self):
+        """A late queue result is retained even when no acceptance request can start."""
+        import json
+        from unittest.mock import patch
+        original = self.a.call
+        def delayed(op, **fields):
+            result = original(op, **fields)
+            if op == "app_queue":
+                self.now += 60
+            return result
+        self.a.call = delayed
+        output = io.StringIO()
+        with patch.object(paired_dm.time, "monotonic", self.clock), contextlib.redirect_stdout(output):
+            with self.assertRaises(paired_dm.paired_proof._Failure):
+                paired_dm._measure([self.a, self.b], self.hubs, 2, 30)
+        reports = [json.loads(line) for line in output.getvalue().splitlines()]
+        result = next(item for item in reports if item.get("stage") == "measurement summary"
+                      and item.get("direction") == "forward")
+        self.assertEqual(result["cold"]["queued_us"], 150)
+        self.assertEqual(result["operations"]["queue"]["success"], 1)
+        self.assertEqual(result["operations"]["queue"]["errors"], 0)
+        self.assertEqual(result["operations"]["acceptance"]["attempts"], 0)
+        self.assertEqual(result["operations"]["acceptance"]["missing"], 2)
+        self.assertEqual(result["timeouts"], 1)
 
     def test_receiver_failure_never_counts_a_completed_sample(self):
         """A durable acceptance without attributed receipt fails the proof."""
@@ -224,8 +299,8 @@ class RepeatedMeasurement(unittest.TestCase):
         self.assertEqual(summaries[0]["accepted"], 1)
         self.assertEqual(summaries[0]["completed"], 0)
         self.assertEqual(summaries[0]["errors"], 1)
-        self.assertIsNone(summaries[0]["all_percentiles_us"]["accepted_us"])
-        self.assertFalse(any(op == "app_measure" for op, _ in self.b.calls))
+        self.assertEqual(summaries[0]["all_percentiles_us"]["accepted_us"]["p95"], 123456)
+        self.assertFalse(any(op == "app_queue" for op, _ in self.b.calls))
 
     def test_measurement_deadline_prevents_later_sends(self):
         """Time spent in pacing does not permit a send after the deadline."""
@@ -240,8 +315,8 @@ class RepeatedMeasurement(unittest.TestCase):
         ), contextlib.redirect_stdout(output):
             with self.assertRaises(paired_dm.paired_proof._Failure):
                 paired_dm._measure([self.a, self.b], self.hubs, 2, 30)
-        self.assertEqual(sum(op == "app_measure" for op, _ in self.a.calls), 1)
-        self.assertEqual(sum(op == "app_measure" for op, _ in self.b.calls), 0)
+        self.assertEqual(sum(op == "app_queue" for op, _ in self.a.calls), 1)
+        self.assertEqual(sum(op == "app_queue" for op, _ in self.b.calls), 0)
         summaries = [json.loads(line) for line in output.getvalue().splitlines()
                      if '"measurement summary"' in line]
         self.assertEqual(summaries[1]["timeouts"], 1)

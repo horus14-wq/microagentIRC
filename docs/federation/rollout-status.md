@@ -13,7 +13,9 @@ matched observations.
 - [Paired private messages](paired-hubs.md#repeated-two-network-dms-30-december-2026)
   reached both recipients and retained outcomes after restart. Only the two
   approved hubs participated. Median warm queue replies and observed remote
-  acceptance differed by seconds.
+  acceptance differed by seconds. A [later run](paired-hubs.md#partial-repeat-with-durable-writes)
+  delivered five of six attempted messages. One timed out waiting for
+  acceptance. Fourteen planned messages were never sent.
 - [Linux authorization](auth-lifecycle.md) verified approval and revocation
   with Tor 0.4.9.11. The [service checks](supervisor-checks.md) cover a
   private systemd user manager and a simulated local Tor controller.
