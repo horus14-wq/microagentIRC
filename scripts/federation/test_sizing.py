@@ -102,6 +102,30 @@ class Sizing(unittest.TestCase):
 class Calibration(unittest.TestCase):
     """Keep sanitized timing inputs separate and compare against a fixed synthetic baseline."""
 
+    def test_linux_calibrations_preserve_measured_counts_and_units(self):
+        """Keep the failed exchange visible and use only complete trials as proxies."""
+        report = json.loads((_FIXTURES.parent / "results" / "linux-network-1f96b6a.json").read_bytes())
+        self.assertTrue(report["diagnostic_only"])
+        self.assertEqual(report["paired_combined"]["events"][-1]["stage"], "B app_measure deadline_expired")
+        spoke = report["spoke"]["events"]
+        measured = json.loads((_FIXTURES / "spoke-2800-30.json").read_bytes())
+        ready, = (e for e in spoke if e["stage"] == "tor_initial_connection")
+        self.assertEqual(measured["initial_ready"]["p95_ms"], ready["elapsed_ms"])
+        for key, op in (("empty_read", "read"), ("reconnect_delivery", "reconnect_to_first_delivery")):
+            row, = (e for e in spoke if e["stage"] == "sample" and e["operation"] == op and e["transport"] == "tor")
+            self.assertEqual(row["count"], row["success"])
+            self.assertEqual((measured[key]["ok"], measured[key]["p95_ms"]), (row["success"], row["p95_ms"]))
+        for direction in ("forward", "reverse"):
+            paired = report["paired_split"]["events"]
+            row, = (e for e in paired if e["stage"] == "measurement summary" and e["direction"] == direction)
+            self.assertTrue(row["complete"])
+            self.assertEqual(row["completed"], row["attempts"])
+            values = json.loads((_FIXTURES / f"paired-split-{direction}.json").read_bytes())
+            self.assertEqual(values["first_acceptance"]["p95_ms"], row["cold"]["accepted_us"] / 1000)
+            later = values["subsequent_acceptance"]
+            self.assertEqual(later["ok"], row["completed"] - 1)
+            self.assertEqual(later["p95_ms"], row["warm_percentiles_us"]["accepted_us"]["p95"] / 1000)
+
     def test_profile_sensitivity(self):
         """Pin input conversion, measured coverage and first busy peer simulation outcomes."""
         base = sizing.Workload()
@@ -112,6 +136,11 @@ class Calibration(unittest.TestCase):
             ("spoke-1100", 109, 2, 77, 396),
             ("spoke-2200", 8, 2, 43, 490),
             ("loopback-100", 1, 1, 2, 599),
+            ("durable-10000", 1, 1, 2, 599),
+            ("spoke-2800-6", 7, 2, 12, 584),
+            ("spoke-2800-30", 5, 2, 46, 481),
+            ("paired-split-forward", 12, 4, None, 0),
+            ("paired-split-reverse", 7, 4, None, 587),
         ):
             with self.subTest(name=name):
                 data = (_FIXTURES / f"{name}.json").read_bytes()

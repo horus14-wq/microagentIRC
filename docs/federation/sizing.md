@@ -151,6 +151,43 @@ These results model sensitivity to timing assumptions. One Tor restart
 cannot estimate a typical recovery time, and the loopback workload used
 only eight reconnecting spokes. Keep the measured and modeled counts separate.
 
+### Thirty-call pilot and separate DM timings
+
+The [30-call pilot](spoke-comparison.md#thirty-call-linux-pilot) has three
+reconnects. Use its [spoke input](calibration/spoke-2800-30.json) separately
+from the six-call pilot. Initial readiness starts after Tor bootstrap. The
+[paired trial](paired-hubs.md#separate-queue-and-acceptance-trial) used the
+split controller and four messages in each direction. The [forward](calibration/paired-split-forward.json)
+and [reverse](calibration/paired-split-reverse.json) inputs use the first
+acceptance and p95 of three later observations, with polling overhead. The
+earlier timeout remains in the [observations](results/linux-network-1f96b6a.json).
+An incomplete trial cannot seed a success-only delay distribution.
+
+```sh
+for name in spoke-2800-30 paired-split-forward paired-split-reverse
+do
+  python3 -B -m scripts.federation.sizing calibrate < "docs/federation/calibration/$name.json"
+done
+```
+
+These are combined seed-42 simulations. The first busy peer received
+1,260 offers, refused 388 and finished with an empty queue in each model.
+The model still uses a ten-second attempt deadline.
+
+| Timing input | Cold (s) | Warm (s) | Reconnect (s) | Acknowledged | Expired | Unconfirmed | Drain (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spoke, 30 calls | 5 | 2 | 46 | 481 | 382 | 9 | 109 |
+| Paired, forward | 12 | 4 | — | 0 | 872 | 0 | 299 |
+| Paired, reverse | 7 | 4 | — | 587 | 278 | 7 | 87 |
+
+The longer observed reconnect shifted the spoke model from 584 to 481
+acknowledgments. The forward model never warms because its assumed
+12-second cold delay exceeds the deadline. Running the forward input
+with `calibrate --deadline 20` gives 574 acknowledgments. All four real
+forward messages were delivered. A single simulated attempt deadline
+cannot represent the separate connection, negotiation and reply budgets
+in the implementation. Keep the deployment limits provisional.
+
 ### Supplying later observations
 
 Use one complete UTF-8 JSON object on standard input, at most 4,096 bytes. Copy the shape of a linked example. The only permitted top-level fields are `profile` and the operations for that profile.

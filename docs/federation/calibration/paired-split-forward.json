@@ -1,0 +1,5 @@
+{
+  "profile": "tor_paired",
+  "first_acceptance": {"planned": 1, "attempts": 1, "ok": 1, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 11801.654},
+  "subsequent_acceptance": {"planned": 3, "attempts": 3, "ok": 3, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 3490.37}
+}

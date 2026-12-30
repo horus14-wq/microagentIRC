@@ -1,0 +1,6 @@
+{
+  "profile": "tor_spoke",
+  "initial_ready": {"planned": 1, "attempts": 1, "ok": 1, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 4516.276},
+  "empty_read": {"planned": 30, "attempts": 30, "ok": 30, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 1526.827},
+  "reconnect_delivery": {"planned": 3, "attempts": 3, "ok": 3, "failed": 0, "timeout": 0, "refusal": 0, "missing": 0, "unclassified": 0, "p95_ms": 45281.982}
+}
