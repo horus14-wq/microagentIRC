@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: c1707fc3e0755bb68cfa90f2655b6fd348d1f158
+last_checked_commit: 027f23793ade0de6887704693ef1cacc010ef399
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -200,8 +200,14 @@ testers need all three executables from the same archive. Before publication
 the gate verifies every archive member and checksum shard. The Windows arm64
 binary is built on x64 and checked on an arm64 runner. Each native smoke test compares
 CLI output, daemon status and MCP discovery with the release version.[^ci][^verify]
-CI checks typed callers against both installed SDK packages.[^ci] The release workflow
-calls CI with the version tag. Only the tagged publish job has write access.[^release][^ci]
+Each platform builds its archives independently. The SDK tests use the
+Linux amd64 archive and check typed callers against both installed packages.
+The native Windows arm64 check waits for Windows packaging. Neither test
+waits for the Mac runners. Release staging still checks every platform
+result before collecting files.[^ci][^gate]
+
+The release workflow calls CI with the version tag. Only the tagged
+publish job has write access.[^release][^ci]
 CI accepts an unstarted Mac job when skipped or when GitHub confirms there was no
 runner. A missed Mac test leaves all archives eligible. A missed packaging job
 omits just that Mac target from the checksums and flags it in the release notes.

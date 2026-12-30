@@ -74,6 +74,20 @@ class ReleaseJobs(unittest.TestCase):
                 with self.subTest(name=name, result=result), self.assertRaises(ValueError):
                     release_gate.check_jobs(_jobs(**{name: result}))
 
+    @patch.object(release_gate, "_api", return_value=_CAPACITY)
+    def test_independent_archives_still_wait_for_every_mac_result(self, _api):
+        """An unavailable ARM runner cannot excuse a running or timed-out Intel build."""
+        jobs = _jobs(**{_MAC_ARM: "cancelled"})
+        intel = next(job for job in jobs if job["name"] == _MAC_INTEL)
+        others = [job for job in jobs if job is not intel]
+        others.extend([{"name": "SDK tests and installed packages"},
+                       {"name": "Verify Windows ARM64 archive natively"}])
+        for late in ([], [dict(intel, status="in_progress", conclusion=None)],
+                     [dict(intel, conclusion="cancelled")]):
+            with self.subTest(late=late), self.assertRaises(ValueError):
+                release_gate.check_jobs(others + late)
+        self.assertEqual(release_gate.check_jobs(others + [intel]), ["arm64"])
+
     def test_failure_cancellation_and_missing_evidence_block(self):
         """Reject a manual stop, unknown cause, incomplete job list or actual failure."""
         for name in _MATRIX:
