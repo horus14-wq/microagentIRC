@@ -106,12 +106,14 @@ class Hub:
             writer.close()
             await writer.wait_closed()
 
-    async def agent(self, seat, name):
+    async def agent(self, seat, name, rooms=""):
         """Create and name a legacy MCP session with a durable seat."""
         client = await asyncio.to_thread(self.world.stdio, seat)
         self.clients.append(client)
         await asyncio.to_thread(client.initialize)
-        assert await asyncio.to_thread(client.join, {"name": name}) == f"you are {name}"
+        actual = await asyncio.to_thread(client.join, {"name": name})
+        expected = f"you are {name}" + (f" in {rooms}" if rooms else "")
+        assert actual == expected, (actual, expected)
         return client
 
     async def hook(self, seat):
@@ -314,7 +316,7 @@ async def scenario(mairc, maircd, net, root):
             await a.stop()
             a.net, dropped, allow = drop_first_reply_wrapper(root, net)
             await a.start()
-            alice = await a.agent("alice", "Alice")
+            alice = await a.agent("alice", "Alice", "#all #work")
             lost = await asyncio.to_thread(
                 alice.ok, "irc_send", {"to": "Bob@cat", "text": "lost acknowledgment"}
             )
@@ -337,8 +339,8 @@ async def scenario(mairc, maircd, net, root):
             )
             await asyncio.gather(a.stop(), b.stop())
             await asyncio.gather(a.start(), b.start())
-            alice = await a.agent("alice", "Alice")
-            bob = await b.agent("bob", "Bob")
+            alice = await a.agent("alice", "Alice", "#all #work")
+            bob = await b.agent("bob", "Bob", "#all #work")
             allow.touch(mode=0o600)
             await wait_for(
                 lambda: asyncio.to_thread(alice.ok, "irc_dm_status", {"id": lost_id}),
@@ -368,7 +370,7 @@ async def scenario(mairc, maircd, net, root):
             await asyncio.gather(a.stop(), b.stop())
             await asyncio.gather(a.start(), b.start())
             assert (await a.admin("status"))["pairs"][0]["state"] == "revoked"
-            alice = await a.agent("alice", "Alice")
+            alice = await a.agent("alice", "Alice", "#all #work")
             carol = await a.agent("carol", "Carol")
             dave = await a.agent("dave", "Dave")
             await asyncio.to_thread(

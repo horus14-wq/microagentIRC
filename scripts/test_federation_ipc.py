@@ -52,7 +52,7 @@ for line in sys.stdin:
             cwd=self.world.work,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
         observed = profile / "observed.json"
         deadline = time.monotonic() + 15

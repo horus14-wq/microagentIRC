@@ -40,7 +40,7 @@ class DaemonHandoff(unittest.TestCase):
             cwd=self.world.work,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
         deadline = time.monotonic() + 15

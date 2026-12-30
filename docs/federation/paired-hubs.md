@@ -104,3 +104,37 @@ executables on each side of the [verified setup](transport-proof.md#repeat-the-p
 Use `paired_dm.py` with the same arguments as `paired_proof.py`. Verify offline
 first, then use `--online` only on the approved isolated networks. The controller
 exchanges public facts over authenticated SSH and reports only the stage outcomes.
+
+## Two-network result, 29 December 2026
+
+Staged Linux amd64 binaries from `9de39e1bd1fe1d71418012757860a448eb2e0ca9`
+(Cargo version `0.1.0-rc12`) ran in separate profiles on the VPS and the
+build worker. The clean RCH build returned all three binaries and the source
+receipt matched every file in the Git tree. The controller changes in
+`f823b28` timed the two events on the issuing host with a monotonic clock.
+Both hosts used the unpacked Tor 0.4.9.11 package. No system service or
+live mairc installation was used.
+
+| Direction | Queue reply | Acceptance first observed |
+| --- | ---: | ---: |
+| VPS to worker | 27.136 ms | 14.230 s |
+| Worker to VPS | 9.157 ms | 13.428 s |
+
+These are two individual sends, one each way. Both measurements start at
+the sender's tool call. The second includes connection setup and up to
+200 ms between status polls. Tor bootstrap took 14.921 seconds. The recipient
+read exactly one attributed message each way. Both hubs restarted, kept
+their identities, still reported acceptance and returned empty consumed
+inboxes. The controller removed both session directories. Independent
+process and directory checks found zero remaining fixture processes and
+no session profiles.
+
+The loopback process scenario separately dropped a committed reply, restarted
+the processes and checked a single delivery after replay. It exercised the
+hook, unknown and denied recipient parity, local multi-recipient delivery,
+independent same-named rooms and revocation. Restart checks assert the full
+name confirmation including the saved rooms. The network service fixture
+pinned a third identity and refused the mismatched endpoint. Version overlap
+in both directions uses synthetic stream peers in `overlap_disjoint_and_disconnect`.
+One version ships in this candidate. These measurements make no claim about
+sustained throughput, warm spoke latency or production eligibility.
