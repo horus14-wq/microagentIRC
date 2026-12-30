@@ -148,16 +148,25 @@ fn connected_pipes(
     if !matches!(status, Ok(None)) {
         return false;
     }
-    // Ask only about errors and hangups. A connected pipe may legitimately
-    // have a backlog or have no space for the next response yet.
-    let mut fds = [input.as_fd(), output.as_fd()].map(|fd| libc::pollfd {
+    // Darwin registers no pipe filter for an empty event mask. Request the
+    // direction we use on each end, then ignore ordinary readiness. A pipe
+    // can be readable and hung up at the same time when a frame is queued.
+    let mut fds = [
+        (input.as_fd(), libc::POLLIN),
+        (output.as_fd(), libc::POLLOUT),
+    ]
+    .map(|(fd, events)| libc::pollfd {
         fd: fd.as_raw_fd(),
-        events: 0,
+        events,
         revents: 0,
     });
     // SAFETY: both descriptors remain borrowed during this zero-timeout
     // poll, and the array has exactly two writable pollfd entries.
-    unsafe { libc::poll(fds.as_mut_ptr(), 2, 0) == 0 }
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, 0) };
+    ready >= 0
+        && fds
+            .iter()
+            .all(|fd| fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) == 0)
 }
 
 #[cfg(not(windows))]
@@ -293,7 +302,8 @@ mod tests {
     #[test]
     fn queued_frame_loses_authority_after_child_exit_or_either_pipe_closes() {
         use std::io::{Read, Write, pipe};
-        for close_sender in [true, false] {
+        for (close_sender, buffered) in [(true, true), (false, true), (true, false), (false, false)]
+        {
             let (mut input, mut sender) = pipe().unwrap();
             let (receiver, output) = pipe().unwrap();
             const FRAME: &[u8] = b"{\"op\":\"ready\"}\n";
@@ -302,8 +312,13 @@ mod tests {
             input.read_exact(&mut queued).unwrap();
             assert_eq!(&queued, FRAME);
             // Additional buffered bytes must not disguise a hangup.
-            sender.write_all(FRAME).unwrap();
-            assert!(connected_pipes(Ok(None), &input, &output));
+            if buffered {
+                sender.write_all(FRAME).unwrap();
+            }
+            assert!(
+                connected_pipes(Ok(None), &input, &output),
+                "live pipes, buffered={buffered}"
+            );
             // An inherited pipe can remain connected after child exit.
             assert!(!connected_pipes(
                 Ok(Some(std::process::ExitStatus::default())),
@@ -320,7 +335,10 @@ mod tests {
             } else {
                 drop(receiver);
             }
-            assert!(!connected_pipes(Ok(None), &input, &output));
+            assert!(
+                !connected_pipes(Ok(None), &input, &output),
+                "close_sender={close_sender}, buffered={buffered}"
+            );
         }
     }
 

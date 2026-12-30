@@ -128,7 +128,11 @@ attempt.
 
 Before processing a queued event, the SQLite owner checks that the supervised
 child still runs and both inherited streams remain connected. Unix checks for
-a hangup without reading ahead. On Windows the parent creates synchronous
+a hangup without reading ahead. The nonblocking poll requests read readiness
+on the input and write readiness on the output so [Darwin registers both
+filters](https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/kern/sys_generic.c#L1656-L1671).
+Readiness is harmless. A hangup, descriptor error or failed poll invalidates
+the frame even when unread bytes remain. On Windows the parent creates synchronous
 anonymous pipes and checks the [local pipe state](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_pipe_local_information)
 after a complete frame. A closing pipe may still contain unread bytes. Those
 bytes confer no authority. A timer tick without a frame can run while the
