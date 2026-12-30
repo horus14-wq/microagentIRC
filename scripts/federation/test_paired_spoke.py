@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -169,6 +170,78 @@ class Controller(unittest.TestCase):
         self.assertEqual((row["count"], row["success"], row["missing"]), (1, 0, 1))
         self.assertTrue(any(op == "measure" and fields.get("kind") == "read_delivery" and "number" in fields
                             for op, fields in spoke.calls))
+
+    def test_hub_read_overlaps_send_for_both_paths(self):
+        """The hub send need not finish before a normal read starts on either path."""
+        began = {2:threading.Event(), 4:threading.Event()}
+        class RacingHub(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "hub_send" and fields.get("number") in began:
+                    if not began[fields["number"]].wait(2):
+                        raise AssertionError("read did not overlap send")
+                return super().call(operation, **fields)
+        class RacingSpoke(FakeEndpoint):
+            def call(self, operation, **fields):
+                number = fields.get("number")
+                if operation == "measure" and fields.get("kind") == "read_once" and number in began:
+                    began[number].set()
+                    return {"outcome":"ok", "elapsed_ms":1,
+                            "classification":"reference" if self.mode == "https" else "hub_fetch"}
+                return super().call(operation, **fields)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            paired_spoke.exercise([RacingHub("A"), RacingSpoke("B")], DIGESTS, True, 1,
+                                  "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        for transport in ("tor", "https"):
+            row = next(row for row in rows if row.get("stage") == "sample"
+                       and row.get("transport") == transport and row.get("operation") == "read_hub")
+            self.assertEqual((row["count"], row["success"]), (1, 1))
+
+    def test_raced_missing_and_wrong_classification_are_counted(self):
+        """A race that misses or hits the buffer never becomes a hub-fetch success."""
+        class RacingSpoke(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "measure" and fields.get("kind") == "read_once":
+                    if fields.get("number") == 2:
+                        return {"outcome":"ok", "elapsed_ms":1, "classification":"buffered"}
+                    if fields.get("number") == 4:
+                        return {"outcome":"missing", "elapsed_ms":1, "classification":"reference"}
+                return super().call(operation, **fields)
+        spoke = RacingSpoke("B")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            paired_spoke.exercise([FakeEndpoint("A"), spoke], DIGESTS, True, 1,
+                                  "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        tor = next(row for row in rows if row.get("stage") == "sample"
+                   and row.get("transport") == "tor" and row.get("operation") == "read_hub")
+        https = next(row for row in rows if row.get("stage") == "sample"
+                     and row.get("transport") == "https" and row.get("operation") == "read_hub")
+        self.assertEqual((tor["count"], tor["success"], tor["unclassified"]), (1, 0, 1))
+        self.assertEqual((https["count"], https["success"], https["missing"]), (1, 0, 1))
+        self.assertTrue(any(op == "measure" and fields.get("kind") == "read_delivery"
+                            and fields.get("number") == 4 for op, fields in spoke.calls))
+        self.assertTrue(any(row.get("stage") == "read_workload" and row.get("schedule") == "concurrent_send_read"
+                            for row in rows))
+
+    def test_raced_send_failure_is_recorded_before_abort(self):
+        """An uncertain hub send cannot count as a successful timed read."""
+        class FailingHub(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "hub_send" and fields.get("number") == 2:
+                    raise paired_spoke.paired_proof._Failure("endpoint timed out")
+                return super().call(operation, **fields)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.exercise([FailingHub("A"), FakeEndpoint("B")], DIGESTS, True, 1,
+                                  "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext())
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        row = next(row for row in rows if row.get("stage") == "sample" and row.get("operation") == "read_hub")
+        self.assertEqual((row["count"], row["success"], row["timeouts"]), (1, 0, 1))
 
     def test_timeout_is_recorded_before_aborting_a_phase(self):
         """Keep a failed attempt in the partial summary when a controller goes away."""

@@ -1,6 +1,7 @@
 """Compare a staged joined Tor spoke and HTTPS over a private SSH reverse forward."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
@@ -262,6 +263,10 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
                 records = []
                 overhead = []
                 classes = {key:0 for key in ("buffered", "hub_fetch", "mixed", "unclassified", "reference")}
+                if operation in ("read_buffered", "read_hub"):
+                    event("read_workload", transport=mode, operation=operation,
+                          schedule="send_then_read" if operation == "read_buffered" else "concurrent_send_read",
+                          pacing_ms=pace_ms if operation == "read_buffered" else 0)
                 def primary(**fields):
                     started = time.monotonic_ns()
                     try:
@@ -277,16 +282,34 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
                         if operation in ("read_buffered", "read_hub"):
                             next_number += 1
                             started = time.monotonic_ns()
-                            try:
-                                hub.call("hub_send", target=target, number=next_number)
-                            except (paired_proof._Failure, OSError, ValueError) as error:
-                                outcome = "timeout" if str(error) == "endpoint timed out" else "error"
-                                records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
-                                raise
-                            if operation == "read_buffered" and pace_ms:
-                                require(time.monotonic() + pace_ms / 1000 < deadline, "staging time limit reached")
-                                select.select([], [], [], pace_ms / 1000)
-                            record, cost = primary(kind="read_once", number=next_number)
+                            if operation == "read_hub":
+                                # The endpoints are independent. Overlap the ordinary
+                                # send and read so background prefetch need not always
+                                # win the controller's cross-host round trip. A race
+                                # can miss or still be buffered; never relabel either.
+                                read_done = False
+                                with ThreadPoolExecutor(max_workers=1) as pool:
+                                    sent = pool.submit(hub.call, "hub_send", target=target, number=next_number)
+                                    try:
+                                        record, cost = primary(kind="read_once", number=next_number)
+                                        read_done = True
+                                        sent.result()
+                                    except (paired_proof._Failure, OSError, ValueError) as error:
+                                        if read_done:
+                                            outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+                                            records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
+                                        raise
+                            else:
+                                try:
+                                    hub.call("hub_send", target=target, number=next_number)
+                                except (paired_proof._Failure, OSError, ValueError) as error:
+                                    outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+                                    records.append({"outcome":outcome, "elapsed_ms":round((time.monotonic_ns() - started) / 1_000_000, 3)})
+                                    raise
+                                if pace_ms:
+                                    require(time.monotonic() + pace_ms / 1000 < deadline, "staging time limit reached")
+                                    select.select([], [], [], pace_ms / 1000)
+                                record, cost = primary(kind="read_once", number=next_number)
                             classification = record.get("classification")
                             require(classification in classes, "invalid read diagnostic")
                             classes[classification] += 1
