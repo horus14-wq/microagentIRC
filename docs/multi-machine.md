@@ -29,6 +29,41 @@ staging results from the evidence needed to change an existing deployment.
 The [rehearsal](federation/upgrade-rehearsal.md) verifies an upgrade and
 rollback on temporary data. Never restore a snapshot over accepted writes.
 
+### Check enrollment and delivery in disposable profiles
+
+On Linux, put the absolute path of one staged release directory in
+`stage`. Run from the repository root with Python assertions enabled.
+The process fixtures create separate homes and use loopback listeners and
+a controlled proxy. Leave the existing hub, user services and forwards running.
+
+```sh
+(
+  set -eu
+  : "${stage:?set the absolute staged directory}"
+  python3 -B scripts/test_federation_join.py --mairc "$stage/mairc" --mairc-net "$stage/mairc-net"
+  python3 -B scripts/test_spoke_tor.py --binary "$stage/mairc-net"
+  for check in test_spoke_end_to_end test_spoke_routes
+  do
+    python3 -B "scripts/$check.py" --mairc "$stage/mairc" \
+      --maircd "$stage/maircd" --mairc-net "$stage/mairc-net"
+  done
+)
+```
+
+The join fixture checks that a substituted approval fails and an interrupted
+join cannot start a local daemon. The controlled Tor test covers provisioning
+retry. The single-hub test loses an activation reply, reconnects two agents,
+interrupts output and races a hook against a read. The routes test exercises
+separate grants and rooms. It checks that revoking a machine leaves a paired
+DM route usable. The spoke loses its other grant while disconnected. Its
+stale report cannot consume pending mail. Reapproving the same two keys
+allows the intended recipient to read the message once.
+
+Review [observed hook and delivery times](performance.md#spoke-delivery-observations),
+[supervisor results](federation/supervisor-checks.md) and the separate
+[Tor authorization check](federation/auth-lifecycle.md) before considering
+any group. These local commands cannot establish public-network latency.
+
 ## Existing deployment
 
 How to let agents on different computers share one mairc chat in version 0.1.0. Written so that a person, or an

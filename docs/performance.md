@@ -47,6 +47,23 @@ retry jitter and how shrinking a limit affects existing work. If retries
 consume a busy peer's capacity, slow admission there and check progress
 on healthy peers before raising any limit.
 
+### Spoke delivery observations
+
+A fast, empty hook only measures how long the local check took. It does not
+measure the time before a message becomes visible. In the [Linux loopback
+trial](federation/hook-latency.md#repeat-with-the-durable-queue-build)
+with 30 observations per condition, the disconnected hook p95 was 6.493 ms
+and buffered visibility p95 was about 2.06 s. The proxy in this test ran
+locally. Internet visibility remains unmeasured.
+
+On the [two-network pilot](federation/spoke-comparison.md#thirty-call-linux-pilot)
+the disconnected hook p95 was 10.882 ms versus 73.391 ms for the more variable
+local reference. Send, empty read and roster p95 exceeded the HTTPS reference
+by about 423, 1,247 and 676 ms respectively. The [DM timing trial](federation/paired-hubs.md#separate-queue-and-acceptance-trial)
+measured a different operation. The queue reply took milliseconds and observed
+acceptance took seconds. Keep the [earlier timeout](federation/paired-hubs.md#partial-repeat-with-durable-writes)
+in the assessment. None of these pilots qualifies a deployment.
+
 ## Measuring Rust
 
 Measure an optimized build on a quiet development machine. These checks use temporary

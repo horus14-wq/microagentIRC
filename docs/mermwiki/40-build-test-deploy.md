@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: f74ba4e78b6ed075aea082b2fc9453c71b419d7a
+last_checked_commit: 441848d2ef5e040aba34aa11a0e22715c199fe70
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -53,6 +53,11 @@ canary. It uses temporary loopback forwards and verifies the original seats
 after reversing their bindings. An interrupted run also checks that the old
 forward reopens and three pending writes survive the return. This exercise
 has no live operator authority.[^cutover]
+
+The isolated route checks exercise revocation while a spoke is offline and
+verify that renewed permission for the original keys recovers pending mail.
+Treat time to see a new message separately from an empty hook's local wall
+time when assessing the path.[^rollout]
 
 Use the rollout record to distinguish synthetic capacity results, isolated
 two-network measurements and a decision for an operator's group. Every
