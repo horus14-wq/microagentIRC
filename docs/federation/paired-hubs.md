@@ -111,6 +111,15 @@ version and transports opaque frames. A failed child drops all ephemeral stream
 tokens and restarts with one to thirty seconds of backoff. A body can leave the
 daemon only after its attempt was recorded.
 
+Before processing a queued event, the SQLite owner checks that the supervised
+child still runs and both inherited streams remain connected. Unix checks for
+a hangup without reading ahead. On Windows the parent creates synchronous
+anonymous pipes and checks the [local pipe state](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_pipe_local_information)
+after a complete frame. A closing pipe may still contain unread bytes. Those
+bytes confer no authority. A timer tick without a frame can run while the
+next Windows read is pending. It never waits for that read on the hub thread.
+The write and its flush share a five-second deadline.
+
 Each UTF-8 JSON line is bounded to 24,576 bytes including LF. `routes` replaces
 the approved routing table. `open` carries a fresh opaque local attempt token,
 the full destination and generation. `opened` confirms the negotiated version

@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 3727cbb6db018b8b6426aa3e9c9bb0db6944c56e
+last_checked_commit: 39924b8b993ac77411dfa9757a8a716809df7ebd
 last_checked_scope: src, assets/install, sdk/typescript, docs/protocol.md, docs/compat.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -61,7 +61,7 @@ flowchart LR
 
 ## Paired private messages
 
-The Unix operator socket and Windows operator pipe require a separate private credential. The Windows client verifies the private pipe and server account before sending a request. The server checks the writer token before dispatch. The supervised network child uses inherited pipes and is restricted to approved stream operations. Ordinary agents can send to one qualified recipient and inspect their own status. No agent bearer grants administration or network ingress.[^paired-hubs]
+The Unix operator socket and Windows operator pipe require a separate private credential. The Windows client verifies the private pipe and server account before sending a request. The server checks the writer token before dispatch. The supervised network child uses inherited pipes and is restricted to approved stream operations. Before admitting a queued event, the hub checks that the child and both pipe connections are still live. Ordinary agents can send to one qualified recipient and inspect their own status. No agent bearer grants administration or network ingress.[^paired-hubs]
 
 ## Auth modes at a glance
 

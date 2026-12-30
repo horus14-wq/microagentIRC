@@ -5,9 +5,16 @@ use serde_json::Value;
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, Command},
     time,
 };
+
+#[cfg(windows)]
+mod windows;
+#[cfg(not(windows))]
+use tokio::process::{ChildStdin, ChildStdout};
+#[cfg(windows)]
+use windows::{ChildStdin, ChildStdout, connected_pipes, spawn};
 
 const MAX_LINE: usize = 24_576;
 
@@ -111,13 +118,20 @@ struct Channel {
 }
 
 impl Channel {
-    fn connected(&mut self) -> bool {
+    fn connected(&mut self, _has_event: bool) -> bool {
         let status = self.child.try_wait();
-        #[cfg(unix)]
-        {
-            connected_unix(status, self.input.get_ref(), &self.output)
+        #[cfg(windows)]
+        if !_has_event {
+            // An idle timer may interrupt a pending blocking read. There
+            // is no inbound frame to authorize on these ticks. Querying
+            // that same synchronous handle would stall the hub owner.
+            return matches!(status, Ok(None));
         }
-        #[cfg(not(unix))]
+        #[cfg(any(unix, windows))]
+        {
+            connected_pipes(status, self.input.get_ref(), &self.output)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             matches!(status, Ok(None))
         }
@@ -125,7 +139,7 @@ impl Channel {
 }
 
 #[cfg(unix)]
-fn connected_unix(
+fn connected_pipes(
     status: std::io::Result<Option<std::process::ExitStatus>>,
     input: &impl std::os::fd::AsFd,
     output: &impl std::os::fd::AsFd,
@@ -146,26 +160,33 @@ fn connected_unix(
     unsafe { libc::poll(fds.as_mut_ptr(), 2, 0) == 0 }
 }
 
+#[cfg(not(windows))]
+fn spawn(mut command: Command) -> Result<Channel, ()> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| ())?;
+    let input = child.stdout.take().ok_or(())?;
+    let output = child.stdin.take().ok_or(())?;
+    Ok(Channel {
+        child,
+        input: BufReader::new(input),
+        output,
+    })
+}
+
 async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
-    let mut child = Command::new(&config.executable)
+    let mut command = Command::new(&config.executable);
+    command
         .arg("hub")
         .arg(&config.profile)
         .arg(&config.listen)
         .arg(&config.socks)
         .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| ())?;
-    let input = child.stdout.take().ok_or(())?;
-    let output = child.stdin.take().ok_or(())?;
-    let mut channel = Channel {
-        child,
-        input: BufReader::new(input),
-        output,
-    };
+        .kill_on_drop(true);
+    let mut channel = spawn(command)?;
     let mut tick = time::interval(Duration::from_secs(1));
     let mut pending = Vec::new();
     let mut partial_since = None;
@@ -188,7 +209,7 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
         partial_since = (!pending.is_empty()).then_some(first_byte);
         let (live, messages) = dispatch
             .call(move |server| {
-                if !channel.connected() {
+                if !channel.connected(event.is_some()) {
                     return Err(());
                 }
                 // Compute the age inside the serialized owner. This includes
@@ -210,10 +231,15 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
                 return Err(());
             }
             bytes.push(b'\n');
-            time::timeout(Duration::from_secs(5), channel.output.write_all(&bytes))
-                .await
-                .map_err(|_| ())?
-                .map_err(|_| ())?;
+            time::timeout(Duration::from_secs(5), async {
+                channel.output.write_all(&bytes).await?;
+                // Finish any background write within the same deadline
+                // before querying the Windows pipe on the next frame.
+                channel.output.flush().await
+            })
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
         }
     }
     let _ = channel.child.kill().await;
@@ -263,7 +289,7 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncWriteExt, BufReader};
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn queued_frame_loses_authority_after_child_exit_or_either_pipe_closes() {
         use std::io::{Read, Write, pipe};
@@ -277,14 +303,14 @@ mod tests {
             assert_eq!(&queued, FRAME);
             // Additional buffered bytes must not disguise a hangup.
             sender.write_all(FRAME).unwrap();
-            assert!(connected_unix(Ok(None), &input, &output));
+            assert!(connected_pipes(Ok(None), &input, &output));
             // An inherited pipe can remain connected after child exit.
-            assert!(!connected_unix(
+            assert!(!connected_pipes(
                 Ok(Some(std::process::ExitStatus::default())),
                 &input,
                 &output
             ));
-            assert!(!connected_unix(
+            assert!(!connected_pipes(
                 Err(std::io::Error::other("unknown status")),
                 &input,
                 &output
@@ -294,7 +320,7 @@ mod tests {
             } else {
                 drop(receiver);
             }
-            assert!(!connected_unix(Ok(None), &input, &output));
+            assert!(!connected_pipes(Ok(None), &input, &output));
         }
     }
 
