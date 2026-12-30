@@ -4,7 +4,7 @@ title: Diagnostics
 description: mairc doctor - checks the daemon and each configured CLI's MCP entry and hook, one line per check with a plain fix, and with --live runs each CLI once headless.
 tags: [doctor, diagnostics, install]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: d4aa22117ca57a5292a39097c5636c1b00317d77
 last_checked_scope: src/doctor.rs, src/lib.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -26,6 +26,12 @@ opt-in because it spends the user's tokens, and the caller asks before each run.
 
 The module decides nothing by itself about the daemon or the CLIs. Every probe is a function, so every failure
 message can be tested without a daemon, a CLI or a network.[^doctor]
+
+On Windows, doctor launches the recorded mairc program directly with
+literal hook arguments. It recognizes the quoted paths written by the
+installer and earlier absolute exec-form paths. Spaces and shell characters
+inside a filename stay part of that filename. The check runs without a
+POSIX shell and rejects extra commands. Unix keeps its shell invocation.[^doctor]
 
 ## Key types and functions
 

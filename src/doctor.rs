@@ -680,14 +680,53 @@ fn daemon_counts(base: &str, token: &str) -> Result<(i32, i32), String> {
     Ok((st.sessions as i32, st.agents as i32))
 }
 
-/// runHookCommand runs a recorded hook command the way its CLI would: no
-/// arguments, empty stdin, output captured.
+// The Windows installer quotes a native executable for several different
+// CLIs. Run its known arguments directly, without depending on Git Bash,
+// interpreting metacharacters, or searching PATH for a replacement binary.
+#[cfg(any(windows, test))]
+fn windows_hook(command: &str) -> Option<std::process::Command> {
+    let (path, tail) = command.rsplit_once(" hook")?;
+    let path = match path.strip_prefix('"') {
+        Some(quoted) => quoted.strip_suffix('"')?,
+        // Older exec-form entries are recorded as the path followed by args.
+        None => path,
+    };
+    if !crate::install::windows_binary(path)
+        || !crate::install::mairc_binary(path)
+        || path.contains('"')
+        || command.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let mut hook = std::process::Command::new(path);
+    hook.arg("hook");
+    if !tail.is_empty() {
+        let args: Vec<_> = tail.strip_prefix(' ')?.split(' ').collect();
+        match args.as_slice() {
+            ["--client", "claude" | "gemini" | "plain"] => {}
+            ["--client", "agy", "--event", event]
+                if crate::install::AGY_HOOK_EVENTS.contains(event) => {}
+            _ => return None,
+        }
+        hook.args(args);
+    }
+    Some(hook)
+}
+
+/// Run the recorded hook with empty stdin and capture its output.
 fn run_hook_command(command: &str) -> Result<String, String> {
     use std::io::Read;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("sh")
-        .arg("-c")
-        .arg(command)
+    use std::process::Stdio;
+    #[cfg(windows)]
+    let mut hook = windows_hook(command)
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string())?;
+    #[cfg(not(windows))]
+    let mut hook = {
+        let mut shell = std::process::Command::new("sh");
+        shell.args(["-c", command]);
+        shell
+    };
+    let mut child = hook
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -965,6 +1004,46 @@ mod tests {
     use super::super::install::status::Status;
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn windows_hook_uses_the_recorded_program_and_literal_arguments() {
+        for program in [
+            r"C:\Apps & Tools\50% off (test)\mairc.exe",
+            r"C:\Users\A B\hook files\mairc.exe",
+            r"\\server\share\mairc.exe",
+        ] {
+            for args in [
+                "hook --client claude",
+                "hook --client gemini",
+                "hook --client agy --event SessionStart",
+                "hook --client agy --event PreInvocation",
+                "hook --client plain",
+                "hook",
+            ] {
+                for path in [format!("\"{program}\""), program.to_owned()] {
+                    let hook = windows_hook(&format!("{path} {args}")).unwrap();
+                    assert_eq!(hook.get_program(), program);
+                    assert!(hook.get_args().eq(args.split(' ')));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn windows_hook_rejects_search_paths_and_extra_commands() {
+        for command in [
+            r"mairc.exe hook --client claude",
+            r"C:mairc.exe hook --client gemini",
+            r"C:\apps\other.exe hook",
+            r#""C:\apps\mairc.exe hook --client claude"#,
+            r#""C:\apps\mairc.exe" hook --client gemini & echo extra"#,
+            r"C:\apps\mairc.exe hook --client agy --event unknown",
+            r"C:\apps\mairc.exe hook--client claude",
+            "C:\\apps\\mairc.exe hook\n--client claude",
+        ] {
+            assert!(windows_hook(command).is_none(), "{command}");
+        }
+    }
 
     fn cli_status(name: &str) -> Status {
         Status {
