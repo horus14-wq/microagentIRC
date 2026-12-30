@@ -542,7 +542,7 @@ impl NativeManager {
             None => serde_json::json!({"op":op}),
         };
         let input = serde_json::to_vec(&request).map_err(|_| UNAVAILABLE)?;
-        let output = run_powershell(SCRIPT, input)?;
+        let output = run_powershell(SCRIPT, input, std::time::Duration::from_secs(15))?;
         String::from_utf8(output).map_err(|_| UNAVAILABLE)
     }
 
@@ -644,7 +644,7 @@ pub(super) fn manager_path() -> Result<std::path::PathBuf> {
 // The fixed script consumes bounded stdin and emits a bounded reply. Separate
 // pipe threads avoid deadlock while the parent enforces a process deadline.
 #[cfg(windows)]
-fn run_powershell(script: &str, input: Vec<u8>) -> Result<Vec<u8>> {
+fn run_powershell(script: &str, input: Vec<u8>, timeout: std::time::Duration) -> Result<Vec<u8>> {
     use std::io::{Read, Write};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
@@ -652,7 +652,7 @@ fn run_powershell(script: &str, input: Vec<u8>) -> Result<Vec<u8>> {
     if input.len() > 65536 {
         return Err(UNAVAILABLE);
     }
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + timeout;
     let executable = manager_path()?;
     let system = executable.ancestors().nth(3).ok_or(UNAVAILABLE)?;
     struct Reap(Child);
@@ -706,7 +706,9 @@ fn run_powershell(script: &str, input: Vec<u8>) -> Result<Vec<u8>> {
         .map_err(|_| UNAVAILABLE)?
         .map_err(|_| UNAVAILABLE)?;
     written.map_err(|_| UNAVAILABLE)?;
-    if !exit.is_some_and(|status| status.success()) || bytes.len() > 256 {
+    // A timeout or an unreadable exit status tells us nothing about the
+    // registered definition. The operator must inspect it before retrying.
+    if !exit.ok_or(UNAVAILABLE)?.success() || bytes.len() > 256 {
         return Err(CONFLICT);
     }
     Ok(bytes)
@@ -771,6 +773,9 @@ try { $null = Canonical-Definition '<!DOCTYPE x [<!ENTITY e SYSTEM "file:///C:/s
             &serde_json::json!({"script":SCRIPT,"xml":spec.xml,"name":spec.name}),
         )
         .unwrap();
-        assert_eq!(run_powershell(VALIDATOR, input).unwrap(), b"ok");
+        // A cold PowerShell launch under a parallel CI workload can exhaust
+        // the manager's deadline. This test only checks parsing and XML.
+        let parsed = run_powershell(VALIDATOR, input, std::time::Duration::from_secs(60));
+        assert_eq!(parsed.unwrap(), b"ok");
     }
 }

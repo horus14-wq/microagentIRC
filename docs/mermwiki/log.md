@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 1cc9dc559ecc3f3f3aee0d0dff51f1b40a23df18
+last_checked_commit: 3eb456f772aa19740e548f92c7aa0e3fdb724373
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-30 — Keep Windows parser testing separate from task control
+
+The bounded test validates a fixed script with synthetic XML. Task control retains a 15-second deadline and reports an unavailable manager when no exit status can be established.[^validator]
 
 ## 2026-12-30 — Reject queued frames after a pipe closes on macOS
 
