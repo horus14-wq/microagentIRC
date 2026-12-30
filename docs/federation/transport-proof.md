@@ -191,6 +191,17 @@ style. Requests that change the approved service require it to be stopped first.
 ## Offline fixtures
 
 Run the fixtures from the repository root with the same Python dependency.
+The Linux x86-64 CI job uses CPython 3.12 and
+[hash-checked wheels](../../.github/federation-linux-py312.txt). To match
+that job in a fresh virtual environment, install the fixtures' dependencies
+before going offline. The endpoints use Python's isolated mode, so packages
+installed only in a user site or supplied through `PYTHONPATH` are invisible.
+
+```sh
+python3 -m pip install --only-binary=:all: --require-hashes -r .github/federation-linux-py312.txt
+```
+
+Then run the offline checks with that environment's interpreter.
 
 ```sh
 python3 -m unittest scripts.federation.test_tor_stage scripts.federation.test_proof_endpoint scripts.federation.test_paired_proof

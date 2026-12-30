@@ -99,6 +99,7 @@ jobs:
       - name: Check offline federation controllers and recovery fixtures
         if: runner.os == 'Linux'
         run: |
+          python -m pip install --only-binary=:all: --require-hashes -r .github/federation-linux-py312.txt
           python -m unittest scripts.federation.test_tor_stage scripts.federation.test_proof_endpoint \
             scripts.federation.test_paired_proof scripts.federation.test_paired_dm \
             scripts.federation.test_paired_spoke scripts.federation.test_auth_lifecycle \
