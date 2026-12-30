@@ -699,6 +699,118 @@ mod tests {
     }
 
     #[test]
+    fn paired_peer_cannot_be_enrolled_even_after_pair_revocation() {
+        let mut db = fixture();
+        setup(&mut db);
+        let machine = request(1);
+        let mut candidate = pair_approval(1);
+        candidate.peer_id.clone_from(&machine.peer);
+        assert_ne!(candidate.auth_public_key, machine.auth);
+        let pair = pairs::approve(&mut db, &candidate).unwrap();
+
+        assert!(
+            approve(&mut db, NOW, &machine)
+                .unwrap_err()
+                .contains("pairing credentials cannot authorize a machine grant")
+        );
+        assert_eq!(pairs::approve(&mut db, &candidate).unwrap(), pair);
+        assert!(get(&db, NOW, &machine.peer).unwrap().is_none());
+
+        let revoked = pairs::revoke(&mut db, &pair.hub_id).unwrap();
+        assert!(
+            approve(&mut db, NOW, &machine)
+                .unwrap_err()
+                .contains("pairing credentials cannot authorize a machine grant")
+        );
+        assert_eq!(pairs::get(&db, &pair.hub_id).unwrap(), Some(revoked));
+    }
+
+    #[test]
+    fn machine_peer_cannot_become_a_pair_or_replacement_after_revocation() {
+        let mut db = fixture();
+        setup(&mut db);
+        let machine = request(1);
+        let original_approval = approve(&mut db, NOW, &machine).unwrap();
+        let mut collision = pair_approval(1);
+        collision.peer_id.clone_from(&machine.peer);
+        assert_ne!(collision.auth_public_key, machine.auth);
+        assert!(
+            pairs::approve(&mut db, &collision)
+                .unwrap_err()
+                .contains("machine grant credentials cannot authorize a hub pairing")
+        );
+        let other = pairs::approve(&mut db, &pair_approval(2)).unwrap();
+        assert!(
+            pairs::replace_peer(&mut db, &other.hub_id, &machine.peer, &"C".repeat(52))
+                .unwrap_err()
+                .contains("machine grant credentials cannot authorize a hub pairing")
+        );
+        assert_eq!(pairs::get(&db, &other.hub_id).unwrap(), Some(other));
+        assert_eq!(approve(&mut db, NOW + 1, &machine).unwrap(), original_approval);
+        let active = activate(&mut db, NOW + 2, &machine.peer).unwrap().unwrap();
+        assert!(
+            pairs::approve(&mut db, &collision)
+                .unwrap_err()
+                .contains("machine grant credentials cannot authorize a hub pairing")
+        );
+        assert_eq!(get(&db, NOW + 2, &machine.peer).unwrap(), Some(active));
+
+        let revoked = revoke(&mut db, &machine.peer).unwrap().unwrap();
+        assert!(
+            pairs::approve(&mut db, &collision)
+                .unwrap_err()
+                .contains("machine grant credentials cannot authorize a hub pairing")
+        );
+        assert_eq!(get(&db, NOW, &machine.peer).unwrap(), Some(revoked));
+    }
+
+    #[test]
+    fn expired_machine_peer_remains_reserved_against_pairing() {
+        let mut db = fixture();
+        setup(&mut db);
+        let machine = request(1);
+        approve(&mut db, NOW, &machine).unwrap();
+        let expired = get(&db, NOW + PENDING_MS, &machine.peer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(expired.state, GrantState::Expired);
+        let mut collision = pair_approval(1);
+        collision.peer_id.clone_from(&machine.peer);
+        assert!(
+            pairs::approve(&mut db, &collision)
+                .unwrap_err()
+                .contains("machine grant credentials cannot authorize a hub pairing")
+        );
+        assert_eq!(get(&db, NOW + PENDING_MS, &machine.peer).unwrap(), Some(expired));
+    }
+
+    #[test]
+    fn pair_replacement_invalidates_the_old_generation_and_frees_the_old_peer() {
+        let mut db = fixture();
+        setup(&mut db);
+        let original = pairs::approve(&mut db, &pair_approval(1)).unwrap();
+        let replaced = pairs::replace_peer(
+            &mut db,
+            &original.hub_id,
+            "ReplacementPeer",
+            &"C".repeat(52),
+        )
+        .unwrap();
+        assert!(replaced.generation > original.generation);
+        assert!(pairs::by_peer(&db, &original.peer_id).unwrap().is_none());
+        assert!(
+            !pairs::set_incompatible(&mut db, &original.hub_id, original.generation, true)
+                .unwrap()
+        );
+        assert_eq!(pairs::by_peer(&db, &replaced.peer_id).unwrap(), Some(replaced));
+
+        let mut machine = request(1);
+        machine.peer = original.peer_id;
+        assert_ne!(machine.auth, original.auth_public_key);
+        assert!(approve(&mut db, NOW, &machine).is_ok());
+    }
+
+    #[test]
     fn pending_and_active_grants_share_a_bounded_capacity() {
         let mut db = fixture();
         setup(&mut db);
