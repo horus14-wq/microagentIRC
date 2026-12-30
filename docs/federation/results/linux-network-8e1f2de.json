@@ -1,0 +1,961 @@
+{
+  "date_utc": "2026-12-30",
+  "diagnostic_only": true,
+  "binary_commit": "8e1f2de5ff27cbba3f5f893acaa5de8ea4d914e3",
+  "binary_sha256": {
+    "mairc": "2488599da8dbaed6719e8a55ac601798df11b21192d1c9838bac734f4d1e0f02",
+    "mairc-net": "3297ef5a40ee003a7dec3e0a58ac3ee9cc3f5d2606659ddfa142ff8428f4dc3c",
+    "maircd": "663016021bd9c183d4450053a30487cd9d29e402159d8e1c790475c44adde2ff"
+  },
+  "platform": "Linux amd64",
+  "tor": "0.4.9.11",
+  "network": "VPS and worker",
+  "paired_split": {
+    "controller_commit": "61f79df1efeb215ad2b51bcd0bd1e37a43715735",
+    "events": [
+      {
+        "stage": "approved and checked offline"
+      },
+      {
+        "elapsed_ms": 10469,
+        "stage": "bootstrapped"
+      },
+      {
+        "acceptance_definition": "sender-local first poll after controller round trip",
+        "cold_definition": "first send in each direction; no forced reconnect",
+        "pace_seconds": 3,
+        "samples_per_direction": 4,
+        "seconds": 600,
+        "stage": "measurement started"
+      },
+      {
+        "direction": "forward",
+        "queued_us": 3592,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 11687007,
+        "queued_us": 3592,
+        "stage": "forward"
+      },
+      {
+        "direction": "reverse",
+        "queued_us": 4812,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 5526747,
+        "queued_us": 4812,
+        "stage": "reverse"
+      },
+      {
+        "direction": "forward",
+        "queued_us": 3968,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 4312951,
+        "queued_us": 3968,
+        "stage": "forward"
+      },
+      {
+        "direction": "reverse",
+        "queued_us": 4529,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 3130168,
+        "queued_us": 4529,
+        "stage": "reverse"
+      },
+      {
+        "direction": "forward",
+        "queued_us": 4391,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 4712163,
+        "queued_us": 4391,
+        "stage": "forward"
+      },
+      {
+        "direction": "reverse",
+        "queued_us": 3395,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 3330852,
+        "queued_us": 3395,
+        "stage": "reverse"
+      },
+      {
+        "direction": "forward",
+        "queued_us": 4725,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 4922515,
+        "queued_us": 4725,
+        "stage": "forward"
+      },
+      {
+        "direction": "reverse",
+        "queued_us": 5965,
+        "stage": "queue committed"
+      },
+      {
+        "accepted_us": 3393043,
+        "queued_us": 5965,
+        "stage": "reverse"
+      },
+      {
+        "accepted": 4,
+        "all_percentiles_us": {
+          "accepted_us": {
+            "p50": 4712163,
+            "p95": 11687007,
+            "p99": 11687007
+          },
+          "queue_to_accept_us": {
+            "p50": 4707772,
+            "p95": 11683415,
+            "p99": 11683415
+          },
+          "queued_us": {
+            "p50": 3968,
+            "p95": 4725,
+            "p99": 4725
+          }
+        },
+        "attempts": 4,
+        "cold": {
+          "accepted_us": 11687007,
+          "queue_to_accept_us": 11683415,
+          "queued_us": 3592
+        },
+        "complete": true,
+        "completed": 4,
+        "direction": "forward",
+        "errors": 0,
+        "operations": {
+          "acceptance": {
+            "attempts": 4,
+            "errors": 0,
+            "missing": 0,
+            "success": 4,
+            "timeouts": 0
+          },
+          "queue": {
+            "attempts": 4,
+            "errors": 0,
+            "missing": 0,
+            "success": 4,
+            "timeouts": 0
+          },
+          "receipt": {
+            "attempts": 4,
+            "errors": 0,
+            "missing": 0,
+            "success": 4,
+            "timeouts": 0
+          }
+        },
+        "stage": "measurement summary",
+        "timeouts": 0,
+        "warm_percentiles_us": {
+          "accepted_us": {
+            "p50": 4712163,
+            "p95": 4922515,
+            "p99": 4922515
+          },
+          "queue_to_accept_us": {
+            "p50": 4707772,
+            "p95": 4917790,
+            "p99": 4917790
+          },
+          "queued_us": {
+            "p50": 4391,
+            "p95": 4725,
+            "p99": 4725
+          }
+        },
+        "warm_samples": 3
+      },
+      {
+        "accepted": 4,
+        "all_percentiles_us": {
+          "accepted_us": {
+            "p50": 3330852,
+            "p95": 5526747,
+            "p99": 5526747
+          },
+          "queue_to_accept_us": {
+            "p50": 3327457,
+            "p95": 5521935,
+            "p99": 5521935
+          },
+          "queued_us": {
+            "p50": 4529,
+            "p95": 5965,
+            "p99": 5965
+          }
+        },
+        "attempts": 4,
+        "cold": {
+          "accepted_us": 5526747,
+          "queue_to_accept_us": 5521935,
+          "queued_us": 4812
+        },
+        "complete": true,
+        "completed": 4,
+        "direction": "reverse",
+        "errors": 0,
+        "operations": {
+          "acceptance": {
+            "attempts": 4,
+            "errors": 0,
+            "missing": 0,
+            "success": 4,
+            "timeouts": 0
+          },
+          "queue": {
+            "attempts": 4,
+            "errors": 0,
+            "missing": 0,
+            "success": 4,
+            "timeouts": 0
+          },
+          "receipt": {
+            "attempts": 4,
+            "errors": 0,
+            "missing": 0,
+            "success": 4,
+            "timeouts": 0
+          }
+        },
+        "stage": "measurement summary",
+        "timeouts": 0,
+        "warm_percentiles_us": {
+          "accepted_us": {
+            "p50": 3330852,
+            "p95": 3393043,
+            "p99": 3393043
+          },
+          "queue_to_accept_us": {
+            "p50": 3327457,
+            "p95": 3387078,
+            "p99": 3387078
+          },
+          "queued_us": {
+            "p50": 4529,
+            "p95": 5965,
+            "p99": 5965
+          }
+        },
+        "warm_samples": 3
+      },
+      {
+        "stage": "bidirectional delivery accepted"
+      },
+      {
+        "stage": "durable status and consumed inbox survived restart"
+      },
+      {
+        "stage": "both endpoints cleaned up"
+      }
+    ]
+  },
+  "spoke": {
+    "controller_commit": "61f79df1efeb215ad2b51bcd0bd1e37a43715735",
+    "reference": "HTTPS via private SSH reverse forward",
+    "samples": 5,
+    "buffer_pace_ms": 2800,
+    "reconnect_samples": 1,
+    "events": [
+      {
+        "stage": "approved and checked offline"
+      },
+      {
+        "hub_arch": "x86_64",
+        "hub_os": "Linux",
+        "spoke_arch": "x86_64",
+        "spoke_os": "Linux",
+        "stage": "environment"
+      },
+      {
+        "elapsed_ms": 20255,
+        "stage": "bootstrapped"
+      },
+      {
+        "backend_connections": 0,
+        "socks_reply": 244,
+        "stage": "missing_authorization_refused"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 9.619,
+        "p95_ms": 16.308,
+        "p99_ms": 16.308,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "local",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 5.507,
+        "p95_ms": 10.921,
+        "p99_ms": 10.921,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor_service_not_started",
+        "unclassified": 0
+      },
+      {
+        "elapsed_ms": 7568.656,
+        "stage": "tor_initial_connection"
+      },
+      {
+        "elapsed_ms": 1262.134,
+        "outcome": "ok",
+        "stage": "first_send_after_setup",
+        "transport": "tor"
+      },
+      {
+        "elapsed_ms": 275.064,
+        "outcome": "ok",
+        "stage": "first_send_control_overhead",
+        "transport": "tor"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "send",
+        "p50_ms": 590.943,
+        "p95_ms": 903.966,
+        "p99_ms": 903.966,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "send",
+        "p50_ms": 274.982,
+        "p95_ms": 279.887,
+        "p99_ms": 279.887,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read",
+        "p50_ms": 1212.93,
+        "p95_ms": 1508.884,
+        "p99_ms": 1508.884,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read",
+        "p50_ms": 274.542,
+        "p95_ms": 282.654,
+        "p99_ms": 282.654,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "who",
+        "p50_ms": 622.182,
+        "p95_ms": 1014.04,
+        "p99_ms": 1014.04,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "who",
+        "p50_ms": 274.268,
+        "p95_ms": 276.152,
+        "p99_ms": 276.152,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "before_send": "none",
+        "operation": "read_buffered",
+        "pacing_ms": 2800,
+        "schedule": "send_then_read",
+        "stage": "read_workload",
+        "transport": "tor"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_buffered",
+        "p50_ms": 602.772,
+        "p95_ms": 892.844,
+        "p99_ms": 892.844,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_buffered",
+        "p50_ms": 276.636,
+        "p95_ms": 282.147,
+        "p99_ms": 282.147,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "buffered": 5,
+        "complete": true,
+        "hub_fetch": 0,
+        "missing": 0,
+        "mixed": 0,
+        "operation": "read_buffered",
+        "planned": 5,
+        "reference": 0,
+        "stage": "read_classification",
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "before_send": "irc_who",
+        "operation": "read_hub",
+        "pacing_ms": 0,
+        "schedule": "concurrent_send_read",
+        "stage": "read_workload",
+        "transport": "tor"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_hub",
+        "p50_ms": 1524.781,
+        "p95_ms": 1605.603,
+        "p99_ms": 1605.603,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_hub",
+        "p50_ms": 279.313,
+        "p95_ms": 371.77,
+        "p99_ms": 371.77,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "who",
+        "p50_ms": 2151.504,
+        "p95_ms": 2518.957,
+        "p99_ms": 2518.957,
+        "planned": 5,
+        "stage": "read_preparation",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "buffered": 0,
+        "complete": true,
+        "hub_fetch": 5,
+        "missing": 0,
+        "mixed": 0,
+        "operation": "read_hub",
+        "planned": 5,
+        "reference": 0,
+        "stage": "read_classification",
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 4.885,
+        "p95_ms": 9.398,
+        "p99_ms": 9.398,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 274.44,
+        "p95_ms": 275.242,
+        "p99_ms": 275.242,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 6.343,
+        "p95_ms": 11.679,
+        "p99_ms": 11.679,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "tor_disconnected",
+        "unclassified": 0
+      },
+      {
+        "attempted": 1,
+        "complete": true,
+        "count": 1,
+        "errors": 0,
+        "missing": 0,
+        "operation": "reconnect_to_first_delivery",
+        "p50_ms": 75039.747,
+        "p95_ms": 75039.747,
+        "p99_ms": 75039.747,
+        "planned": 1,
+        "stage": "sample",
+        "success": 1,
+        "timeouts": 0,
+        "transport": "tor",
+        "unclassified": 0
+      },
+      {
+        "elapsed_ms": 282.505,
+        "outcome": "ok",
+        "stage": "first_send_after_setup",
+        "transport": "https"
+      },
+      {
+        "elapsed_ms": 274.899,
+        "outcome": "ok",
+        "stage": "first_send_control_overhead",
+        "transport": "https"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "send",
+        "p50_ms": 281.923,
+        "p95_ms": 286.761,
+        "p99_ms": 286.761,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "send",
+        "p50_ms": 274.631,
+        "p95_ms": 275.97,
+        "p99_ms": 275.97,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read",
+        "p50_ms": 278.953,
+        "p95_ms": 281.858,
+        "p99_ms": 281.858,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read",
+        "p50_ms": 277.082,
+        "p95_ms": 286.321,
+        "p99_ms": 286.321,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "who",
+        "p50_ms": 285.132,
+        "p95_ms": 314.126,
+        "p99_ms": 314.126,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "who",
+        "p50_ms": 275.516,
+        "p95_ms": 285.846,
+        "p99_ms": 285.846,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "before_send": "none",
+        "operation": "read_buffered",
+        "pacing_ms": 2800,
+        "schedule": "send_then_read",
+        "stage": "read_workload",
+        "transport": "https"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_buffered",
+        "p50_ms": 283.134,
+        "p95_ms": 295.327,
+        "p99_ms": 295.327,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_buffered",
+        "p50_ms": 277.189,
+        "p95_ms": 278.714,
+        "p99_ms": 278.714,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "buffered": 0,
+        "complete": true,
+        "hub_fetch": 0,
+        "missing": 0,
+        "mixed": 0,
+        "operation": "read_buffered",
+        "planned": 5,
+        "reference": 5,
+        "stage": "read_classification",
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "before_send": "irc_who",
+        "operation": "read_hub",
+        "pacing_ms": 0,
+        "schedule": "concurrent_send_read",
+        "stage": "read_workload",
+        "transport": "https"
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_hub",
+        "p50_ms": 282.15,
+        "p95_ms": 289.356,
+        "p99_ms": 289.356,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "read_hub",
+        "p50_ms": 277.535,
+        "p95_ms": 363.704,
+        "p99_ms": 363.704,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "who",
+        "p50_ms": 280.056,
+        "p95_ms": 314.092,
+        "p99_ms": 314.092,
+        "planned": 5,
+        "stage": "read_preparation",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "buffered": 0,
+        "complete": true,
+        "hub_fetch": 0,
+        "missing": 0,
+        "mixed": 0,
+        "operation": "read_hub",
+        "planned": 5,
+        "reference": 5,
+        "stage": "read_classification",
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 835.447,
+        "p95_ms": 839.603,
+        "p99_ms": 839.603,
+        "planned": 5,
+        "stage": "sample",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "attempted": 5,
+        "complete": true,
+        "count": 5,
+        "errors": 0,
+        "missing": 0,
+        "operation": "hook",
+        "p50_ms": 274.341,
+        "p95_ms": 294.319,
+        "p99_ms": 294.319,
+        "planned": 5,
+        "stage": "controller_overhead",
+        "success": 5,
+        "timeouts": 0,
+        "transport": "https",
+        "unclassified": 0
+      },
+      {
+        "operation": "send",
+        "outcome": "insufficient_samples",
+        "stage": "provisional_comparison"
+      },
+      {
+        "operation": "read",
+        "outcome": "insufficient_samples",
+        "stage": "provisional_comparison"
+      },
+      {
+        "operation": "who",
+        "outcome": "insufficient_samples",
+        "stage": "provisional_comparison"
+      },
+      {
+        "operation": "read_buffered",
+        "outcome": "unmatched_baseline",
+        "stage": "provisional_comparison"
+      },
+      {
+        "operation": "read_hub",
+        "outcome": "unmatched_baseline",
+        "stage": "provisional_comparison"
+      },
+      {
+        "operation": "hook",
+        "outcome": "unmatched_baseline",
+        "stage": "provisional_comparison"
+      },
+      {
+        "complete": true,
+        "planned_per_operation": 5,
+        "planned_reconnects": 1,
+        "stage": "measurement_collection"
+      },
+      {
+        "stage": "both endpoints cleaned up"
+      }
+    ]
+  }
+}

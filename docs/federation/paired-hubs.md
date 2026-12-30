@@ -310,7 +310,8 @@ endpoint retained a running staged process or session after cleanup.
 | VPS to worker | 3.592 ms | 11.687 s | 4.391 / 4.725 / 4.725 ms | 4.712 / 4.923 / 4.923 s |
 | Worker to VPS | 4.812 ms | 5.527 s | 4.529 / 5.965 / 5.965 ms | 3.331 / 3.393 / 3.393 s |
 
-Acceptance is the sender's first positive poll after the controller round
-trip. With three later observations per direction the upper percentiles
+The [aggregate events](results/linux-network-8e1f2de.json) record the first
+positive poll at the sender after the controller round trip as acceptance.
+With three later observations per direction the upper percentiles
 are the maximum. No observation reached the former stream opening deadline.
 These data leave the cause of the earlier timeout unresolved.

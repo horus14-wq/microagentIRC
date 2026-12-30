@@ -225,3 +225,38 @@ read p99 delta also exceeded 750 ms. Zero observed errors cannot resolve
 a 0.1 percentage point difference at this sample size. The qualification
 decision remains **unknown** for each operation. Keep the previous path
 and credentials. These observations provide no basis for relaxing the limits.
+
+## Five-call repeat after spoke recovery changes
+
+The [Linux amd64 build at `8e1f2de`](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+ran on the same two hosts with Tor 0.4.9.11 on 30 December 2026. The
+controller from `61f79df` used `--online --samples 5 --buffer-pace-ms 2800
+--reconnect-samples 1 --max-seconds 1020`. The [recorded events](results/linux-network-8e1f2de.json)
+include controller and workload preparation times. Both endpoints cleaned
+up their disposable services and sessions.
+
+All five calls in each row succeeded on each path. There were no timeouts,
+errors, missing calls or unclassified Tor reads. Values are p50 / p95 / p99
+in ms. With five observations both upper percentiles are the maximum.
+
+| Operation | Tor | HTTPS via SSH | p95 and p99 delta (ms) |
+| --- | ---: | ---: | ---: |
+| Send | 590.943 / 903.966 / 903.966 | 281.923 / 286.761 / 286.761 | +617.205 |
+| Read without new mail | 1212.930 / 1508.884 / 1508.884 | 278.953 / 281.858 / 281.858 | +1227.026 |
+| Roster | 622.182 / 1014.040 / 1014.040 | 285.132 / 314.126 / 314.126 | +699.914 |
+| Buffered workload | 602.772 / 892.844 / 892.844 | 283.134 / 295.327 / 295.327 | Unmatched |
+| Hub fetch workload | 1524.781 / 1605.603 / 1605.603 | 282.150 / 289.356 / 289.356 | Unmatched |
+| Empty hook | 4.885 / 9.398 / 9.398 | 835.447 / 839.603 / 839.603 | Unmatched |
+
+The Tor classifier saw all five buffered and all five forced hub reads.
+The HTTPS reference has no cache classifier. The local empty hook took
+9.619 / 16.308 / 16.308 ms. The spoke hook took 5.507 / 10.921 / 10.921 ms
+before service startup and 6.343 / 11.679 / 11.679 ms while disconnected.
+
+Bootstrap took 20.255 s. The first connection then took 7.569 s. The first
+sends after setup took 1262.134 ms on Tor and 282.505 ms on HTTPS.
+The single reconnect delivered pending mail in 75.040 s, below the 120 s
+diagnostic threshold. This trial cannot establish a recovery percentile.
+All three observed p95 deltas exceeded 250 ms, and the empty read p99
+delta exceeded 750 ms. Keep the previous route and credentials. Five calls
+cannot qualify a group or resolve the provisional error budget.
