@@ -104,14 +104,30 @@ async fn remote(state: &Shared, seat: &str, body: Value) -> Outcome<Value> {
         let s = state.borrow();
         (s.client.clone().ok_or(s.status)?, s.epoch)
     };
+    let session = body["session"].as_str().ok_or(LOCAL)?.to_owned();
     let result = client.call(seat, body).await.map_err(|_| HUB)?;
-    let mut s = state.borrow_mut();
+    apply_reply(&mut state.borrow_mut(), epoch, seat, &session, result)
+}
+
+fn apply_reply(
+    s: &mut State,
+    epoch: u64,
+    seat: &str,
+    session: &str,
+    result: Value,
+) -> Outcome<Value> {
     if epoch != s.epoch {
         return Err(HUB);
     }
     if result["ok"] != true {
         if result["sessionInvalid"] == true {
-            if let Some(lane) = s.seats.remove(seat) {
+            // A delayed close or a stale shim may reference the same seat as
+            // its replacement. Only invalidate the session the hub rejected.
+            if s.seats
+                .get(seat)
+                .is_some_and(|lane| lane.session == session)
+                && let Some(lane) = s.seats.remove(seat)
+            {
                 s.buffer.invalidate(&lane.key);
             }
             return Err("session expired");
@@ -121,6 +137,17 @@ async fn remote(state: &Shared, seat: &str, body: Value) -> Outcome<Value> {
             s.reset(error);
         }
         return Err(error);
+    }
+    // A fresh session can belong to a replacement binding even when the
+    // spelling of the agent and seat is unchanged. Discard the prior lease,
+    // room state, pending acknowledgments and report capability together.
+    if let Some(current) = result["session"].as_str()
+        && s.seats
+            .get(seat)
+            .is_some_and(|lane| lane.session != current)
+        && let Some(old) = s.seats.remove(seat)
+    {
+        s.buffer.invalidate(&old.key);
     }
     Ok(result)
 }
@@ -237,9 +264,7 @@ pub(super) async fn mcp(state: &Shared, seat: &str, session: &str, body: Value) 
     let name = response.get("agent").and_then(Value::as_str).ok_or(HUB)?;
     if name.is_empty() {
         let mut s = state.borrow_mut();
-        if s.seats.get(seat).is_some_and(|lane| lane.session == id)
-            && let Some(old) = s.seats.remove(seat)
-        {
+        if let Some(old) = s.seats.remove(seat) {
             s.buffer.invalidate(&old.key);
         }
         return Ok(output);
@@ -256,7 +281,6 @@ pub(super) async fn mcp(state: &Shared, seat: &str, session: &str, body: Value) 
                 .insert(seat.into(), cache::Seat::new(key.clone(), id.into(), until));
             s.refresh.notify_one();
         } else if let Some(lane) = s.seats.get_mut(seat) {
-            lane.session = id.into();
             lane.until = until;
             if body.pointer("/params/name").and_then(Value::as_str) == Some("irc_name")
                 && body.pointer("/params/arguments/rooms").is_some()
@@ -356,6 +380,63 @@ pub(super) async fn close(state: &Shared, seat: &str, session: &str) -> Outcome<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_session_reply_to_late_close_preserves_successor_and_pending_delivery() {
+        let hub = "1".repeat(32);
+        let state = State::new(hub.clone());
+        let now = Instant::now();
+        let mut s = state.borrow_mut();
+        let key = Key::new(&hub, "s", "alice").unwrap();
+        s.seats.insert(
+            "s".into(),
+            cache::Seat::new(key.clone(), "new".into(), now + Duration::from_secs(15)),
+        );
+        let page = json!({"position":"p","expiresInMs":15000,"more":false,
+            "items":[{"id":"pm:1","line":"pm bob: hi","expiresInMs":15000}]});
+        s.buffer.store(&key, page, now).unwrap();
+        let report = s.hook("s", false, now).unwrap();
+        let secret = report["report"].as_str().unwrap();
+        let invalid = json!({"error":HUB,"sessionInvalid":true});
+        assert_eq!(
+            apply_reply(&mut s, 0, "s", "old", invalid.clone()),
+            Err("session expired")
+        );
+        assert_eq!(s.seats["s"].session, "new");
+        s.report(secret, true, now).unwrap();
+        assert_eq!(s.buffer.pending(&key, now).unwrap().ids, ["pm:1"]);
+        assert_eq!(
+            apply_reply(&mut s, 0, "s", "new", invalid),
+            Err("session expired")
+        );
+        assert!(s.seats.is_empty());
+        assert!(s.buffer.pending(&key, now).is_none());
+    }
+
+    #[test]
+    fn replacement_with_the_same_agent_drops_old_leases_and_report_capabilities() {
+        let hub = "1".repeat(32);
+        let state = State::new(hub.clone());
+        let now = Instant::now();
+        let mut s = state.borrow_mut();
+        let key = Key::new(&hub, "desk", "alice").unwrap();
+        s.seats.insert(
+            "desk".into(),
+            cache::Seat::new(key.clone(), "first".into(), now + Duration::from_secs(15)),
+        );
+        let page = json!({"position":"p","expiresInMs":15000,"more":false,
+            "items":[{"id":"pm:1","line":"pm bob: hi","expiresInMs":15000}]});
+        s.buffer.store(&key, page, now).unwrap();
+        let old = s.hook("desk", false, now).unwrap();
+        let secret = old["report"].as_str().unwrap();
+        let reply = json!({"ok":true,"session":"replacement","agent":"alice"});
+        apply_reply(&mut s, 0, "desk", "", reply).unwrap();
+        assert!(!s.seats.contains_key("desk"));
+        assert!(s.report(secret, true, now).is_err());
+        assert_eq!(s.hook("desk", false, now).unwrap()["lines"], json!([]));
+        assert!(s.buffer.ready_for_prefetch(&key, now));
+        assert!(s.buffer.pending(&key, now).is_none());
+    }
 
     #[tokio::test]
     async fn close_of_old_session_preserves_successor_even_when_offline() {

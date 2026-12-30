@@ -63,6 +63,7 @@ struct Slot {
     peer: String,
     generation: i64,
     seat: String,
+    binding_id: Option<String>,
     activity_ms: i64,
     reclaimable: bool,
 }
@@ -70,6 +71,20 @@ struct Slot {
 impl Slot {
     fn matches(&self, peer: &str, generation: i64, seat: &str) -> bool {
         self.peer == peer && self.generation == generation && self.seat == seat
+    }
+
+    fn binding_current(&mut self, hub: &Hub) -> Result<bool, String> {
+        let current = bindings::open(&hub.db, &self.peer, self.generation, &self.seat)?
+            .agent
+            .map(|agent| agent.binding_id);
+        // A shim can initialize before irc_name or operator recovery. Once
+        // named, its token must never follow a seat transfer, even to a new
+        // binding with the same agent spelling.
+        if self.binding_id.is_none() {
+            self.binding_id = current;
+            return Ok(true);
+        }
+        Ok(self.binding_id == current)
     }
 
     fn live(&self, now: i64) -> bool {
@@ -94,15 +109,17 @@ impl Default for Sessions {
 }
 
 impl Sessions {
-    /// Remove idle slots and those whose grant has been revoked or replaced.
+    /// Remove idle slots and those whose grant or named binding changed.
     pub(crate) fn prune(&mut self, hub: &Hub) -> Result<(), String> {
         let mut error = Ok(());
         self.slots.retain(|_, slot| {
             if !slot.live(hub.now) || hub.legacy_restricted {
                 return false;
             }
-            match grants::authorize(&hub.db, &slot.peer, slot.generation) {
-                Ok(authorized) => authorized,
+            let current = grants::authorize(&hub.db, &slot.peer, slot.generation)
+                .and_then(|authorized| Ok(authorized && slot.binding_current(hub)?));
+            match current {
+                Ok(current) => current,
                 Err(err) => {
                     error = Err(err);
                     false
@@ -119,22 +136,30 @@ impl Sessions {
         generation: i64,
         seat: &str,
         token: String,
-        open: bool,
+        foreground: bool,
     ) -> Result<String, Fault> {
         if !token.is_empty() {
             let slot = self.slots.get_mut(&token).ok_or(Fault::InvalidSession)?;
-            if !slot.matches(peer, generation, seat) || !slot.live(hub.now) {
+            if !slot.matches(peer, generation, seat)
+                || !slot.live(hub.now)
+                || !slot.binding_current(hub)?
+            {
                 return Err(Fault::InvalidSession);
             }
-            slot.activity_ms = hub.now;
-            slot.reclaimable = false;
+            // The service polls every named seat even if its shim crashed. A
+            // prefetch or acknowledgment retry must not keep an abandoned slot
+            // alive or consume the next authenticated link's right to reclaim it.
+            if foreground {
+                slot.activity_ms = hub.now;
+                slot.reclaimable = false;
+            }
             return Ok(token);
         }
-        if !open {
+        if !foreground {
             return Err(Fault::InvalidSession);
         }
 
-        bindings::open(&hub.db, peer, generation, seat)?;
+        let owner = bindings::open(&hub.db, peer, generation, seat)?.agent;
         self.prune(hub)?;
         // A new authenticated connection can replace a slot left behind by a
         // crashed shim. A live session on the same connection stays exclusive.
@@ -160,6 +185,7 @@ impl Sessions {
                 peer: peer.into(),
                 generation,
                 seat: seat.into(),
+                binding_id: owner.map(|agent| agent.binding_id),
                 activity_ms: hub.now,
                 reclaimable: false,
             },
@@ -241,6 +267,13 @@ impl Sessions {
                         .unwrap_or(0)
                         <= 0;
                 let (reply, agent) = self.call(hub, peer, generation, &seat, body)?;
+                // irc_name can create a new durable binding during the call.
+                // Pin it before another serialized operation can transfer it.
+                let slot = self.slots.get_mut(&token).ok_or(Fault::InvalidSession)?;
+                if !agent.is_empty() && slot.binding_id.is_none() {
+                    slot.binding_id =
+                        Some(bindings::require(&hub.db, peer, generation, &seat)?.binding_id);
+                }
                 let mut response =
                     json!({"ok": true, "session": token, "body": reply, "agent": agent});
                 if read
@@ -678,6 +711,190 @@ mod tests {
             call(&mut sessions, &mut hub, &grant, ping("seat", ""))["error"],
             UNAVAILABLE
         );
+    }
+
+    #[test]
+    fn background_polling_cannot_keep_an_abandoned_shim_alive() {
+        let mut hub = hub();
+        let grant = machine(&mut hub.db, 0);
+        let mut sessions = Sessions::default();
+        let named = call(
+            &mut sessions,
+            &mut hub,
+            &grant,
+            name("desk", "", json!({"name":"Bob"})),
+        );
+        let token = named["session"].as_str().unwrap();
+        let poll = json!({"op":"prefetch","seat":"desk","session":token});
+        let active = call(&mut sessions, &mut hub, &grant, ping("active", ""));
+        let other = active["session"].as_str().unwrap();
+        hub.now += IDLE_MS - 1;
+        assert_eq!(
+            call(&mut sessions, &mut hub, &grant, poll.clone())["ok"],
+            true
+        );
+        assert_eq!(
+            call(&mut sessions, &mut hub, &grant, ping("active", other))["ok"],
+            true
+        );
+        assert_eq!(
+            call(&mut sessions, &mut hub, &grant, ping("desk", ""))["error"],
+            UNAVAILABLE
+        );
+        hub.now += 1;
+        assert_eq!(
+            call(&mut sessions, &mut hub, &grant, poll)["sessionInvalid"],
+            true
+        );
+        let reopened = call(&mut sessions, &mut hub, &grant, ping("desk", ""));
+        assert_eq!(reopened["agent"], "Bob");
+        assert_ne!(reopened["session"], token);
+        assert_eq!(
+            call(&mut sessions, &mut hub, &grant, ping("active", other))["ok"],
+            true
+        );
+    }
+
+    #[test]
+    fn reconnect_polling_preserves_reclaim_until_foreground_use() {
+        let mut hub = hub();
+        let grant = machine(&mut hub.db, 0);
+        let mut sessions = Sessions::default();
+        for (seat, agent) in [("abandoned", "Bob"), ("live", "Alice")] {
+            let reply = call(
+                &mut sessions,
+                &mut hub,
+                &grant,
+                name(seat, "", json!({"name":agent})),
+            );
+            let token = reply["session"].as_str().unwrap();
+            let activate = json!({"op":"activate","hub":grant.hub});
+            assert_eq!(call(&mut sessions, &mut hub, &grant, activate)["ok"], true);
+            let poll = json!({"op":"prefetch","seat":seat,"session":token});
+            assert_eq!(call(&mut sessions, &mut hub, &grant, poll)["ok"], true);
+            if seat == "live" {
+                assert_eq!(
+                    call(&mut sessions, &mut hub, &grant, ping(seat, token))["ok"],
+                    true
+                );
+                assert_eq!(
+                    call(&mut sessions, &mut hub, &grant, ping(seat, ""))["error"],
+                    UNAVAILABLE
+                );
+            } else {
+                let replacement = call(&mut sessions, &mut hub, &grant, ping(seat, ""));
+                assert_eq!(replacement["agent"], agent);
+                assert_ne!(replacement["session"], token);
+                assert_eq!(
+                    call(&mut sessions, &mut hub, &grant, ping(seat, token))["sessionInvalid"],
+                    true
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn initially_unnamed_slot_can_adopt_an_approved_recovery_only_once() {
+        let mut hub = hub();
+        let grant = machine(&mut hub.db, 0);
+        let other = machine(&mut hub.db, 1);
+        let mut sessions = Sessions::default();
+        let opened = call(&mut sessions, &mut hub, &grant, ping("desk", ""));
+        let token = opened["session"].as_str().unwrap();
+        assert_eq!(opened["agent"], "");
+        add_agent(&hub.db, "Alice");
+        let alice = bindings::recover(
+            &mut hub.db,
+            NOW,
+            &grant.peer,
+            grant.generation,
+            "desk",
+            "Alice",
+            "seat-Alice",
+        )
+        .unwrap();
+        let named = call(&mut sessions, &mut hub, &grant, ping("desk", token));
+        assert_eq!(named["agent"], "Alice");
+        bindings::recover(
+            &mut hub.db,
+            NOW,
+            &other.peer,
+            other.generation,
+            "new",
+            "Alice",
+            &alice.hub_seat,
+        )
+        .unwrap();
+        add_agent(&hub.db, "Bob");
+        bindings::recover(
+            &mut hub.db,
+            NOW,
+            &grant.peer,
+            grant.generation,
+            "desk",
+            "Bob",
+            "seat-Bob",
+        )
+        .unwrap();
+        for body in [
+            json!({"op":"prefetch","seat":"desk","session":token}),
+            json!({"op":"ack","seat":"desk","session":token,"position":"p","ids":[]}),
+            json!({"op":"rooms_ack","seat":"desk","session":token,"position":"p"}),
+            ping("desk", token),
+            json!({"op":"close","seat":"desk","session":token}),
+        ] {
+            assert_eq!(
+                call(&mut sessions, &mut hub, &grant, body)["sessionInvalid"],
+                true
+            );
+        }
+        let new = call(&mut sessions, &mut hub, &grant, ping("desk", ""));
+        assert_eq!(new["agent"], "Bob");
+        assert_ne!(new["session"], token);
+    }
+
+    #[test]
+    fn naming_pins_the_binding_before_a_same_name_transfer_round_trip() {
+        let mut hub = hub();
+        let grant = machine(&mut hub.db, 0);
+        let other = machine(&mut hub.db, 1);
+        let mut sessions = Sessions::default();
+        let named = call(
+            &mut sessions,
+            &mut hub,
+            &grant,
+            name("desk", "", json!({"name":"Alice"})),
+        );
+        let token = named["session"].as_str().unwrap();
+        let first = bindings::require(&hub.db, &grant.peer, grant.generation, "desk").unwrap();
+        let moved = bindings::recover(
+            &mut hub.db,
+            NOW,
+            &other.peer,
+            other.generation,
+            "new",
+            "Alice",
+            &first.hub_seat,
+        )
+        .unwrap();
+        let restored = bindings::recover(
+            &mut hub.db,
+            NOW,
+            &grant.peer,
+            grant.generation,
+            "desk",
+            "Alice",
+            &moved.hub_seat,
+        )
+        .unwrap();
+        assert_ne!(first.binding_id, restored.binding_id);
+        assert_eq!(
+            call(&mut sessions, &mut hub, &grant, ping("desk", token))["sessionInvalid"],
+            true
+        );
+        let new = call(&mut sessions, &mut hub, &grant, ping("desk", ""));
+        assert_eq!(new["agent"], "Alice");
+        assert_ne!(new["session"], token);
     }
 
     #[test]
