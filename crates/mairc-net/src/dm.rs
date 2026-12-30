@@ -159,11 +159,11 @@ mod tests {
             let (a, b) = tokio::io::duplex(512);
             let (actual, accepted) =
                 tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                    let mut dialer = a.compat();
-                    let mut listener = b.compat();
+                    // The incompatible dialer must close its endpoint so
+                    // the listener waiting for another offer sees EOF.
                     tokio::join!(
-                        select(&mut dialer, Role::Dial, &dial),
-                        select(&mut listener, Role::Accept, &listen),
+                        async move { select(&mut a.compat(), Role::Dial, &dial).await },
+                        async move { select(&mut b.compat(), Role::Accept, &listen).await },
                     )
                 })
                 .await

@@ -496,6 +496,7 @@ mod platform {
                 "/tmp"
             })
             .unwrap();
+            std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
             let root = tmp.path().canonicalize().unwrap().join("a");
             let make_root = || {
                 std::fs::create_dir(&root).unwrap();
