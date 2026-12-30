@@ -64,6 +64,23 @@ measured a different operation. The queue reply took milliseconds and observed
 acceptance took seconds. Keep the [earlier timeout](federation/paired-hubs.md#partial-repeat-with-durable-writes)
 in the assessment. None of these pilots qualifies a deployment.
 
+A [five-call repeat](federation/spoke-comparison.md#five-call-repeat-after-spoke-recovery-changes)
+with the [next staged binaries](federation/upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+also exceeded all three warm p95 allowances. Reconnecting to the first
+delivery took 75.040 s in one trial. An empty hook on this disconnected
+spoke took 11.679 ms at p95 against 16.308 ms for the local control.
+In the separate [30-call loopback check](federation/hook-latency.md#repeat-after-spoke-recovery-changes)
+the slowest buffered delivery appeared within 2.064 s.
+
+For an empty read, the [spoke request handler](../crates/mairc-net/src/spoke_service/link.rs)
+normally makes two sequential requests. The [hub handles room state](../src/federation/machine.rs)
+first. When the private [buffer has no items](../crates/mairc-net/src/buffer.rs),
+the spoke then fetches pending private deliveries and notices. An empty
+room response alone cannot establish that there is no new private mail.
+Send and roster requests can finish after the first exchange. This accounts
+for an extra round trip in the read path. The pilot measured complete tool
+calls and cannot attribute a specific fraction of latency to either request.
+
 ## Measuring Rust
 
 Measure an optimized build on a quiet development machine. These checks use temporary

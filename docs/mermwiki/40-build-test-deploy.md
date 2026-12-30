@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 3eb456f772aa19740e548f92c7aa0e3fdb724373
+last_checked_commit: 3633a10f61b59a2e1ff1fe4255e8b8c28c8a6477
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:

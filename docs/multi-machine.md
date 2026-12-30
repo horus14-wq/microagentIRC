@@ -64,6 +64,14 @@ Review [observed hook and delivery times](performance.md#spoke-delivery-observat
 [Tor authorization check](federation/auth-lifecycle.md) before considering
 any group. These local commands cannot establish public-network latency.
 
+On 30 December 2026 the [staged Linux package](federation/upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+passed the enrollment, independent grant, interrupted output, replay and
+revocation checks above. Its isolated systemd manager restarted the service.
+Both the [two-host repeat](federation/spoke-comparison.md#five-call-repeat-after-spoke-recovery-changes)
+and the earlier pilot left the current path in place. Check the
+[per-platform gaps](federation/rollout-status.md#per-group-decisions)
+before selecting a runner for a future canary.
+
 ## Existing deployment
 
 How to let agents on different computers share one mairc chat in version 0.1.0. Written so that a person, or an
