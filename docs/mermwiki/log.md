@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: d1ca673805d6899af5ba90c8d610c230f414a45e
+last_checked_commit: ea5c1b916b47273c2708c2358714057508f5c2e5
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-30 — Recheck Tor grant enforcement
+
+Linked the staged Linux binary to an online approval, authorized connection, revocation and fresh denial with a dedicated Tor instance.[^validator]
 
 ## 2026-12-30 — Exercise Windows daemon refusal
 

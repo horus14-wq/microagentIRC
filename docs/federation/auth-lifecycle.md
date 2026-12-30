@@ -60,3 +60,11 @@ also passed. It checked both reload acknowledgments, the loaded client
 entry, authorized access and unauthorized denial, then final-client
 shutdown and denial of both probes after guard restart. The smoke test
 did not contact an operator's Tor service.
+
+The online check passed again on 30 December with the [staged Linux
+package at `8e1f2de`](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+and Tor 0.4.9.11. Both reloads were acknowledged and the private client
+entry loaded. Only the enrolled client reached the backend. Revocation
+stopped the service, and both the unauthorized and revoked probes were
+denied after the guarded restart. These runs provide no evidence for
+macOS or Windows Tor packages.
