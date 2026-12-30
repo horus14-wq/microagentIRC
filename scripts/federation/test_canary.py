@@ -1,6 +1,10 @@
 """Test synthetic canary continuity without starting applications or network services."""
 
 from copy import deepcopy
+from contextlib import redirect_stdout
+import io
+import json
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +67,17 @@ class Canary(unittest.TestCase):
         with self.assertRaises(canary.Refusal):
             fixture.join("wrong", "peer")
         self.assertEqual(fixture.selected, original)
+
+    def test_cli_refuses_duplicate_evidence_fields(self):
+        """A duplicate field cannot erase an unsuccessful cohort observation."""
+        raw = json.dumps(document()).replace('"supported": true', '"supported": false, "supported": true')
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "evidence.json"
+            source.write_text(raw)
+            with redirect_stdout(io.StringIO()) as output, patch.object(sys, "argv", ["canary", str(source),
+                    "--group", "group1", "--candidate-sha", SHA, "--now-ms", str(NOW)]):
+                self.assertEqual(canary.main(), 1)
+            self.assertEqual(json.loads(output.getvalue())["result"], "ineligible_or_invalid")
 
 
 if __name__ == "__main__":

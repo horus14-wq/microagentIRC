@@ -21,12 +21,31 @@ def _name(value):
 
 
 def _number(value):
-    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    try:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def _fields(value, expected):
+    return type(value) is dict and value.keys() == set(expected)
+
+
+def _unique_object(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("duplicate field")
+    return value
+
+
+def _reject_constant(_value):
+    raise ValueError("nonfinite number")
 
 
 def _metric(value, minimum):
     """Validate the measurement summary including all failed attempts."""
-    if not isinstance(value, dict):
+    if not _fields(value, {"attempts", "ok", "timeout", "refusal", "missing", "failed",
+                           "p50_ms", "p95_ms", "p99_ms"}):
         return False
     counters = ("attempts", "ok", "timeout", "refusal", "missing", "failed")
     if not all(type(value.get(key)) is int and value[key] >= 0 for key in counters):
@@ -42,8 +61,11 @@ def comparison_metric(sample):
     if not isinstance(sample, dict):
         raise ValueError("invalid sample")
     try:
+        counts = ("count", "success", "timeouts", "errors", "missing", "unclassified")
+        if not all(type(sample[key]) is int and sample[key] >= 0 for key in counts):
+            raise ValueError("invalid sample")
         result = {"attempts":sample["count"], "ok":sample["success"], "timeout":sample["timeouts"],
-                  "failed":sample["errors"], "missing":sample.get("missing", 0) + sample.get("unclassified", 0), "refusal":0,
+                  "failed":sample["errors"], "missing":sample["missing"] + sample["unclassified"], "refusal":0,
                   **{f"p{p}_ms":sample[f"p{p}_ms"] for p in (50, 95, 99)}}
     except (KeyError, TypeError):
         raise ValueError("invalid sample") from None
@@ -54,8 +76,18 @@ def comparison_metric(sample):
 
 def _policy(policy):
     """Require explicit recovery and hook limits and documented revisions."""
-    if not isinstance(policy, dict) or not _name(policy.get("source")):
+    fields = {"source", "minimum_samples", "max_age_ms", *ORIGINAL, "hook_p95_delta_ms",
+              "hook_p99_delta_ms", "reconnect_p95_ms", "recovery_p95_ms"}
+    if isinstance(policy, dict) and "revision" in policy:
+        fields.add("revision")
+    if not _fields(policy, fields) or not _name(policy.get("source")):
         return False
+    if "revision" in policy:
+        revision = policy["revision"]
+        if (not _fields(revision, {"source", "reason"}) or not _name(revision["source"])
+                or not isinstance(revision["reason"], str) or not revision["reason"].strip()
+                or len(revision["reason"]) > 500):
+            return False
     minimum = policy.get("minimum_samples")
     if type(minimum) is not int or minimum < 1000 or type(policy.get("max_age_ms")) is not int or policy["max_age_ms"] < 1:
         return False
@@ -78,7 +110,9 @@ def assess(group, candidate_sha, now_ms, supported_platforms, policy):
     result = {"group":identifier if _name(identifier) else "invalid", "eligible":False,
               "old_path":"retain", "source":source if _name(source) else "invalid", "reasons":[]}
     reasons = result["reasons"]
-    if not isinstance(group, dict) or not _name(identifier) or not _name(source):
+    group_fields = {"group", "source", "candidate_sha", "platform", "runner", "hub", "spoke", "network",
+                    "supported", "captured_ms", "valid_until_ms", "rehearsal", "old", "tor", "candidate_binary_sha256"}
+    if not _fields(group, group_fields) or not _name(identifier) or not _name(source):
         reasons.append("invalid_group")
         return result
     if not _policy(policy):
@@ -92,26 +126,28 @@ def assess(group, candidate_sha, now_ms, supported_platforms, policy):
     if not all(_name(group.get(key)) for key in ("runner", "hub", "spoke", "network")):
         reasons.append("group_identity_missing")
     start, end = group.get("captured_ms"), group.get("valid_until_ms")
-    if (type(start) is not int or type(end) is not int or type(now_ms) is not int
+    if (type(start) is not int or type(end) is not int or type(now_ms) is not int or start <= 0 or now_ms <= 0
             or start > now_ms or now_ms > end or end < start or now_ms - start > policy["max_age_ms"]):
         reasons.append("evidence_stale")
     rehearsal = group.get("rehearsal")
     if isinstance(rehearsal, dict) and _name(rehearsal.get("source")):
         result["rehearsal_source"] = rehearsal["source"]
-    if (not isinstance(rehearsal, dict) or rehearsal.get("candidate_sha") != candidate_sha
+    if (not _fields(rehearsal, {"candidate_sha", "source", "captured_ms", "migration", "rollback", "receipt_recovery"})
+            or rehearsal.get("candidate_sha") != candidate_sha
             or not _name(rehearsal.get("source"))
-            or type(rehearsal.get("captured_ms")) is not int or rehearsal["captured_ms"] > now_ms
+            or type(rehearsal.get("captured_ms")) is not int or rehearsal["captured_ms"] <= 0 or rehearsal["captured_ms"] > now_ms
             or now_ms - rehearsal["captured_ms"] > policy["max_age_ms"]
             or any(rehearsal.get(key) is not True for key in ("migration", "rollback", "receipt_recovery"))):
         reasons.append("rehearsal_missing_or_failed")
     old, tor = group.get("old"), group.get("tor")
-    if not isinstance(old, dict) or not isinstance(tor, dict):
+    if (not _fields(old, {"source", "captured_ms", "conditions", "metrics"})
+            or not _fields(tor, {"source", "captured_ms", "conditions", "metrics", "binary_sha256"})):
         reasons.append("matched_measurements_missing")
         return result
     for label, path in (("old", old), ("tor", tor)):
         path_source = path.get("source")
         captured = path.get("captured_ms")
-        if not _name(path_source) or type(captured) is not int or captured > now_ms or now_ms - captured > policy["max_age_ms"]:
+        if not _name(path_source) or type(captured) is not int or captured <= 0 or captured > now_ms or now_ms - captured > policy["max_age_ms"]:
             reasons.append(label + "_source_missing_or_stale")
         else:
             result[label + "_source"] = path_source
@@ -122,12 +158,13 @@ def assess(group, candidate_sha, now_ms, supported_platforms, policy):
         reasons.append("candidate_binaries_missing_or_mismatched")
     old_conditions, tor_conditions = old.get("conditions"), tor.get("conditions")
     keys = ("platform", "runner", "hub", "spoke", "network", "payload", "load")
-    if (not isinstance(old_conditions, dict) or not isinstance(tor_conditions, dict)
+    if (not _fields(old_conditions, keys) or not _fields(tor_conditions, keys)
             or old_conditions != tor_conditions or any(not _name(old_conditions.get(key)) for key in keys)
             or any(old_conditions.get(key) != group.get(key) for key in ("platform", "runner", "hub", "spoke", "network"))):
         reasons.append("conditions_mismatch")
     old_metrics, tor_metrics = old.get("metrics"), tor.get("metrics")
-    if not isinstance(old_metrics, dict) or not isinstance(tor_metrics, dict):
+    if (type(old_metrics) is not dict or not old_metrics.keys() <= {*MATCHED, "hook_local"}
+            or type(tor_metrics) is not dict or not tor_metrics.keys() <= {*MATCHED, *HOOKS, *RECOVERY}):
         reasons.append("matched_measurements_missing")
         return result
     minimum = policy["minimum_samples"]
@@ -171,7 +208,7 @@ def assess(group, candidate_sha, now_ms, supported_platforms, policy):
 
 def evaluate(document, now_ms, expected_sha):
     """Assess each supplied group independently with no deployment authority."""
-    if (not isinstance(document, dict) or not isinstance(document.get("groups"), list)
+    if (not _fields(document, {"groups", "candidate_sha", "supported_platforms", "policy"}) or not isinstance(document.get("groups"), list)
             or not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha)):
         raise ValueError("invalid assessment document")
     supported = document.get("supported_platforms")
@@ -201,7 +238,8 @@ def main():
     parser.add_argument("--now-ms", type=int, help="explicit assessment time for reproducibility")
     args = parser.parse_args()
     try:
-        document = json.loads(args.evidence.read_text())
+        document = json.loads(args.evidence.read_text(), object_pairs_hook=_unique_object,
+                              parse_constant=_reject_constant)
         result = evaluate(document, args.now_ms if args.now_ms is not None else time.time_ns() // 1_000_000,
                           args.candidate_sha)
     except (OSError, ValueError, RecursionError):

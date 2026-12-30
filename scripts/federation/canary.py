@@ -121,7 +121,8 @@ def main():
     parser.add_argument("--now-ms", type=int)
     args = parser.parse_args()
     try:
-        evidence = json.loads(args.evidence.read_text())
+        evidence = json.loads(args.evidence.read_text(), object_pairs_hook=cohort._unique_object,
+                              parse_constant=cohort._reject_constant)
         report = exercise(evidence, args.group, args.candidate_sha,
                           args.now_ms if args.now_ms is not None else time.time_ns() // 1_000_000)
     except (OSError, ValueError, RecursionError, Refusal):

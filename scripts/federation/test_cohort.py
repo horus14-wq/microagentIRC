@@ -1,7 +1,12 @@
 """Test per-cohort eligibility with synthetic summaries only."""
 
 from copy import deepcopy
+import contextlib
+import io
+import json
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import sys
 from pathlib import Path
@@ -100,7 +105,8 @@ class Assessment(unittest.TestCase):
 
     def test_comparison_adapter_preserves_error_counts(self):
         """Map paired-spoke summaries without labeling unobserved reads."""
-        sample = {"count":10, "success":8, "timeouts":1, "errors":1, "p50_ms":1, "p95_ms":2, "p99_ms":3}
+        sample = {"count":10, "success":8, "timeouts":1, "errors":1, "missing":0, "unclassified":0,
+                  "p50_ms":1, "p95_ms":2, "p99_ms":3}
         converted = cohort.comparison_metric(sample)
         self.assertEqual((converted["attempts"], converted["ok"], converted["timeout"], converted["failed"]), (10, 8, 1, 1))
         sample.update(count=12, missing=1, unclassified=1)
@@ -108,6 +114,56 @@ class Assessment(unittest.TestCase):
         sample["count"] = 9
         with self.assertRaises(ValueError):
             cohort.comparison_metric(sample)
+
+    def test_unknown_or_failed_evidence_is_not_ignored(self):
+        """Contradictory status and undocumented fields cannot admit a cohort."""
+        for scope, key, value in (("group", "complete", False), ("group", "result", "failed"),
+                                  ("old", "complete", False), ("tor", "result", "failed"),
+                                  ("metric", "cleanup_ok", False), ("rehearsal", "result", "failed"),
+                                  ("conditions", "incomplete", True)):
+            with self.subTest(scope=scope):
+                data = document()
+                group = data["groups"][0]
+                target = {"group":group, "old":group["old"], "tor":group["tor"],
+                          "metric":group["tor"]["metrics"]["send"], "rehearsal":group["rehearsal"],
+                          "conditions":group["tor"]["conditions"]}[scope]
+                target[key] = value
+                result = self.decision(data)
+                self.assertFalse(result["eligible"])
+                self.assertEqual(result["old_path"], "retain")
+
+    def test_missing_categories_are_unknown_not_zero(self):
+        """Reject missing failure counters from paired-spoke output."""
+        sample = {"count":1, "success":1, "timeouts":0, "errors":0,
+                  "missing":0, "unclassified":0, "p50_ms":1, "p95_ms":1, "p99_ms":1}
+        for key in ("missing", "unclassified"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                cohort.comparison_metric({k:v for k, v in sample.items() if k != key})
+        for missing, unclassified in ((-1, 1), (True, 0), (0, False)):
+            with self.subTest(missing=missing, unclassified=unclassified), self.assertRaises(ValueError):
+                cohort.comparison_metric({**sample, "missing":missing, "unclassified":unclassified})
+
+    def test_empty_revision_and_invalid_times_are_refused(self):
+        """Budget revisions require a substantive reason and timestamps must be positive."""
+        data = document()
+        data["policy"]["warm_p95_delta_ms"] = 251
+        data["policy"]["revision"] = {"source":"review", "reason":"   "}
+        self.assertFalse(self.decision(data)["eligible"])
+        for path in ("group", "old", "tor", "rehearsal"):
+            data = document()
+            group = data["groups"][0]
+            (group if path == "group" else group[path])["captured_ms"] = 0
+            self.assertFalse(self.decision(data)["eligible"])
+
+    def test_duplicate_json_field_fails_cli(self):
+        """Do not let a later duplicate field erase a contrary recorded result."""
+        raw = json.dumps(document()).replace('"supported": true', '"supported": false, "supported": true')
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "evidence.json"
+            source.write_text(raw)
+            with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(sys, "argv", ["cohort", str(source), "--candidate-sha", SHA]):
+                self.assertEqual(cohort.main(), 1)
+            self.assertEqual(json.loads(output.getvalue()), {"error":"invalid assessment document"})
 
 
 if __name__ == "__main__":
