@@ -1,6 +1,7 @@
 """Assess independent staged cohorts without changing profiles or services."""
 
 import argparse
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -126,7 +127,8 @@ def assess(group, candidate_sha, now_ms, supported_platforms, policy):
     """Return a per-group decision and fixed-label reasons without side effects."""
     identifier = group.get("group") if isinstance(group, dict) else None
     source = group.get("source") if isinstance(group, dict) else None
-    result = {"group":identifier if _name(identifier) else "invalid", "eligible":False,
+    # An unnamed refusal must not collide with any selectable group, including "invalid".
+    result = {"group":identifier if _name(identifier) else "", "eligible":False,
               "old_path":"retain", "source":source if _name(source) else "invalid", "reasons":[]}
     reasons = result["reasons"]
     group_fields = {"group", "source", "candidate_sha", "platform", "runner", "hub", "spoke", "network",
@@ -237,7 +239,8 @@ def evaluate(document, now_ms, expected_sha):
         supported = []
     decisions = [assess(group, expected_sha, now_ms, supported, document.get("policy"))
                  for group in document["groups"]]
-    counts = {name:sum(item["group"] == name for item in decisions) for name in {item["group"] for item in decisions}}
+    counts = Counter(row["group"] for row in document["groups"]
+                     if isinstance(row, dict) and _name(row.get("group")))
     for item in decisions:
         if counts[item["group"]] > 1:
             item["eligible"] = False

@@ -136,6 +136,25 @@ class Assessment(unittest.TestCase):
         other["group"] = "group1"
         self.assertTrue(all(not row["eligible"] for row in cohort.evaluate(data, NOW, SHA)["decisions"]))
 
+    def test_malformed_identifiers_cannot_hide_or_duplicate_a_valid_group(self):
+        """Keep unnamed refusals distinct from the legal group named invalid."""
+        data = document()
+        data["groups"][0]["group"] = "invalid"
+        data["groups"].extend([None, {}, {"group":[]}, {"group":"private/path"}])
+        first, *others = cohort.evaluate(data, NOW, SHA)["decisions"]
+        self.assertTrue(first["eligible"])
+        self.assertEqual(first["group"], "invalid")
+        for row in others:
+            self.assertEqual(row["group"], "")
+            self.assertEqual(row["old_path"], "retain")
+            self.assertEqual(row["reasons"], ["invalid_group"])
+        # Even a structurally broken row with the same valid identifier is ambiguous.
+        data["groups"].append({"group":"invalid"})
+        decisions = cohort.evaluate(data, NOW, SHA)["decisions"]
+        for row in (decisions[0], decisions[-1]):
+            self.assertFalse(row["eligible"])
+            self.assertIn("duplicate_group", row["reasons"])
+
     def test_comparison_adapter_preserves_error_counts(self):
         """Map paired-spoke summaries without labeling unobserved reads."""
         sample = paired_sample()

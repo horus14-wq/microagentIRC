@@ -29,6 +29,16 @@ class Canary(unittest.TestCase):
         self.assertFalse(result["live_transition"])
         self.assertEqual(result["measurements"], "previously_assessed_only")
 
+    def test_malformed_neighbor_does_not_shadow_the_selected_group(self):
+        """Use the eligible record even when its name is the literal word invalid."""
+        data = document()
+        data["groups"][0]["group"] = "invalid"
+        data["groups"].append({"group":"bad/path"})
+        self.assertEqual(canary.exercise(data, "invalid", SHA, NOW)["result"], "synthetic_pass")
+        data["groups"].append({"group":"invalid"})
+        with self.assertRaises(canary.Refusal):
+            canary.exercise(data, "invalid", SHA, NOW)
+
     def test_unknown_failed_or_stale_groups_never_enter(self):
         """Reject a missing group, stale SHA and failed receipt recovery."""
         for data, group, sha in ((document(), "missing", SHA), (document(), "group1", "b" * 40)):
