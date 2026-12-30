@@ -176,3 +176,52 @@ The initial Tor connection took 6.131 s and the restart to a delivered
 message took 11.782 s. First sends after setup took 1260.715 ms via Tor
 and 282.065 ms via HTTPS. These single observations and six-call samples
 are diagnostic. No operation has reached the qualification sample count.
+
+## Thirty-call Linux pilot
+
+On 30 December 2026 the same disposable Linux amd64 hosts ran Tor 0.4.9.11
+and the three release binaries from `1f96b6a`. The controller was at
+`205e6a9`. Use the staging arguments above with `--online --samples 30
+--buffer-pace-ms 2800 --reconnect-samples 3 --max-seconds 2400`.
+The [aggregate events](results/linux-network-1f96b6a.json) preserve the
+original counters, separate controller timings and the earlier comparator's
+insufficient-sample decisions. Both endpoints shut down and neither retained
+a session or running staged executable.
+
+Each row has 30 successes from 30 scheduled calls per path. Errors, timeouts,
+missing messages and unclassified Tor reads were all zero. Values are
+p50 / p95 / p99 in ms. The p95 is the second slowest call and the p99 is
+the maximum. Deltas are Tor minus HTTPS for the three matching warm operations.
+
+| Operation | Tor | HTTPS via SSH | p95 / p99 delta (ms) |
+| --- | ---: | ---: | ---: |
+| Send | 372.680 / 683.781 / 839.289 | 255.070 / 260.376 / 260.822 | +423.405 / +578.467 |
+| Read without new mail | 772.752 / 1526.827 / 1559.028 | 255.825 / 279.936 / 291.861 | +1246.891 / +1267.167 |
+| Roster | 375.944 / 943.551 / 1021.614 | 255.728 / 267.331 / 290.360 | +676.220 / +731.254 |
+| Buffered workload | 680.620 / 1156.227 / 1488.500 | 256.961 / 390.033 / 481.212 | Unmatched |
+| Hub fetch workload | 802.157 / 1585.516 / 1614.257 | 283.195 / 480.367 / 494.841 | Unmatched |
+| Empty hook | 7.583 / 12.748 / 17.171 | 802.185 / 1116.136 / 1119.375 | Unmatched |
+
+All 30 paced Tor reads delivered prefetched mail. All 30 concurrent Tor reads
+fetched it from the hub. Each HTTPS workload had 30 reference reads without
+a cache diagnostic. The separate roster calls that prepared concurrent reads
+also succeeded 30/30 on each path. They took 1092.017 / 1475.022 / 1529.126 ms
+on Tor and 279.514 / 481.212 / 608.907 ms on HTTPS.
+
+On the same spoke, 30 local hooks took 13.562 / 73.391 / 172.299 ms.
+Before service startup, 30 took 7.588 / 18.030 / 18.580 ms. With Tor
+disconnected, 30 took 6.492 / 10.882 / 12.472 ms. All returned without output
+or a reported error. The local tail was more variable than in the six-call run.
+
+Tor bootstrap took 130.492 s. Once it was available the initial spoke
+connection took 4.516 s. The first sends after setup took 492.544 ms on
+Tor and 270.007 ms on HTTPS. The three reconnects all delivered a message.
+Their median was 12.676 s and both tail observations were 45.282 s.
+These reconnects stayed below the 120 s diagnostic threshold. A cold
+bootstrap needs its own budget.
+
+Every matching warm p95 delta exceeded the provisional 250 ms. The empty
+read p99 delta also exceeded 750 ms. Zero observed errors cannot resolve
+a 0.1 percentage point difference at this sample size. The qualification
+decision remains **unknown** for each operation. Keep the previous path
+and credentials. These observations provide no basis for relaxing the limits.

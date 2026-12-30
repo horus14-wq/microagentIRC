@@ -264,3 +264,24 @@ request did not return a queue timing for that message. Delivery beyond the
 deadline is unknown. The observation does not identify the cause or establish
 a usable delivery bound. The split measurements above retain the queue result
 if acceptance times out in a later trial.
+
+## Separate queue and acceptance trial
+
+The same `1f96b6a` Linux binaries on the VPS and worker and Tor 0.4.9.11
+ran with the split controller at `1d398e9` on 30 December 2026. Using
+`--online --samples 4 --seconds 600`, bootstrap took 132.140 s outside
+the message budget. Both directions recorded four successful queue replies,
+four observed acceptances and four verified recipient reads. Every phase
+had zero missing operations, errors and timeouts. After restarting both hubs,
+status survived and the inbox remained consumed. Both endpoints were cleaned up.
+
+| Direction | First queue | First acceptance | Later queue p50 / p95 / p99 | Later acceptance p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | ---: |
+| VPS to worker | 3.662 ms | 11.802 s | 2.614 / 4.374 / 4.374 ms | 3.460 / 3.490 / 3.490 s |
+| Worker to VPS | 4.703 ms | 6.247 s | 6.452 / 7.742 / 7.742 ms | 3.379 / 3.476 / 3.476 s |
+
+The [aggregate events](results/linux-network-1f96b6a.json) include both
+trials. With only three later observations per direction, p95 and p99
+are the maximum. Both runs precede the change to the daemon's stream
+opening deadline. This successful run cannot attribute or clear the
+earlier timeout.

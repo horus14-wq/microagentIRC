@@ -15,7 +15,8 @@ matched observations.
   approved hubs participated. Median warm queue replies and observed remote
   acceptance differed by seconds. A [later run](paired-hubs.md#partial-repeat-with-durable-writes)
   delivered five of six attempted messages. One timed out waiting for
-  acceptance. Fourteen planned messages were never sent.
+  acceptance. Fourteen planned messages were never sent. A [separate trial](paired-hubs.md#separate-queue-and-acceptance-trial)
+  recorded all eight queue, acceptance and receipt results and verified restart.
 - [Linux authorization](auth-lifecycle.md) verified approval and revocation
   with Tor 0.4.9.11. The [service checks](supervisor-checks.md) cover a
   private systemd user manager and a simulated local Tor controller.
@@ -32,7 +33,7 @@ matched observations.
 
 | Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |
 | --- | --- | --- | --- |
-| Linux amd64 VPS and worker, stdio over Tor vs HTTPS over a private SSH reverse forward | Unknown for every operation. The [matched trials](spoke-comparison.md#verified-buffered-and-hub-reads) now include both read paths. The observed warm tool p95 deltas exceed 250 ms in the six-call trial. | Matched local hook available. One disconnected hook took 352 ms. Recovery observations remain below the 120 s diagnostic threshold. The sample count cannot establish p95. | Keep the previous forward and token. |
+| Linux amd64 VPS and worker, stdio over Tor vs HTTPS over a private SSH reverse forward | Unknown for every operation. The [30-call pilot](spoke-comparison.md#thirty-call-linux-pilot) verified both Tor delivery paths. Observed p95 deltas for send, empty read and roster exceeded 250 ms. Empty read p99 exceeded the provisional delta too. | Matched local hook available. One disconnected hook took 352 ms. Recovery observations remain below the 120 s diagnostic threshold. The sample count cannot establish p95. | Keep the previous forward and token. |
 | Linux local process fixtures | Synthetic traffic only. No external HTTPS comparison. | [Hook visibility](hook-latency.md) and [process canary](cutover.md#return-to-the-prior-seats) passed separately. The old forward and both original seats were restored. | Retain. No live group was selected. |
 | macOS, either architecture | Unknown for each operation and network. | Native LaunchAgent login, restart and package-specific [Tor checks](macos.md) still needed. | Retain. |
 | Windows, either architecture | Unknown for each operation and network. | [Task Scheduler](windows-supervisor.md), separate-account and [Tor](windows-tor.md) checks still needed on the intended runner. | Retain. |
