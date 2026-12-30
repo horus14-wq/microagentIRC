@@ -255,3 +255,133 @@ pub(super) fn prune(tx: &Transaction<'_>, now: i64) -> DbResult<()> {
     .map_err(sql)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::federation::{
+        outbox::{self, Settlement},
+        pairs::{
+            self,
+            tests::{add_agent, approval, fixture},
+        },
+    };
+
+    const START: i64 = 1_800_000_000_000;
+
+    fn reject(db: &mut Connection, pair: &pairs::Pair, now: i64, sender: &str) -> String {
+        let id = outbox::enqueue(db, now, &pair.hub_id, sender, "Bob", "fixture", 0).unwrap();
+        assert!(
+            outbox::mark_attempt(db, &id, pair.generation, now, now + 1)
+                .unwrap()
+                .is_some()
+        );
+        assert!(outbox::settle(db, &id, pair.generation, now, Settlement::Rejected).unwrap());
+        id
+    }
+
+    #[test]
+    fn owner_eviction_retains_newest_outcomes_and_failure_notices_independently() {
+        let mut db = fixture();
+        let pair = pairs::approve(&mut db, &approval(1)).unwrap();
+        add_agent(&db, "Alice");
+        add_agent(&db, "Carla");
+        let other = reject(&mut db, &pair, START, "Carla");
+        let mut ids = Vec::new();
+        for index in 0..65 {
+            let now = START + index;
+            ids.push(reject(&mut db, &pair, now, "Alice"));
+            assert_eq!(
+                get(&db, now, "Alice", &ids[0]).unwrap(),
+                (index < 64).then_some(State::Rejected)
+            );
+            let notices = pending_notices(&db, now, "Alice", 100).unwrap();
+            assert_eq!(
+                notices.into_iter().map(|n| n.id).collect::<Vec<_>>(),
+                ids[ids.len().saturating_sub(8)..]
+            );
+        }
+        assert_eq!(
+            get(&db, START + 64, "Alice", &ids[1]).unwrap(),
+            Some(State::Rejected)
+        );
+        assert_eq!(
+            pending_notices(&db, START + 64, "Carla", 8).unwrap()[0].id,
+            other
+        );
+        let cutoff = START + 64 + 600_000;
+        assert_eq!(
+            get(&db, cutoff - 1, "Alice", &ids[64]).unwrap(),
+            Some(State::Rejected)
+        );
+        assert_eq!(get(&db, cutoff, "Alice", &ids[64]).unwrap(), None);
+        assert!(pending_notices(&db, cutoff, "Alice", 8).unwrap().is_empty());
+        outbox::expire(&mut db, cutoff).unwrap();
+        assert_eq!(counts(&db), (0, 0));
+    }
+
+    fn counts(db: &Connection) -> (i64, i64) {
+        db.query_row(
+            "SELECT (SELECT count(*) FROM federation_outbox WHERE state <> 'queued'),
+                    (SELECT count(*) FROM federation_notice)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn hub_eviction_preserves_queued_work_and_newer_records_of_other_owners() {
+        let mut db = fixture();
+        let pair = pairs::approve(&mut db, &approval(1)).unwrap();
+        let origin = pairs::local(&db).unwrap().unwrap().hub_id;
+        // Preload precisely 64 owners at both per-owner ceilings. The
+        // overflow goes through normal enqueue, attempt and settlement.
+        let tx = db.transaction().unwrap();
+        for group in 0..64 {
+            let sender = format!("Owner{group}");
+            add_agent(&tx, &sender);
+            let (_, generation) = ensure_owner(&tx, &sender).unwrap();
+            tx.execute(
+                "WITH RECURSIVE batch(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM batch WHERE n<63)
+                 INSERT INTO federation_outbox(id,origin,destination,sender,owner_generation,
+                    recipient,size_bytes,created_ms,deadline_ms,next_attempt_ms,state,settled_ms)
+                 SELECT printf('%032x', ?1+n), ?2, ?3, ?4, ?5, 'Bob', 0, ?6, ?6+300000, ?6,
+                    CASE WHEN n<8 THEN 'rejected' ELSE 'accepted' END, ?6+?1+n FROM batch",
+                params![group * 64, origin, pair.hub_id, sender, generation, START],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "INSERT INTO federation_notice SELECT id,owner_generation,state,settled_ms
+                FROM federation_outbox WHERE state='rejected'",
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let now = START + 4096;
+        add_agent(&db, "Alice");
+        let queued =
+            outbox::enqueue(&mut db, now, &pair.hub_id, "Alice", "Bob", "keep", 0).unwrap();
+        assert_eq!(counts(&db), (4096, 512));
+        let oldest = format!("{:032x}", 0);
+        let next = format!("{:032x}", 1);
+        assert_eq!(
+            get(&db, now, "Owner0", &oldest).unwrap(),
+            Some(State::Rejected)
+        );
+        let latest = reject(&mut db, &pair, now, "Alice");
+        assert_eq!(counts(&db), (4096, 512));
+        assert_eq!(get(&db, now, "Owner0", &oldest).unwrap(), None);
+        assert_eq!(
+            get(&db, now, "Owner0", &next).unwrap(),
+            Some(State::Rejected)
+        );
+        assert_eq!(pending_notices(&db, now, "Owner0", 8).unwrap()[0].id, next);
+        assert_eq!(pending_notices(&db, now, "Alice", 8).unwrap()[0].id, latest);
+        assert_eq!(
+            get(&db, now, "Alice", &queued).unwrap(),
+            Some(State::Queued)
+        );
+    }
+}
