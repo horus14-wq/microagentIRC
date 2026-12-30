@@ -18,7 +18,7 @@ fn fits(payload: &Value, budget: usize) -> bool {
 
 impl Hub {
     /// Reload cursors and unread state when the receiving seat changes ownership.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn forget_recovered(&mut self, name: &str) {
         self.chat.agents.remove(&names::key(name));
     }

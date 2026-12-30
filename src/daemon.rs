@@ -64,7 +64,7 @@ impl Server {
     }
 
     /// Drop stale local sessions immediately after a verified operator transfer commits.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn invalidate_recovered(&mut self, name: &str) {
         self.seats.forget_recovered(name);
         self.hub.forget_recovered(name);

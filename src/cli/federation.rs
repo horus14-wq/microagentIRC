@@ -1,7 +1,7 @@
 //! Send a single operator request over a private socket outside the chat transport.
 
 /// Run one operation with secret bytes taken from a file and the JSON operation from stdin.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) fn run(args: &[String]) -> i32 {
     use std::io::{Read, Write};
     let [socket, path, key, credential] = args else {
@@ -40,13 +40,13 @@ pub(super) fn run(args: &[String]) -> i32 {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn usage() -> i32 {
     eprintln!("usage: mairc federation --socket PATH --credential-file PATH");
     2
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const LIMIT: usize = 24_576;
 
 #[cfg(unix)]
@@ -132,7 +132,77 @@ fn request(
 }
 
 /// Refuse to send credentials unless local operator IPC can be protected.
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn request(
+    path: &std::path::Path,
+    credential: &std::path::Path,
+    input: &[u8],
+) -> Result<serde_json::Value, ()> {
+    if !path.is_absolute() || !credential.is_absolute() || input.len() > LIMIT {
+        return Err(());
+    }
+    let mut command: serde_json::Value = serde_json::from_slice(input).map_err(|_| ())?;
+    if command.get("credential").is_some() || !command["op"].is_string() {
+        return Err(());
+    }
+    let secret = crate::federation::admin::windows::credential(credential, None).map_err(|_| ())?;
+    command["credential"] = String::from_utf8(secret).map_err(|_| ())?.into();
+    let mut bytes = serde_json::to_vec(&command).map_err(|_| ())?;
+    if bytes.len() >= LIMIT {
+        return Err(());
+    }
+    bytes.push(b'\n');
+    let path = path.to_path_buf();
+    // The caller already runs inside Tokio; use a dedicated current-thread
+    // runtime rather than nesting block_on or blocking the daemon runtime.
+    std::thread::spawn(move || {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| ())?;
+        runtime.block_on(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async move {
+                let mut stream = crate::federation::admin::windows::connect(&path)
+                    .await
+                    .map_err(|_| ())?;
+                stream.write_all(&bytes).await.map_err(|_| ())?;
+                let mut reader = BufReader::new(stream);
+                let mut reply = Vec::new();
+                loop {
+                    let buf = reader.fill_buf().await.map_err(|_| ())?;
+                    if buf.is_empty() {
+                        return Err(());
+                    }
+                    let count = buf
+                        .iter()
+                        .position(|b| *b == b'\n')
+                        .map_or(buf.len(), |i| i + 1);
+                    if reply.len() + count > LIMIT {
+                        return Err(());
+                    }
+                    reply.extend_from_slice(&buf[..count]);
+                    let done = buf[count - 1] == b'\n';
+                    reader.consume(count);
+                    if done {
+                        break;
+                    }
+                }
+                let response: serde_json::Value = serde_json::from_slice(&reply).map_err(|_| ())?;
+                if !response.is_object() || response.get("credential").is_some() {
+                    return Err(());
+                }
+                Ok(response)
+            })
+            .await
+            .map_err(|_| ())?
+        })
+    })
+    .join()
+    .map_err(|_| ())?
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(super) fn run(_: &[String]) -> i32 {
     eprintln!("federation operator IPC unavailable on this platform");
     1

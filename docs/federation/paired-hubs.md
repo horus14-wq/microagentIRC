@@ -76,6 +76,30 @@ a Tor private key to the other operator. Remove obsolete Tor entries separately
 on key replacement or revocation. Keep the service private when removing the
 last entry. Local authorization changes take effect when the database commits.
 
+## Windows operator staging
+
+Use a disposable account on local NTFS. Provision a private operator
+directory and credential outside the daemon home. The existing Windows
+storage checks require a protected owner-only DACL that also permits
+SYSTEM where appropriate. The credential must contain 32–1,024 bytes of
+UTF-8. Do not copy the account's live credential into staging.
+
+Use the same `--admin-socket` and `--admin-credential-file` options as on
+Unix. The socket argument is an absolute logical path under the operator
+directory, for example `C:\Lab\Operator\admin.sock`. Supply the identical
+path to `mairc federation --socket`. The final component accepts 1–64
+ASCII letters, digits, dots, underscores and hyphens. It cannot end in a dot.
+It selects a local named pipe by the directory's volume and file ID and
+a case-insensitive leaf. There is no socket file to clean up.
+
+The client verifies the server's account and pipe permissions before sending
+the credential. The daemon checks the last writer's Windows token before
+dispatch and rejects remote clients. Administration, spoke traffic and
+the private controller use separate channels. Test with
+`python scripts/test_windows_federation.py --binary "$stage/mairc.exe"`
+on a native Windows runner. The test uses two disposable hubs and a
+loopback relay. A passed cross-target type check cannot qualify a deployment.
+
 ## Process boundary
 
 The supervised child inherits a private stdin and stdout pipe pair. Its command

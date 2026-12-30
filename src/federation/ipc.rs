@@ -14,7 +14,7 @@ const MAX_LINE: usize = 24_576;
 /// Explicit operator endpoint and optional child networking configuration.
 #[derive(Clone)]
 #[cfg_attr(
-    not(unix),
+    not(any(unix, windows)),
     allow(dead_code, reason = "no operator socket on this platform")
 )]
 pub(crate) struct Options {

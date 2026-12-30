@@ -6,21 +6,24 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{fs::File, path::Path};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::{sync::Arc, time::Duration};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use subtle::ConstantTimeEq;
 
 #[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
+#[cfg(any(unix, windows))]
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     task::JoinSet,
     time,
 };
 
 #[cfg(unix)]
 mod socket;
+#[cfg(windows)]
+pub(crate) mod windows;
 
 /// Holds an operator socket and its separately provisioned credential.
 #[cfg(unix)]
@@ -99,11 +102,33 @@ pub(crate) async fn bind(
     })
 }
 
-/// Windows federation administration is unavailable until restricted IPC is implemented.
-#[cfg(not(unix))]
+/// Hold a private Windows operator pipe and its separately provisioned credential.
+#[cfg(windows)]
+pub(crate) struct Endpoint {
+    listener: windows::Listener,
+    credential: Arc<Vec<u8>>,
+}
+
+/// Bind a private named pipe after validating the separate operator credential.
+#[cfg(windows)]
+pub(crate) async fn bind(
+    options: &Options,
+    home: &Path,
+    _home_lock: &mut File,
+) -> Result<Endpoint, String> {
+    let credential = windows::credential(&options.admin_credential, Some(home))?;
+    let listener = windows::Listener::bind(&options.admin_socket)
+        .map_err(|_| "operator socket bind failed")?;
+    Ok(Endpoint {
+        listener,
+        credential: Arc::new(credential),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) struct Endpoint;
 /// Refuse federation startup when an authenticated operator endpoint is unavailable.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) async fn bind(
     _options: &Options,
     _home: &Path,
@@ -121,7 +146,11 @@ pub(crate) async fn serve(endpoint: Endpoint, dispatch: Dispatch) {
             _ = dispatch.stop.cancelled() => break,
             Some(_) = jobs.join_next(), if !jobs.is_empty() => {},
             accepted = endpoint.listener.accept(), if jobs.len() < 32 => match accepted {
-                Ok((stream, _)) => { let d = dispatch.clone(); let secret = endpoint.credential.clone(); jobs.spawn(async move { let _ = time::timeout(Duration::from_secs(5), handle(stream, d, secret)).await; }); }
+                Ok((stream, _)) => { let d = dispatch.clone(); let secret = endpoint.credential.clone(); jobs.spawn(async move {
+                    if operator_principal(&stream, unsafe { libc::geteuid() }) {
+                        let _ = time::timeout(Duration::from_secs(5), handle(stream, d, secret, |_| true)).await;
+                    }
+                }); }
                 Err(_) => break,
             },
         }
@@ -129,8 +158,26 @@ pub(crate) async fn serve(endpoint: Endpoint, dispatch: Dispatch) {
     jobs.shutdown().await;
 }
 
-/// Unreachable on platforms without the restricted operator endpoint.
-#[cfg(not(unix))]
+/// Serve bounded Windows operator requests and terminate clients at shutdown.
+#[cfg(windows)]
+pub(crate) async fn serve(mut endpoint: Endpoint, dispatch: Dispatch) {
+    let mut jobs = JoinSet::new();
+    loop {
+        tokio::select! {
+            _ = dispatch.stop.cancelled() => break,
+            Some(_) = jobs.join_next(), if !jobs.is_empty() => {},
+            accepted = endpoint.listener.accept(), if jobs.len() < 32 => match accepted {
+                Ok(stream) => { let d = dispatch.clone(); let secret = endpoint.credential.clone(); jobs.spawn(async move {
+                    let _ = time::timeout(Duration::from_secs(5), handle(stream, d, secret, |pipe| windows::authenticate_client(pipe).is_ok())).await;
+                }); }
+                Err(_) => break,
+            },
+        }
+    }
+    jobs.shutdown().await;
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) async fn serve(_endpoint: Endpoint, _dispatch: Dispatch) {}
 
 #[cfg(unix)]
@@ -138,14 +185,13 @@ fn operator_principal(stream: &UnixStream, owner: libc::uid_t) -> bool {
     stream.peer_cred().is_ok_and(|cred| cred.uid() == owner)
 }
 
-#[cfg(unix)]
-async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
-    // SAFETY: geteuid takes no arguments and has no side effects.
-    if !operator_principal(&stream, unsafe { libc::geteuid() }) {
-        return;
-    }
-    let (read, mut write) = stream.into_split();
-    let mut reader = BufReader::new(read);
+#[cfg(any(unix, windows))]
+async fn handle<S, F>(stream: S, dispatch: Dispatch, secret: Arc<Vec<u8>>, authenticate: F)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    F: FnOnce(&S) -> bool,
+{
+    let mut reader = BufReader::new(stream);
     let mut bytes = Vec::new();
     loop {
         let Ok(buf) = reader.fill_buf().await else {
@@ -167,6 +213,9 @@ async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
         if end {
             break;
         }
+    }
+    if !authenticate(reader.get_ref()) {
+        return;
     }
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return;
@@ -205,12 +254,12 @@ async fn handle(stream: UnixStream, dispatch: Dispatch, secret: Arc<Vec<u8>>) {
         && data.len() < 24_576
     {
         data.push(b'\n');
-        let _ = write.write_all(&data).await;
+        let _ = reader.get_mut().write_all(&data).await;
     }
 }
 
 #[cfg_attr(
-    not(unix),
+    not(any(unix, windows)),
     allow(
         dead_code,
         reason = "operator endpoint requires protected Unix sockets"

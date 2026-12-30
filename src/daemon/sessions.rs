@@ -440,7 +440,7 @@ impl Sessions {
     }
 
     /// Invalidate local connection, hook and host caches after an operator seat transfer.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(super) fn forget_recovered(&mut self, name: &str) {
         self.connections
             .retain(|_, c| !c.session.name.eq_ignore_ascii_case(name));

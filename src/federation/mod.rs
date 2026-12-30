@@ -11,8 +11,11 @@ pub(crate) mod ipc;
 mod machine;
 mod outbox;
 #[cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "operator mutations require private Unix sockets")
+    not(any(unix, windows)),
+    allow(
+        dead_code,
+        reason = "operator commands require a private local endpoint"
+    )
 )]
 mod pairs;
 pub(crate) mod send;

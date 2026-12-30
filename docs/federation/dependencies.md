@@ -38,7 +38,9 @@ process tokens and local pipe support. The networking controller rejects files,
 console handles and sockets. It requires a Windows pipe type and a successful
 [pipe process query](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid)
 because [GetFileType](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfiletype)
-also classifies sockets as pipes. The supervisor creates the private handles
+also classifies sockets as pipes. Windows operator setup uses `CompareStringOrdinal` from the existing
+`windows-sys` globalization feature to compare canonical path components.
+The supervisor creates the private handles
 and validates the child separately. The client uses GetSystemDirectoryW to
 resolve the staging supervisor. These target-specific imports add no new registry
 package. Review the Windows import listing for all three executables. The spoke

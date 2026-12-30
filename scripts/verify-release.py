@@ -121,9 +121,11 @@ def verify(binary, expected, bundle=False):
         if bundle:
             _exercise_network(network_binary, home, env)
             if os.name == "nt":
+                from test_windows_federation import verify as verify_windows_federation
                 from test_windows_spoke import verify as verify_windows_spoke
 
                 verify_windows_spoke(binary)
+                verify_windows_federation(binary)
 
         clients = ["--only", "codex,gemini"]
         run(binary, "install", *clients, "--dry-run", "--yes")
