@@ -25,6 +25,8 @@ PHASES = ("setup", "spokes", "reconnect", "quiet", "writer", "room", "paired",
 ROLES = ("fixture", "maircd", "mairc", "net", "spoke")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
+PYTHON_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+ARCHITECTURES = {"x86_64", "aarch64", "armv7l", "i686", "riscv64", "ppc64le", "s390x"}
 
 
 def _number(value):
@@ -123,11 +125,12 @@ def summarize(data):
                     "pacing_ms"):
             if key in phase:
                 entry[key] = _number(phase[key])
-        if "wal_delta_bytes" in phase:
-            val = phase["wal_delta_bytes"]
-            if type(val) is not int:
-                raise ValueError("invalid WAL delta")
-            entry["wal_delta_bytes"] = val
+        for key in ("wal_delta_bytes", "db_delta_bytes"):
+            if key in phase:
+                val = phase[key]
+                if type(val) is not int:
+                    raise ValueError("invalid file size delta")
+                entry[key] = val
         if "quota_ok" in phase:
             if type(phase["quota_ok"]) is not bool:
                 raise ValueError("invalid quota result")
@@ -136,6 +139,8 @@ def summarize(data):
             if snap in phase:
                 entry[snap] = {key: _number(phase[snap][key]) for key in
                                ("agents", "messages", "queued", "queued_bytes", "receipts", "attempts", "wal_bytes")}
+                if "db_bytes" in phase[snap]:
+                    entry[snap]["db_bytes"] = _number(phase[snap]["db_bytes"])
         phase_summary[name] = entry
     rss = {}
     for phase, roles in data.get("rss_kib", {}).items():
@@ -148,11 +153,30 @@ def summarize(data):
             if role in roles:
                 rss[phase][role] = {key: _number(roles[role][key]) for key in
                                     ("peak", "tail_median", "samples")}
+    total_rss = None
+    if "rss_total_kib" in data:
+        if not isinstance(data["rss_total_kib"], dict):
+            raise ValueError("invalid memory data")
+        total_rss = {phase: {key: _number(values[key]) for key in ("peak", "tail_median", "samples")}
+                     for phase, values in data["rss_total_kib"].items() if phase in PHASES}
+    host = None
+    if "host" in data:
+        info = data["host"]
+        if not isinstance(info, dict):
+            raise ValueError("invalid host")
+        host = {key: _number(info[key]) for key in ("affinity_count", "ram_mib", "load_per_cpu")}
+        host["cpu_count"] = _number(info["cpu_count"]) if info["cpu_count"] is not None else None
+        host["arch"] = info["arch"] if info["arch"] in ARCHITECTURES else "other"
+        if not isinstance(info["python"], str) or not PYTHON_VERSION.fullmatch(info["python"]):
+            raise ValueError("invalid host")
+        host["python"] = info["python"]
     failures = []
     if data.get("complete") is not True or data.get("cleanup_ok") is not True or data.get("stop") is not None or data.get("failure") is not None:
         failures.append("run incomplete or cleanup unconfirmed")
     if not required.issubset(phase_summary):
         failures.append("required phase missing")
+    if any(phase.get("missed_snapshots", 0) for phase in phase_summary.values()):
+        failures.append("snapshot observations missed")
     if any(metrics[k]["attempts"] != count or metrics[k]["ok"] != count
            for k, count in expected.items()):
         failures.append("planned sample count incomplete")
@@ -179,10 +203,13 @@ def summarize(data):
         "stop": data.get("stop") if data.get("stop") in
             (None, "elapsed", "load", "memory", "processes", "shutdown", "fixture", "interrupted") else "other",
         "cleanup_ok": data.get("cleanup_ok") is True,
+        "failure": data.get("failure") if data.get("failure") in
+            (None, "fixture", "checkpoint", "snapshot", "room_delivery", "admission", "backlog", *METRICS) else "other",
         "elapsed_s": _number(data.get("elapsed_s", 0)),
         "peak_processes": _number(data.get("peak_processes", 0)),
         "peak_load_per_cpu": _number(data.get("peak_load_per_cpu", 0)),
-        "metrics": metrics, "phases": phase_summary, "rss_kib": rss,
+        "host": host, "metrics": metrics, "phases": phase_summary, "rss_kib": rss,
+        "rss_total_kib": total_rss,
     }
 
 
@@ -195,11 +222,14 @@ def compare(reports, revision):
         raise ValueError("duplicate or missing workload")
     if any(r["binary_sha256"] != result[0]["binary_sha256"] for r in result):
         raise ValueError("mixed binary builds")
+    db_peaks = {str(run["agents_per_hub"]): max(
+        (phase["peak"]["db_bytes"] for phase in run["phases"].values()
+         if "db_bytes" in phase.get("peak", {})), default=None) for run in result}
     return {"git_revision_operator_attested": revision,
             "revision_not_verified_from_hashes": True,
             "network": "loopback SOCKS stand-in; real Noise",
             "deployment_targets": None,
-            "database_file_bytes": None,
+            "database_file_bytes": db_peaks if any(value is not None for value in db_peaks.values()) else None,
             "runs": sorted(result, key=lambda r: r["agents_per_hub"])}
 
 

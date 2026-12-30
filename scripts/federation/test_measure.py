@@ -69,9 +69,19 @@ class MeasurementTests(unittest.TestCase):
         data = json.loads(raw)
         self.assertEqual(data["phases"]["offline"]["peak"],
                          dict(agents=100, messages=0, queued=1, queued_bytes=9,
-                              receipts=1, attempts=3, wal_bytes=0))
+                              receipts=1, attempts=3, wal_bytes=0,
+                              db_bytes=(self.home / "mairc.db").stat().st_size))
+        self.assertEqual(data["phases"]["offline"]["db_delta_bytes"], 0)
         self.assertEqual(measure.percentiles(data["raw"]["enqueue"])["refusal"], 1)
         self.assertEqual(measure.percentiles(data["raw"]["enqueue"])["failed"], 1)
+
+    def test_rss_peak_and_tail_are_sampled_not_summed_independent_peaks(self):
+        """Report the peak simultaneous total and a bounded tail median."""
+        role_a = [100, 10, 20, 30, 40, 50]
+        role_b = [5, 100, 5, 5, 5, 5]
+        total = measure.rss_summary([a + b for a, b in zip(role_a, role_b)])
+        self.assertEqual(total, {"peak":110, "tail_median":45, "samples":6})
+        self.assertNotEqual(total["peak"], max(role_a) + max(role_b))
 
     def test_roster_scale(self):
         """Each size produces one room membership per agent and bounded readers."""
@@ -135,6 +145,9 @@ class MeasurementTests(unittest.TestCase):
         metrics["enqueue"] = measure.percentiles([("ok", 1)] * 12 + [("refusal", 1)])
         report = dict(phase=None, phases=phases, metrics=metrics)
         self.assertIsNone(measure.evidence_failure(args, report))
+        phases["writer"]["missed_snapshots"] = 1
+        self.assertEqual(measure.evidence_failure(args, report), "snapshot")
+        phases["writer"]["missed_snapshots"] = 0
         metrics["buffered_hook"] = measure.percentiles([("ok", 1), ("timeout", 20)])
         self.assertEqual(measure.evidence_failure(args, report), "buffered_hook")
         phases["offline"]["quota_ok"] = False

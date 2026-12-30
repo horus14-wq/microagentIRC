@@ -61,6 +61,28 @@ class CapacityReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.compare([self.sample()], "abc")
 
+    def test_optional_new_instrumentation_and_legacy_unknown(self):
+        """Expose safe host and file-size aggregates without inventing old values."""
+        data = self.sample()
+        legacy = report.summarize(data)
+        self.assertIsNone(legacy["host"])
+        self.assertIsNone(legacy["rss_total_kib"])
+        data["host"] = {"cpu_count": 4, "affinity_count": 3, "ram_mib": 1000,
+                        "load_per_cpu": 0.5, "arch": "x86_64", "python": "3.14.4",
+                        "private": "secret"}
+        data["rss_total_kib"] = {"room": {"peak": 120, "tail_median": 110, "samples": 5}}
+        snap = {"agents": 1, "messages": 2, "queued": 0, "queued_bytes": 0,
+                "receipts": 0, "attempts": 0, "db_bytes": 4096, "wal_bytes": 8192}
+        data["phases"]["room"] = {"initial": snap, "peak": snap, "latest": snap,
+                                   "db_delta_bytes": 0, "missed_snapshots": 1}
+        result = report.summarize(data)
+        self.assertEqual(result["host"]["affinity_count"], 3)
+        self.assertEqual(result["rss_total_kib"]["room"]["peak"], 120)
+        self.assertEqual(result["phases"]["room"]["peak"]["db_bytes"], 4096)
+        self.assertIn("snapshot observations missed", result["limitations"])
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertEqual(report.compare([data], "1" * 40)["database_file_bytes"], {"100": 4096})
+
 
 if __name__ == "__main__":
     unittest.main()

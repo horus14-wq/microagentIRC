@@ -65,7 +65,7 @@ def snapshot(home):
         """).fetchone()
     wal = home / "mairc.db-wal"
     return dict(zip(("agents", "messages", "queued", "queued_bytes", "receipts", "attempts"),
-                    row), wal_bytes=wal.stat().st_size if wal.exists() else 0)
+                    row), db_bytes=db.stat().st_size, wal_bytes=wal.stat().st_size if wal.exists() else 0)
 
 
 class Recorder:
@@ -121,6 +121,7 @@ class Recorder:
             record["duration_ms"] = elapsed(self.started)
             if "latest" in record:
                 record["wal_delta_bytes"] = record["latest"]["wal_bytes"] - record["initial"]["wal_bytes"]
+                record["db_delta_bytes"] = record["latest"]["db_bytes"] - record["initial"]["db_bytes"]
             if self.proxy:
                 record["socks_attempts"] = self.proxy.attempts - self.connections
                 self.connections = self.proxy.attempts
@@ -184,6 +185,12 @@ def safety(args, seconds, load, memory_kib, count):
     if load > args.load_per_cpu:
         return "load"
     return None
+
+
+def rss_summary(series):
+    """Summarize sampled aggregate RSS; a tail median is not a steady-state proof."""
+    tail = sorted(series[-5:])
+    return {"peak": max(series), "tail_median": tail[len(tail) // 2], "samples": len(series)}
 
 
 def _worker(args, root):
@@ -269,6 +276,8 @@ def evidence_failure(args, report):
             (k not in ("setup", "shutdown") and "latest" not in phases[k])
             for k in required):
         return "checkpoint"
+    if any(phases[k].get("missed_snapshots", 0) for k in required):
+        return "snapshot"
     readers = min(args.readers, args.agents - args.spokes - 1 - int(args.faults))
     if phases["room"].get("delivered") != readers:
         return "room_delivery"
@@ -312,6 +321,7 @@ def measure(args):
     report["peak_load_per_cpu"] = report["host"]["load_per_cpu"]
     reason = safety(args, 0, report["peak_load_per_cpu"], 0, 0)
     memory = {}
+    total_memory = {}
     maximum = 0
     cleanup = True
     data = {}
@@ -345,6 +355,7 @@ def measure(args):
                     current = memory.setdefault(data.get("phase") or "setup", {})
                     for role, size in roles.items():
                         current.setdefault(role, []).append(size)
+                    total_memory.setdefault(data.get("phase") or "setup", []).append(sum(roles.values()))
                     load = _load()
                     report["peak_load_per_cpu"] = max(report["peak_load_per_cpu"], load)
                     reason = safety(args, time.monotonic() - start, load, sum(roles.values()), count)
@@ -364,9 +375,11 @@ def measure(args):
     report.update(cleanup_ok=cleanup, stop=reason if cleanup else "shutdown", peak_processes=maximum)
     report["metrics"] = {k: percentiles(data.get("raw", {}).get(k, [])) for k in METRICS}
     report["rss_kib"] = {
-        phase: {role: {"peak": max(series), "tail_median": sorted(series[-5:])[len(series[-5:]) // 2],
-                       "samples": len(series)} for role, series in roles.items()}
+        phase: {role: rss_summary(series) for role, series in roles.items()}
         for phase, roles in memory.items()
+    }
+    report["rss_total_kib"] = {
+        phase: rss_summary(series) for phase, series in total_memory.items()
     }
     if not failure and not report["stop"]:
         failure = evidence_failure(args, report)
