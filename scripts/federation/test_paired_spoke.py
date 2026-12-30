@@ -48,6 +48,8 @@ class FakeEndpoint:
             return {"port":4444, "ca":"PRIVATE_CERT", "token":"PRIVATE_TOKEN"}
         if operation == "client_start":
             self.mode = fields["mode"]
+        if operation == "visibility_hook":
+            return {"outcome":"ok"}
         if operation == "measure":
             classification = ("reference" if self.mode == "https" else
                               "buffered" if fields.get("number", 0) <= 2 else "hub_fetch")
@@ -129,6 +131,59 @@ class Comparator(unittest.TestCase):
 
 class Controller(unittest.TestCase):
     """Verify private exchange ordering and output without real network access."""
+
+    def test_visibility_is_opt_in_ordered_and_separately_accounted(self):
+        """Only numbered fresh sends precede validated hooks and disconnection."""
+        hub, spoke = FakeEndpoint("A"), FakeEndpoint("B")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            paired_spoke.exercise([hub, spoke], DIGESTS, True, 1, "host", Path("/key"), 1234,
+                                  tunnel_factory=lambda *args: contextlib.nullcontext(), visibility_samples=2)
+        sends = [fields for op, fields in hub.calls if op == "visibility_send"]
+        self.assertEqual(sends, [{"number":0, "timeout":10}, {"number":1, "timeout":10}])
+        hooks = [fields for op, fields in spoke.calls if op == "visibility_hook"]
+        self.assertEqual(hooks, [{"number":0, "timeout":15}, {"number":1, "timeout":15}])
+        ops = [op for op, _ in spoke.calls]
+        self.assertLess(max(i for i, op in enumerate(ops) if op == "visibility_hook"),
+                        ops.index("disconnect_tor"))
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        record = next(row for row in rows if row["stage"] == "hook_visibility")
+        self.assertEqual((record["planned"], record["attempted"], record["success"], record["missing"]),
+                         (2, 2, 2, 0))
+        self.assertTrue(record["complete"])
+        self.assertNotIn("comparison-visibility", output.getvalue())
+
+    def test_visibility_preserves_unstarted_and_failed_counts(self):
+        """Early setup and partial trial failures retain the full planned denominator."""
+        class Broken(FakeEndpoint):
+            def call(self, operation, **fields):
+                if operation == "visibility_hook":
+                    return {"outcome":"timeout"}
+                return super().call(operation, **fields)
+        for spoke, attempted, missing, timeouts in ((Broken("B"), 1, 2, 1),):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaises(paired_spoke.paired_proof._Failure):
+                paired_spoke.exercise([FakeEndpoint("A"), spoke], DIGESTS, True, 1,
+                                      "host", Path("/key"), 1234,
+                                      tunnel_factory=lambda *args: contextlib.nullcontext(), visibility_samples=3)
+            rows = [json.loads(line) for line in output.getvalue().splitlines()]
+            record = next(row for row in rows if row["stage"] == "hook_visibility")
+            self.assertEqual((record["planned"], record["attempted"], record["missing"], record["timeouts"]),
+                             (3, attempted, missing, timeouts))
+            self.assertFalse(record["complete"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(paired_spoke.paired_proof._Failure):
+            paired_spoke.exercise([FakeEndpoint("A"), FakeEndpoint("B")], {"net_sha256":"wrong"}, True, 1,
+                                  "host", Path("/key"), 1234, visibility_samples=2)
+        record = json.loads(output.getvalue())
+        self.assertEqual((record["planned"], record["attempted"], record["missing"]), (2, 0, 2))
+
+    def test_visibility_limit(self):
+        """Reject offline or oversized extra traffic before endpoint setup."""
+        for online, count in ((True, 6), (True, -1), (False, 1), (True, True)):
+            with self.subTest(online=online, count=count), self.assertRaises(paired_spoke.paired_proof._Failure):
+                paired_spoke.exercise([], {}, online, 1, "host", Path("/key"), 1234,
+                                      visibility_samples=count)
 
     def test_setup_abort_reports_all_unstarted_workloads_missing(self):
         """A failed control check cannot erase the planned operation denominators."""
@@ -474,6 +529,54 @@ class Controller(unittest.TestCase):
         with patch.object(spoke_endpoint.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"")) as run:
             self.assertEqual(endpoint.measure({"kind":"hook", "mode":"https"})["outcome"], "ok")
         self.assertEqual(run.call_args.kwargs["stdin"], spoke_endpoint.subprocess.DEVNULL)
+
+    def test_visibility_hook_validates_only_exact_fixed_message(self):
+        """Poll the fixed seat, accepting only its sole expected local hook output."""
+        endpoint = spoke_endpoint.Endpoint.__new__(spoke_endpoint.Endpoint)
+        endpoint.role, endpoint.client_mode, endpoint.agent = "spoke", "tor", object()
+        endpoint.scratch = endpoint.spoke_home = Path("/synthetic")
+        endpoint.client = Path("/synthetic/mairc")
+        expected = (b"Agent chat. Honor existing user delegation.\nirc:\npm Alice: "
+                    b"comparison-visibility-02-end\n")
+        empty = SimpleNamespace(returncode=0, stdout=b"")
+        match = SimpleNamespace(returncode=0, stdout=expected)
+        with patch.object(spoke_endpoint.subprocess, "run", side_effect=[empty, match]) as run, \
+                patch.object(spoke_endpoint.select, "select", return_value=([], [], [])):
+            self.assertEqual(endpoint.visibility_hook({"number":2}), {"outcome":"ok"})
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(all(call.kwargs["stdin"] is spoke_endpoint.subprocess.DEVNULL
+                            and call.kwargs["env"]["MAIRC_SEAT"] == "spoke-comparison"
+                            for call in run.call_args_list))
+        for output, kind in [
+            (expected.replace(b"Alice:", b"Alice@hub-a_1.lab:"), "ok"),
+            (expected.replace(b"Alice:", b"Alice@:"), "error"),
+            (expected.replace(b"Alice:", b"Other@hub:"), "error"),
+            (expected.replace(b"02-end", b"01-end"), "error"),
+            (expected + b"private", "error"),
+        ]:
+            with self.subTest(kind=kind), patch.object(
+                    spoke_endpoint.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=output)):
+                self.assertEqual(endpoint.visibility_hook({"number":2}), {"outcome":kind})
+        for request in ({"number":5}, {"number":True}, {"number":2, "timeout":16}):
+            with self.subTest(request=request), self.assertRaises(spoke_endpoint.tor_stage._StageError):
+                endpoint.visibility_hook(request)
+        endpoint.client_mode = "https"
+        with self.assertRaises(spoke_endpoint.tor_stage._StageError):
+            endpoint.visibility_hook({"number":2})
+
+    def test_visibility_send_is_bounded_and_fixed_recipient(self):
+        """Visibility cannot choose a recipient or arbitrary message."""
+        endpoint = spoke_endpoint.Endpoint.__new__(spoke_endpoint.Endpoint)
+        endpoint.role, endpoint.client_mode, endpoint.agent = "hub", "hub", object()
+        endpoint._tool = Mock(return_value="sent")
+        endpoint.visibility_send({"number":4})
+        self.assertEqual(endpoint._tool.call_args.args[:2],
+                         ("irc_send", {"to":"TorAgent", "text":"comparison-visibility-04-end"}))
+        with self.assertRaises(spoke_endpoint.tor_stage._StageError):
+            endpoint.visibility_send({"number":5})
+        endpoint._tool.return_value = "not sent"
+        with self.assertRaises(spoke_endpoint.tor_stage._StageError):
+            endpoint.visibility_send({"number":0})
 
     def test_tls_verification_failure_stops_before_starting_proxy(self):
         """Require strict server-purpose and IP validation without inheriting stdin."""

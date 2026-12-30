@@ -212,7 +212,25 @@ def compare(tor, https, minimum=1000, *, matched=True):
 
 
 def exercise(nodes, digests, online, samples, host, identity, remote_port, tunnel_factory=tunnel,
-             *, max_seconds=600, pace_ms=0, reconnect_samples=1):
+             *, max_seconds=600, pace_ms=0, reconnect_samples=1, visibility_samples=0):
+    """Collect the comparison and separately account for optional visibility trials."""
+    require(type(visibility_samples) is int and 0 <= visibility_samples <= 5
+            and (online or visibility_samples == 0), "invalid visibility samples")
+    visibility = {"records":[], "attempted":0, "finished":False}
+    try:
+        return _exercise(nodes, digests, online, samples, host, identity, remote_port, tunnel_factory,
+                         max_seconds=max_seconds, pace_ms=pace_ms, reconnect_samples=reconnect_samples,
+                         visibility_samples=visibility_samples, visibility=visibility)
+    finally:
+        if visibility_samples:
+            event("hook_visibility", transport="tor", timing="controller_send_to_validated_hook",
+                  poll_interval_ms=100, hook_deadline_ms=15000,
+                  **summarize(visibility["records"], planned=visibility_samples,
+                              attempted=visibility["attempted"], finished=visibility["finished"]))
+
+
+def _exercise(nodes, digests, online, samples, host, identity, remote_port, tunnel_factory,
+              *, max_seconds, pace_ms, reconnect_samples, visibility_samples, visibility):
     """Stage the exact joined key and collect bounded, matched, labeled samples."""
     deadline = time.monotonic() + max_seconds
     def budget():
@@ -411,6 +429,26 @@ def exercise(nodes, digests, online, samples, host, identity, remote_port, tunne
                                   planned=samples, attempted=attempted,
                                   missing=samples - sum(classes.values()), complete=finished)
                 if mode == "tor":
+                    for number in range(visibility_samples):
+                        # The two endpoint calls include framing allowances of five seconds each.
+                        require(time.monotonic() + 35 <= deadline, "staging time limit reached")
+                        visibility["attempted"] += 1
+                        started = time.monotonic_ns()
+                        try:
+                            hub.call("visibility_send", number=number, timeout=10)
+                            result = spoke.call("visibility_hook", number=number, timeout=15)
+                            require(result.get("outcome") in ("ok", "error", "timeout"),
+                                    "invalid visibility response")
+                            outcome = result["outcome"]
+                        except (paired_proof._Failure, OSError, ValueError) as error:
+                            outcome = "timeout" if str(error) == "endpoint timed out" else "error"
+                            visibility["records"].append({"outcome":outcome, "elapsed_ms":round(
+                                (time.monotonic_ns() - started) / 1_000_000, 3)})
+                            raise
+                        visibility["records"].append({"outcome":outcome, "elapsed_ms":round(
+                            (time.monotonic_ns() - started) / 1_000_000, 3)})
+                        require(outcome == "ok", "visibility sample failed")
+                    visibility["finished"] = True
                     recoveries = []
                     recovery_attempted = 0
                     recovery_finished = False
@@ -490,11 +528,14 @@ def main():
     parser.add_argument("--max-seconds", type=int, default=600)
     parser.add_argument("--buffer-pace-ms", type=int, default=0)
     parser.add_argument("--reconnect-samples", type=int, default=1)
+    parser.add_argument("--visibility-samples", type=int, default=0,
+                        help="optional online Tor hook visibility trials (0–5)")
     args = parser.parse_args()
     parser.error("samples require --online --extended-staging above 30, with maximum 1000") if not sample_limit(args.samples, args.extended_staging, args.online) else None
     parser.error("max-seconds must be 30–7200") if not 30 <= args.max_seconds <= 7200 else None
     parser.error("buffer-pace-ms must be 0–5000") if not 0 <= args.buffer_pace_ms <= 5000 else None
     parser.error("reconnect-samples must be 1–3") if not 1 <= args.reconnect_samples <= 3 else None
+    parser.error("visibility-samples require --online and must be 0–5") if not (0 <= args.visibility_samples <= 5 and (args.online or args.visibility_samples == 0)) else None
     parser.error("HTTPS port must be 1024–65535") if not 1024 <= args.https_port <= 65535 else None
     signal.signal(signal.SIGTERM, paired_proof._interrupted)
     try:
@@ -508,7 +549,7 @@ def main():
             spoke = stack.enter_context(controller(command(args.remote_dir, "spoke", args.ssh_host, args.identity)))
             exercise([hub, spoke], digests, args.online, args.samples, args.ssh_host, args.identity,
                      args.https_port, max_seconds=args.max_seconds, pace_ms=args.buffer_pace_ms,
-                     reconnect_samples=args.reconnect_samples)
+                     reconnect_samples=args.reconnect_samples, visibility_samples=args.visibility_samples)
         event("both endpoints cleaned up")
     except paired_proof._Failure as error:
         event(str(error))

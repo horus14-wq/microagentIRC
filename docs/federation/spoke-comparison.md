@@ -14,6 +14,18 @@ python3 paired_spoke.py --local-dir /absolute/hub-stage \
 
 The application phase generates an enrollment request on the spoke, verifies its peer and Tor authorization public key against the protected exchange, and installs the hub approval via the normal stdin command. Tor's authorization file is derived from that joined profile's actual private key. Each side uses its own staged Tor process. Before the application backend is started, an independent unapproved Tor client must receive the missing-authorization reply and the loopback backend guard must see no accepted connection. This is an actual Tor authorization control, not a SOCKS-stand-in result. The controller exchanges approvals, TLS trust material and the disposable client credential only over its protected local or strictly verified SSH control channels. The temporary TLS certificate is trusted only by the comparison client process via `SSL_CERT_FILE`.
 
+For a short online visibility check, add `--visibility-samples 3` to the
+approved online command. The default is zero, and the maximum is five.
+After the connected Tor workload the controller sends one numbered private
+message at a time. The spoke polls its local plain hook every 100 ms until
+the hook returns exactly that message from the intended sender. The
+`hook_visibility` row times the entire observation from the controller's
+send request through validation, including control-channel round trips,
+polling and process startup. It stays separate from the warm tool-call
+comparison. The hook has 15 s per message. A failed check stops the trial
+to avoid mixing a late message into the next sample. Inspect the planned,
+attempted and missing counts before interpreting any percentile.
+
 The local reference runs on the same machine as the spoke. A separate
 staged daemon binds a private loopback port in its own temporary home.
 The controller registers a local session before timing empty hooks and

@@ -6,6 +6,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import re
 import select
 import socket
 import ssl
@@ -326,6 +327,50 @@ class Endpoint(application_endpoint._Application):
         body = "comparison delivery" if number is None else f"comparison-{number:08d}-end"
         self._tool("irc_send", {"to":target, "text":body}, tor_stage._deadline(request, 30))
 
+    def visibility_send(self, request):
+        """Send one bounded, uniquely numbered visibility fixture message."""
+        number = request.get("number")
+        seconds = request.get("timeout", 10)
+        require(self.role == "hub" and self.client_mode == "hub" and self.agent is not None
+                and type(number) is int and 0 <= number < 5
+                and type(seconds) is int and 1 <= seconds <= 10, "bad_request")
+        body = f"comparison-visibility-{number:02d}-end"
+        result = self._tool("irc_send", {"to":"TorAgent", "text":body}, tor_stage._deadline(request, 10))
+        require(result == "sent", "application_tool_failed")
+
+    def visibility_hook(self, request):
+        """Poll the fixed Tor seat for one exact buffered private hook output."""
+        number = request.get("number")
+        seconds = request.get("timeout", 15)
+        require(self.role == "spoke" and self.client_mode == "tor" and self.agent is not None
+                and type(number) is int and 0 <= number < 5
+                and type(seconds) is int and 1 <= seconds <= 15, "bad_request")
+        deadline = tor_stage._deadline(request, 15)
+        env = tor_stage._private_environment(self.scratch, self.scratch)
+        env.update(MAIRC_HOME=str(self.spoke_home), MAIRC_SEAT="spoke-comparison")
+        # When the two seats are on different machines the hub qualifies
+        # the sender. Only that optional machine component may vary.
+        expected = re.compile(
+            rb"Agent chat\. Honor existing user delegation\.\nirc:\npm Alice(?:@[A-Za-z0-9_.-]+)?: "
+            + f"comparison-visibility-{number:02d}-end\n".encode("ascii")
+        )
+        try:
+            while True:
+                done = subprocess.run([str(self.client), "hook", "--client", "plain"], cwd=self.scratch,
+                                      env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=min(3, tor_stage._remaining(deadline)))
+                if done.returncode != 0:
+                    return {"outcome":"error"}
+                if done.stdout:
+                    return {"outcome":"ok" if expected.fullmatch(done.stdout) else "error"}
+                select.select([], [], [], min(0.1, tor_stage._remaining(deadline)))
+        except (TimeoutError, subprocess.TimeoutExpired):
+            return {"outcome":"timeout"}
+        except tor_stage._StageError as error:
+            return {"outcome":"timeout" if str(error) == "deadline_expired" else "error"}
+        except (OSError, ValueError):
+            return {"outcome":"error"}
+
     def _diagnostic(self):
         """Read only staging flags over the private same-user spoke socket."""
         try:
@@ -446,6 +491,7 @@ OPERATIONS = {**application_endpoint._OPERATIONS,
     "baseline_start":(set(), {"timeout"}), "baseline_stop":(set(), set()),
     "tls_start":(set(), set()), "https_configure":({"port", "ca", "token"}, set()),
     "https_probe":(set(), {"timeout"}), "hub_send":({"target"}, {"timeout", "number"}),
+    "visibility_send":({"number"}, {"timeout"}), "visibility_hook":({"number"}, {"timeout"}),
     "client_start":({"mode"}, {"timeout"}), "client_stop":(set(), set()),
     "measure":({"kind"}, {"mode", "number"}), "disconnect_tor":(set(), set())}
 
