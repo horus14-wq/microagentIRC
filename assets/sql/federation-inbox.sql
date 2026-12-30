@@ -31,3 +31,10 @@ CREATE TABLE IF NOT EXISTS federation_ingress_budget (
     credit INTEGER NOT NULL CHECK (credit >= 0),
     updated_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+-- Aggregate credit bounds ingress even when each approved pair has credit.
+CREATE TABLE IF NOT EXISTS federation_hub_budget (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    credit INTEGER NOT NULL CHECK (credit >= 0),
+    updated_ms INTEGER NOT NULL
+);

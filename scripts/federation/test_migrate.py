@@ -264,6 +264,38 @@ class Migration(unittest.TestCase):
         self.assertTrue(destination.is_dir())
         self.assertEqual(list(destination.iterdir()), [])
 
+    def test_runtime_hub_budget_preserves_reconciliation_and_old_preparations(self):
+        """Recognize a populated hub budget created by the older daemon's inline SQL."""
+        migrate.backup(self.profile, self.snapshot)
+        self._migrate()
+        with self._db() as db:
+            db.execute("SELECT singleton, credit, updated_ms FROM federation_hub_budget")
+            db.execute("DROP TABLE federation_hub_budget")
+            db.commit()
+        self._migrate()
+        migrate.verify(self.profile, self.snapshot, self.net, run=self._identity)
+        with self._db() as db:
+            db.execute("""CREATE TABLE federation_hub_budget (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                credit INTEGER NOT NULL CHECK(credit>=0), updated_ms INTEGER NOT NULL
+            )""")
+            db.execute("INSERT INTO federation_hub_budget VALUES (1, 4, 10)")
+            db.execute("UPDATE agent SET doing='post-upgrade fixture'")
+            db.commit()
+        before = migrate._inventory(self.profile)
+        migrate.verify(self.profile, self.snapshot, self.net, run=self._identity)
+        migrate.rollback(self.profile, self.snapshot)
+        destination = self.root / "restore"
+        with self.assertRaisesRegex(migrate.MigrationError, "later writes.*reconciliation"):
+            migrate.rollback(self.profile, self.snapshot, destination)
+        self.assertFalse(destination.exists())
+        self.assertEqual(migrate._inventory(self.profile), before)
+        with self._db() as db:
+            db.execute("ALTER TABLE federation_hub_budget ADD COLUMN unexpected TEXT")
+            db.commit()
+        with self.assertRaisesRegex(migrate.MigrationError, "unsupported hub schema"):
+            migrate.verify(self.profile, self.snapshot, self.net, run=self._identity)
+
     def test_rollback_preserves_later_writes_and_refuses_changed_keys(self):
         """Prefer a healthy current profile and block a destructive rollback."""
         migrate.backup(self.profile, self.snapshot)

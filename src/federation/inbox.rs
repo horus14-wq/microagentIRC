@@ -62,14 +62,7 @@ impl Ingest {
 
 /// Apply the incoming schema after the chat and federation registry migrations.
 pub(crate) fn migrate(db: &Connection) -> DbResult<()> {
-    db.execute_batch(SCHEMA).map_err(sql)?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS federation_hub_budget (
-        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-        credit INTEGER NOT NULL CHECK(credit>=0), updated_ms INTEGER NOT NULL
-    )",
-    )
-    .map_err(sql)
+    db.execute_batch(SCHEMA).map_err(sql)
 }
 
 struct InboundPair {

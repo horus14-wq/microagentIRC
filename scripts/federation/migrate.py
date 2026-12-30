@@ -562,7 +562,7 @@ def migrate(profile, snapshot, net_executable, display, *, run=_run_identity, ch
                     _integrity(db)
                     _schema(db)
                     _assert_unchanged(profile, original, entries, prior, db, True)
-                    for filename in ("federation-pairs.sql", "federation-migration.sql"):
+                    for filename in EXTENSIONS:
                         _install_sql(db, filename)
                     hub_id = intent["hubId"]
                     if _local(db) is None:

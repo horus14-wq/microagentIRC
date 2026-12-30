@@ -26,7 +26,9 @@ python3 scripts/federation/migrate.py verify --profile "$profile" --snapshot "$s
   --net-executable "$mairc_net"
 ```
 
-The command uses the networking executable's offline `init` and `peer` operations and verifies the private identity under `federation-net/`. The hub ID and network identity check are committed together in SQLite. The completion marker is published after that commit. Keep the original snapshot and pass `"$profile/federation-net"` to the staged daemon's `--net-profile` flag. A platform without private identity support fails closed during migration.
+The command uses the networking executable's offline `init` and `peer` operations and verifies the private identity under `federation-net/`. The first migration commits all supported federation tables, the hub ID and network identity check together in SQLite. The inbox schema includes both the per-pair and aggregate hub rate limits. Verification also recognizes earlier prepared profiles missing additive tables. Retrying verification leaves those profiles unchanged. An enabled daemon applies missing additions on startup.
+
+The completion marker is published after that commit. Keep the original snapshot and pass `"$profile/federation-net"` to the staged daemon's `--net-profile` flag. A platform without private identity support fails closed during migration.
 
 If interrupted, keep the intent file, existing identity, database and snapshot. Run the same migration command again with the same display name and snapshot. It verifies and reuses a prepared identity and finishes the interrupted transaction or marker write. If the key is missing, invalid or has changed after being prepared, preserve the files and use snapshot recovery. The tool never rotates an existing key.
 
