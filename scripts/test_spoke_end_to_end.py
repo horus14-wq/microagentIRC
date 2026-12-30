@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -101,10 +102,18 @@ async def local_status(home):
 
 
 @asynccontextmanager
-async def dm_only_hub(hub, binary, spoke_peer):
-    """Present the enrolled Noise identity with only the paired-hub protocol."""
-    profile = hub.profile.with_name("dm-only-profile")
-    shutil.copytree(hub.profile, profile)
+async def dm_only_hub(hub, binary, spoke_peer, *, wrong_peer=False):
+    """Present a wrong Noise pin or the enrolled identity with only the DM protocol."""
+    profile = hub.profile.with_name("other-hub" if wrong_peer else "dm-only-profile")
+    if wrong_peer:
+        code, out = await command(binary, ["init", profile],
+                                  child_env(hub.world.home, hub.world.work), hub.world.work)
+        assert code == 0
+        expected = out.decode().strip()
+        assert expected and expected != hub.peer
+    else:
+        shutil.copytree(hub.profile, profile)
+        expected = hub.peer
     process = await asyncio.create_subprocess_exec(
         binary, "hub", profile, "127.0.0.1:0", hub.proxy,
         cwd=hub.world.work, env=child_env(hub.world.home, hub.world.work),
@@ -113,7 +122,7 @@ async def dm_only_hub(hub, binary, spoke_peer):
     )
     try:
         ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 5))
-        assert ready["op"] == "ready" and ready["peer"] == hub.peer
+        assert ready["op"] == "ready" and ready["peer"] == expected
         assert ready["listen"].startswith("127.0.0.1:")
         node = _Node(process, ready, hub.name)
         await node.command("routes", routes=[{
@@ -130,15 +139,88 @@ async def dm_only_hub(hub, binary, spoke_peer):
             await process.wait()
 
 
-def pending_delivery(hub, recipient, body):
-    """Check the staged hub still owns the unacknowledged private delivery."""
+def _delivery(hub, recipient, body):
     database = (hub.world.home / "mairc.db").as_uri() + "?mode=ro"
     with closing(sqlite3.connect(database, uri=True)) as db:
-        rows = db.execute(
-            "SELECT d.delivered_ms FROM delivery d JOIN message m ON m.id = d.message_id "
+        row, = db.execute(
+            "SELECT m.id, d.delivered_ms FROM delivery d JOIN message m ON m.id = d.message_id "
             "WHERE d.recipient = ? AND m.body = ?", (recipient, body),
         ).fetchall()
-    return rows == [(None,)]
+    return row
+
+
+def pending_delivery(hub, recipient, body):
+    """Check the staged hub still owns the unacknowledged private delivery."""
+    return _delivery(hub, recipient, body)[1] is None
+
+
+async def _prefetched(hub, client, recipient, body):
+    message, delivered = _delivery(hub, recipient, body)
+    assert delivered is None
+
+    def offered():
+        database = (hub.world.home / "mairc.db").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(database, uri=True)) as db:
+            return db.execute(
+                "SELECT 1 FROM federation_agent_binding a JOIN federation_delivery_batch b USING(binding_id) "
+                "JOIN federation_delivery_item i USING(position) WHERE a.agent_name=? AND i.delivery_id=? "
+                "AND b.finished=0 AND i.acknowledged=0", (recipient, f"pm:{message}"),
+            ).fetchall() == [(1,)]
+
+    await wait_for(lambda: asyncio.to_thread(offered), bool, "durable prefetch offer")
+    # The spoke holds the same seat gate through processing of the reply.
+    # A subsequent foreground ping waits for the in-flight refresh to finish.
+    assert "result" in await asyncio.to_thread(client.request, "ping")
+    assert _delivery(hub, recipient, body) == (message, None)
+    return message
+
+
+def _broken_hook(spoke):
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    with os.fdopen(write_end, "wb") as broken:
+        result = subprocess.run(
+            [spoke.world.bins.hook, "hook", "--client", "plain"],
+            input=b"", stdout=broken, stderr=subprocess.PIPE, timeout=3, check=False,
+            cwd=spoke.world.work, env={**spoke.env, "MAIRC_SEAT": "bob"},
+        )
+    assert result.returncode == 0 and not result.stderr
+
+
+async def _interrupted_output(hub, spoke, alice, bob, dave, proxy):
+    failed, offline = "closed hook pipe", "reported while disconnected"
+    pending = {}
+    for client, name, body in ((bob, "Bob", failed), (dave, "Dave", offline)):
+        await asyncio.to_thread(alice.ok, "irc_send", {"to": name, "text": body})
+        pending[name] = body, await _prefetched(hub, client, name, body)
+
+    # A broken writer has a reservation but cannot report success. Close
+    # while online so a bogus pending ACK would be flushed on the close path.
+    await asyncio.to_thread(_broken_hook, spoke)
+    assert (await spoke.hook("bob"))[0] == ""
+    await asyncio.to_thread(bob.close)
+    assert pending_delivery(hub, "Bob", failed)
+
+    proxy.cut()
+    await wait_for(lambda: local_status(spoke.world.home),
+                   lambda s: s.get("service") == "ready" and s.get("hub") == "unavailable",
+                   "offline before output")
+    shown, _ = await spoke.hook("dave")
+    assert shown.startswith(VECTOR["hook_header"]) and shown.count(offline) == 1 and failed not in shown
+    assert (await spoke.hook("dave"))[0] == ""
+    assert proxy.blocked and pending_delivery(hub, "Dave", offline)
+    return pending
+
+
+async def _replay(hub, client, name, pending):
+    body, message = pending[name]
+    assert _delivery(hub, name, body) == (message, None)
+    lines = await asyncio.to_thread(client.ok, "irc_read")
+    assert lines.count(body) == 1
+    assert all(marker not in lines for agent, (marker, _) in pending.items() if agent != name)
+    await wait_for(lambda: asyncio.to_thread(_delivery, hub, name, body),
+                   lambda row: row[0] == message and row[1] is not None, "durable delivery acknowledgment")
+    assert body not in await asyncio.to_thread(client.ok, "irc_read")
 
 
 async def reserve_delivery(home, seat):
@@ -289,6 +371,14 @@ async def scenario(mairc, maircd, net, root):
 
             pending = next(m for m in (await hub.admin("machines"))["machines"] if m["peer"] == request["peer"])
             assert pending["state"] == "pending"
+            async with dm_only_hub(hub, net, request["peer"], wrong_peer=True) as wrong_port:
+                proxy.targets[_host("a")] = wrong_port
+                await spoke.start("revoked")
+                assert not dropped.exists(), "wrong Noise peer reached activation"
+                machines = (await hub.admin("machines"))["machines"]
+                assert any(m["peer"] == request["peer"] and m["state"] == "pending"
+                           and m["generation"] == pending["generation"] for m in machines)
+                await spoke.stop()
             async with dm_only_hub(hub, net, request["peer"]) as incompatible_port:
                 proxy.targets[_host("a")] = incompatible_port
                 await spoke.start("incompatible")
@@ -366,6 +456,7 @@ async def scenario(mairc, maircd, net, root):
             await wait_for(lambda: asyncio.to_thread(dave.ok, "irc_read"),
                            lambda x: "before verified recovery" in x, "recovered inbox")
 
+            pending = await _interrupted_output(hub, spoke, alice, bob, dave, proxy)
             await spoke.stop()
             attempts = proxy.attempts
             output, elapsed = await spoke.hook("bob")
@@ -376,12 +467,20 @@ async def scenario(mairc, maircd, net, root):
             reply = await asyncio.to_thread(unavailable.request, "ping")
             assert reply.get("error", {}).get("message") == VECTOR["unavailable"]
             assert not (spoke.world.home / "mairc.db").exists(), "spoke must never start a local hub"
-            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": VECTOR["offline_message"]})
-            await spoke.stop()
+            body = VECTOR["offline_message"]
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Carol", "text": body})
+            pending["Carol"] = body, _delivery(hub, "Carol", body)[0]
+            await hub.stop()
+            await hub.start()
+            alice = await hub.agent("alice", "Alice")
+            proxy.blocked = False
             await spoke.start()
-            bob = await spoke.agent("bob", "Bob")
-            await wait_for(lambda: asyncio.to_thread(bob.ok, "irc_read"),
-                           lambda x: VECTOR["offline_message"] in x, "offline inbox after restart")
+            # Reuse the very shim that observed the absent service.
+            await asyncio.to_thread(unavailable.initialize)
+            assert await asyncio.to_thread(unavailable.join, {"name": "Bob"}) == "you are Bob"
+            for client, name in ((unavailable, "Bob"), (await spoke.agent("dave", "Dave"), "Dave"),
+                                 (await spoke.agent("carol", "Carol"), "Carol")):
+                await _replay(hub, client, name, pending)
 
             queued = VECTOR["revoked_message"]
             await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": queued})
@@ -424,8 +523,8 @@ def main():
     parser.add_argument("--maircd", required=True)
     parser.add_argument("--mairc-net", required=True)
     args = parser.parse_args()
-    if os.name != "posix":
-        raise SystemExit("Unix local sockets are required")
+    if os.name != "posix" or not __debug__:
+        raise SystemExit("Unix local sockets and enabled assertions are required")
     binaries = [check_binary(value, label) for value, label in
                 ((args.mairc, "mairc"), (args.maircd, "maircd"), (args.mairc_net, "mairc-net"))]
     with tempfile.TemporaryDirectory(prefix="mairc-spoke-e2e-") as tmp:

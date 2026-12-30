@@ -6,12 +6,16 @@ import asyncio
 import json
 import os
 import re
+import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from parity import check_binary, quiet_port
 from test_federation_end_to_end import Hub, wait_for
-from test_spoke_end_to_end import ControlledProxy, Spoke, _host, _init, command
+from test_spoke_end_to_end import (
+    ControlledProxy, Spoke, VECTOR, _host, _init, command, local_call, pending_delivery,
+)
 
 
 async def _join(spoke, alias, flag, data=None, *, reject=False):
@@ -129,6 +133,58 @@ async def _messages(a, b, east, west, source, other):
     assert f"pm Bob [hub {a.hub['handle']}]: paired-message" in line
     assert "paired-message" not in await _ok(east, "irc_read")
     await _denied(other, "Alice@westpair")
+    return key
+
+
+async def _failure_notice(spoke, hub, source, other, accepted):
+    queued = await _ok(source, "irc_send", to="Nobody@westpair", text="never echo this body")
+    assert re.fullmatch("queued [a-f0-9]{32}", queued)
+    key = queued[7:]
+    await wait_for(lambda: _ok(source, "irc_dm_status", id=key), lambda s: s == "rejected",
+                   "permanent refusal")
+    assert key not in await _ok(other, "irc_read")
+
+    def notice_rows():
+        database = (hub.world.home / "mairc.db").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(database, uri=True)) as db:
+            return db.execute("SELECT id FROM federation_notice WHERE id IN (?,?)",
+                              (accepted, key)).fetchall()
+
+    assert notice_rows() == [(key,)]
+
+    async def hook():
+        result = await asyncio.to_thread(
+            spoke.world.proc, "hook", ["hook", "--client", "plain"], timeout=3,
+            env_extra={"MAIRC_SEAT": "desk", "MAIRC_SPOKE_HUB": "east"},
+        )
+        output = result["stdout"]
+        assert accepted not in output and "never echo this body" not in output
+        # The room topic and outstanding room history may be due as well.
+        return [line for line in output.splitlines() if line.startswith("dm ")]
+
+    lines = await wait_for(hook, bool, "routed refusal notice")
+    assert lines == [f"dm {key}: rejected"]
+    assert len(lines[0].encode()) <= 8192
+    await wait_for(lambda: asyncio.to_thread(notice_rows), lambda rows: rows == [],
+                   "notice acknowledgment")
+    assert await hook() == []
+    assert key not in await _ok(source, "irc_read")
+
+
+async def _reserve_west(spoke, west, source):
+    body = "west pending at revocation"
+    await _ok(west, "irc_send", to="Bob", text=body)
+    assert body not in await _ok(source, "irc_read")
+    home = spoke.world.home
+    delivery = await wait_for(
+        lambda: local_call(home, "hook", hub="west", seat="env:desk", start=False),
+        lambda r: any(body in line for line in r.get("lines", [])), "west private reservation",
+    )
+    # The same seat and name on the other grant cannot report this batch.
+    report = delivery["report"]
+    wrong = await local_call(home, "report", hub="east", report=report)
+    assert wrong.get("error") == VECTOR["unavailable"]
+    return body, report
 
 
 async def scenario(mairc, maircd, net, root, progress):
@@ -178,14 +234,21 @@ async def scenario(mairc, maircd, net, root, progress):
             progress[0] = "rooms"
             source, other = await _rooms(spoke, east, west)
             progress[0] = "messages"
-            await _messages(a, b, east, west, source, other)
+            accepted = await _messages(a, b, east, west, source, other)
+            progress[0] = "sender failure notice"
+            await _failure_notice(spoke, a, source, other, accepted)
             progress[0] = "revoke"
+            body, report = await _reserve_west(spoke, west, source)
+            assert pending_delivery(b, "Bob", body)
             await b.admin("revoke_machine", peer=second["peer"])
             assert await _grant_state(b, second["peer"], "revoked")
             await wait_for(lambda: _status(spoke, "west"), lambda result: result[0] == 1
                            and result[1].startswith(b"spoke service ready, Tor ")
-                           and result[1].endswith((b"hub revoked", b"hub unavailable")),
+                           and result[1].endswith(b"hub revoked"),
                            "isolated revocation")
+            stale = await local_call(spoke.world.home, "report", hub="west", report=report)
+            assert stale.get("error") == VECTOR["unavailable"]
+            assert pending_delivery(b, "Bob", body)
             await _denied(other, "#all")
             await _denied(source, "#all@west")
             assert await _grant_state(a, first["peer"], "active")
