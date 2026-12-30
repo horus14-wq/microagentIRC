@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 36979a497c3cdf231e74d8f4d7e4ae15a7be54a9
+last_checked_commit: 9e6887991faa6e16c7223e275cd1649be0fd22f4
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -88,6 +88,9 @@ The cause of an earlier acceptance timeout remains unresolved.[^paired-hubs]
 
 Keep the rehearsal root private. The upgrade checks reject redirected
 profile and restore paths and linked SQLite files before recovery.[^upgrade]
+The [latest receipt-verified upgrade](../federation/upgrade-rehearsal.md#rehearsal-with-path-checks)
+used a Linux RCH build. The [paired process checks](../federation/cutover.md#two-linux-builds-of-the-same-revision)
+also covered the independently built musl archive from CI.[^cutover]
 
 ## Toolchain
 

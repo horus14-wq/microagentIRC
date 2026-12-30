@@ -104,3 +104,25 @@ the failure and recovery paths, in disposable profiles.
 The [loopback canary](cutover.md) with the same binaries restored both
 legacy seats and retained seven receipts. Its interruption test passed
 separately. These checks leave the running installation unchanged.
+
+## Rehearsal with path checks
+
+On 30 December 2026 the Linux amd64 build of
+`9dda93769cc6b5fb458df8f9b57cde1d5a0186a2` passed the full rehearsal using
+the path checks added in `854293c`. The clean RCH receipt matched all
+423 inputs. The prior archive and executable matched the published Go
+digests above. Both hubs recovered their names, credentials, hooks and
+pending mail. The invalid migration and service startup checks passed.
+The rollback probe preserved the newer work and refused to restore the
+stale snapshot over it.
+
+| RCH build | SHA-256 |
+| --- | --- |
+| Staged archive | `f2f24549f7b141384424ed97b663afb1eb75762bc28d4218546f44bf40a57778` |
+| mairc | `29360c60b541dd3e2728816a12d617c04e7f0d414ee355ef30743cfd0416afaf` |
+| maircd | `373ae2f9edc37e5b662563aea7e4ae3a6ba6e6f45fb400035a6e9757c5eb210d` |
+| mairc-net | `3297ef5a40ee003a7dec3e0a58ac3ee9cc3f5d2606659ddfa142ff8428f4dc3c` |
+
+The [two process canaries](cutover.md#two-linux-builds-of-the-same-revision)
+distinguish this build from the separately packaged Linux musl artifact.
+Only the RCH build supplied the source receipt for this rehearsal.

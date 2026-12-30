@@ -133,3 +133,28 @@ stayed unchanged, and subsequent reads did not replay any of the seven.
 The [per-group record](rollout-status.md#per-group-decisions) retains each
 existing transport. No group had the matched, approved observations required
 to use this rehearsal as a real cutover.
+
+### Two Linux builds of the same revision
+
+On 30 December 2026 the [RCH candidate](upgrade-rehearsal.md#rehearsal-with-path-checks)
+and the [Linux amd64 CI archive](https://github.com/horus14-wq/microagentIRC/actions/runs/52684972914/job/163050257292)
+both passed the normal and interrupted return at `9dda937`. The CI
+archive uses musl. Its SHA-256 was
+`a43ff3f5dd41103182a0d4c176c280d85ba8a890556da334f876b26d65225512`.
+The checksum and the three executable headers were verified before the
+process checks. Each build also passed the paired hub and spoke scenarios.
+
+| Linux amd64 loopback check | RCH (ms) | CI musl (ms) |
+| --- | ---: | ---: |
+| Start two shims and request the roster | 70.532 | 82.071 |
+| Request a warm roster | 11.631 | 7.956 |
+| Empty hook | 7.840 | 9.018 |
+| Reconnect and ping | 1050.699 | 1063.017 |
+| Delivery after restart | 151.793 | 144.627 |
+
+Both runs restored the two original seats and the selected forward. Each
+interrupted return preserved the seven receipts, delivered all three newer
+writes once and left the unrelated forward and other spoke available.
+Each cell is a single observation. The checks establish continuity only.
+No matched HTTPS distribution, recovery percentile or operator approval
+applies to either build.
