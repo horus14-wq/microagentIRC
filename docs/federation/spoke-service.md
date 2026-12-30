@@ -14,11 +14,17 @@ restarts after failures with a five-second delay, and has a bounded start rate.
 Systemd 259 accepts spaces, percent signs, dollar signs and ampersands in
 the executable path. Use a path without either type of quote or a backslash.
 The home is a separate escaped argument.
+The Linux manager must load this exact unit file without drop-ins. A foreign
+unit, override, or unrecognized manager result prevents starting or removing it.
 On macOS, the per-user launch agent starts at login and uses launchd's
 five-second throttle for failure restarts. Each definition has a per-home name.
 Registration and removal operate only on that name. A changed definition is
 left in place and reported as a conflict. Removing the service does not clear
 the spoke role. A manager failure can be retried.
+The launchd check compares the saved plist. It does not prove that an existing
+job with the same label was loaded from that file. Verify the loaded job when
+another tool or operator may have used that label. A failed launchd query can
+also appear as an absent job during removal.
 
 With an approved profile, retry registration using `mairc spoke-service install`.
 Use `mairc spoke-service print` to inspect the exact definition without writing

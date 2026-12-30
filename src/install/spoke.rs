@@ -240,6 +240,65 @@ fn invoke(o: &Options, args: &[&str]) -> Result<bool, &'static str> {
         .map_err(|_| "spoke service manager unavailable")
 }
 
+const LOADED_CONFLICT: &str = "spoke service definition conflicts with a loaded unit";
+const MANAGER_UNAVAILABLE: &str = "spoke service manager unavailable";
+
+fn systemd_loaded(o: &Options, name: &str, path: &Path) -> Result<bool, &'static str> {
+    let result = Command::new(&o.manager)
+        .args([
+            "--user",
+            "show",
+            "--all",
+            "--property=LoadState,FragmentPath,DropInPaths",
+            "--",
+            name,
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| MANAGER_UNAVAILABLE)?;
+    if !result.status.success() {
+        return Err(MANAGER_UNAVAILABLE);
+    }
+    let text = std::str::from_utf8(&result.stdout).map_err(|_| MANAGER_UNAVAILABLE)?;
+    let (mut state, mut fragment, mut drop_ins) = (None, None, None);
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (key, value) = line.split_once('=').ok_or(MANAGER_UNAVAILABLE)?;
+        let entry = match key {
+            "LoadState" => &mut state,
+            "FragmentPath" => &mut fragment,
+            "DropInPaths" => &mut drop_ins,
+            _ => return Err(MANAGER_UNAVAILABLE),
+        };
+        if entry.replace(value).is_some() {
+            return Err(MANAGER_UNAVAILABLE);
+        }
+    }
+    match (state, fragment, drop_ins) {
+        (Some("not-found"), Some(""), Some("")) => Ok(false),
+        (Some("loaded"), Some(fragment), Some("")) if Path::new(fragment) == path => Ok(true),
+        (Some(_), Some(_), Some(_)) => Err(LOADED_CONFLICT),
+        _ => Err(MANAGER_UNAVAILABLE),
+    }
+}
+
+fn unchanged_file(path: &Path, body: &str) -> Result<bool, &'static str> {
+    const CONFLICT: &str = "spoke service definition conflicts with an existing file";
+    const UNAVAILABLE: &str = "spoke service definition unavailable";
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            if fs::read(path).map_err(|_| UNAVAILABLE)? == body.as_bytes() {
+                Ok(true)
+            } else {
+                Err(CONFLICT)
+            }
+        }
+        Ok(_) => Err(CONFLICT),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(UNAVAILABLE),
+    }
+}
+
 fn managed_file(o: &Options, body: &str) -> Result<PathBuf, &'static str> {
     let meta =
         fs::symlink_metadata(&o.service_dir).map_err(|_| "spoke service directory unavailable")?;
@@ -254,18 +313,8 @@ fn managed_file(o: &Options, body: &str) -> Result<PathBuf, &'static str> {
         }
     }
     let path = o.service_dir.join(filename(o));
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() => {
-            if fs::read(&path).map_err(|_| "spoke service definition unavailable")?
-                == body.as_bytes()
-            {
-                return Ok(path);
-            }
-            return Err("spoke service definition conflicts with an existing file");
-        }
-        Ok(_) => return Err("spoke service definition conflicts with an existing file"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("spoke service definition unavailable"),
+    if unchanged_file(&path, body)? {
+        return Ok(path);
     }
     let temp = o.service_dir.join(format!(
         ".mairc-spoke-{}-{}",
@@ -309,13 +358,25 @@ pub(crate) fn install(o: &Options) -> Result<(), &'static str> {
     if o.platform == Platform::Windows {
         return windows::stage_install(&o.binary, &o.home);
     }
-    let path = managed_file(o, &definition(o)?)?;
+    let body = definition(o)?;
     let name = filename(o);
+    let path = o.service_dir.join(&name);
+    if o.platform == Platform::Systemd
+        && systemd_loaded(o, &name, &path)?
+        && !unchanged_file(&path, &body)?
+    {
+        return Err(LOADED_CONFLICT);
+    }
+    let path = managed_file(o, &body)?;
     match o.platform {
         Platform::Systemd => {
-            if !invoke(o, &["--user", "daemon-reload"])?
-                || !invoke(o, &["--user", "enable", "--now", &name])?
-            {
+            if !invoke(o, &["--user", "daemon-reload"])? {
+                return Err("spoke service registration failed");
+            }
+            if !systemd_loaded(o, &name, &path)? {
+                return Err("spoke service registration failed");
+            }
+            if !invoke(o, &["--user", "enable", "--now", &name])? {
                 return Err("spoke service registration failed");
             }
         }
@@ -348,7 +409,13 @@ pub(crate) fn status(o: &Options) -> Result<ServiceStatus, &'static str> {
     let active = match o.platform {
         #[cfg(windows)]
         Platform::Windows => windows::stage_status(&o.binary, &o.home)?,
-        Platform::Systemd => invoke(o, &["--user", "is-active", "--quiet", &filename(o)])?,
+        Platform::Systemd => {
+            let name = filename(o);
+            let path = o.service_dir.join(&name);
+            unchanged_file(&path, &definition(o)?)?
+                && systemd_loaded(o, &name, &path)?
+                && invoke(o, &["--user", "is-active", "--quiet", &name])?
+        }
         Platform::Launchd => {
             let target = format!("gui/{}/{}", o.uid, label(o));
             let output = Command::new(&o.manager)
@@ -382,22 +449,14 @@ pub(crate) fn remove(o: &Options) -> Result<(), &'static str> {
         return windows::stage_remove(&o.binary, &o.home);
     }
     let path = o.service_dir.join(filename(o));
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err("spoke service definition unavailable"),
-        Ok(meta) if !meta.is_file() => {
-            return Err("spoke service definition conflicts with an existing file");
-        }
-        Ok(_) => {}
-    }
-    if fs::read(&path).map_err(|_| "spoke service definition unavailable")?
-        != definition(o)?.as_bytes()
-    {
-        return Err("spoke service definition conflicts with an existing file");
+    if !unchanged_file(&path, &definition(o)?)? {
+        return Ok(());
     }
     let name = filename(o);
     let ok = match o.platform {
-        Platform::Systemd => invoke(o, &["--user", "disable", "--now", &name])?,
+        Platform::Systemd => {
+            !systemd_loaded(o, &name, &path)? || invoke(o, &["--user", "disable", "--now", &name])?
+        }
         Platform::Launchd => {
             let target = format!("gui/{}/{}", o.uid, label(o));
             !invoke(o, &["print", &target])? || invoke(o, &["bootout", &target])?
@@ -425,7 +484,26 @@ mod tests {
         fs::create_dir(&service_dir).unwrap();
         fs::set_permissions(&service_dir, fs::Permissions::from_mode(0o700)).unwrap();
         let manager = root.join("mock-manager");
-        fs::write(&manager, "#!/bin/sh\nexit 0\n").unwrap();
+        let script = if platform == Platform::Systemd {
+            r#"#!/bin/sh
+base=${0%/*}
+printf '%s\n' "$*" >> "$base/manager-calls"
+if [ "$2" = show ]; then
+    for name; do :; done
+    unit="$base/services/$name"
+    if [ -f "$base/manager-state" ]; then
+        /bin/cat "$base/manager-state"
+    elif [ -f "$unit" ]; then
+        printf 'FragmentPath=%s\nDropInPaths=\nLoadState=loaded\n' "$unit"
+    else
+        printf 'LoadState=not-found\nFragmentPath=\nDropInPaths=\n'
+    fi
+fi
+"#
+        } else {
+            "#!/bin/sh\nexit 0\n"
+        };
+        fs::write(&manager, script).unwrap();
         fs::set_permissions(&manager, fs::Permissions::from_mode(0o700)).unwrap();
         Options {
             platform,
@@ -478,6 +556,55 @@ mod tests {
         assert!(remove(&o).is_err());
         assert_eq!(fs::read_to_string(unit).unwrap(), "user edit");
         assert!(o.home.join("spoke").is_file());
+    }
+
+    #[test]
+    fn systemd_refuses_unmanaged_loaded_units_and_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = fixture(tmp.path(), Platform::Systemd);
+        let state = tmp.path().join("manager-state");
+        let calls = tmp.path().join("manager-calls");
+        let unit = o.service_dir.join(filename(&o));
+        for fragment in [
+            Path::new("/foreign/spoke.service"),
+            Path::new(""),
+            unit.as_path(),
+        ] {
+            fs::write(
+                &state,
+                format!(
+                    "LoadState=loaded\nFragmentPath={}\nDropInPaths=\n",
+                    fragment.display()
+                ),
+            )
+            .unwrap();
+            assert_eq!(install(&o), Err(LOADED_CONFLICT));
+            assert!(!unit.exists());
+        }
+        assert!(
+            !fs::read_to_string(&calls)
+                .unwrap()
+                .contains("daemon-reload")
+        );
+        fs::remove_file(&state).unwrap();
+        install(&o).unwrap();
+        fs::write(&calls, "").unwrap();
+        fs::write(
+            &state,
+            format!(
+                "LoadState=loaded\nFragmentPath={}\nDropInPaths=/override.conf\n",
+                unit.display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(install(&o), Err(LOADED_CONFLICT));
+        assert_eq!(status(&o), Err(LOADED_CONFLICT));
+        assert_eq!(remove(&o), Err(LOADED_CONFLICT));
+        assert_eq!(fs::read_to_string(unit).unwrap(), definition(&o).unwrap());
+        let calls = fs::read_to_string(calls).unwrap();
+        assert!(!calls.contains("enable"));
+        assert!(!calls.contains("disable"));
+        assert!(!calls.contains("daemon-reload"));
     }
 
     #[test]
