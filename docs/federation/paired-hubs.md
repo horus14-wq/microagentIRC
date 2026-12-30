@@ -10,6 +10,17 @@ on every open before it releases queue IDs or acknowledgments. This asks SQLite
 to sync the WAL at commit. The file system and storage device must honor sync
 requests. Ordinary local-only connections keep their existing NORMAL mode.
 
+## Crash recovery
+
+Both current entry points hold an exclusive lock on the same persistent
+daemon.lock file. This also prevents a second server after a listener change.
+Stop older binaries before upgrading because they cannot honor this lock.
+The Unix operator socket needs a local file system supporting hard links
+to sockets. Recovery matches the saved endpoint and both socket identities,
+then checks for a refused connection. An unrelated listener, an unrecorded
+legacy socket or an invalid ownership record requires inspection. Never remove a
+lock file or replace a socket while a writer might be running.
+
 ## Authority and setup
 
 A local owner can enable a private Unix operator socket on `maircd`. Keep its

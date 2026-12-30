@@ -5,9 +5,9 @@ use crate::{
     federation::{bindings, grants, ipc::Options, pairs},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{fs::File, path::Path};
 #[cfg(unix)]
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 #[cfg(unix)]
 use subtle::ConstantTimeEq;
 
@@ -19,24 +19,24 @@ use tokio::{
     time,
 };
 
+#[cfg(unix)]
+mod socket;
+
 /// Holds an operator socket and its separately provisioned credential.
 #[cfg(unix)]
 pub(crate) struct Endpoint {
     listener: UnixListener,
-    path: PathBuf,
+    _names: socket::Names,
     credential: Arc<Vec<u8>>,
-}
-
-#[cfg(unix)]
-impl Drop for Endpoint {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 /// Bind a private Unix endpoint after checking the operator secret and parent directory.
 #[cfg(unix)]
-pub(crate) async fn bind(options: &Options, home: &Path) -> Result<Endpoint, String> {
+pub(crate) async fn bind(
+    options: &Options,
+    home: &Path,
+    home_lock: &mut File,
+) -> Result<Endpoint, String> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let secret_path = std::fs::canonicalize(&options.admin_credential)
@@ -86,23 +86,15 @@ pub(crate) async fn bind(options: &Options, home: &Path) -> Result<Endpoint, Str
     {
         return Err("invalid operator socket directory permissions".into());
     }
-    if std::fs::symlink_metadata(&options.admin_socket).is_ok() {
-        return Err("operator socket path already exists".into());
-    }
-    let listener =
-        UnixListener::bind(&options.admin_socket).map_err(|_| "operator socket bind failed")?;
-    if std::fs::set_permissions(
-        &options.admin_socket,
-        std::fs::Permissions::from_mode(0o600),
-    )
-    .is_err()
-    {
-        let _ = std::fs::remove_file(&options.admin_socket);
-        return Err("operator socket permissions failed".into());
-    }
+    let (listener, names) = socket::bind(&options.admin_socket, home_lock)
+        .await
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => "operator socket path already exists",
+            _ => "operator socket bind failed",
+        })?;
     Ok(Endpoint {
         listener,
-        path: options.admin_socket.clone(),
+        _names: names,
         credential: Arc::new(secret),
     })
 }
@@ -112,7 +104,11 @@ pub(crate) async fn bind(options: &Options, home: &Path) -> Result<Endpoint, Str
 pub(crate) struct Endpoint;
 /// Refuse federation startup when an authenticated operator endpoint is unavailable.
 #[cfg(not(unix))]
-pub(crate) async fn bind(_options: &Options, _home: &Path) -> Result<Endpoint, String> {
+pub(crate) async fn bind(
+    _options: &Options,
+    _home: &Path,
+    _home_lock: &mut File,
+) -> Result<Endpoint, String> {
     Err("federation operator IPC unavailable on this platform".into())
 }
 

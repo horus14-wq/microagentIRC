@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 import time
@@ -104,6 +105,22 @@ class FederationAdmin(unittest.TestCase):
         self.assertGreater(result["generation"], 1)
         self.assertEqual(self.request({"op": "status"})["pairs"][0]["state"], "revoked")
         self.assertIn("error", self.request({"op": "retry", "hub_id": peer}))
+        self.world.stop_daemon()
+        self.assertFalse(self.socket.exists())
+
+    def test_operator_socket_recovers_after_crash(self):
+        """Reopen the recorded socket and retain the hub identity after an abrupt exit."""
+        self.start()
+        before = self.request({"op": "initialize", "display": "HomeHub"})
+        daemon = self.world.daemon
+        daemon.kill()
+        daemon.wait(timeout=5)
+        daemon.stderr.close()
+        self.assertTrue(stat.S_ISSOCK(self.socket.lstat().st_mode))
+        self.start()
+        after = self.request({"op": "status"})
+        self.assertEqual(after["hub"], before)
+        self.assertEqual(after["state"], "enabled")
         self.world.stop_daemon()
         self.assertFalse(self.socket.exists())
 

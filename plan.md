@@ -269,7 +269,7 @@ Lengths count Unicode code points after trimming surrounding whitespace. A messa
 other control characters are replaced by one space before it is stored.
 
 `$MAIRC_HOME` is `$XDG_DATA_HOME/mairc`, else `~/.local/share/mairc`. It holds `config.json`, `mairc.db`, `token`,
-`daemon.log` and `daemon.pid`, all mode 0600 in a 0700 directory.
+`daemon.log` and `daemon.pid`, plus the persistent `daemon.lock` for process ownership, all mode 0600 in a 0700 directory.
 
 ## 5. Identity: who is this agent?
 

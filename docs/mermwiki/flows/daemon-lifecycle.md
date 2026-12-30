@@ -1,10 +1,10 @@
 ---
 type: Flow
 title: Daemon lifecycle
-description: Who starts the daemon, how the listen address acts as its lock and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
+description: Who starts the daemon, how the home lock and listen address prevent duplicates and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
 tags: [daemon, lifecycle, start, restart, stop, pidfile]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: 7184586fc5d03f820c302aafd385aeeace8b49e1
 last_checked_scope: src/lib.rs, src/daemon.rs, src/daemon, src/shim.rs, src/chat.rs, src/store.rs, src/config.rs, assets/sql/schema.sql, scripts/test_app.py, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -49,7 +49,7 @@ sequenceDiagram
     participant O as os_signal
     S->>D: GET /healthz, no answer
     S->>D: start mairc daemon detached
-    D->>F: remove a stale daemon.pid
+    D->>F: acquire daemon.lock and remove a stale daemon.pid
     D->>F: load config.json, refuse when hub is set
     D->>F: create the token if missing
     D->>D: listen on 127.0.0.1:4747
@@ -88,12 +88,12 @@ The optional `maircd` entry point reuses startup, duplicate detection, SQLite, P
    object.[^windows]
 3. **Files.** Everything lives in the data directory: `config.json`, `mairc.db`, `token`, `daemon.log` and
    `daemon.pid`. `$MAIRC_HOME` overrides the per-OS default. The directory is made with mode 0700.[^config]
-4. **A stale pid file.** The daemon first removes `daemon.pid` when it does not parse or names a dead process. It
+4. **Home ownership.** The daemon holds an exclusive lock on the persistent daemon.lock file until shutdown, even if the listen address changes. The owner removes `daemon.pid` when it does not parse or names a dead process. It
    logs `removed stale daemon.pid` or `removed stale daemon.pid (pid N)`.[^pidfile]
 5. **Settings and token.** It loads `config.json`. With `hub` set it stops with
    `hub is set: this machine uses the daemon at <hub>; unset hub to run one here`. It creates the token if missing:
    32 random bytes as 64 hex characters, written with exclusive create and mode 0600.[^daemon]
-6. **The lock is the address.** There is no lock file. The daemon listens on `listen` (default
+6. **Listener conflicts.** The daemon listens on `listen` (default
    `127.0.0.1:4747`). When the address is in use and `/healthz` answers `ok`, it logs `already running` and exits
    0. When the address is in use by something else, the listen error is fatal.[^daemon]
 7. **Open and load.** It opens the database (WAL journal, file mode 0600)[^store], makes the chat service

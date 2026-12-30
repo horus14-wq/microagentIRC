@@ -4,7 +4,7 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: 7184586fc5d03f820c302aafd385aeeace8b49e1
 last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -58,7 +58,7 @@ The async `run` entry point starts the daemon and serves until shutdown. The app
 
 ## Startup and life cycle
 
-The daemon loads settings, creates a token when needed, listens on the configured loopback address, opens the hub database and starts its HTTP server. It loads session bindings, records its PID, runs periodic maintenance and starts the Prime Agent bridge when available. A spoke with `hub` set refuses to run a local daemon. A second daemon exits successfully when the address already belongs to a healthy daemon.[^daemon][^bridge]
+The daemon acquires an exclusive per-home file lock before checking the PID file. It loads settings, creates a token when needed, listens on the configured loopback address, opens the hub database and starts its HTTP server. It loads session bindings, records its PID, runs periodic maintenance and starts the Prime Agent bridge when available. A spoke with `hub` set refuses to run a local daemon. A second daemon exits successfully when the address already belongs to a healthy daemon.[^daemon][^bridge]
 
 The [daemon lifecycle flow](../flows/daemon-lifecycle.md) describes startup and shutdown.
 

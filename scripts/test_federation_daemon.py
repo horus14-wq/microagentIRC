@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from parity import Bins, Run, check_binary, child_env
+from parity import Bins, Run, check_binary, child_env, quiet_port
 
 
 class DaemonHandoff(unittest.TestCase):
@@ -86,6 +86,33 @@ class DaemonHandoff(unittest.TestCase):
         self.assertIn("pm alice: pending", bob2.ok("irc_read"))
         self.world.stop_daemon()
         self.assertFalse(self.world.healthy())
+
+    def test_home_owner_rejects_a_duplicate_with_a_different_listener(self):
+        """A changed listener setting cannot create a second SQLite owner for this home."""
+        self.start_standalone()
+        daemon = self.world.daemon
+        config = self.world.home / "config.json"
+        before = config.read_bytes()
+        settings = json.loads(before)
+        alternate_port = quiet_port()
+        while settings["listen"] == f"127.0.0.1:{alternate_port}":
+            alternate_port = quiet_port()
+        settings["listen"] = f"127.0.0.1:{alternate_port}"
+        config.write_text(json.dumps(settings), encoding="utf-8")
+        try:
+            duplicate = subprocess.run(
+                [self.mairc, "daemon"],
+                env=child_env(self.world.home, self.world.work),
+                cwd=self.world.work,
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual(duplicate.returncode, 0)
+            self.assertEqual((self.world.home / "daemon.pid").read_text().strip(), str(daemon.pid))
+            self.assertIsNone(daemon.poll())
+            self.assertTrue(self.world.healthy())
+        finally:
+            config.write_bytes(before)
 
     def test_spoke_cannot_start_standalone(self):
         """A remote-hub configuration must not create a local daemon."""
