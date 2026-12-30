@@ -293,3 +293,24 @@ trials. With only three later observations per direction, p95 and p99
 are the maximum. Both runs precede the change to the daemon's stream
 opening deadline. This successful run cannot attribute or clear the
 earlier timeout.
+
+## Repeat with the longer stream opening budget
+
+The two Linux amd64 hosts ran the [same staged binaries](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+from `8e1f2de5ff27cbba3f5f893acaa5de8ea4d914e3` on 30 December 2026,
+with Tor 0.4.9.11 and `--online --samples 4 --seconds 600`. Bootstrap
+took 10.469 s outside the message budget. The controller then observed
+eight durable queue replies, eight acceptances and eight matching recipient
+reads. Every phase completed without errors or timeouts. Restarting both
+hubs preserved the sender outcomes and left the inboxes consumed. Neither
+endpoint retained a running staged process or session after cleanup.
+
+| Direction | First queue | First acceptance | Later queue p50 / p95 / p99 | Later acceptance p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | ---: |
+| VPS to worker | 3.592 ms | 11.687 s | 4.391 / 4.725 / 4.725 ms | 4.712 / 4.923 / 4.923 s |
+| Worker to VPS | 4.812 ms | 5.527 s | 4.529 / 5.965 / 5.965 ms | 3.331 / 3.393 / 3.393 s |
+
+Acceptance is the sender's first positive poll after the controller round
+trip. With three later observations per direction the upper percentiles
+are the maximum. No observation reached the former stream opening deadline.
+These data leave the cause of the earlier timeout unresolved.

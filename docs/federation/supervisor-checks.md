@@ -61,6 +61,11 @@ unit analyzer passed with the candidate both enabled and disabled.
 This fixture starts a native manager directly and cannot establish a
 successful interactive desktop login.
 
+The full check and both analyzer modes passed again with the
+[Linux binaries at `8e1f2de`](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes).
+The network path was simulated. Live Tor enrollment and revocation are
+covered by the [separate authorization test](auth-lifecycle.md).
+
 ## Windows staging
 
 The [Windows supervisor procedure](windows-supervisor.md) covers registration

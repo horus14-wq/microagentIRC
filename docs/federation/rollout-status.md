@@ -17,6 +17,8 @@ matched observations.
   delivered five of six attempted messages. One timed out waiting for
   acceptance. Fourteen planned messages were never sent. A [separate trial](paired-hubs.md#separate-queue-and-acceptance-trial)
   recorded all eight queue, acceptance and receipt results and verified restart.
+  A [repeat with the new deadline](paired-hubs.md#repeat-with-the-longer-stream-opening-budget)
+  also passed eight of eight. Neither repeat explains the earlier timeout.
 - [Linux authorization](auth-lifecycle.md) verified approval and revocation
   with Tor 0.4.9.11. The [service checks](supervisor-checks.md) cover a
   private systemd user manager and a simulated local Tor controller.

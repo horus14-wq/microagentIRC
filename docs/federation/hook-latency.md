@@ -98,3 +98,23 @@ interval with no probe timeouts. Both empty-hook p95 measurements remained
 below their local controls in these trials. The roughly two-second wait
 to see a new DM still matters when choosing the refresh interval. This
 loopback fixture supplies no estimate of delivery over a real Tor circuit.
+
+## Repeat after spoke recovery changes
+
+The [Linux amd64 binaries](upgrade-rehearsal.md#repeat-after-spoke-recovery-changes)
+from `8e1f2de` completed 30 of 30 calls in each mode on 30 December 2026.
+There were no process failures or timeouts.
+
+| Operation | p50 (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Local empty hook before cold trial | 5.386 | 8.890 | 11.794 |
+| Cold spoke with pending SOCKS handshake | 3.670 | 5.291 | 5.667 |
+| Local empty hook before disconnect trial | 5.560 | 11.043 | 15.900 |
+| Disconnected spoke with empty hook | 4.155 | 5.083 | 6.119 |
+| Private send until first visible hook delivery | 2029.777 | 2062.293 | 2063.923 |
+
+The controller verified 30 pending handshakes and one disconnected SOCKS
+dial. Both spoke empty-hook p95s were below the matched local values.
+The 50 ms visibility poll made 1,022 probes without timing out. The longest
+observed time to see a new message was 2.064 s on loopback. Real Tor
+visibility depends on refresh timing and the network path.

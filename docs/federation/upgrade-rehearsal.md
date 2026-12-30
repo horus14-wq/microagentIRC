@@ -77,3 +77,22 @@ and rollback. The older engine read the retained pre-upgrade hook message
 and the new post-upgrade write once each. It left the federation records
 unchanged. The harness now requires all four named validation results and
 refuses to run with Python assertions disabled.
+
+## Repeat after spoke recovery changes
+
+On 30 December 2026 the Linux amd64 rehearsal passed again with
+`8e1f2de5ff27cbba3f5f893acaa5de8ea4d914e3`. The RCH receipt matched all
+417 source inputs. The prior archive and executable had the same Go
+digests as above. The rehearsal checked the unpacked candidate, including
+the failure and recovery paths, in disposable profiles.
+
+| Staged file | SHA-256 |
+| --- | --- |
+| Rust archive | `69e377b8b16c6beb97f35c92e560f3a0c76533306f1e00a532092a4e49d37130` |
+| mairc | `2488599da8dbaed6719e8a55ac601798df11b21192d1c9838bac734f4d1e0f02` |
+| maircd | `663016021bd9c183d4450053a30487cd9d29e402159d8e1c790475c44adde2ff` |
+| mairc-net | `3297ef5a40ee003a7dec3e0a58ac3ee9cc3f5d2606659ddfa142ff8428f4dc3c` |
+
+The [loopback canary](cutover.md) with the same binaries restored both
+legacy seats and retained seven receipts. Its interruption test passed
+separately. These checks leave the running installation unchanged.

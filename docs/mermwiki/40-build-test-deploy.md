@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 441848d2ef5e040aba34aa11a0e22715c199fe70
+last_checked_commit: 61f79df1efeb215ad2b51bcd0bd1e37a43715735
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -76,7 +76,11 @@ For paired messaging, build `mairc`, `maircd` and `mairc-net` at the same revisi
 
 The [two-network check](../federation/paired-hubs.md#two-network-result-29-december-2026)
 records the two queue replies, observed acceptance times, restart and cleanup.
-The lost-acknowledgment test ran separately over the loopback fixture.[^paired-hubs]
+The lost-acknowledgment test ran separately over the loopback fixture.
+The [repeat with a longer stream opening budget](../federation/paired-hubs.md#repeat-with-the-longer-stream-opening-budget)
+verified four messages per direction and restart on the same binaries
+used for the [upgrade rehearsal](../federation/upgrade-rehearsal.md#repeat-after-spoke-recovery-changes).
+The cause of an earlier acceptance timeout remains unresolved.[^paired-hubs]
 
 ## Toolchain
 
