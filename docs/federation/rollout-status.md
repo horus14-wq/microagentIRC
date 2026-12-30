@@ -33,6 +33,38 @@ matched observations.
   with the published Go archive and staged Rust binaries. The Linux fixtures
   use disposable data and verify the published Go archive digest.
 
+## Native checks and staged archives
+
+On 30 December 2026 the native Rust suites at `027f237` passed on
+[Linux](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163070007883)
+and [macOS](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163070007543)
+with 655 tests each, and on
+[Windows](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163070007334)
+with 656 tests. Each suite ignored four tests. The Unix jobs exercised
+paired delivery, spoke enrollment and route recovery. The Windows job
+exercised private pipes, spoke enrollment and paired delivery.
+
+The [Intel Mac archive](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163072104915)
+also passed its native startup and shutdown checks. The previous Intel
+packaging attempt at `9dda937` timed out. The release gate treats a job
+that started and timed out as a failure. An unstarted Mac packaging job
+can omit only its own target when GitHub reports a skip or no runner.
+
+[Staging at `027f237`](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163079199459)
+validated seven files. The Linux and Windows archives for both CPUs,
+the Intel Mac archive and both SDK packages passed. The [native Windows
+ARM64 check](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163078815699)
+and [installed package checks](https://github.com/horus14-wq/microagentIRC/actions/runs/52689667859/job/163078815679)
+passed. GitHub had no runner for the ARM64 Mac archive. It marked the
+run unsuccessful for that cancellation even though staging passed.
+
+The independently rebuilt manifest matched the staged `SHA256SUMS` byte
+for byte. Its SHA-256 was
+`2c14dfbd445c8136fc919b3d5fa6dbdf00ba3a94d96c770478b6208e16caf6e6`.
+The [earlier Mac ARM64 smoke test](https://github.com/horus14-wq/microagentIRC/actions/runs/52679721586/job/163035964695)
+used `61f79df`. No earlier artifact was substituted for a missing target.
+These were untagged checks. They did not publish or change a deployment.
+
 ## Per-group decisions
 
 | Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |

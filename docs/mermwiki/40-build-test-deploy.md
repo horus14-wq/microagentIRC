@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 027f23793ade0de6887704693ef1cacc010ef399
+last_checked_commit: 364310b38123dca2f7d1cb0c8d06f89e832dd1f8
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -212,6 +212,9 @@ CI accepts an unstarted Mac job when skipped or when GitHub confirms there was n
 runner. A missed Mac test leaves all archives eligible. A missed packaging job
 omits just that Mac target from the checksums and flags it in the release notes.
 Failed jobs and other cancellations still block publication.[^gate][^ci]
+The [native checks and staging record](../federation/rollout-status.md#native-checks-and-staged-archives)
+show how the gate handled a timed-out build and a separate unstarted
+Mac job. The record also identifies the independently verified manifest.[^rollout]
 
 ## Install on each OS
 
