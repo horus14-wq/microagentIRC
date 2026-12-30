@@ -1,6 +1,7 @@
 //! Opt-in, single-hop private messaging between explicitly paired hub operators.
 
 pub(crate) mod admin;
+mod attempt_clock;
 pub(crate) mod bindings;
 mod delivery;
 pub(crate) mod dispatch;

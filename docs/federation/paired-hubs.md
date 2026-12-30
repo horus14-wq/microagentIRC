@@ -93,9 +93,11 @@ the full destination and generation. `opened` confirms the negotiated version
 and authenticated peer. Only then can `send` carry lowercase hex of the
 [DM payload](../protocol.md#dm-stream-version-1). `result` carries a correlated
 reply, unavailable or incompatible. An inbound `incoming` carries the observed
-peer, generation, negotiated version, stream token, elapsed milliseconds and
+peer, generation, negotiated version, stream token, same-host start tick and
 payload. The owner verifies those values against the current grant and commits
-before issuing `reply`. Route rotation or `cancel` drops an exchange. Completion
+before issuing `reply`. The daemon charges queue and pipe waiting time to the
+attempt. A helper missing the start tick cannot deliver a message. Upgrade
+both executables together. Route rotation or `cancel` drops an exchange. Completion
 of an earlier exchange can never settle a new attempt.
 
 ## Repeatable checks

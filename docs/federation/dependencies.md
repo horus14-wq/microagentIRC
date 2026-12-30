@@ -29,7 +29,9 @@ to distinguish a peer closing a completed exchange from an invalid frame or I/O 
 Tokio owns local sockets and deadlines.
 The compatibility layer adapts Tokio sockets to futures I/O. There is no swarm,
 automatic discovery, DNS transport, relay or direct internet connection.
-Unix profile operations use rustix directory handles. For Windows the networking
+Unix profile operations use rustix directory handles. The network helper and daemon
+share the locked libc clock_gettime binding on Unix for the receiver-local lease.
+The Windows build uses GetTickCount64 from the existing windows-sys package. For Windows the networking
 crate also imports the existing pinned windows-sys 0.61.2 directly. The two
 executables share handle-relative NTFS operations, security descriptor checks,
 process tokens, and local pipe support. The client uses GetSystemDirectoryW to

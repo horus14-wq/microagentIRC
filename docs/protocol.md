@@ -720,7 +720,11 @@ disprove an earlier possible delivery. Silence, malformed replies and disconnect
 preserve uncertainty. Mark an attempt durably before releasing any body.
 
 Use a receiver-local monotonic attempt lease strictly below 30,000 ms starting
-at application negotiation. The original retry horizon is 300,000 ms. Retain
+at application negotiation. The private child sends the start tick in
+milliseconds as `started_ms` through its inherited pipe. The daemon recomputes
+age on admission from the same host clock, including IPC and dispatcher wait.
+A missing or future start cannot authorize delivery. No tick crosses the network.
+The original retry horizon is 300,000 ms. Retain
 receipts for 332,000 ms after the first commit (horizon plus lease plus 2,000 ms
 margin). A retry never extends an inbox expiry. Neither endpoint compares its
 clock with the other endpoint's absolute timestamps. At 4,096 live receipts per

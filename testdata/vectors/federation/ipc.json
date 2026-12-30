@@ -48,7 +48,7 @@
       "hub": "22222222222222222222222222222222",
       "peer": "fixture",
       "generation": 1,
-      "age_ms": 12,
+      "started_ms": 700,
       "wire": "7b7d"
     },
     {

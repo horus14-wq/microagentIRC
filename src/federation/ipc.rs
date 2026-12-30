@@ -140,13 +140,10 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
         partial_since = (!pending.is_empty()).then_some(first_byte);
         let messages = dispatch
             .call(move |server| {
-                let mut event = event;
-                if let Some(value) = event.as_mut()
-                    && let Some(age) = value["age_ms"].as_u64()
-                {
-                    value["age_ms"] =
-                        Value::from(age.saturating_add(first_byte.elapsed().as_millis() as u64));
-                }
+                // Compute the age inside the serialized owner. This includes
+                // time blocked in the child, the pipe and the dispatch queue.
+                let event =
+                    event.and_then(|value| at_admission(value, super::attempt_clock::now_ms));
                 let result = server.federation.poll(&mut server.hub, event);
                 if server.federation.committed() && result.is_ok() {
                     server.wake();
@@ -171,6 +168,16 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
     let _ = child.kill().await;
     let _ = child.wait().await;
     Ok(())
+}
+
+fn at_admission(mut event: Value, now_ms: impl FnOnce() -> Option<u64>) -> Option<Value> {
+    if event["op"] == "incoming" {
+        let age = now_ms()?.checked_sub(event["started_ms"].as_u64()?)?;
+        // Ignore any age supplied by a helper. The owner derives it from the
+        // same-boot clock sampled before negotiation, never the peer payload.
+        event["age_ms"] = Value::from(age);
+    }
+    Some(event)
 }
 
 async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
@@ -204,6 +211,32 @@ async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
 mod tests {
     use super::*;
     use tokio::io::{AsyncWriteExt, BufReader};
+
+    #[test]
+    fn lease_charges_pipe_and_dispatch_wait_and_rejects_missing_or_future_starts() {
+        use serde_json::json;
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../testdata/vectors/federation/ipc.json"))
+                .unwrap();
+        let mut incoming = fixture["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["op"] == "incoming")
+            .unwrap()
+            .clone();
+        assert_eq!(incoming["started_ms"], 700);
+        incoming["age_ms"] = json!(0);
+        for elapsed in [0, 29_999, 30_000, 45_000] {
+            let admitted = at_admission(incoming.clone(), || Some(700 + elapsed)).unwrap();
+            assert_eq!(admitted["age_ms"], elapsed);
+        }
+        assert!(at_admission(incoming.clone(), || Some(699)).is_none());
+        assert!(at_admission(incoming, || None).is_none());
+        assert!(at_admission(json!({"op":"incoming","age_ms":0}), || Some(700)).is_none());
+        let unrelated = json!({"op":"ready"});
+        assert_eq!(at_admission(unrelated.clone(), || None), Some(unrelated));
+    }
 
     #[cfg(unix)]
     #[test]

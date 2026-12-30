@@ -221,6 +221,7 @@ pub(crate) struct FederatedDm {
     /// Untrusted plain text, excluding line breaks and control characters.
     pub text: String,
     /// Origin-local lifetime left when this particular attempt starts, in milliseconds.
+    /// The receiver measures its own negotiation and IPC lease separately.
     pub remaining_ms: u64,
 }
 

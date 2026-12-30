@@ -148,7 +148,9 @@ The following describes the intended deployment. It does not change the existing
 
 - Two independent operators can approve a pairing to exchange single-recipient private
   messages and delivery acknowledgments. Each hub chooses its permitted recipients.
-  Both hubs can read queued messages. Acceptance means the destination stored the message.
+  Both hubs can read queued messages. The receiver checks an attempt against its own
+  monotonic clock, including time in the private pipe and local dispatcher.
+  Acceptance means the destination stored the message.
   It says nothing about whether a person or agent has read it.
 - A hub keeps its own names, rooms, membership, directory, history, inboxes and
   delivery cursors. Two rooms called `#work` on different hubs are separate.

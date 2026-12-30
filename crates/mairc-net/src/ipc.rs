@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc, oneshot};
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 
 use crate::transport::{self, Role};
 use crate::{dm, spoke_transport};
@@ -416,12 +416,12 @@ impl Hub {
                 }).await?;
                 return Ok(Vec::new());
             }
-            let start = Instant::now();
+            let started_ms = crate::attempt_clock::now_ms().ok_or(FAILED)?;
             timeout(LEASE, dm::transaction(connection, Role::Accept, |version, mut stream| async move {
                 let bytes = dm::read(&mut stream).await?;
                 let route = &task.pair.get().ok_or(FAILED)?.route;
                 task.notice.replace(Some(json!({"op":"incoming","version":version,"peer":peer.to_string(),"hub":route.hub,
-                    "generation":route.generation, "age_ms":start.elapsed().as_millis() as u64,"wire":hex::encode(bytes)})));
+                    "generation":route.generation, "started_ms":started_ms,"wire":hex::encode(bytes)})));
                 let reply = rx.await.map_err(|_| FAILED)?;
                 dm::write(&mut stream,&reply).await?;
                 Ok(Vec::new())

@@ -1,5 +1,7 @@
 //! Operator proof and supervised pinned stream transport over a system Tor proxy.
 
+#[path = "../../../src/federation/attempt_clock.rs"]
+mod attempt_clock;
 #[cfg(any(unix, windows))]
 mod buffer;
 mod dm;

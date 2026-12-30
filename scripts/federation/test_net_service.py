@@ -71,7 +71,8 @@ class _Node:
         if op in {"opened", "incoming"}:
             assert event["version"] == "/mairc/federation/dm/1"
         if op == "incoming":
-            assert 0 <= event["age_ms"] < 30000
+            assert type(event["started_ms"]) is int and event["started_ms"] >= 0
+            assert "age_ms" not in event
             assert event["stream"] > self.stream
             self.stream = event["stream"]
 
