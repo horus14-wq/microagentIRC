@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import random
+import sys
 from collections import Counter, deque
 from dataclasses import asdict, dataclass, fields, replace
 from heapq import heappop, heappush
@@ -115,9 +116,10 @@ class _Send:
 
 
 class _Peer:
-    def __init__(self, w, index):
+    def __init__(self, w, index, reconnect_first_s):
         self.w = w
         self.down = w.outage if index < w.correlated else 0
+        self.reconnect_first_s = reconnect_first_s if self.down else None
         self.queue = {}
         self.agent = Counter()
         self.ready = []
@@ -243,6 +245,10 @@ class _Peer:
             attempts += 1
             self.queue[ident].attempts += 1
             delay = w.warm if self.warm else w.cold
+            if self.reconnect_first_s is not None and not self.warm:
+                # Recovery already includes setup. Gate arrivals relative to
+                # restoration once, without adding startup to each retry.
+                delay = max(w.warm, self.down + self.reconnect_first_s - now)
             reached = now >= self.down and delay <= w.deadline
             due = now + (delay if reached else w.deadline)
             heappush(self.arrivals, (due, ident, reached))
@@ -271,18 +277,25 @@ class _Peer:
         }
 
 
-def simulate(workload):
+def simulate(workload, *, reconnect_first_s=None):
     """Run two stress origins and an independent quiet peer with no shared queue."""
     w = workload
     w.check()
-    peers = [_Peer(w, i) for i in range(3)]
+    if reconnect_first_s is not None and (
+        type(reconnect_first_s) is not int or not 1 <= reconnect_first_s <= 3600
+    ):
+        raise ValueError("invalid recovery delay")
+    peers = [_Peer(w, i, reconnect_first_s) for i in range(3)]
     total = []
     for now in range(w.stop or w.duration + w.ttl):
         rates = [w.rate, w.rate, int(now % w.quiet_interval == 0)] if now < w.duration else [0] * 3
         total.append(sum(peer.tick(now, rate) for peer, rate in zip(peers, rates)))
+    inputs = asdict(w)
+    if reconnect_first_s is not None:
+        inputs["reconnect_first_s"] = reconnect_first_s
     return {
         "model": True, "profile": "stress 1–5 DMs/s per busy peer; one quiet peer",
-        "inputs": asdict(w), "peers": [peer.summary() for peer in peers],
+        "inputs": inputs, "peers": [peer.summary() for peer in peers],
         "tor_attempts_per_s": distribution(total),
         "peak_hub_per_s": max(max(peer.samples["incoming_per_s"]) for peer in peers),
     }
@@ -304,10 +317,66 @@ def sweep(base):
             yield name, replace(base, **{name: value})
 
 
+_PROFILES = {
+    "tor_paired": ("first_acceptance", "subsequent_acceptance"),
+    "tor_spoke": ("initial_ready", "empty_read", "reconnect_delivery"),
+    "loopback_spoke": ("initial_ready", "established_read", "reconnect_delivery"),
+}
+_UNSUCCESSFUL = ("failed", "timeout", "refusal", "missing", "unclassified")
+_COUNTS = ("planned", "attempts", "ok", *_UNSUCCESSFUL)
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate field")
+    return result
+
+
+def _timings(stream):
+    data = stream.read(4097)
+    if len(data) > 4096:
+        raise ValueError("oversized timing input")
+    doc = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
+    if not isinstance(doc, dict) or not isinstance(doc.get("profile"), str):
+        raise ValueError("missing timing profile")
+    names = _PROFILES.get(doc["profile"])
+    if not names or set(doc) != {"profile", *names}:
+        raise ValueError("invalid timing profile")
+    for name in names:
+        metric = doc[name]
+        if not isinstance(metric, dict) or set(metric) != {*_COUNTS, "p95_ms"}:
+            raise ValueError("invalid timing fields")
+        if any(type(metric[k]) is not int or not 0 <= metric[k] <= 1_000_000 for k in _COUNTS):
+            raise ValueError("invalid timing counts")
+        if not (metric["planned"] == metric["attempts"] == metric["ok"] > 0
+                and all(metric[k] == 0 for k in _UNSUCCESSFUL)):
+            raise ValueError("incomplete measurements")
+        value = metric["p95_ms"]
+        if type(value) not in (float, int) or not 0.000001 <= value <= 3_600_000:
+            raise ValueError("invalid timing")
+    return doc
+
+
+def calibrate(base, stream):
+    """Compare a baseline with isolated and combined p95 delay proxies from bounded JSON."""
+    doc = _timings(stream)
+    names = _PROFILES[doc["profile"]]
+    delays = {axis: math.ceil(doc[name]["p95_ms"] / 1000)
+              for axis, name in zip(("cold", "warm", "reconnect"), names)}
+    cases = [(axis, {axis: value}) for axis, value in delays.items()]
+    for axis, changes in [("baseline", {}), *cases, ("combined", delays)]:
+        shape = replace(base, cold=changes.get("cold", base.cold), warm=changes.get("warm", base.warm))
+        result = simulate(shape, reconnect_first_s=changes.get("reconnect"))
+        yield dict(axis=axis, simulation=True, timing_proxies=doc,
+                   reconnect_observed="reconnect" in delays, **result)
+
+
 def main():
     """Emit one compact model record per scenario as newline-delimited JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["examples", "run", "sweep"])
+    parser.add_argument("mode", choices=["examples", "run", "sweep", "calibrate"],
+                        help="calibrate reads one sanitized timing summary from stdin")
     parser.add_argument("--memberships", type=int, default=1)
     parser.add_argument("--skew", type=int, default=1)
     for field in fields(Workload):
@@ -316,6 +385,13 @@ def main():
     w = Workload(**{field.name: getattr(args, field.name) for field in fields(Workload)})
     if args.mode == "examples":
         print(json.dumps(examples(w.seed, args.memberships, args.skew), separators=(",", ":")))
+        return
+    if args.mode == "calibrate":
+        try:
+            for row in calibrate(w, sys.stdin.buffer):
+                print(json.dumps(row, separators=(",", ":")))
+        except (OSError, ValueError, RecursionError):
+            parser.error("invalid or incomplete calibration input or workload")
         return
     for axis, shape in ([("baseline", w)] if args.mode == "run" else sweep(w)):
         print(json.dumps(dict(axis=axis, **simulate(shape)), separators=(",", ":")))

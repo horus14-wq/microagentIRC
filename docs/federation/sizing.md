@@ -1,6 +1,6 @@
 # Synthetic federation sizing
 
-Every number on this page is a **model result**. These exercises use no traffic, logs, credentials, binaries, SQLite databases or Tor observations. They establish reproducible workloads for staging. The model cannot establish production limits, memory use, service availability or a cutover decision.
+All simulated outcomes on this page are **model results**. The examples, run and sweep commands use synthetic inputs. The optional calibration command consumes only a sanitized timing summary. All four commands run offline. They establish reproducible workloads for staging. The model cannot establish production limits, memory use, service availability or a cutover decision.
 
 ## Reproduce from the repository root
 
@@ -51,7 +51,7 @@ The default run models two busy peers sending **stress traffic** of 3 DMs/s each
 
 Each one-second tick expires outstanding entries first, processes simulated arrivals, admits new sends, dispatches ready work and finally runs a local hook if due. The eight originating agents per busy queue take turns. New sends first check entry capacity, then payload bytes, then per-agent entries. A zero byte or agent cap disables that check. Payloads are 512 bytes by default. Send delay is uniformly drawn from zero through the configured delay, inclusive. Each send keeps its creation deadline across retries.
 
-Dispatch takes up to 12 ready attempts per peer/s in due-time then ID order. Each dispatched attempt counts once toward shared Tor demand. Attempts started during the outage fail after the configured deadline. Healthy attempts take four seconds cold and one second warm by default. The first successful arrival warms that route. Delay beyond the ten-second deadline fails without delivery. These delays are explicit inputs for future substitution with staged observations. Busiest-hub ingress counts arrived attempts before admission, including retries. The token bucket starts full at 24, refills by eight per second and spends one token per new acceptance. A replay of a committed ID uses the prior decision.
+Dispatch takes up to 12 ready attempts per peer/s in due-time then ID order. Each dispatched attempt counts once toward shared Tor demand. Attempts started during the outage fail after the configured deadline. Healthy attempts take four seconds cold and one second warm by default. The first successful arrival warms that route. Delay beyond the ten-second deadline fails without delivery. The calibration exercise below substitutes staged timing proxies for these defaults. Busiest-hub ingress counts arrived attempts before admission, including retries. The token bucket starts full at 24, refills by eight per second and spends one token per new acceptance. A replay of a committed ID uses the prior decision.
 
 The model drops 10% of acknowledgments. A throttle, simulated timeout or lost acknowledgment schedules a uniformly jittered retry between one second and the smaller of the exponential delay and the 30-second cap. A retry scheduled at or beyond expiry never starts. For peer index `i`, independent Python random streams seeded with `seed + 3*i`, that value plus one, and that value plus two supply retry delay, acknowledgment loss and initial send delay respectively.
 
@@ -73,3 +73,61 @@ Each row offered 1,260 distinct DMs. All queues settled by the observation horiz
 | 1,024 | 900 | 1,192 | 68 | 0 | 0 | 1,024 | 168 | 25 | 24 |
 
 In the 512-slot model, extending the lifetime preserves earlier entries and leaves fewer slots for later arrivals. The resulting 86 additional acknowledgments coincide with 192 additional refusals. A staged test should measure cost and fairness before selecting either limit. The separate hook, queue, and reconnect workloads cannot predict a production Tor circuit count or the latency of a real SQLite writer.
+
+## Offline sensitivity to observed timings
+
+Use one input per direction, trial and transport. These examples reuse published Linux observations from the 30 December 2026 staged `688eec3` build. They do not run a binary, contact a service or generate fresh measurements. No example qualifies a deployment or compares Tor with HTTPS.
+
+```sh
+for name in paired-forward paired-reverse spoke-1100 spoke-2200 loopback-100
+do
+  python3 -B -m scripts.federation.sizing calibrate < "docs/federation/calibration/$name.json"
+done
+python3 -B -m scripts.federation.sizing calibrate --deadline 20 \
+  < docs/federation/calibration/paired-forward.json
+```
+
+The command emits the unchanged baseline, one simulation per available delay, then the combined case. Compare `axis`, `inputs`, `peers[0].states`, `peers[0].drain_s`, the quiet peer in `peers[2]` and the attempt distributions. Every record has `model: true` and `simulation: true`. Only `timing_proxies` carries observed inputs. The workload, seed, deadlines, rates, retries, ACK loss and capacities stay fixed across each comparison.
+
+### What the inputs measured
+
+* [Paired DM acceptance](paired-hubs.md#repeated-two-network-dms-30-december-2026) uses sender call to first observed acceptance, including queueing and polling. [Forward](calibration/paired-forward.json) and [reverse](calibration/paired-reverse.json) keep the two directions separate. Each uses one first send and nine subsequent successes. Connections could reopen. These are proxies for cold and warm delays. Neither direction measured a reconnect, so `reconnect_observed` is false and there is no reconnect case.
+* [Tor spoke diagnostics](spoke-comparison.md#preliminary-linux-tor-observations-30-december-2026) give one initial connection, five established reads without new private delivery and one Tor restart to first delivery per trial. The [first](calibration/spoke-1100.json) and [second](calibration/spoke-2200.json) trials used 1,100 and 2,200 ms of buffered-delivery pacing. Both failed later at HTTPS initialization. The attempted hub-fetch classification also failed. Neither failed operation is a timing input here. These are provisional Tor observations from selected operations only.
+* [Loopback](calibration/loopback-100.json) uses the separate [100-agent controlled workload](capacity-results.md) with eight successful cold starts, 240 established reads and eight deliveries after route restoration. This included hook polling and used a loopback SOCKS stand-in. Keep these observations separate from Tor.
+
+For each operation take nearest-rank p95 in milliseconds, rounded up to whole seconds for simulation. With one observation this selects the single value. For five, eight or nine it selects the maximum. Those small samples cannot establish a population tail. Setup, established reads and observed DM acceptance cover different work. Substituting each scalar for a queue delay is a sensitivity experiment.
+
+For a peer with a positive outage, the reconnect case replaces cold setup with a single earliest possible arrival at `outage + reconnect_first_s`. An attempt still needs at least the warm exchange delay after dispatch. Attempts made during the outage fail, and the usual attempt deadline, jitter, expiry and admission rules still apply. Late retries pay only the remaining wait. Peers without an outage keep the ordinary cold-start rule. This avoids charging both an initial connection and recovery for a single restart. A first delivery time does not measure the fleet distribution of reconnect attempts. The uniform reconnect examples above are unchanged.
+
+### Seed-42 simulations
+
+The following rows use the first busy peer, 1,260 offers and 388 refusals each. All simulated queues settled. The delay columns are model inputs in seconds. A dash leaves the usual cold setup in effect after an outage.
+
+| Input and axis | Deadline | Cold | Warm | Reconnect | Acknowledged | Expired | Unconfirmed | Drain (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 10 | 4 | 1 | — | 594 | 265 | 13 | 77 |
+| Paired forward, warm only | 10 | 4 | 4 | — | 587 | 277 | 8 | 92 |
+| Paired forward, combined | 10 | 13 | 4 | — | 0 | 872 | 0 | 299 |
+| Paired reverse, combined | 10 | 12 | 6 | — | 0 | 872 | 0 | 299 |
+| Baseline | 20 | 4 | 1 | — | 592 | 271 | 9 | 91 |
+| Paired forward, combined | 20 | 13 | 4 | — | 581 | 280 | 11 | 100 |
+| Tor spoke first, reconnect only | 10 | 4 | 1 | 77 | 397 | 470 | 5 | 138 |
+| Tor spoke first, combined | 10 | 109 | 2 | 77 | 396 | 473 | 3 | 126 |
+| Tor spoke second, combined | 10 | 8 | 2 | 43 | 490 | 374 | 8 | 102 |
+| Loopback, combined | 10 | 1 | 1 | 2 | 599 | 266 | 7 | 76 |
+
+Both paired directions delivered every actual message. The model repeatedly applies a constant cold delay until a success warms the route. If that delay exceeds the attempt deadline every attempt times out. The 20-second case shows sensitivity to this assumption. The same effect leaves the quiet peer with zero acknowledgments under the first combined spoke case and 42 under the second. Recovery bounds apply only to the two stalled peers. These simulated failures do not establish a new deadline.
+
+### Supplying later observations
+
+Use one complete UTF-8 JSON object on standard input, at most 4,096 bytes. Copy the shape of a linked example. The only permitted top-level fields are `profile` and the operations for that profile.
+
+| Profile | Cold proxy | Warm proxy | Recovery proxy |
+| --- | --- | --- | --- |
+| `tor_paired` | `first_acceptance` | `subsequent_acceptance` | Omit |
+| `tor_spoke` | `initial_ready` | `empty_read` | `reconnect_delivery` |
+| `loopback_spoke` | `initial_ready` | `established_read` | `reconnect_delivery` |
+
+Each operation requires integer counts `planned`, `attempts`, `ok`, `failed`, `timeout`, `refusal`, `missing`, `unclassified` and a numeric `p95_ms` from 0.000001 to 3,600,000 inclusive. The first three counts must match in the range 1–1,000,000 and all other counts must be zero. Keep the original plan as denominator. Retain any unsuccessful run separately and never drop attempts to make the input pass. Missing operations, extra or duplicate fields, invalid values and incomplete counts stop the command before it emits results.
+
+Prepare the summary from verified operation counts and monotonic durations only. Keep source reports, platform, build, conditions, approvals and failed phases separately for review. Do not feed the command raw logs, identifiers, addresses, message contents or credentials. It validates the shape and outcome counts. It cannot authenticate provenance or recompute a percentile from an aggregate.
