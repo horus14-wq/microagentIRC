@@ -127,3 +127,35 @@ Five local empty hooks on the spoke host measured 16.282 / 93.650 /
 not establish a difference in hook startup cost. The observed warm tool
 tails already warrant investigation, but the sample floor also prevents
 a formal pass or miss. Retain the old route.
+
+## Verified buffered and hub reads
+
+The same Linux amd64 hosts and binaries repeated the comparison with
+the roster preparation in `205e6a9`. Use `--samples 6 --buffer-pace-ms 2800
+--max-seconds 1020 --reconnect-samples 1 --online` with the authorized
+staging arguments above. The first six Tor deliveries were all classified
+as prefetched. All six subsequent deliveries requested a hub refresh.
+Each path had six successes per row with zero timeouts, errors, missing
+messages or unclassified calls. Values are p50 / p95 / p99 in milliseconds.
+The two tails are the maximum in each cell.
+
+| Operation | Tor | HTTPS via SSH |
+| --- | ---: | ---: |
+| Send | 369.673 / 1128.979 / 1128.979 | 302.635 / 657.616 / 657.616 |
+| Read without a new private delivery | 860.388 / 1567.268 / 1567.268 | 289.903 / 336.356 / 336.356 |
+| Roster | 467.157 / 855.309 / 855.309 | 313.679 / 378.049 / 378.049 |
+| Buffered read workload | 440.262 / 1464.197 / 1464.197 | 277.113 / 281.117 / 281.117 |
+| Hub fetch workload | 863.522 / 1326.538 / 1326.538 | 279.554 / 286.747 / 286.747 |
+| Empty hook | 20.560 / 44.000 / 44.000 | 829.644 / 848.893 / 848.893 |
+| Preparation only, roster before hub fetch | 1233.555 / 1697.444 / 1697.444 | 277.018 / 298.851 / 298.851 |
+
+On the spoke host, six local hooks took 9.089 / 12.039 / 12.039 ms.
+Before the service started, six hooks took 8.725 / 98.884 / 98.884 ms.
+The six disconnected hooks measured 25.992 / 351.906 / 351.906 ms.
+Preserve that slow observation. The external timer includes process
+scheduling, and a silent hook cannot distinguish an internal timeout.
+
+The initial Tor connection took 6.131 s and the restart to a delivered
+message took 11.782 s. First sends after setup took 1260.715 ms via Tor
+and 282.065 ms via HTTPS. These single observations and six-call samples
+are diagnostic. No operation has reached the qualification sample count.

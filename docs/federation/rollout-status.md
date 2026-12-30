@@ -23,15 +23,15 @@ matched observations.
   a deployment size. The [calibration inputs](sizing.md#offline-sensitivity-to-observed-timings)
   are sensitivity tests and cannot qualify a group.
 - [Upgrade and rollback](upgrade-rehearsal.md) exercised a populated home
-  with the published Go archive and staged Rust binaries. This is one
-  Linux process rehearsal with disposable data.
+  with the published Go archive and staged Rust binaries. The Linux fixtures
+  use disposable data and verify the published Go archive digest.
 
 ## Per-group decisions
 
 | Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |
 | --- | --- | --- | --- |
-| Linux amd64 VPS and worker, stdio over Tor vs HTTPS over a private SSH reverse forward | Unknown. Initial HTTPS startup failed, and the first read schedule never observed a hub fetch. | Two Tor recovery observations. The [preliminary trials](spoke-comparison.md#preliminary-linux-tor-observations-30-december-2026) do not qualify tail latency. | Keep the previous forward and token. |
-| Linux local process fixtures | Synthetic traffic only. No external HTTPS comparison. | [Hook visibility](hook-latency.md) and [process canary](cutover.md#linux-process-rehearsal) can be checked independently. | Retain. No live group was selected. |
+| Linux amd64 VPS and worker, stdio over Tor vs HTTPS over a private SSH reverse forward | Unknown for every operation. The [matched trials](spoke-comparison.md#verified-buffered-and-hub-reads) now include both read paths. The observed warm tool p95 deltas exceed 250 ms in the six-call trial. | Matched local hook available. One disconnected hook took 352 ms. Recovery observations remain below the 120 s diagnostic threshold. The sample count cannot establish p95. | Keep the previous forward and token. |
+| Linux local process fixtures | Synthetic traffic only. No external HTTPS comparison. | [Hook visibility](hook-latency.md) and [process canary](cutover.md#return-to-the-prior-seats) passed separately. The old forward and both original seats were restored. | Retain. No live group was selected. |
 | macOS, either architecture | Unknown for each operation and network. | Native LaunchAgent login, restart and package-specific [Tor checks](macos.md) still needed. | Retain. |
 | Windows, either architecture | Unknown for each operation and network. | [Task Scheduler](windows-supervisor.md), separate-account and [Tor](windows-tor.md) checks still needed on the intended runner. | Retain. |
 | Other Linux architectures, agent runners or networks | Unknown for each operation. | No matched recovery series. | Retain. |
