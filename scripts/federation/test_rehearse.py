@@ -212,6 +212,70 @@ class RehearsalGuards(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             rehearse.inspect_db(home)
 
+    def test_continuity_is_pinned_before_candidate_processes_run(self):
+        """A replacement before the prior-engine probe must not become the baseline."""
+        home = self.root / "profile"
+        (home / "federation-net").mkdir(parents=True)
+        files = ("token", "config.json", "federation-migration.json", "federation-net/identity.key")
+        for name in files:
+            (home / name).write_bytes(b"synthetic")
+            (home / name).chmod(0o600)
+        with closing(sqlite3.connect(home / "mairc.db")) as db, db:
+            db.executescript("""
+                CREATE TABLE agent(name, seat);
+                CREATE TABLE hook_session(session, name);
+                INSERT INTO agent VALUES('Bob', 'fixture');
+                INSERT INTO hook_session VALUES('rehearsal-bob', 'Bob');
+            """)
+        legacy = rehearse._legacy(home)
+        identity = rehearse._identity(home)
+        rehearse._continuity(home, legacy, identity)
+        for name in files:
+            file = home / name
+            file.write_bytes(b"changed")
+            with self.subTest(name=name), self.assertRaises(rehearse.Refusal):
+                rehearse._continuity(home, legacy, identity)
+            file.write_bytes(b"synthetic")
+            file.chmod(0o644)
+            with self.subTest(name=name), self.assertRaises(rehearse.Refusal):
+                rehearse._continuity(home, legacy, identity)
+            file.chmod(0o600)
+        with closing(sqlite3.connect(home / "mairc.db")) as db, db:
+            db.execute("UPDATE agent SET seat='other'")
+        with self.assertRaises(rehearse.Refusal):
+            rehearse._continuity(home, legacy, identity)
+        with closing(sqlite3.connect(home / "mairc.db")) as db, db:
+            db.execute("UPDATE agent SET seat='fixture'")
+            db.execute("DELETE FROM hook_session")
+        with self.assertRaises(rehearse.Refusal):
+            rehearse._continuity(home, legacy, identity)
+
+    def test_all_candidate_checks_must_report_success(self):
+        """Missing outcomes and non-boolean flags cannot pass candidate validation."""
+        valid = dict(prior_pending_checked=True, paired_replay_checked=True,
+                     spoke_recovery_checked=True, newer_write_pending=True)
+        rehearse._require_validation(valid)
+        for invalid in ({}, None, {"prior_pending_checked": True},
+                        dict(valid, paired_replay_checked=1), dict(valid, newer_write_pending=False)):
+            with self.subTest(result=invalid), self.assertRaises(rehearse.Refusal):
+                rehearse._require_validation(invalid)
+
+    def test_refusal_requires_the_reconciliation_decision(self):
+        """A crashing migration tool or unrelated refusal cannot prove newer-write protection."""
+        def verify(code, message):
+            result = SimpleNamespace(returncode=code, stderr=message)
+            with patch.object(rehearse.subprocess, "run", return_value=result):
+                rehearse.reject_unsafe_restore(self.root, self.root / "profile", self.root / "snapshot")
+
+        later = b"profile has later writes and requires reconciliation\n"
+        verify(1, later)
+        for code, message in ((0, later), (2, later), (-9, b""), (1, b"invalid schema")):
+            with self.subTest(code=code), self.assertRaises(rehearse.Refusal):
+                verify(code, message)
+        (self.root / "snapshot-unsafe-restore").mkdir()
+        with self.assertRaises(rehearse.Refusal):
+            verify(1, later)
+
 
 if __name__ == "__main__":
     unittest.main()

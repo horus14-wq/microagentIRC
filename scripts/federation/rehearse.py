@@ -9,7 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-from contextlib import closing
+from contextlib import closing, contextmanager
 import sqlite3
 import stat
 import subprocess
@@ -180,19 +180,54 @@ def _extract(package, destination, required):
     return found
 
 
-def inspect_db(home):
-    """Require SQLite integrity on a copy, preserving the original sidecars."""
+@contextmanager
+def _profile_db(home):
     path = home / "mairc.db"
     require(path.is_file(), "database unavailable")
     with tempfile.TemporaryDirectory(prefix="inspect-", dir=home.parent) as temporary:
         copy = Path(temporary)
-        for suffix in ("", "-wal", "-shm"):
+        for suffix in ("", "-wal", "-shm", "-journal"):
             source = home / ("mairc.db" + suffix)
             if source.exists():
                 shutil.copy2(source, copy / source.name)
         with closing(sqlite3.connect((copy / "mairc.db").as_uri() + "?mode=rw", uri=True)) as db, db:
-            require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "database integrity failed")
-            require(db.execute("PRAGMA foreign_key_check").fetchall() == [], "database integrity failed")
+            yield db
+
+
+def inspect_db(home):
+    """Require SQLite integrity on a copy, preserving the original sidecars."""
+    with _profile_db(home) as db:
+        require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "database integrity failed")
+        require(db.execute("PRAGMA foreign_key_check").fetchall() == [], "database integrity failed")
+
+
+def _files(home, names):
+    records = {}
+    for name in names:
+        path = home / name
+        require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1,
+                "identity or credential unavailable")
+        records[name] = (digest(path), stat.S_IMODE(path.stat().st_mode))
+    return records
+
+
+def _legacy(home):
+    # Bob stays on the same seat throughout. Carol's binding deliberately
+    # changes during the approved spoke recovery on the first hub.
+    with _profile_db(home) as db:
+        rows = db.execute("SELECT a.name, a.seat FROM hook_session h JOIN agent a ON a.name=h.name "
+                          "WHERE h.session='rehearsal-bob'").fetchall()
+        require(len(rows) == 1 and rows[0][0] == "Bob" and rows[0][1], "legacy hook binding missing")
+    return rows[0], _files(home, ("token", "config.json"))
+
+
+def _identity(home):
+    return _files(home, ("federation-migration.json", "federation-net/identity.key"))
+
+
+def _continuity(home, legacy, identity):
+    require(_legacy(home) == legacy, "legacy credentials or hook binding changed")
+    require(_identity(home) == identity, "migration identity changed")
 
 
 def federation_fingerprint(home):
@@ -203,25 +238,19 @@ def federation_fingerprint(home):
         require(path.is_file() and not path.is_symlink(), "identity or credential unavailable")
         output.update(name.encode() + b"\0" + oct(path.stat().st_mode & 0o7777).encode() + b"\0")
         output.update(bytes.fromhex(digest(path)))
-    with tempfile.TemporaryDirectory(prefix="federation-check-", dir=home.parent) as temporary:
-        copy = Path(temporary)
-        for suffix in ("", "-wal", "-shm"):
-            source = home / ("mairc.db" + suffix)
-            if source.exists():
-                shutil.copy2(source, copy / source.name)
-        with closing(sqlite3.connect((copy / "mairc.db").as_uri() + "?mode=rw", uri=True)) as db, db:
-            objects = db.execute("SELECT type, name, tbl_name, sql FROM sqlite_schema "
-                                 "WHERE substr(name, 1, 11) = 'federation_' "
-                                 "OR substr(tbl_name, 1, 11) = 'federation_' ORDER BY type, name").fetchall()
-            require(any(kind == "table" and name == "federation_migration" for kind, name, _, _ in objects),
-                    "migration record unavailable")
-            for item in objects:
-                output.update(repr(item).encode() + b"\0")
-                if item[0] == "table":
-                    table = '"' + item[1].replace('"', '""') + '"'
-                    rows = sorted(repr(row).encode() for row in db.execute(f"SELECT * FROM {table}"))
-                    for row in rows:
-                        output.update(len(row).to_bytes(8, "big") + row)
+    with _profile_db(home) as db:
+        objects = db.execute("SELECT type, name, tbl_name, sql FROM sqlite_schema "
+                             "WHERE substr(name, 1, 11) = 'federation_' "
+                             "OR substr(tbl_name, 1, 11) = 'federation_' ORDER BY type, name").fetchall()
+        require(any(kind == "table" and name == "federation_migration" for kind, name, _, _ in objects),
+                "migration record unavailable")
+        for item in objects:
+            output.update(repr(item).encode() + b"\0")
+            if item[0] == "table":
+                table = '"' + item[1].replace('"', '""') + '"'
+                rows = sorted(repr(row).encode() for row in db.execute(f"SELECT * FROM {table}"))
+                for row in rows:
+                    output.update(len(row).to_bytes(8, "big") + row)
     return output.hexdigest()
 
 
@@ -300,6 +329,8 @@ def fail_startup(root, hub, candidate):
                             timeout=15, check=False)
     require(result.returncode != 0, "invalid service startup succeeded")
     inspect_db(profile)
+    _continuity(profile, hub.legacy, hub.identity)
+    migrate(root, "verify", profile, root / ("snapshot-" + hub.name), candidate["mairc-net"])
 
 
 def reject_unsafe_restore(root, profile, snapshot):
@@ -311,9 +342,13 @@ def reject_unsafe_restore(root, profile, snapshot):
     result = subprocess.run([sys.executable, str(SCRIPTS / "federation" / "migrate.py"), "rollback",
                              "--profile", str(profile), "--snapshot", str(snapshot),
                              "--restore-to", str(destination)], cwd=root, env=env,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                             timeout=60, check=False)
-    require(result.returncode != 0 and not destination.exists(), "stale snapshot restore was not refused")
+    require(result.returncode == 1 and result.stderr.strip() in {
+                b"profile has later writes and requires reconciliation",
+                b"federation data requires reconciliation",
+            }
+            and not os.path.lexists(destination), "stale snapshot restore was not refused")
 
 
 async def seed(hub):
@@ -321,7 +356,10 @@ async def seed(hub):
     await asyncio.to_thread(hub.world.start_daemon)
     try:
         alice = await hub.agent("alice", "Alice")
-        await hub.agent("bob", "Bob")
+        bob = await asyncio.to_thread(hub.world.stdio, "bob", {"CLAUDE_CODE_SESSION_ID": "rehearsal-bob"})
+        hub.clients.append(bob)
+        await asyncio.to_thread(bob.initialize)
+        require(await asyncio.to_thread(bob.join, {"name": "Bob"}) == "you are Bob", "legacy seat missing")
         await hub.agent("carol", "Carol")
         await asyncio.to_thread(alice.ok, "irc_name", {"rooms":"#all,#work"})
         await asyncio.to_thread(alice.ok, "irc_send", {"to":"#work", "topic":True, "text":f"room on {hub.name}"})
@@ -330,6 +368,12 @@ async def seed(hub):
     finally:
         await hub.stop()
         await stop_legacy(hub.world)
+
+
+def _require_validation(results):
+    required = {"prior_pending_checked", "paired_replay_checked", "spoke_recovery_checked", "newer_write_pending"}
+    require(isinstance(results, dict) and set(results) == required and all(v is True for v in results.values()),
+            "candidate validation incomplete")
 
 
 async def run_profiles(root, prior, candidate):
@@ -359,17 +403,12 @@ async def run_profiles(root, prior, candidate):
                 migrate(root, "backup", hub.world.home, snapshot, candidate["mairc-net"])
                 restored = verify_snapshot(root, snapshot)
                 require(tree_digest(restored) == tree_digest(hub.world.home), "snapshot changed profile")
-                credentials = {name:((hub.world.home / name).read_bytes(), (hub.world.home / name).stat().st_mode & 0o7777)
-                               for name in ("token", "config.json") if (hub.world.home / name).exists()}
+                hub.legacy = _legacy(restored)
                 migrate(root, "migrate", hub.world.home, snapshot, candidate["mairc-net"])
-                identity = hub.world.home / "federation-net" / "identity.key"
-                first = digest(identity)
+                hub.identity = _identity(hub.world.home)
                 migrate(root, "migrate", hub.world.home, snapshot, candidate["mairc-net"])
                 migrate(root, "verify", hub.world.home, snapshot, candidate["mairc-net"])
-                require(digest(identity) == first, "identity changed on retry")
-                require(all(((hub.world.home / key).read_bytes(), (hub.world.home / key).stat().st_mode & 0o7777) == value
-                            for key, value in credentials.items()),
-                        "legacy credentials changed")
+                _continuity(hub.world.home, hub.legacy, hub.identity)
                 await asyncio.to_thread(fail_startup, root, hub, candidate)
                 hub.profile = hub.world.home / "federation-net"
                 peer = subprocess.run([str(candidate["mairc-net"]), "peer", str(hub.profile)],
@@ -380,28 +419,35 @@ async def run_profiles(root, prior, candidate):
                 hub.world.use(Bins(*(str(candidate["mairc"]),) * 4), "candidate")
                 proxy.targets[_host(hub.name)] = hub.listen
             results = await validate(root, hubs, str(candidate["mairc-net"]), proxy, _host)
-            require(all(results.values()), "candidate validation incomplete")
+            _require_validation(results)
             for hub in hubs:
                 inspect_db(hub.world.home)
+                _continuity(hub.world.home, hub.legacy, hub.identity)
                 reject_unsafe_restore(root, hub.world.home, root / ("snapshot-" + hub.name))
                 migrate(root, "rollback", hub.world.home, root / ("snapshot-" + hub.name), candidate["mairc-net"])
                 # The prior engine is untrusted for forward compatibility. Probe a
                 # complete copy before allowing it near the retained current home.
                 probe = root / ("prior-probe-" + hub.name)
                 shutil.copytree(hub.world.home, probe, symlinks=False)
-                hub.rollback_fingerprint = federation_fingerprint(probe)
+                require(tree_digest(probe) == tree_digest(hub.world.home), "prior probe copy differs")
+                hub.rollback_fingerprint = federation_fingerprint(hub.world.home)
                 hub.world.home = probe
                 hub.world.use(Bins(*(str(prior),) * 4), "rollback")
                 await asyncio.to_thread(hub.world.start_daemon)
             bob = await hubs[0].agent("bob", "Bob")
             line = await asyncio.to_thread(bob.ok, "irc_read")
-            require("write after upgrade" in line, "newer write needs reconciliation")
+            require(line.count("write after upgrade") == 1, "newer write needs reconciliation")
             require("write after upgrade" not in await asyncio.to_thread(bob.ok, "irc_read"),
                     "rollback replay duplicated")
+            # This older inbox on the second hub intentionally stayed unread.
+            require((await hubs[1].hook("carol")).count("hook before migration") == 1,
+                    "prior inbox needs reconciliation")
+            require("hook before migration" not in await hubs[1].hook("carol"), "prior hook replay duplicated")
             for hub in hubs:
                 await hub.stop()
                 await stop_legacy(hub.world)
                 inspect_db(hub.world.home)
+                _continuity(hub.world.home, hub.legacy, hub.identity)
                 require(federation_fingerprint(hub.world.home) == hub.rollback_fingerprint,
                         "prior engine changed federation state or credentials")
                 migrate(root, "verify", hub.world.home, root / ("snapshot-" + hub.name), candidate["mairc-net"])
@@ -439,6 +485,7 @@ def main():
     parser.add_argument("--rch-stderr", type=Path, required=True)
     args = parser.parse_args()
     try:
+        require(__debug__, "rehearsal assertions disabled")
         with tempfile.TemporaryDirectory(prefix="mairc-upgrade-rehearsal-") as temporary:
             root = Path(temporary).resolve()
             prior = unpack_prior(args.prior_archive, root / "prior", args.prior_archive_sha256)

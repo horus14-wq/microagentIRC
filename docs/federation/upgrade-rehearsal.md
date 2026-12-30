@@ -68,3 +68,12 @@ archive was assembled from the staged binaries and tested after unpacking.
 
 The receipt verifies build inputs. Neither that receipt nor these locally
 recorded digests authenticate a separately downloaded release.
+
+A further pass with these exact archives compared the legacy token and
+configuration digests and modes, seat and CLI hook-session binding with
+the original restored backup. It captured the first migration marker and
+network identity and checked them through failed startup, candidate use
+and rollback. The older engine read the retained pre-upgrade hook message
+and the new post-upgrade write once each. It left the federation records
+unchanged. The harness now requires all four named validation results and
+refuses to run with Python assertions disabled.
