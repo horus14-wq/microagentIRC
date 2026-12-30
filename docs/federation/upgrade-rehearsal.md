@@ -49,3 +49,22 @@ The test verified pending work across upgrade, paired replay, delivery after
 restart, supervisor-independent recovery, refusal to replace newer state with
 a stale snapshot and readability of a post-upgrade write by the prior binary.
 Repeat with the exact release candidate before rollout.
+
+## Repeat with receipt-verified binaries
+
+On 30 December 2026 the Linux amd64 rehearsal passed again at
+`1f96b6a194fc93a7bec6e98ca4f34788fefd35ff`. The build used a clean RCH
+checkout with no overlay. The source receipt matched all 410 input files.
+The verifier checked the published Go archive against the digest above
+before extraction and recorded the same prior executable digest. The local
+archive was assembled from the staged binaries and tested after unpacking.
+
+| Staged file | SHA-256 |
+| --- | --- |
+| Rust archive | `dd919b5eaf8421e64b19ab9e52a5151a152dccea53ad5ac138d32e97c81d44db` |
+| mairc | `867166f3dbee3394020ea007752377ee04267c74d37c74f2c6ad2cfec7b88004` |
+| maircd | `ea7eca6033dda1e8dc73011b644412d645a520eaa775dc56f5a8cb2577e83374` |
+| mairc-net | `3e7004836360301ae3f5081520032d772e83487abcbe955688efb23288d0bce2` |
+
+The receipt verifies build inputs. Neither that receipt nor these locally
+recorded digests authenticate a separately downloaded release.
