@@ -4,7 +4,7 @@ title: Daemon lifecycle
 description: Who starts the daemon, how the home lock and listen address prevent duplicates and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
 tags: [daemon, lifecycle, start, restart, stop, pidfile]
 status: draft
-last_checked_commit: 7184586fc5d03f820c302aafd385aeeace8b49e1
+last_checked_commit: 1eeec637a780135c318a6e8effcdf975bf5a86bf
 last_checked_scope: src/lib.rs, src/daemon.rs, src/daemon, src/shim.rs, src/chat.rs, src/store.rs, src/config.rs, assets/sql/schema.sql, scripts/test_app.py, docs/multi-machine.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -88,7 +88,7 @@ The optional `maircd` entry point reuses startup, duplicate detection, SQLite, P
    object.[^windows]
 3. **Files.** Everything lives in the data directory: `config.json`, `mairc.db`, `token`, `daemon.log` and
    `daemon.pid`. `$MAIRC_HOME` overrides the per-OS default. The directory is made with mode 0700.[^config]
-4. **Home ownership.** The daemon holds an exclusive lock on the persistent daemon.lock file until shutdown, even if the listen address changes. The owner removes `daemon.pid` when it does not parse or names a dead process. It
+4. **Home ownership.** Unix startup takes a directory lock shared with offline migration. The daemon holds an exclusive lock on the persistent daemon.lock file until shutdown, even if the listen address changes. The owner removes `daemon.pid` when it does not parse or names a dead process. It
    logs `removed stale daemon.pid` or `removed stale daemon.pid (pid N)`.[^pidfile]
 5. **Settings and token.** It loads `config.json`. With `hub` set it stops with
    `hub is set: this machine uses the daemon at <hub>; unset hub to run one here`. It creates the token if missing:

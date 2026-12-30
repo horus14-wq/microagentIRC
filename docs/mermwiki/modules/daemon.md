@@ -4,7 +4,7 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 7184586fc5d03f820c302aafd385aeeace8b49e1
+last_checked_commit: 1eeec637a780135c318a6e8effcdf975bf5a86bf
 last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:

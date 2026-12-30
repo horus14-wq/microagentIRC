@@ -259,13 +259,36 @@ pub(crate) async fn run_with(
     if crate::spoke::configured(&paths.home) {
         return Err("spoke cannot start a local daemon".into());
     }
+    #[cfg(unix)]
+    if !paths.home.is_dir() {
+        ownership::check_migration(&paths.home)
+            .map_err(|error| format!("daemon home lock unavailable: {error}"))?;
+    }
     config::ensure_home(&paths)?;
+    let mut home_lock = match ownership::acquire(&paths.home)
+        .map_err(|error| format!("daemon home lock unavailable: {error}"))?
+    {
+        Some(lock) => lock,
+        None => {
+            // Preserve the existing duplicate-start record for running
+            // daemons. An offline migration must not create or change a log.
+            #[cfg(unix)]
+            ownership::check_migration(&paths.home)
+                .map_err(|error| format!("daemon home lock unavailable: {error}"))?;
+            let log = if paths.pid.is_file() && federation.is_none() {
+                private_file().append(true).open(&paths.log).ok()
+            } else {
+                None
+            };
+            return duplicate_start(log.as_ref(), federation.is_some());
+        }
+    };
     let file = private_file()
         .create(true)
         .append(true)
         .open(&paths.log)
         .map_err(|e| e.to_string())?;
-    let result = serve(paths, &file, federation).await;
+    let result = serve(paths, &file, federation, &mut home_lock.record).await;
     if let Err(e) = &result {
         log(&file, &format!("fatal: {e}"));
     }
@@ -290,11 +313,13 @@ fn remove_stale_pid(path: &Path, file: &File) {
     }
 }
 
-fn duplicate_start(file: &File, federation: bool) -> Result<(), String> {
+fn duplicate_start(file: Option<&File>, federation: bool) -> Result<(), String> {
     if federation {
         return Err("daemon already running without requested federation configuration".into());
     }
-    log(file, "already running");
+    if let Some(file) = file {
+        log(file, "already running");
+    }
     Ok(())
 }
 
@@ -302,13 +327,8 @@ async fn serve(
     paths: Paths,
     file: &File,
     federation: Option<crate::federation::ipc::Options>,
+    home_lock: &mut File,
 ) -> Result<(), String> {
-    let mut home_lock = match ownership::acquire(&paths.home)
-        .map_err(|error| format!("daemon home lock unavailable: {error}"))?
-    {
-        Some(lock) => lock,
-        None => return duplicate_start(file, federation.is_some()),
-    };
     remove_stale_pid(&paths.pid, file);
     let settings = config::load(&paths.config)?;
     if !settings.hub.is_empty() {
@@ -322,7 +342,7 @@ async fn serve(
     let listener = match TcpListener::bind(&addr).await {
         Ok(l) => l,
         Err(e) if e.kind() == io::ErrorKind::AddrInUse && healthy(&addr).await => {
-            return duplicate_start(file, federation.is_some());
+            return duplicate_start(Some(file), federation.is_some());
         }
         Err(e) => return Err(e.to_string()),
     };
@@ -335,7 +355,7 @@ async fn serve(
     }
     let admin = match &federation {
         Some(options) => {
-            Some(crate::federation::admin::bind(options, &server.paths.home, &mut home_lock).await?)
+            Some(crate::federation::admin::bind(options, &server.paths.home, home_lock).await?)
         }
         None => None,
     };

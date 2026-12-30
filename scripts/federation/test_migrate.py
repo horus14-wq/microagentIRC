@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts.federation import migrate
 
@@ -198,6 +199,70 @@ class Migration(unittest.TestCase):
                 self.assertEqual(migrate._inventory(self.profile), unchanged)
                 shutil.rmtree(self.profile)
                 shutil.copytree(original, self.profile)
+
+    def test_active_writer_blocks_before_pid_publication(self):
+        """Take the kernel lock used by a starting daemon without creating a PID or running it."""
+        if os.name == "nt":
+            lock = self.profile / "daemon.lock"
+            lock.touch()
+            descriptor = os.open(lock, os.O_RDWR)
+        else:
+            descriptor = os.open(self.profile, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, descriptor)
+        migrate.backup(self.profile, self.snapshot)
+        before = migrate._inventory(self.profile)
+        with self.subTest("writer without PID"):
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertFalse((self.profile / "daemon.pid").exists())
+            for operation in (
+                lambda: migrate.backup(self.profile, self.root / "new-snapshot"),
+                self._migrate,
+                lambda: migrate.verify(self.profile, self.snapshot, self.net, run=self._identity),
+                lambda: migrate.rollback(self.profile, self.snapshot),
+            ):
+                with self.assertRaisesRegex(migrate.MigrationError, "profile writer is active"):
+                    operation()
+            self.assertFalse((self.root / "new-snapshot").exists())
+            self.assertEqual(migrate._inventory(self.profile), before)
+            self.assertEqual(self.calls, [])
+
+    def test_restore_and_rollback_share_the_destination_gate(self):
+        """Refuse a competing publication at an absent path and leave legacy bytes unchanged."""
+        migrate.backup(self.profile, self.snapshot)
+        before = migrate._inventory(self.profile)
+        destination = self.root / "restore"
+        with migrate._lock(destination):
+            for operation in (
+                lambda: migrate.restore(self.snapshot, destination),
+                lambda: migrate.rollback(self.profile, self.snapshot, destination),
+            ):
+                with self.assertRaisesRegex(migrate.MigrationError, "another profile operation"):
+                    operation()
+            self.assertFalse(destination.exists())
+        migrate.restore(self.snapshot, destination)
+        self.assertEqual(migrate._inventory(destination), before)
+        self.assertEqual(migrate._inventory(self.profile), before)
+
+    def test_restore_preserves_a_destination_created_during_verification(self):
+        """Refuse publication when the destination appears while the staged copy is validated."""
+        migrate.backup(self.profile, self.snapshot)
+        destination = self.root / "restore"
+        original_sync = migrate._sync_tree
+
+        def sync_then_create(path, entries):
+            original_sync(path, entries)
+            destination.mkdir()
+
+        with mock.patch.object(migrate, "_sync_tree", side_effect=sync_then_create):
+            with self.assertRaisesRegex(migrate.MigrationError, "already exists"):
+                migrate.restore(self.snapshot, destination)
+        self.assertTrue(destination.is_dir())
+        self.assertEqual(list(destination.iterdir()), [])
 
     def test_rollback_preserves_later_writes_and_refuses_changed_keys(self):
         """Prefer a healthy current profile and block a destructive rollback."""

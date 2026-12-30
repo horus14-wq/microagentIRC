@@ -77,29 +77,81 @@ def _offline(profile):
         raise MigrationError("stop the daemon and verify removal of its pid file first")
 
 
+def _try_lock(descriptor, message):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        raise MigrationError(message) from error
+
+
+def _reparse(info):
+    return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _check_lock_file(path, info):
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or _reparse(info):
+        raise MigrationError("invalid profile lock")
+    if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+        raise MigrationError("invalid profile lock")
+    if not os.path.samestat(info, path.lstat()):
+        raise MigrationError("profile lock changed")
+
+
 @contextmanager
 def _lock(profile):
-    # Keep the lock outside the profile and retain its inode across interrupted runs.
+    # The sibling persists so operations on an absent restore destination can coordinate.
     path = profile.with_name(f".{profile.name}.federation-migration.lock")
-    if path.is_symlink():
+    if path.is_symlink() or (os.path.lexists(path) and _reparse(path.lstat())):
         raise MigrationError("invalid profile lock")
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags, 0o600)
     try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise MigrationError("invalid profile lock")
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise MigrationError("another profile operation is active") from error
+        _check_lock_file(path, os.fstat(descriptor))
+        _try_lock(descriptor, "another profile operation is active")
+        _check_lock_file(path, os.fstat(descriptor))
         yield
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def _writer_lock(profile):
+    # Retain the same shared-kernel lock as a current daemon, including before PID publication.
+    if os.name == "nt":
+        path = profile / "daemon.lock"
+        try:
+            _check_lock_file(path, path.lstat())
+        except FileNotFoundError:
+            yield
+            return
+        descriptor = os.open(path, os.O_RDWR)
+    else:
+        path = profile
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(descriptor)
+        if os.name == "nt":
+            _check_lock_file(path, info)
+        _try_lock(descriptor, "profile writer is active")
+        if not os.path.samestat(info, path.lstat()):
+            raise MigrationError("profile writer lock changed")
+        yield
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def _profile(profile):
+    with _lock(profile):
+        _offline(profile)
+        with _writer_lock(profile):
+            _offline(profile)
+            yield
 
 
 def _file_digest(path):
@@ -255,6 +307,8 @@ def _restore_copy(source, entries, destination):
         with _database_copy(copy):
             pass
         _sync_tree(copy, entries)
+        if os.path.lexists(destination):
+            raise MigrationError("recovery destination already exists")
         copy.rename(destination)
         _sync_directory(destination.parent)
 
@@ -262,8 +316,7 @@ def _restore_copy(source, entries, destination):
 def backup(profile, snapshot):
     """Publish a restorable full copy only after all original bytes are verified."""
     _disjoint(profile, snapshot)
-    with _lock(profile):
-        _offline(profile)
+    with _profile(profile):
         if os.path.lexists(snapshot):
             raise MigrationError("snapshot destination already exists")
         entries = _inventory(profile)
@@ -441,8 +494,7 @@ def migrate(profile, snapshot, net_executable, display, *, run=_run_identity, ch
     _disjoint(profile, snapshot, net_executable)
     if not net_executable.is_file() or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,39}", display):
         raise MigrationError("explicit network executable and valid hub display required")
-    with _lock(profile):
-        _offline(profile)
+    with _profile(profile):
         current_entries = _inventory(profile)
         entries, digest = verify_snapshot(snapshot)
         original = snapshot / "profile"
@@ -537,8 +589,7 @@ def migrate(profile, snapshot, net_executable, display, *, run=_run_identity, ch
 def verify(profile, snapshot, net_executable, *, run=_run_identity):
     """Verify both identity components and the durable completion marker."""
     _disjoint(profile, snapshot, net_executable)
-    with _lock(profile):
-        _offline(profile)
+    with _profile(profile):
         _inventory(profile)
         _, digest = verify_snapshot(snapshot)
         with _database_copy(profile) as db:
@@ -551,15 +602,15 @@ def verify(profile, snapshot, net_executable, *, run=_run_identity):
 def restore(snapshot, destination):
     """Materialize an independently verified snapshot at a new explicit path."""
     _disjoint(snapshot, destination)
-    entries, _ = verify_snapshot(snapshot)
-    _restore_copy(snapshot / "profile", entries, destination)
+    with _lock(destination):
+        entries, _ = verify_snapshot(snapshot)
+        _restore_copy(snapshot / "profile", entries, destination)
 
 
 def rollback(profile, snapshot, destination=None):
     """Retain compatible state or stage a rollback that discards no later writes."""
     _disjoint(profile, snapshot, *([destination] if destination is not None else []))
-    with _lock(profile):
-        _offline(profile)
+    with _profile(profile):
         _inventory(profile)
         entries, digest = verify_snapshot(snapshot)
         original = snapshot / "profile"
@@ -583,7 +634,8 @@ def rollback(profile, snapshot, destination=None):
             ):
                 raise MigrationError("hub display changed and requires reconciliation")
             _assert_unchanged(profile, original, entries, prior, current, prepared or record is not None)
-        _restore_copy(original, entries, destination)
+        with _lock(destination):
+            _restore_copy(original, entries, destination)
 
 
 def main():

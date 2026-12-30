@@ -4,7 +4,9 @@ Rehearse these steps on disposable profiles with staged binaries before changing
 
 ## Prerequisites and snapshot
 
-Stop the hub and any process that can write to the profile. Confirm the process has exited and its `daemon.pid` is absent. The profile command checks this file and coordinates concurrent invocations of the command. Keep the daemon stopped until the command finishes. Supply absolute, canonical, disjoint paths. The tool does not look up an installed profile or start a daemon.
+Run the profile command as the account that owns and runs the daemon. Stop the hub and any process that can write to the profile. Confirm the process has exited and its `daemon.pid` is absent. Keep the daemon stopped until the command finishes. Supply absolute, canonical, disjoint paths. The tool does not look up an installed profile or start a daemon.
+
+The command checks for `daemon.pid` and holds a profile writer lock shared with current daemons. On Linux and macOS, the daemon takes this lock before opening its log or database. On Windows, the command uses `daemon.lock` when it exists. Older binaries and a Windows daemon starting a home without `daemon.lock` require the stopped-daemon check above. Restore and rollback coordinate publication at the new destination and refuse an existing destination.
 
 Use a durable private location for the snapshot. The snapshot copies the full profile with original file permissions and all existing SQLite sidecars, including the WAL, shared-memory file and rollback journal. It validates the copied bytes against its manifest and checks SQLite integrity and foreign keys on a disposable copy. Keep the snapshot private because it contains credentials and chats. Separately preserve any service, Tor, client or operator configuration stored outside the named profile.
 
