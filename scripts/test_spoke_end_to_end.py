@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 from parity import Bins, Run, check_binary, child_env, quiet_port
@@ -17,7 +18,7 @@ from test_federation_end_to_end import Hub, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "federation"))
-from test_net_service import _Proxy, _copy, _host, _init  # noqa: E402
+from test_net_service import _Node, _Proxy, _copy, _host, _init  # noqa: E402
 
 VECTOR = json.loads((ROOT / "testdata/vectors/federation/spoke-end-to-end.json").read_text())
 
@@ -79,12 +80,12 @@ async def command(binary, args, env, cwd, data=b""):
     return proc.returncode, out
 
 
-async def local_status(home):
-    """Read the service status through its private local socket."""
+async def local_call(home, op, **fields):
+    """Send a request through the service's private local socket."""
     try:
         reader, writer = await asyncio.open_unix_connection(str(home / "spoke.sock"))
         try:
-            writer.write(b'{"op":"status"}\n')
+            writer.write(json.dumps({"op": op, **fields}).encode() + b"\n")
             await writer.drain()
             return json.loads(await asyncio.wait_for(reader.readline(), 2))
         finally:
@@ -92,6 +93,58 @@ async def local_status(home):
             await writer.wait_closed()
     except (OSError, ValueError, TimeoutError):
         return {}
+
+
+async def local_status(home):
+    """Read the service status through its private local socket."""
+    return await local_call(home, "status")
+
+
+@asynccontextmanager
+async def dm_only_hub(hub, binary, spoke_peer):
+    """Present the enrolled Noise identity with only the paired-hub protocol."""
+    profile = hub.profile.with_name("dm-only-profile")
+    shutil.copytree(hub.profile, profile)
+    process = await asyncio.create_subprocess_exec(
+        binary, "hub", profile, "127.0.0.1:0", hub.proxy,
+        cwd=hub.world.work, env=child_env(hub.world.home, hub.world.work),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 5))
+        assert ready["op"] == "ready" and ready["peer"] == hub.peer
+        assert ready["listen"].startswith("127.0.0.1:")
+        node = _Node(process, ready, hub.name)
+        await node.command("routes", routes=[{
+            "hub": "1" * 32, "peer": spoke_peer, "generation": 1,
+            "onion": _host("b") + ":4278",
+        }])
+        yield node.port
+    finally:
+        process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), 5)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+
+
+def pending_delivery(hub, recipient, body):
+    """Check the staged hub still owns the unacknowledged private delivery."""
+    database = (hub.world.home / "mairc.db").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(database, uri=True)) as db:
+        rows = db.execute(
+            "SELECT d.delivered_ms FROM delivery d JOIN message m ON m.id = d.message_id "
+            "WHERE d.recipient = ? AND m.body = ?", (recipient, body),
+        ).fetchall()
+    return rows == [(None,)]
+
+
+async def reserve_delivery(home, seat):
+    """Capture the start of a local hook reservation without reporting its output."""
+    started = time.monotonic()
+    return started, await local_call(home, "hook", seat=seat, start=False)
 
 
 async def rejected_admin(hub, op, **fields):
@@ -165,14 +218,14 @@ class Spoke:
         path.write_text(proxy + "\n")
         path.chmod(0o600)
 
-    async def start(self):
-        """Start the spoke and wait for authenticated hub connectivity."""
+    async def start(self, status="ready"):
+        """Start the spoke and wait for the expected hub state."""
         self.process = await asyncio.create_subprocess_exec(
             self.net, "spoke", str(self.world.home), cwd=self.world.work, env=self.env,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL)
         await wait_for(lambda: local_status(self.world.home),
-                       lambda x: x.get("hub") == "ready", "spoke hub connection")
+                       lambda x: x.get("hub") == status, f"spoke hub {status}")
         assert self.process.returncode is None
 
     async def stop(self):
@@ -236,13 +289,23 @@ async def scenario(mairc, maircd, net, root):
 
             pending = next(m for m in (await hub.admin("machines"))["machines"] if m["peer"] == request["peer"])
             assert pending["state"] == "pending"
-            starting = asyncio.create_task(spoke.start())
+            async with dm_only_hub(hub, net, request["peer"]) as incompatible_port:
+                proxy.targets[_host("a")] = incompatible_port
+                await spoke.start("incompatible")
+                code, output = await command(mairc, ["status"], spoke.env, spoke.world.work)
+                assert (code, output) == (1, b"spoke service ready, Tor ready, hub incompatible\n")
+                assert not dropped.exists(), "version mismatch must not reach activation"
+                machines = await hub.admin("machines")
+                assert any(m["peer"] == request["peer"] and m["state"] == "pending"
+                           and m["generation"] == pending["generation"] for m in machines["machines"])
+                proxy.targets[_host("a")] = hub.listen
             await wait_for(lambda: asyncio.to_thread(dropped.exists), bool, "lost activation response")
             committed = next(m for m in (await hub.admin("machines"))["machines"] if m["peer"] == request["peer"])
             assert committed["state"] == "active" and committed["generation"] == pending["generation"]
             proxy.cut()
             proxy.blocked = False
-            await starting
+            await wait_for(lambda: local_status(spoke.world.home),
+                           lambda x: x.get("hub") == "ready", "spoke hub recovery")
             await wait_for(lambda: hub.admin("machines"),
                            lambda x: any(m["peer"] == request["peer"] and m["state"] == "active"
                                          for m in x["machines"]), "machine activation")
@@ -320,19 +383,31 @@ async def scenario(mairc, maircd, net, root):
             await wait_for(lambda: asyncio.to_thread(bob.ok, "irc_read"),
                            lambda x: VECTOR["offline_message"] in x, "offline inbox after restart")
 
-            await spoke.stop()
-            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": VECTOR["revoked_message"]})
+            queued = VECTOR["revoked_message"]
+            await asyncio.to_thread(alice.ok, "irc_send", {"to": "Bob", "text": queued})
+            # Reserve a real buffered delivery without reporting it as written.
+            reserved_at, delivery = await wait_for(
+                lambda: reserve_delivery(spoke.world.home, "env:bob"),
+                lambda r: isinstance(r[1].get("report"), str)
+                and any(queued in line for line in r[1].get("lines", [])),
+                "locally buffered private delivery",
+            )
+            assert pending_delivery(hub, "Bob", queued)
             await hub.admin("revoke_machine", peer=request["peer"])
+            await wait_for(lambda: local_status(spoke.world.home),
+                           lambda x: x.get("hub") == "revoked", "live revocation")
+            assert spoke.process.returncode is None
+            stale = await local_call(spoke.world.home, "report", report=delivery["report"])
+            assert stale.get("error") == VECTOR["unavailable"]
+            assert time.monotonic() - reserved_at < 5, "report must precede reservation expiry"
+            assert (await spoke.hook("bob"))[0] == ""
+            assert pending_delivery(hub, "Bob", queued)
             machines = await hub.admin("machines")
             assert any(m["peer"] == request["peer"] and m["state"] == "revoked" for m in machines["machines"])
-            spoke.process = await asyncio.create_subprocess_exec(
-                net, "spoke", str(spoke.world.home), cwd=spoke.world.work, env=spoke.env,
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL)
-            await wait_for(lambda: local_status(spoke.world.home),
-                           lambda x: x.get("hub") == "revoked", "revocation")
-            output, _ = await spoke.hook("bob")
-            assert VECTOR["revoked_message"] not in output
+            await spoke.stop()
+            await spoke.start("revoked")
+            assert (await spoke.hook("bob"))[0] == ""
+            assert pending_delivery(hub, "Bob", queued)
             assert not (spoke.world.home / "mairc.db").exists()
     finally:
         proxy.cut()
