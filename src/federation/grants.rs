@@ -746,7 +746,10 @@ mod tests {
                 .contains("machine grant credentials cannot authorize a hub pairing")
         );
         assert_eq!(pairs::get(&db, &other.hub_id).unwrap(), Some(other));
-        assert_eq!(approve(&mut db, NOW + 1, &machine).unwrap(), original_approval);
+        assert_eq!(
+            approve(&mut db, NOW + 1, &machine).unwrap(),
+            original_approval
+        );
         let active = activate(&mut db, NOW + 2, &machine.peer).unwrap().unwrap();
         assert!(
             pairs::approve(&mut db, &collision)
@@ -770,9 +773,7 @@ mod tests {
         setup(&mut db);
         let machine = request(1);
         approve(&mut db, NOW, &machine).unwrap();
-        let expired = get(&db, NOW + PENDING_MS, &machine.peer)
-            .unwrap()
-            .unwrap();
+        let expired = get(&db, NOW + PENDING_MS, &machine.peer).unwrap().unwrap();
         assert_eq!(expired.state, GrantState::Expired);
         let mut collision = pair_approval(1);
         collision.peer_id.clone_from(&machine.peer);
@@ -781,7 +782,10 @@ mod tests {
                 .unwrap_err()
                 .contains("machine grant credentials cannot authorize a hub pairing")
         );
-        assert_eq!(get(&db, NOW + PENDING_MS, &machine.peer).unwrap(), Some(expired));
+        assert_eq!(
+            get(&db, NOW + PENDING_MS, &machine.peer).unwrap(),
+            Some(expired)
+        );
     }
 
     #[test]
@@ -799,10 +803,12 @@ mod tests {
         assert!(replaced.generation > original.generation);
         assert!(pairs::by_peer(&db, &original.peer_id).unwrap().is_none());
         assert!(
-            !pairs::set_incompatible(&mut db, &original.hub_id, original.generation, true)
-                .unwrap()
+            !pairs::set_incompatible(&mut db, &original.hub_id, original.generation, true).unwrap()
         );
-        assert_eq!(pairs::by_peer(&db, &replaced.peer_id).unwrap(), Some(replaced));
+        assert_eq!(
+            pairs::by_peer(&db, &replaced.peer_id).unwrap(),
+            Some(replaced)
+        );
 
         let mut machine = request(1);
         machine.peer = original.peer_id;
