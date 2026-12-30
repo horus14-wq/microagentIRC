@@ -77,3 +77,24 @@ during the disconnected trials. The visibility probe called the hook
 An empty hook completed locally within the measured range, while a
 message could take about two seconds to become visible in this fixture.
 These two quantities serve different purposes for operators.
+
+## Repeat with the durable queue build
+
+The Linux amd64 run at `1f96b6a194fc93a7bec6e98ca4f34788fefd35ff`
+used the same workload on 30 December 2026. All 30 calls per row completed
+within the outer deadline without a process failure.
+
+| Operation | p50 (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Local empty hook before cold trial | 5.262 | 6.676 | 8.309 |
+| Cold spoke with pending SOCKS handshake | 3.746 | 5.919 | 6.087 |
+| Local empty hook before disconnect trial | 5.976 | 7.863 | 9.866 |
+| Disconnected spoke with empty hook | 4.395 | 6.493 | 6.518 |
+| Private send until first visible hook delivery | 2027.818 | 2059.733 | 2061.118 |
+
+The cold control verified 30 pending handshakes. The disconnected trials
+recorded one SOCKS dial. The visibility check made 1,009 probes at a 50 ms
+interval with no probe timeouts. Both empty-hook p95 measurements remained
+below their local controls in these trials. The roughly two-second wait
+to see a new DM still matters when choosing the refresh interval. This
+loopback fixture supplies no estimate of delivery over a real Tor circuit.
