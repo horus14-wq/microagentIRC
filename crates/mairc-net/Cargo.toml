@@ -41,5 +41,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# A disposable HTTPS relay exercises V3 over real TLS without external services.
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server", "test-utils"] }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }

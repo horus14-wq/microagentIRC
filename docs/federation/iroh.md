@@ -134,9 +134,14 @@ SOCKS stand-in. It times one 8,192-byte request and reply in each direction,
 including opening the path. It withdraws and immediately restores the
 same listener and checks another transfer. It checks zero SOCKS requests
 on successful QUIC exchanges and one fallback apiece for a changed generation
-and a substituted endpoint pin. The relay-only unit check stops at the TLS
-client handshake. Neither check measures public NAT traversal or delivery
-through a production relay.
+and a substituted endpoint pin.
+
+The Rust suite checks the first TLS handshake and runs the official
+Iroh relay server on loopback. Two test endpoints trust its ephemeral
+certificate, disable peer UDP, pin each other's identities, negotiate
+Noise and DM v1, and exchange 8,192 bytes in each direction. This test
+leaves the deployed trust roots unchanged. Check a deployed relay's
+certificate and reachability separately.
 
 The [earlier Tor proof](transport-proof.md#two-network-result-on-29-december-2026)
 observed 508–10,604 ms SOCKS setup across two staging networks. The loopback

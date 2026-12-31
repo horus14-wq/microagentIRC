@@ -1,6 +1,7 @@
 """Exercise dependency and remote-build guards using disposable fixtures."""
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -54,17 +55,23 @@ class DependencyGuardTests(unittest.TestCase):
         """Review default transports, discovery and platform-specific additions."""
         original = self.net
         for changed in (
-            original.replace('features = ["tls-ring"]', 'features = ["tls-ring", "metrics"]'),
+            re.sub(r"(?m)^iroh-relay = .*", 'iroh-relay = "1"', original),
+            original.replace(
+                "[dev-dependencies]", 'iroh-relay = "1"\n[dev-dependencies]'
+            ),
+            original.replace(
+                'features = ["tls-ring"]', 'features = ["tls-ring", "metrics"]'
+            ),
             original.replace('"kad", "macros"', '"kad", "mdns", "macros"'),
-            original.replace('iroh = { version = "1.7.0", default-features = false,',
-                             'iroh = { version = "1.7.0",'),
-            original + "\n[target.'cfg(target_os = \"linux\")'.dependencies]\niroh = \"1\"\n",
+            re.sub(r"(?m)^(iroh = .*)default-features = false, ", r"\1", original),
+            original + "\n[target.'cfg(target_os = \"linux\")'.dependencies]\n"
+            'iroh = "1"\n',
         ):
             self.net = changed
             self.check(False)
 
     def test_reject_unreviewed_workspace_member(self):
-        """Adding a workspace package requires review even with an unchanged lockfile."""
+        """Require review for new members even with an unchanged lockfile."""
         self.manifest = self.manifest.replace(
             '"crates/mairc-net"]', '"crates/mairc-net", "extra"]'
         )
@@ -101,13 +108,13 @@ class DependencyGuardTests(unittest.TestCase):
         for replacement in (
             'source = "git+https://example.com/repo"',
             "",
-            'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "bad"',
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            'checksum = "bad"',
         ):
             with self.subTest(replacement=replacement):
                 self.lock = original.replace(
-                    'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "'
-                    + "a" * 64
-                    + '"',
+                    'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                    'checksum = "' + "a" * 64 + '"',
                     replacement,
                 )
                 self.check(False)
@@ -132,7 +139,7 @@ class RemoteBuildGuardTests(unittest.TestCase):
     """Check build selections using a harmless remote-execution stub."""
 
     def setUp(self):
-        """Point a private copy of the wrapper at a stub and a temporary quiet window."""
+        """Use a private wrapper, stub and temporary quiet window."""
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -235,7 +242,13 @@ class RemoteBuildGuardTests(unittest.TestCase):
         cargo = ("test", "--lib", "--", "one test")
         for overlay in (
             (),
-            ("--base", "HEAD", "--clean-overlay", "--no-overlay", "--source-content-receipt"),
+            (
+                "--base",
+                "HEAD",
+                "--clean-overlay",
+                "--no-overlay",
+                "--source-content-receipt",
+            ),
             ("--overlay-path", "file with spaces"),
         ):
             with self.subTest(overlay=overlay):
@@ -247,7 +260,7 @@ class RemoteBuildGuardTests(unittest.TestCase):
                 )
 
     def test_quiet_window_guard_remains_present(self):
-        """Allow focused library tests and reject binary builds during a quiet window."""
+        """Only focused library tests can run during a quiet window."""
         self.sentinel.touch()
         result = self.run_guard("build", "--bin", "mairc")
         self.assertEqual(result.returncode, 2)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check reviewed workspace dependencies and bundled database choices against Cargo.lock."""
+"""Check reviewed dependencies and bundled SQLite against Cargo.lock."""
 
 import re
 import tomllib
@@ -9,22 +9,32 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = frozenset(
     """
     axum futures-util hex hostname hyper hyper-util libc rand reqwest rusqlite rustls
-    serde serde_json sha2 subtle time tokio tokio-stream tokio-util unicode-general-category
-    url windows-sys
+    serde serde_json sha2 subtle time tokio tokio-stream tokio-util
+    unicode-general-category url windows-sys
 """.split()
 )
 NET_RUNTIME = frozenset(
     """
-    async-socks5 data-encoding futures-util hex iroh libc libp2p libp2p-core libp2p-identity libp2p-noise libp2p-yamux
-    multistream-select rand_core rustix serde serde_json tokio tokio-util windows-sys x25519-dalek yamux
+    async-socks5 data-encoding futures-util hex iroh libc libp2p libp2p-core
+    libp2p-identity libp2p-noise libp2p-yamux multistream-select rand_core
+    rustix serde serde_json tokio tokio-util windows-sys x25519-dalek yamux
 """.split()
 )
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 TRANSPORT_FEATURES = {
-    "iroh": {"tls-ring"},
-    "libp2p": {
-        "dcutr", "ed25519", "kad", "macros", "noise", "relay", "tcp", "tokio", "yamux",
+    ("dependencies", "iroh"): {"tls-ring"},
+    ("dependencies", "libp2p"): {
+        "dcutr",
+        "ed25519",
+        "kad",
+        "macros",
+        "noise",
+        "relay",
+        "tcp",
+        "tokio",
+        "yamux",
     },
+    ("dev-dependencies", "iroh-relay"): {"server", "test-utils"},
 }
 
 
@@ -68,21 +78,21 @@ def main():
     )
     if net.get("package", {}).get("name") != "mairc-net":
         raise SystemExit("review the network package change")
-    for name, features in TRANSPORT_FEATURES.items():
-        spec = net.get("dependencies", {}).get(name)
+    for (section, name), features in TRANSPORT_FEATURES.items():
+        spec = net.get(section, {}).get(name)
         if (
             not isinstance(spec, dict)
             or spec.get("default-features") is not False
             or set(spec.get("features", [])) != features
             or any(
-                name in target.get("dependencies", {})
+                name in target.get(section, {})
                 for target in net.get("target", {}).values()
             )
         ):
             raise SystemExit(f"review the network features for {name}")
     for package, expected, dev in (
         (manifest, RUNTIME, {"rusqlite", "tempfile"}),
-        (net, NET_RUNTIME, {"tempfile", "tokio"}),
+        (net, NET_RUNTIME, {"iroh-relay", "tempfile", "tokio"}),
     ):
         runtime = dependency_names(package, "dependencies")
         if runtime != expected:

@@ -288,3 +288,117 @@ async fn direct_quic_delivers_both_halves_only_for_the_expected_endpoint() {
     }
     tokio::join!(left.close(), right.close());
 }
+
+#[tokio::test]
+async fn private_official_v3_relay_carries_a_pinned_dm_without_peer_udp() {
+    use crate::{
+        dm,
+        transport::{self, Role},
+    };
+    use iroh::tls::CaTlsConfig;
+    use iroh_relay::server::{
+        CertConfig, RelayConfig as RelayServerConfig, RelayUrls, Server, ServerConfig, TlsConfig,
+        testing::self_signed_tls_certs_and_config,
+    };
+    use std::net::Ipv4Addr;
+    use tokio::sync::oneshot;
+
+    // Both listeners are ephemeral loopback sockets. The generated certificate
+    // is trusted only by these two clients for the lifetime of this test.
+    let (certs, server_config) = self_signed_tls_certs_and_config();
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let tls =
+        TlsConfig::from_https_listener(listener, CertConfig::Manual { server_config }).unwrap();
+    let url: RelayUrl = format!("https://{}/", tls.https_bind_addr).parse().unwrap();
+    let mut relay = RelayServerConfig::new((Ipv4Addr::LOCALHOST, 0));
+    relay.tls = Some(tls);
+    relay.relay_urls = Some(RelayUrls::new([url.clone()]).unwrap());
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    let server = Server::spawn(config).await.unwrap();
+    let a = SecretKey::generate();
+    let b = SecretKey::generate();
+    let noise_a = Keypair::generate_ed25519();
+    let noise_b = Keypair::generate_ed25519();
+    let pin_a = noise_a.public().to_peer_id();
+    let pin_b = noise_b.public().to_peer_id();
+    let make = |own: &SecretKey, other: &SecretKey, pin: PeerId| {
+        let mut cfg = fixture();
+        cfg.endpoint_id = own.public();
+        cfg.allow_direct = false;
+        cfg.bind = None;
+        cfg.relay = Some(url.as_str().to_string());
+        cfg.peers[0].pair.peer_id = pin;
+        cfg.peers[0].direct = None;
+        cfg.peers[0].endpoint_id = other.public();
+        cfg
+    };
+    let caller = make(&a, &b, pin_b);
+    let receiver = make(&b, &a, pin_a);
+    caller.validate(pin_a).unwrap();
+    receiver.validate(pin_b).unwrap();
+    let build = |cfg: &Config, secret: SecretKey| {
+        cfg.builder(secret, Some(&url))
+            .unwrap()
+            .ca_tls_config(CaTlsConfig::custom_roots(certs.clone()))
+    };
+    let a = build(&caller, a).bind().await.unwrap();
+    let b = build(&receiver, b).bind().await.unwrap();
+    timeout(Duration::from_secs(30), async {
+        tokio::join!(a.online(), b.online());
+    })
+    .await
+    .expect("both local HTTPS connections ready");
+    for ep in [&a, &b] {
+        assert!(ep.bound_sockets().is_empty());
+        assert!(ep.addr().ip_addrs().next().is_none());
+        assert!(ep.address_lookup().unwrap().is_empty());
+    }
+    let addr = EndpointAddr::new(b.id()).with_relay_url(url.clone());
+    let (reply, opened) = oneshot::channel();
+    let (tx, mut rx) = mpsc::channel(1);
+    let source = dial(a.clone(), addr, Dial { peer: pin_b, reply });
+    let destination = async {
+        let attempt = b.accept().await.unwrap();
+        let expected = receiver
+            .source(&attempt.remote_addr(), Some(&url))
+            .expect("approved relay ID and peer");
+        accept(attempt, expected.endpoint_id, pin_a, tx).await
+    };
+    let client = async {
+        let socket = opened.await.expect("opened authenticated QUIC");
+        let (_, conn) = transport::pinned(socket, &noise_a, Role::Dial, |id| id == pin_b)
+            .await
+            .unwrap();
+        let stream = dm::prepare(conn).await.unwrap();
+        let answer = stream
+            .exchange(|protocol, mut s| async move {
+                assert_eq!(protocol, "/mairc/federation/dm/1");
+                dm::write(&mut s, &[0xab; 8192]).await?;
+                dm::read(&mut s).await
+            })
+            .await
+            .unwrap();
+        assert_eq!(answer, vec![0xcd; 8192]);
+    };
+    let receiver = async {
+        let socket = rx.recv().await.unwrap().socket;
+        let (_, conn) = transport::pinned(socket, &noise_b, Role::Accept, |id| id == pin_a)
+            .await
+            .unwrap();
+        dm::transaction(conn, Role::Accept, |protocol, mut s| async move {
+            assert_eq!(protocol, "/mairc/federation/dm/1");
+            assert_eq!(dm::read(&mut s).await?, vec![0xab; 8192]);
+            dm::write(&mut s, &[0xcd; 8192]).await
+        })
+        .await
+        .unwrap();
+    };
+    timeout(Duration::from_secs(45), async {
+        tokio::join!(source, destination, client, receiver);
+    })
+    .await
+    .unwrap();
+    tokio::join!(a.close(), b.close());
+    server.shutdown().await.unwrap();
+}

@@ -60,9 +60,9 @@ native host. User service adoption remains subject to separate platform testing.
 
 ## Optional transport review
 
-Compared with `5ce76f3`, the expanded lockfile has 519 packages, including
-248 new name and version combinations. The highest declared minimum Rust
-version among those additions is 1.95. Seventy-four additions omit it.
+Compared with `5ce76f3`, the expanded lockfile has 555 packages, including
+284 new name and version combinations. The highest declared minimum Rust
+version among those additions is 1.95. Eighty-one additions omit it.
 The root executable keeps its own direct dependency list. The two new
 runtime dependencies belong to `mairc-net`. The dependency guard checks
 the exact features and requires disabling both crates' defaults.
@@ -77,6 +77,10 @@ the exact features and requires disabling both crates' defaults.
   C compiler also builds ring. The AWS-LC and WebAssembly link declarations
   in the lockfile do not select AWS-LC or a WebAssembly runtime for the
   packaged native binaries. Review native dependency listings per target.
+- The Iroh relay fixture enables `iroh-relay` 1.7.0 server and test features
+  only as a development dependency. It adds 36 locked packages. Runtime
+  dependency trees on all six native targets and generated release notices
+  were identical with and without that test dependency.
 
 The 31 December 2026 audit reported two maintenance warnings. Iroh's
 `netwatch` uses `chrono` on Windows, and the Linux netlink stack uses
