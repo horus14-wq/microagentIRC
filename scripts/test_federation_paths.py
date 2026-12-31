@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Exercise optional routes with staged daemons, MCP seats and loopback SOCKS."""
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import time
+from pathlib import Path
+from subprocess import PIPE
+
+from parity import check_binary, child_env, quiet_port
+from test_federation_end_to_end import VECTOR, Hub, _host, _init, _Proxy, wait_for
+
+
+async def _operator(net, hub, command, value=None, *, invalid=False):
+    child = await asyncio.create_subprocess_exec(
+        net,
+        command,
+        hub.profile,
+        env=child_env(hub.world.home, hub.world.work),
+        stdin=PIPE,
+        stdout=PIPE,
+        stderr=PIPE,
+    )
+    try:
+        data = None if value is None else json.dumps(value).encode() + b"\n"
+        out, error = await asyncio.wait_for(child.communicate(data), 10)
+        if invalid:
+            assert child.returncode != 0 and not out
+            assert error == b"mairc-net: invalid direct offer\n"
+        else:
+            assert child.returncode == 0 and not error, command
+        return out.decode().strip()
+    finally:
+        if child.returncode is None:
+            child.kill()
+            await child.wait()
+
+
+async def _paths(net, hub, **paths):
+    config = {"version": 1, **paths}
+    assert not await _operator(net, hub, "paths", config)
+    hub.paths = hub.profile / "paths.json"
+    assert hub.paths.stat().st_mode & 0o777 == 0o600
+    assert json.loads(hub.paths.read_bytes()) == config
+
+
+def _drop_receipt(root, net):
+    # Break the receiving stream *after* commit. The supervised receiver will
+    # restart. Its second connection must replay the same durable receipt.
+    wrapper = root / "lose-first-receipt"
+    marker = root / "committed"
+    wrapper.write_text(
+        """#!/usr/bin/python3
+import json, pathlib, subprocess, sys
+marker = pathlib.Path(%r)
+child = subprocess.Popen([%r, *sys.argv[1:]], stdin=subprocess.PIPE)
+try:
+    for line in sys.stdin.buffer:
+        if json.loads(line).get("op") == "reply" and not marker.exists():
+            marker.touch(mode=0o600)
+            break
+        child.stdin.write(line)
+        child.stdin.flush()
+finally:
+    child.stdin.close()
+    child.wait()
+"""
+        % (str(marker), str(net))
+    )
+    wrapper.chmod(0o700)
+    return str(wrapper), marker
+
+
+async def _listening(port):
+    try:
+        _, writer = await asyncio.open_connection("127.0.0.1", port)
+    except ConnectionRefusedError:
+        return False
+    writer.close()
+    await writer.wait_closed()
+    return True
+
+
+async def _delivery(sender, receiver, origin, body, target="Bob@cat"):
+    start = time.monotonic()
+    send = await asyncio.to_thread(sender.ok, "irc_send", {"to": target, "text": body})
+    assert re.fullmatch(r"queued [0-9a-f]{32}", send), send
+    identifier = send.removeprefix(VECTOR["queue_prefix"])
+    expected = VECTOR["accepted"] if receiver else "rejected"
+    await wait_for(
+        lambda: asyncio.to_thread(sender.ok, "irc_dm_status", {"id": identifier}),
+        lambda outcome: outcome == expected,
+        expected,
+    )
+    elapsed = round((time.monotonic() - start) * 1000, 1)
+    if receiver:
+        line = VECTOR["remote_line"].format(
+            sender="Alice", hub=origin.hub["handle"], body=body
+        )
+        assert (await receiver.hook("bob")).count(line) == 1
+        assert not await receiver.hook("bob")
+    print(f"{body} {expected} in {elapsed} ms")
+
+
+async def _approve(local, remote, alias, recipient):
+    approved = await local.admin(
+        "approve",
+        hub_id=remote.hub["hub_id"],
+        alias=alias,
+        handle=remote.hub["handle"],
+        peer_id=remote.peer,
+        onion=_host(remote.name) + ":4278",
+        auth_public_key="A" * 52,
+        recipients=[recipient],
+    )
+    return {**approved, "peer_id": remote.peer}
+
+
+async def _direct(root, net, a, b, ab, ba, proxy, port):
+    offer = json.loads(
+        await _operator(
+            net,
+            b,
+            "direct-offer",
+            dict(
+                hub_id=b.hub["hub_id"],
+                recipient_peer=a.peer,
+                address=f"127.0.0.1:{port}",
+                lifetime_secs=600,
+            ),
+        )
+    )
+    await _paths(net, a, direct={"peers": [dict(pair=ab, accept=False, offer=offer)]})
+    before = a.paths.read_bytes()
+    changed = {**offer, "consent": {**offer["consent"], "address": "127.0.0.1:1"}}
+    await _operator(
+        net,
+        a,
+        "paths",
+        dict(version=1, direct={"peers": [dict(pair=ab, accept=False, offer=changed)]}),
+        invalid=True,
+    )
+    assert a.paths.read_bytes() == before
+    await _paths(
+        net,
+        b,
+        direct={"listen": f"127.0.0.1:{port}", "peers": [dict(pair=ba, accept=True)]},
+    )
+
+    # A private file on disk alone must never start a listener.
+    b.paths = None
+    await asyncio.gather(a.start(), b.start())
+    alice = await a.agent("alice", "Alice")
+    await b.agent("bob", "Bob")
+    await _delivery(alice, b, a, "no listener opt-in")
+    assert proxy.seen == [_host("b")] and not await _listening(port)
+    proxy.seen.clear()
+    await b.stop()
+    b.paths = b.profile / "paths.json"
+    await b.start()
+    await wait_for(lambda: _listening(port), bool, "direct listener")
+    await b.agent("bob", "Bob")
+    for label in ("first direct", "second direct"):
+        await _delivery(alice, b, a, label)
+    await _delivery(alice, None, a, "recipient denied", "Carol@cat")
+    assert not proxy.seen
+
+    await b.stop()
+    b.net, marker = _drop_receipt(root, net)
+    await b.start()
+    await wait_for(lambda: _listening(port), bool, "restarted direct listener")
+    await b.agent("bob", "Bob")
+    await _delivery(alice, b, a, "lost direct receipt")
+    assert marker.is_file() and proxy.seen == [_host("b")]
+    b.net = net
+    proxy.seen.clear()
+
+    # Keep the listener, discard any sender cooldown, then change just the
+    # local pairing generation. A stale file must not authorize a new pair.
+    await a.stop()
+    await a.start()
+    alice = await a.agent("alice", "Alice")
+    await wait_for(lambda: _listening(port), bool, "recovered direct listener")
+    await _delivery(alice, b, a, "recovered direct")
+    assert not proxy.seen
+    proxy.targets[_host("c")] = b.listen
+    moved = await a.admin("move", hub_id=b.hub["hub_id"], onion=_host("c") + ":4278")
+    assert moved["generation"] > ab["generation"]
+    ab["generation"] = moved["generation"]
+    await _delivery(alice, b, a, "stale direct approval")
+    assert proxy.seen == [_host("c")]
+    proxy.seen.clear()
+    await asyncio.gather(a.stop(), b.stop())
+
+
+async def _quic(net, a, b, ab, ba, proxy):
+    ids = await asyncio.gather(*(_operator(net, h, "iroh-init") for h in (a, b)))
+    with (
+        socket.socket(type=socket.SOCK_DGRAM) as left,
+        socket.socket(type=socket.SOCK_DGRAM) as right,
+    ):
+        for udp in (left, right):
+            udp.bind(("127.0.0.1", 0))
+        addrs = [f"127.0.0.1:{udp.getsockname()[1]}" for udp in (left, right)]
+    for i, (hub, pair) in enumerate(((a, ab), (b, ba))):
+        await _paths(
+            net,
+            hub,
+            iroh=dict(
+                endpoint_id=ids[i],
+                allow_direct=True,
+                bind=addrs[i],
+                peers=[dict(pair=pair, endpoint_id=ids[1 - i], direct=addrs[1 - i])],
+            ),
+        )
+    await b.start()
+    await b.agent("bob", "Bob")
+    await a.start()
+    alice = await a.agent("alice", "Alice")
+    await _delivery(alice, b, a, "pinned QUIC")
+    assert not proxy.seen
+    await a.stop()
+    await _paths(net, a)
+    await a.start()
+    alice = await a.agent("alice", "Alice")
+    await _delivery(alice, b, a, "withdrawn QUIC")
+    assert proxy.seen == [_host("c")]
+    await a.admin("revoke", hub_id=b.hub["hub_id"])
+    text, failed = await asyncio.to_thread(
+        alice.call, "irc_send", {"to": "Bob@cat", "text": "revoked"}
+    )
+    assert failed and text == "unknown hub"
+
+
+async def scenario(root, mairc, maircd, net):
+    """Check the active pair intersection and a lost receipt across route changes."""
+    proxy = _Proxy()
+    server = await asyncio.start_server(proxy.forward, "127.0.0.1", 0)
+    address = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    ports = set()
+    while len(ports) < 3:
+        ports.add(quiet_port())
+    hubs = [Hub(root, name, mairc, maircd, net, address, ports.pop()) for name in "ab"]
+    a, b = hubs
+    try:
+        async with server:
+            for h, display in zip(hubs, ("FrogHub", "CatHub"), strict=True):
+                h.peer = await _init(net, h.profile)
+                proxy.targets[_host(h.name)] = h.listen
+                await h.start()
+                h.hub = await h.admin("initialize", display=display)
+            ab = await _approve(a, b, "cat", "Alice")
+            ba = await _approve(b, a, "frog", "Bob")
+            await asyncio.gather(a.stop(), b.stop())
+            await _direct(root, net, a, b, ab, ba, proxy, ports.pop())
+            await _quic(net, a, b, ab, ba, proxy)
+    finally:
+        await asyncio.gather(a.stop(), b.stop())
+
+
+def main():
+    """Require staged binaries and contain every profile inside one temporary root."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("mairc", "maircd", "mairc-net"):
+        parser.add_argument("--" + option, required=True)
+    args = parser.parse_args()
+    if os.name != "posix":
+        raise SystemExit("requires a Unix administrative socket")
+    binaries = [
+        check_binary(value, "--" + name.replace("_", "-"))
+        for name, value in vars(args).items()
+    ]
+    base = "/private/tmp" if sys.platform == "darwin" else None
+    with tempfile.TemporaryDirectory(prefix="mairc-paths-", dir=base) as temp:
+        root = Path(temp).resolve()
+        previous = tempfile.tempdir
+        tempfile.tempdir = str(root)
+        try:
+            asyncio.run(asyncio.wait_for(scenario(root, *binaries), 150))
+        finally:
+            tempfile.tempdir = previous
+    print("optional path process checks passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -23,6 +23,41 @@ pub(crate) fn load(profile: &Path) -> Result<Keypair, &'static str> {
     platform::load(profile)
 }
 
+/// Maximum operator path configuration in bytes, including JSON whitespace.
+pub(crate) const PATHS_LIMIT: usize = 64 * 1024;
+const PATHS_NAME: &str = "paths.json";
+const BAD_PATHS: &str = "invalid or inaccessible path configuration";
+
+/// Read a bounded private file with the same ownership and link checks as a key.
+pub(crate) fn load_paths(path: &Path) -> Result<Vec<u8>, &'static str> {
+    if !path.is_absolute() {
+        return Err(BAD_PATHS);
+    }
+    let parent = path.parent().ok_or(BAD_PATHS)?;
+    let name = path.file_name().and_then(|s| s.to_str()).ok_or(BAD_PATHS)?;
+    #[cfg(unix)]
+    let result = platform::read_private(parent, name, PATHS_LIMIT);
+    #[cfg(windows)]
+    let result = crate::windows_store::read(parent, name, PATHS_LIMIT);
+    #[cfg(not(any(unix, windows)))]
+    let result = Err(BAD_PATHS);
+    result.map_err(|_| BAD_PATHS)
+}
+
+/// Atomically publish validated routes in an existing private identity profile.
+pub(crate) fn store_paths(profile: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() > PATHS_LIMIT {
+        return Err(BAD_PATHS);
+    }
+    #[cfg(unix)]
+    let result = platform::store_paths(profile, bytes);
+    #[cfg(windows)]
+    let result = crate::windows_store::replace(profile, PATHS_NAME, bytes);
+    #[cfg(not(any(unix, windows)))]
+    let result = Err(BAD_PATHS);
+    result.map_err(|_| BAD_PATHS)
+}
+
 /// Publish complete files inside a verified, exclusively controlled Unix profile.
 #[cfg(unix)]
 pub(crate) mod private_file {
@@ -165,9 +200,13 @@ pub(crate) mod private_file {
 
     /// Replace only an approval after the caller locks and verifies its previous contents.
     pub(crate) fn replace_approval(dir: &File, bytes: &[u8]) -> Result<(), &'static str> {
+        replace(dir, "approval.json", bytes)
+    }
+
+    pub(super) fn replace(dir: &File, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         let mut stage = Stage::prepare(dir, bytes)?;
         stage.check_private()?;
-        renameat(dir, stage.name.as_str(), dir, "approval.json").map_err(|_| ERROR)?;
+        renameat(dir, stage.name.as_str(), dir, name).map_err(|_| ERROR)?;
         stage.name.clear();
         dir.sync_all().map_err(|_| ERROR)
     }
@@ -283,37 +322,55 @@ mod platform {
         Ok(dir)
     }
 
-    fn check_key_file(file: &File) -> Result<(), &'static str> {
-        let meta = file.metadata().map_err(|_| ERROR)?;
-        if !meta.is_file()
-            || meta.mode() & 0o7777 != 0o600
-            || meta.uid() != geteuid().as_raw()
-            || meta.nlink() != 1
-            || meta.len() > KEY_LIMIT
-        {
-            return Err(ERROR);
-        }
-        Ok(())
-    }
-
-    fn read_key(dir: &File) -> Result<Keypair, &'static str> {
+    fn read_file(dir: &File, name: &str, limit: u64) -> Result<Vec<u8>, &'static str> {
         let file = File::from(
             openat(
                 dir,
-                KEY_NAME,
+                name,
                 OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
                 Mode::empty(),
             )
             .map_err(|_| ERROR)?,
         );
-        check_key_file(&file)?;
-        let mut bytes = Vec::new();
-        file.take(KEY_LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| ERROR)?;
-        if bytes.len() as u64 > KEY_LIMIT {
+        let meta = file.metadata().map_err(|_| ERROR)?;
+        if !meta.is_file()
+            || meta.mode() & 0o7777 != 0o600
+            || meta.uid() != geteuid().as_raw()
+            || meta.nlink() != 1
+            || meta.len() > limit
+        {
             return Err(ERROR);
         }
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ERROR)?;
+        if bytes.len() as u64 > limit {
+            return Err(ERROR);
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn read_private(
+        profile: &Path,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>, &'static str> {
+        read_file(&open_profile(profile, false)?, name, limit as u64)
+    }
+
+    pub(super) fn store_paths(profile: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+        use rustix::fs::{FlockOperation, flock};
+        let dir = open_profile(profile, false)?;
+        flock(&dir, FlockOperation::NonBlockingLockExclusive).map_err(|_| ERROR)?;
+        if !private_file::absent(&dir, super::PATHS_NAME)? {
+            read_file(&dir, super::PATHS_NAME, super::PATHS_LIMIT as u64)?;
+        }
+        private_file::replace(&dir, super::PATHS_NAME, bytes)
+    }
+
+    fn read_key(dir: &File) -> Result<Keypair, &'static str> {
+        let bytes = read_file(dir, KEY_NAME, KEY_LIMIT)?;
         let key = Keypair::from_protobuf_encoding(&bytes).map_err(|_| ERROR)?;
         if key.key_type() != KeyType::Ed25519 {
             return Err(ERROR);

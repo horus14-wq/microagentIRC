@@ -44,7 +44,12 @@ maircd --admin-socket "$OPDIR/control" --admin-credential-file "$OPDIR/key" \
   --net-listen "$LOOPBACK_TARGET" --net-socks "$LOOPBACK_SOCKS"
 ```
 
-For administrative work without networking, omit all four network flags. The
+This command keeps the hub on Tor. After bilateral approval you can
+[configure an optional path](optional-paths.md) for a specific peer.
+The [private contact directory](private-directory.md) runs as a separate
+operator process and never edits the pair registry.
+
+For administrative work without networking, omit all network flags. The
 operator submits a single JSON object on stdin. This example initializes a
 stable hub identity. An identical retry returns the stored identity.
 

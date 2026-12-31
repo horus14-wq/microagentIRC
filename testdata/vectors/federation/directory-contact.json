@@ -1,0 +1,20 @@
+{
+  "group": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pins": {
+    "00000000000000000000000000000001": "12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5",
+    "00000000000000000000000000000002": "12D3KooWJWoaqZhDaoEFshF7Rh1bpY9ohihFhzcW6d69Lr2NASuq",
+    "00000000000000000000000000000003": "12D3KooWRndVhVZPCiQwHBBBdg769GyrPUW13zxwqQyf9r3ANaba"
+  },
+  "scope": "d146f3b3a57faa7f7a403ab5a8569475a7c2e1b745fef068bad1b55378d648be",
+  "value": {
+    "contact": {
+      "hub_id": "00000000000000000000000000000001",
+      "onion": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.onion:9451",
+      "peer_id": "12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5",
+      "issued_ms": 100,
+      "expires_ms": 60100
+    },
+    "signature": "1585258f3322475631c114ec1b7dc283f07d5942e9b91103c30cb123d27b8605cea6faf27db7a1cfa467f01e2e4050ef291547dda384673d2f54c042bc5e3903"
+  },
+  "value_sha256": "64609cea202b1bd81cdcb0f49eaa47e6ee9de0179feaf48b8e422fe7919654a1"
+}

@@ -11,7 +11,9 @@ use libp2p_core::upgrade::{InboundConnectionUpgrade, OutboundConnectionUpgrade, 
 use libp2p_identity::{Keypair, PeerId};
 use multistream_select::{Negotiated, Version, dialer_select_proto, listener_select_proto};
 use tokio::net::TcpStream;
-use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
+use tokio_util::compat::TokioAsyncReadCompatExt;
+
+use crate::paths::Socket;
 
 /// Which side initiates multistream selection on this connection or stream.
 #[derive(Clone, Copy)]
@@ -102,7 +104,13 @@ pub(crate) async fn negotiate<T: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-type Secure = libp2p_noise::Output<Negotiated<Compat<TcpStream>>>;
+/// Adapt a TCP stream to the same byte interface as a live circuit or QUIC stream.
+pub(crate) fn tcp(socket: TcpStream) -> Result<Socket, &'static str> {
+    socket.set_nodelay(true).map_err(|_| "transport")?;
+    Ok(Box::new(socket.compat()))
+}
+
+type Secure = libp2p_noise::Output<Negotiated<Socket>>;
 
 /// A connection returned only after Noise authenticated the pinned peer.
 pub(crate) type Connection = libp2p_yamux::Muxer<Negotiated<Secure>>;
@@ -114,19 +122,22 @@ pub(crate) async fn authenticate(
     expected: PeerId,
     role: Role,
 ) -> Result<Connection, &'static str> {
-    let (_, connection) = pinned(socket, key, role, |peer| peer == expected).await?;
+    let (_, connection) = pinned(Box::new(socket.compat()), key, role, |peer| {
+        peer == expected
+    })
+    .await?;
     Ok(connection)
 }
 
 /// Check an authenticated identity against the current registry before allowing Yamux.
 pub(crate) async fn pinned(
-    socket: TcpStream,
+    socket: Socket,
     key: &Keypair,
     role: Role,
     approved: impl FnOnce(PeerId) -> bool,
 ) -> Result<(PeerId, Connection), &'static str> {
     let noise = libp2p_noise::Config::new(key).map_err(|_| "Noise setup failed")?;
-    let (protocol, socket) = negotiate(socket.compat(), role, noise.protocol_info())
+    let (protocol, socket) = negotiate(socket, role, noise.protocol_info())
         .await
         .map_err(|_| "Noise negotiation failed")?;
     let (peer, secure) = match role {

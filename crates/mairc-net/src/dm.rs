@@ -77,8 +77,36 @@ where
     transaction_with_versions(connection, role, VERSIONS, operation).await
 }
 
+/// A pinned, negotiated stream awaiting the daemon's authorization to send.
+/// No DM bytes have been requested or committed for this attempt yet.
+pub(crate) struct Prepared {
+    connection: Connection,
+    protocol: &'static str,
+    stream: Stream,
+}
+
+impl Prepared {
+    /// Use exactly one authorized payload and complete its acknowledgment.
+    pub(crate) async fn exchange<T, F>(
+        mut self,
+        operation: impl FnOnce(&'static str, Stream) -> F,
+    ) -> Result<T, &'static str>
+    where
+        F: Future<Output = Result<T, &'static str>>,
+    {
+        let result = drive(&mut self.connection, operation(self.protocol, self.stream)).await?;
+        self.connection.close().await.map_err(|_| FAILED)?;
+        Ok(result)
+    }
+}
+
+/// Finish negotiation before committing an optional route to a DM attempt.
+pub(crate) async fn prepare(connection: Connection) -> Result<Prepared, &'static str> {
+    prepare_with_versions(connection, Role::Dial, VERSIONS).await
+}
+
 async fn transaction_with_versions<T, F>(
-    mut connection: Connection,
+    connection: Connection,
     role: Role,
     versions: &[&'static str],
     operation: impl FnOnce(&'static str, Stream) -> F,
@@ -86,19 +114,29 @@ async fn transaction_with_versions<T, F>(
 where
     F: Future<Output = Result<T, &'static str>>,
 {
+    prepare_with_versions(connection, role, versions)
+        .await?
+        .exchange(operation)
+        .await
+}
+
+async fn prepare_with_versions(
+    mut connection: Connection,
+    role: Role,
+    versions: &[&'static str],
+) -> Result<Prepared, &'static str> {
     let mut stream = poll_fn(|cx| match role {
         Role::Dial => connection.poll_outbound_unpin(cx),
         Role::Accept => connection.poll_inbound_unpin(cx),
     })
     .await
     .map_err(|_| FAILED)?;
-    let result = drive(&mut connection, async {
-        let protocol = select(&mut stream, role, versions).await?;
-        operation(protocol, stream).await
+    let protocol = drive(&mut connection, select(&mut stream, role, versions)).await?;
+    Ok(Prepared {
+        connection,
+        protocol,
+        stream,
     })
-    .await?;
-    connection.close().await.map_err(|_| FAILED)?;
-    Ok(result)
 }
 
 /// Application payload ceiling, excluding the u32 length prefix.

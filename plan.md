@@ -176,12 +176,21 @@ The following describes the intended deployment. It does not change the existing
   with an existing hub key. The subject names one introducer and one recipient.
   They exchange the card on trusted private channels and verify the full hub ID
   and Peer ID independently. Only the existing pairing controls grant access.
+- A paired hub can explicitly select a [direct Noise connection](docs/federation/optional-paths.md),
+  a [live Circuit Relay v2 connection](docs/federation/relay.md) with optional
+  DCUtR, or [pinned Iroh QUIC](docs/federation/iroh.md). Each choice belongs
+  to one approval generation. Tor remains the default and fallback. All paths
+  check the paired Noise identity and use the same message and receipt rules.
+  Spokes keep their existing transport.
+- A separately launched [private Kademlia directory](docs/federation/private-directory.md)
+  lets an explicit membership group exchange signed, expiring onion contacts.
+  Each operator must still approve pairings and address changes independently.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
 encryption to a hub is in scope, above), TLS inside the daemon, accounts or passwords, message search,
-read receipts shown to senders, long-term archives, replicated rooms, direct internet dialing,
-third-party relays, DHTs and automatic peer discovery.
+read receipts shown to senders, long-term archives, replicated rooms, unapproved direct dialing,
+relay mailboxes, public DHTs and automatic peer discovery.
 
 ## 2. How it fits together
 

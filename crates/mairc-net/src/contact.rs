@@ -50,7 +50,8 @@ struct Card {
     signature: String,
 }
 
-fn peer(value: &str) -> Result<PeerId, &'static str> {
+/// Parse a canonical libp2p peer pin without accepting alternate encodings.
+pub(crate) fn peer(value: &str) -> Result<PeerId, &'static str> {
     value
         .parse::<PeerId>()
         .ok()
@@ -58,14 +59,16 @@ fn peer(value: &str) -> Result<PeerId, &'static str> {
         .ok_or(INVALID)
 }
 
-fn lowercase_hex(value: &str, len: usize) -> bool {
+/// Check an exact number of lowercase hexadecimal characters.
+pub(crate) fn lowercase_hex(value: &str, len: usize) -> bool {
     value.len() == len
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-fn onion(value: &str) -> bool {
+/// Check the public shape of an onion endpoint and its canonical decimal port.
+pub(crate) fn onion(value: &str) -> bool {
     value.rsplit_once(':').is_some_and(|(host, port)| {
         port.parse::<u16>()
             .is_ok_and(|n| n.to_string() == port && crate::transport::valid_endpoint(host, n))

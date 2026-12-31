@@ -13,8 +13,12 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 futures-util = { version = "0.3", default-features = false, features = ["io"] }
 hex = "0.4"
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring"] }
+libp2p = { version = "0.57.1", default-features = false, features = [
+  "dcutr", "ed25519", "kad", "macros", "noise", "relay", "tcp", "tokio", "yamux",
+] }
 libp2p-core = "0.44"
-libp2p-identity = { version = "0.3", features = ["ed25519", "peerid", "rand"] }
+libp2p-identity = { version = "0.3", features = ["ed25519", "peerid", "rand", "serde"] }
 libp2p-noise = "0.47"
 libp2p-yamux = "0.48"
 multistream-select = "0.14"

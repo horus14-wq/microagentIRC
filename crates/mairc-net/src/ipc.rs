@@ -1,7 +1,7 @@
 //! Supervised hub transport. The daemon owns both inherited pipes and all policy.
 //! No network request can supply a local route, job id, or stream binding.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::rc::Rc;
@@ -16,8 +16,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::paths::{Admission, Router, Socket, Target};
 use crate::transport::{self, Role};
 use crate::{dm, spoke_transport};
 
@@ -28,6 +29,7 @@ const CAP: usize = 32;
 const HANDSHAKES: usize = 8;
 const IO: Duration = Duration::from_secs(5);
 const LEASE: Duration = Duration::from_secs(30);
+const ALTERNATE_OPEN: Duration = Duration::from_secs(12);
 type Outcome<T> = Result<T, &'static str>;
 
 #[derive(Deserialize)]
@@ -99,6 +101,19 @@ struct Pair {
     host: String,
     port: u16,
     slots: Arc<Semaphore>,
+    tor_until: Cell<Option<Instant>>,
+}
+
+// A daemon cancellation can beat the lease timer after a lost receipt. Make
+// both exits prefer Tor on the next authorized attempt for this generation.
+struct PendingReceipt<'a>(Option<&'a Pair>);
+
+impl Drop for PendingReceipt<'_> {
+    fn drop(&mut self) {
+        if let Some(pair) = self.0 {
+            pair.tor_until.set(Some(Instant::now() + crate::LIMIT));
+        }
+    }
 }
 
 impl Pair {
@@ -120,7 +135,15 @@ impl Pair {
             route,
             pin,
             slots: Arc::new(Semaphore::new(4)),
+            tor_until: Cell::new(None),
         })
+    }
+
+    async fn alternative(&self, target: Target, key: &Keypair) -> Outcome<dm::Prepared> {
+        let socket = target.connect(self.pin).await?;
+        let (_, connection) =
+            transport::pinned(socket, key, Role::Dial, |id| id == self.pin).await?;
+        dm::prepare(connection).await
     }
 }
 
@@ -215,6 +238,7 @@ impl Job {
 struct Hub {
     key: Rc<Keypair>,
     proxy: SocketAddr,
+    paths: Option<Router>,
     pairs: Vec<Rc<Pair>>,
     grants: Vec<Rc<Grant>>,
     jobs: Vec<Job>,
@@ -315,6 +339,15 @@ impl Hub {
                         .is_some_and(|pair| pairs.iter().any(|p| Rc::ptr_eq(pair, p)))
             });
         }
+        if let Some(paths) = &mut self.paths {
+            paths.replace(&self.key, |approval| {
+                pairs.iter().any(|pair| {
+                    pair.pin == approval.peer_id
+                        && pair.route.hub == approval.hub_id
+                        && pair.route.generation == approval.generation
+                })
+            });
+        }
         self.pairs = pairs;
         Ok(())
     }
@@ -339,6 +372,7 @@ impl Hub {
         };
         let key = self.key.clone();
         let proxy = self.proxy;
+        let target = self.paths.as_ref().and_then(|paths| paths.target(pair.pin));
         let binding = Binding::default();
         let _ = binding.pair.set(pair.clone());
         let notice = binding.notice.clone();
@@ -346,20 +380,40 @@ impl Hub {
         let job_id = id.clone();
         let work = Box::pin(async move {
             let _slot = slot;
-            let connection = timeout(crate::LIMIT, async {
+            let deadline = Instant::now() + crate::LIMIT;
+            let route = &pair.route;
+            let send = |version: &'static str, mut stream: libp2p_yamux::Stream| async move {
+                notice.replace(Some(json!({"op":"opened","version":version,"id":job_id,
+                    "hub":route.hub,"generation":route.generation,"peer":route.peer})));
+                let bytes = rx.await.map_err(|_| FAILED)?;
+                dm::write(&mut stream, &bytes).await?;
+                dm::read(&mut stream).await
+            };
+
+            // Until negotiation completes there is no body, so we can fall
+            // back in this opening without claiming a second attempt. Once
+            // opened, only the SQLite owner may authorize a retry.
+            if let Some(target) = target
+                && pair.tor_until.get().is_none_or(|end| Instant::now() >= end)
+                && let Ok(Ok(path)) = timeout(ALTERNATE_OPEN, pair.alternative(target, &key)).await
+            {
+                let mut pending = PendingReceipt(Some(&pair));
+                let reply = timeout(LEASE, path.exchange(send))
+                    .await
+                    .map_err(|_| "timeout")??;
+                pending.0 = None;
+                return Ok(reply);
+            }
+            let connection = timeout_at(deadline, async {
                 let socket = transport::dial(proxy, &pair.host, pair.port).await?;
                 socket.set_nodelay(true).map_err(|_| "transport")?;
                 transport::authenticate(socket, &key, pair.pin, Role::Dial).await
             })
             .await
             .map_err(|_| "timeout")??;
-            timeout(LEASE, dm::transaction(connection, Role::Dial, |version, mut stream| async move {
-                let r = &pair.route;
-                notice.replace(Some(json!({"op":"opened","version":version,"id":job_id,"hub":r.hub,"generation":r.generation,"peer":r.peer})));
-                let bytes = rx.await.map_err(|_| FAILED)?;
-                dm::write(&mut stream,&bytes).await?;
-                dm::read(&mut stream).await
-            })).await.map_err(|_| "timeout")?
+            timeout(LEASE, dm::transaction(connection, Role::Dial, send))
+                .await
+                .map_err(|_| "timeout")?
         });
         self.jobs.push(Job {
             id: Some(id),
@@ -373,15 +427,24 @@ impl Hub {
     }
 
     fn accept(&mut self, socket: TcpStream) {
+        if let Ok(socket) = transport::tcp(socket) {
+            self.accept_stream(socket, Admission::Tor);
+        }
+    }
+
+    fn accept_stream(&mut self, socket: Socket, admission: Admission) {
         // Only unauthenticated sockets consume the handshake budget. A job
         // must acquire its role's permits before recording a verified pin.
+        // Reserve half the capacity for Tor, including enrolled machines.
+        let tor = matches!(admission, Admission::Tor);
+        let limit = if tor { HANDSHAKES } else { HANDSHAKES / 2 };
         if (self.pairs.is_empty() && self.grants.is_empty())
             || self
                 .jobs
                 .iter()
                 .filter(|j| j.binding.pair.get().is_none() && j.binding.grant.get().is_none())
                 .count()
-                >= HANDSHAKES
+                >= limit
         {
             return;
         }
@@ -394,12 +457,14 @@ impl Hub {
         let task = binding.clone();
         let (tx, rx) = oneshot::channel::<Vec<u8>>();
         let work = Box::pin(async move {
-            socket.set_nodelay(true).map_err(|_| "transport")?;
             let mut slot = None;
             let (peer, connection) = timeout(
                 LEASE,
                 transport::pinned(socket, &key, Role::Accept, |peer| {
-                    if let Some(grant) = grants.iter().find(|g| g.pin == peer) {
+                    if !admission.allows(peer) {
+                        return false;
+                    }
+                    if tor && let Some(grant) = grants.iter().find(|g| g.pin == peer) {
                         let Some(permit) = reserve(&machine_slots, &grant.slot) else {
                             return false;
                         };
@@ -498,6 +563,9 @@ impl Hub {
 
     async fn progress(&mut self) -> Outcome<Option<Value>> {
         poll_fn(|cx| {
+            if let Some(paths) = &mut self.paths {
+                paths.poll_drivers(cx);
+            }
             for (index, job) in self.jobs.iter_mut().enumerate() {
                 if let Poll::Ready(response) = job.work.as_mut().poll(cx) {
                     let done = self.jobs.swap_remove(index);
@@ -520,6 +588,12 @@ impl Hub {
                     }
                     return Poll::Ready(Ok(Some(notice)));
                 }
+            }
+            if let Some(paths) = &mut self.paths
+                && let Poll::Ready((socket, admission)) = paths.poll_accept(cx)
+            {
+                self.accept_stream(socket, admission);
+                return Poll::Ready(Ok(None));
             }
             Poll::Pending
         })
@@ -579,9 +653,14 @@ fn controller_requires_two_real_pipe_ends_and_rejects_files() {
     assert!(!controller_pipe(&tempfile::tempfile().unwrap()));
 }
 
-/// Serve only the inherited controller and a loopback Tor forwarding target.
+/// Serve the inherited controller, Tor forwarding target and approved DM paths.
 /// Controller EOF or a failed write ends supervision and drops all active work.
-pub(crate) async fn serve(key: Keypair, address: SocketAddr, proxy: SocketAddr) -> Outcome<()> {
+pub(crate) async fn serve(
+    key: Keypair,
+    address: SocketAddr,
+    proxy: SocketAddr,
+    paths: Option<Router>,
+) -> Outcome<()> {
     if !pipes() {
         return Err("private pipes required");
     }
@@ -594,6 +673,7 @@ pub(crate) async fn serve(key: Keypair, address: SocketAddr, proxy: SocketAddr) 
     let mut hub = Hub {
         key: Rc::new(key),
         proxy,
+        paths,
         pairs: Vec::new(),
         grants: Vec::new(),
         jobs: Vec::new(),
@@ -629,6 +709,7 @@ mod tests {
         let mut hub = Hub {
             key: Rc::new(Keypair::generate_ed25519()),
             proxy: "127.0.0.1:1".parse().unwrap(),
+            paths: None,
             pairs: vec![],
             grants: vec![],
             jobs: vec![],
@@ -721,6 +802,7 @@ mod tests {
         let mut hub = Hub {
             key,
             proxy: addr,
+            paths: None,
             pairs: vec![],
             grants: vec![],
             jobs: vec![],

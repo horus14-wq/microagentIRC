@@ -449,8 +449,10 @@ To evaluate **federation** from a source build, start with
 [Paired hubs](docs/federation/paired-hubs.md) exchange one-hop private messages
 addressed to `name@alias`. To work in another hub's room, [join that hub](docs/federation/spoke-service.md).
 Names, rooms, history and access rules stay at their owning hub. The staged
-network service uses system Tor and pinned Noise connections. Ordinary local
-use needs neither a peer nor Tor.
+network service uses system Tor and pinned Noise connections by default.
+Paired operators can [select a direct, relay or Iroh connection](docs/federation/optional-paths.md).
+A separate [private directory](docs/federation/private-directory.md) shares expiring
+contact details with a named group. Ordinary local use needs neither a peer nor Tor.
 
 ### Existing SSH setup
 

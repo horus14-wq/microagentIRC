@@ -37,6 +37,7 @@ pub(crate) struct Network {
     profile: PathBuf,
     listen: String,
     socks: String,
+    paths: Option<PathBuf>,
 }
 
 impl Options {
@@ -53,6 +54,7 @@ impl Options {
                         | "--net-profile"
                         | "--net-listen"
                         | "--net-socks"
+                        | "--net-paths"
                 )
                 || chunk[1].is_empty()
                 || values
@@ -76,7 +78,11 @@ impl Options {
         let network = if values.keys().any(|key| key.starts_with("--net-")) {
             let executable = PathBuf::from(get("--net-executable")?);
             let profile = PathBuf::from(get("--net-profile")?);
-            if !executable.is_absolute() || !profile.is_absolute() {
+            let paths = values.get("--net-paths").map(PathBuf::from);
+            if !executable.is_absolute()
+                || !profile.is_absolute()
+                || paths.as_ref().is_some_and(|path| !path.is_absolute())
+            {
                 return Err("maircd paths must be absolute".into());
             }
             Some(Network {
@@ -84,6 +90,7 @@ impl Options {
                 profile,
                 listen: get("--net-listen")?.into(),
                 socks: get("--net-socks")?.into(),
+                paths,
             })
         } else {
             None
@@ -195,6 +202,9 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
         .env_clear()
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    if let Some(file) = &config.paths {
+        command.arg("--paths").arg(file);
+    }
     let mut channel = spawn(command)?;
     let mut tick = time::interval(Duration::from_secs(1));
     let mut pending = Vec::new();
@@ -379,6 +389,34 @@ mod tests {
             "/tmp/b",
         ];
         assert!(Options::parse(&strings(&base)).is_ok());
+        let mut network = strings(&base);
+        network.extend(strings(&[
+            "--net-executable",
+            "/tmp/net",
+            "--net-profile",
+            "/tmp/profile",
+            "--net-listen",
+            "127.0.0.1:0",
+            "--net-socks",
+            "127.0.0.1:9050",
+        ]));
+        assert!(
+            Options::parse(&network)
+                .unwrap()
+                .network
+                .unwrap()
+                .paths
+                .is_none()
+        );
+        network.extend(strings(&["--net-paths", "relative"]));
+        assert!(Options::parse(&network).is_err());
+        *network.last_mut().unwrap() = "/tmp/profile/paths.json".into();
+        assert_eq!(
+            Options::parse(&network).unwrap().network.unwrap().paths,
+            Some(PathBuf::from("/tmp/profile/paths.json"))
+        );
+        network.extend(strings(&["--net-paths", "/tmp/other"]));
+        assert!(Options::parse(&network).is_err());
         assert!(
             Options::parse(&strings(&[
                 "--admin-socket",

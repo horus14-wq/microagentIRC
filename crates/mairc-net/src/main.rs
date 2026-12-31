@@ -1,15 +1,20 @@
-//! Operator proof and supervised pinned stream transport over a system Tor proxy.
+//! Operator tools and supervised pinned streams for mairc federation.
 
 #[path = "../../../src/federation/attempt_clock.rs"]
 mod attempt_clock;
 #[cfg(any(unix, windows))]
 mod buffer;
 mod contact;
+mod direct;
+mod directory;
 mod dm;
 mod identity;
 mod ipc;
+mod iroh_path;
 mod join;
+mod paths;
 mod proof;
+mod relay;
 mod spoke_service;
 mod spoke_transport;
 mod tor_auth;
@@ -67,6 +72,29 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
             output(format_args!("{result}"))
         }
         [command, root] if command == "tor-auth" => tor_auth::run(Path::new(root)),
+        [command, profile] if command == "direct-offer" => output(format_args!(
+            "{}",
+            direct::issue(Path::new(profile), io::stdin().lock())?
+        )),
+        [command, profile] if command == "paths" => {
+            paths::store(Path::new(profile), io::stdin().lock())
+        }
+        [command, profile] if command == "iroh-init" => {
+            output(format_args!("{}", iroh_path::init(Path::new(profile))?))
+        }
+        [command, profile] if matches!(command.as_str(), "relay" | "directory") => {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "runtime unavailable")?;
+            let profile = Path::new(profile);
+            let result = match command.as_str() {
+                "relay" => runtime.block_on(relay::serve(profile)),
+                _ => runtime.block_on(directory::run(profile)),
+            };
+            runtime.shutdown_background();
+            result
+        }
         [command, profile, label] if command == "join-request" => output(format_args!(
             "{}",
             join::request(Path::new(profile), label)?
@@ -93,18 +121,27 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
             };
             output(format_args!("{}", key.public().to_peer_id()))
         }
-        [command, profile, listen, socks] if command == "hub" => {
+        [command, profile, listen, socks, extra @ ..] if command == "hub" => {
             let key = identity::load(Path::new(profile))?;
             let listen = loopback(listen)?;
             let socks = loopback(socks)?;
             if socks.port() == 0 {
                 return Err("invalid SOCKS proxy");
             }
+            let paths = match extra {
+                [] => None,
+                [flag, file] if flag == "--paths" => Some(paths::Router::load(
+                    Path::new(profile),
+                    Path::new(file),
+                    key.public().to_peer_id(),
+                )?),
+                _ => return Err(USAGE),
+            };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|_| "runtime unavailable")?;
-            let result = runtime.block_on(ipc::serve(key, listen, socks));
+            let result = runtime.block_on(ipc::serve(key, listen, socks, paths));
             runtime.shutdown_background();
             result
         }

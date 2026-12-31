@@ -1,0 +1,12 @@
+{
+  "consent": {
+    "version": 1,
+    "hub_id": "abababababababababababababababab",
+    "peer_id": "12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5",
+    "recipient_peer": "12D3KooWRndVhVZPCiQwHBBBdg769GyrPUW13zxwqQyf9r3ANaba",
+    "address": "127.0.0.1:9452",
+    "issued_ms": 100000,
+    "expires_ms": 160000
+  },
+  "signature": "717b6e6be3a4c3aeea306ca9e2f39f402576be3d7a021cdf8848a9946768ecb41610eac695748f7029d978ec563b1a7d9fbde12f0c105fd93dc2024e757b2803"
+}

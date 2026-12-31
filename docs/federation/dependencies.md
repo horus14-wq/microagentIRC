@@ -8,7 +8,7 @@ does not require or start Tor.
 
 | Adapter | Decision and next check |
 | --- | --- |
-| Loopback TCP | Use a numeric loopback listener for Tor forwarding and offline tests. Never dial internet addresses directly. |
+| Loopback TCP | Use a numeric loopback listener for Tor forwarding and offline tests. Additional listeners require explicit operator configuration. |
 | [async-socks5 0.6.0](https://docs.rs/async-socks5/0.6.0/async_socks5/) | Selected after the [two-network result](transport-proof.md#two-network-result-on-29-december-2026). Its domain request preserved the onion name and its response retained Tor’s missing-authorization byte. |
 | [tokio-socks 0.5.3](https://docs.rs/tokio-socks/0.5.3/tokio_socks/) | Its existing-socket API can pass the domain. It maps unknown response codes to a generic error, losing the distinction needed for the authorization test. |
 | Embedded Tor | Outside the approved scope. Operators supply a separate system Tor process on each host. |
@@ -27,8 +27,8 @@ streams. The lockfile includes libp2p-core 0.44.0, libp2p-identity 0.3.1
 0.48.0 and multistream-select 0.14.0. The proof also uses Yamux 0.14.1 directly
 to distinguish a peer closing a completed exchange from an invalid frame or I/O error.
 Tokio owns local sockets and deadlines.
-The compatibility layer adapts Tokio sockets to futures I/O. There is no swarm,
-automatic discovery, DNS transport, relay or direct internet connection.
+The compatibility layer adapts Tokio sockets to futures I/O. The default Tor
+path uses no swarm, automatic discovery, DNS transport or direct internet dialing.
 Unix profile operations use rustix directory handles. The network helper and daemon
 share the locked libc clock_gettime binding on Unix for the receiver-local lease.
 The Windows build uses GetTickCount64 from the existing windows-sys package. For Windows the networking
@@ -57,6 +57,32 @@ Linux musl, macOS and Windows MSVC on amd64 and arm64. Keep the distributed
 notices for all three executables. License checks and cross-target linting do
 not establish OS compatibility. Windows NTFS and named-pipe checks require a
 native host. User service adoption remains subject to separate platform testing.
+
+## Optional transport review
+
+Compared with `5ce76f3`, the expanded lockfile has 519 packages, including
+248 new name and version combinations. The highest declared minimum Rust
+version among those additions is 1.95. Seventy-four additions omit it.
+The root executable keeps its own direct dependency list. The two new
+runtime dependencies belong to `mairc-net`. The dependency guard checks
+the exact features and requires disabling both crates' defaults.
+
+- [libp2p 0.57.1](https://docs.rs/libp2p/0.57.1/libp2p/) provides the
+  authenticated TCP swarm, relay, DCUtR and private Kademlia service. Use
+  explicit Noise identities, Yamux, Tokio and derived behaviours. The
+  existing identity crate also serializes canonical Peer IDs. No public
+  discovery or automatic port mapping is configured.
+- [Iroh 1.7.0](https://docs.rs/iroh/1.7.0/iroh/) uses `tls-ring`. The
+  operator selects the relay and direct transport policy. The existing
+  C compiler also builds ring. The AWS-LC and WebAssembly link declarations
+  in the lockfile do not select AWS-LC or a WebAssembly runtime for the
+  packaged native binaries. Review native dependency listings per target.
+
+The 31 December 2026 audit reported two maintenance warnings. Iroh's
+`netwatch` uses `chrono` on Windows, and the Linux netlink stack uses
+`paste` at compile time. Track updates to those upstream dependencies.
+Generated workspace notices include Iroh, libp2p and ring. Repeat the
+license scan on lockfile changes.
 
 ## Repeatable checks
 

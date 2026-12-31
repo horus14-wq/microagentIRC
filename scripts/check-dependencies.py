@@ -15,11 +15,17 @@ RUNTIME = frozenset(
 )
 NET_RUNTIME = frozenset(
     """
-    async-socks5 data-encoding futures-util hex libc libp2p-core libp2p-identity libp2p-noise libp2p-yamux
+    async-socks5 data-encoding futures-util hex iroh libc libp2p libp2p-core libp2p-identity libp2p-noise libp2p-yamux
     multistream-select rand_core rustix serde serde_json tokio tokio-util windows-sys x25519-dalek yamux
 """.split()
 )
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+TRANSPORT_FEATURES = {
+    "iroh": {"tls-ring"},
+    "libp2p": {
+        "dcutr", "ed25519", "kad", "macros", "noise", "relay", "tcp", "tokio", "yamux",
+    },
+}
 
 
 def dependency_names(manifest, section):
@@ -62,6 +68,18 @@ def main():
     )
     if net.get("package", {}).get("name") != "mairc-net":
         raise SystemExit("review the network package change")
+    for name, features in TRANSPORT_FEATURES.items():
+        spec = net.get("dependencies", {}).get(name)
+        if (
+            not isinstance(spec, dict)
+            or spec.get("default-features") is not False
+            or set(spec.get("features", [])) != features
+            or any(
+                name in target.get("dependencies", {})
+                for target in net.get("target", {}).values()
+            )
+        ):
+            raise SystemExit(f"review the network features for {name}")
     for package, expected, dev in (
         (manifest, RUNTIME, {"rusqlite", "tempfile"}),
         (net, NET_RUNTIME, {"tempfile", "tokio"}),

@@ -43,6 +43,7 @@ class Hub:
         self.profile = root / f"net-{name}"
         self.proxy = proxy
         self.listen = listen
+        self.paths = None
         self.process = None
         self.clients = []
         self.hub = None
@@ -64,6 +65,7 @@ class Hub:
             f"127.0.0.1:{self.listen}",
             "--net-socks",
             self.proxy,
+            *(["--net-paths", str(self.paths)] if self.paths else []),
             cwd=self.world.work,
             env=child_env(self.world.home, self.world.work),
             stdin=asyncio.subprocess.DEVNULL,

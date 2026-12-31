@@ -89,6 +89,10 @@ jobs:
             python "scripts/test_federation_$check.py" "${hub[@]}"
           done
           python scripts/test_federation_end_to_end.py "${bundle[@]}"
+          python scripts/test_federation_paths.py "${bundle[@]}"
+          for check in relay iroh directory; do
+            python "scripts/federation/test_$check.py" --binary "$stage/mairc-net"
+          done
           python scripts/test_spoke_end_to_end.py "${bundle[@]}"
           python scripts/test_spoke_routes.py "${bundle[@]}"
           if [[ "$RUNNER_OS" == Linux ]]; then

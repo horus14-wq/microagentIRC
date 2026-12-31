@@ -50,6 +50,19 @@ class DependencyGuardTests(unittest.TestCase):
         """The reviewed declarations and a pinned registry entry are sufficient."""
         self.check(True)
 
+    def test_transport_features_are_explicit(self):
+        """Review default transports, discovery and platform-specific additions."""
+        original = self.net
+        for changed in (
+            original.replace('features = ["tls-ring"]', 'features = ["tls-ring", "metrics"]'),
+            original.replace('"kad", "macros"', '"kad", "mdns", "macros"'),
+            original.replace('iroh = { version = "1.7.0", default-features = false,',
+                             'iroh = { version = "1.7.0",'),
+            original + "\n[target.'cfg(target_os = \"linux\")'.dependencies]\niroh = \"1\"\n",
+        ):
+            self.net = changed
+            self.check(False)
+
     def test_reject_unreviewed_workspace_member(self):
         """Adding a workspace package requires review even with an unchanged lockfile."""
         self.manifest = self.manifest.replace(

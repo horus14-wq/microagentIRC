@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 8b0605114eb6a330afda8e6da8132dd8db2f6338
+last_checked_commit: 5ce76f36cb1f0ccfb59ab303f65776d09af6f4e2
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -14,6 +14,8 @@ sources:
   - { id: upgrade, resource: ../federation/upgrade-rehearsal.md, title: "Staged upgrade and rollback rehearsal" }
   - { id: cutover, resource: ../federation/cutover.md, title: "Staged canary" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
+  - { id: paths, resource: ../federation/optional-paths.md, title: "Optional paired transports" }
+  - { id: directory, resource: ../federation/private-directory.md, title: "Private contact directory" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
   - { id: rch, resource: ../../scripts/rch-mairc, title: "Remote Cargo wrapper" }
@@ -82,6 +84,13 @@ For a private [introduction](../federation/paired-hubs.md#introductions), use
 the existing identity profiles in `mairc-net contact`. Check that forwarding
 requires a signed, unexpired card for the chosen introducer and recipient.
 Use the existing bilateral approval procedure to start a pairing.[^paired-hubs]
+
+For [optional connections](../federation/optional-paths.md) test direct
+TCP, the live relay and Iroh in disposable profiles. The process checks
+exercise disclosure choices, revocation, a dropped acknowledgment and
+fallback through a loopback SOCKS forwarder. Test the [private directory](../federation/private-directory.md)
+separately with an explicit roster. Directory membership grants no DM
+access. The regular CI checks require no public relay or DHT.[^paths][^directory][^ci]
 
 The [two-network check](../federation/paired-hubs.md#two-network-result-29-december-2026)
 records the two queue replies, observed acceptance times, restart and cleanup.
@@ -241,6 +250,8 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^deps]: [Dependency checks](../../scripts/check-dependencies.py)
 [^net]: [Transport proof dependencies](../federation/dependencies.md)
 [^proof]: [Isolated Tor proof](../federation/transport-proof.md)
+[^paths]: [Optional paired transports](../federation/optional-paths.md)
+[^directory]: [Private contact directory](../federation/private-directory.md)
 [^mixed]: [Comparison](../../scripts/check-migration)
 [^parity]: [Comparison harness](../../scripts/parity.py)
 [^ledger]: [Test coverage](../porting-ledger.md)

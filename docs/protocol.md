@@ -765,6 +765,58 @@ A valid card conveys permission to share these contact details with the named
 recipient. Pairing approval and Tor client authorization remain separate
 operator actions. These commands never update a current address or a pairing.
 
+### Optional paired transports
+
+The supervisor passes an explicitly configured `--net-paths` file to
+`mairc-net hub` as `--paths`. The private version 1 JSON file is limited
+to 65,536 bytes. It can name up to 32 different hub IDs and 32 different
+Noise Peer IDs, with each occurring once. Each entry binds `pair.hub_id`,
+`pair.peer_id` and the positive local `pair.generation` to a single transport.
+The daemon's active pair list gates listeners, reservations and outgoing
+connections. An omitted file leaves the default Tor route intact. Spoke
+grants only apply on the existing Tor forwarding listener.
+
+| Path | Extra agreement before the ordinary Noise handshake |
+| --- | --- |
+| [Direct TCP](federation/optional-paths.md) | One hub authorizes the inbound pin and signs a numeric address for the other hub. The other operator installs that offer. |
+| [Circuit Relay v2](federation/relay.md) | Pin the relay and remote peers. Negotiate `/mairc/federation/relay-stream/1` on the authenticated pair connection. Optional DCUtR uses approved addresses. |
+| [Iroh](federation/iroh.md) | Check the independent Endpoint ID and ALPN `mairc/federation/iroh/1` on a bidirectional QUIC stream. |
+
+The selected stream still authenticates the approved Noise pin and negotiates
+the [DM protocol](#dm-stream-version-1). A failed optional opening can use
+Tor within the same 120-second opening budget, with at most 12 seconds spent
+on the optional route. The controller supplies no message bytes until
+negotiation succeeds. After opening, only the durable sender can authorize
+another attempt. A lost reply on the optional stream makes the network child
+prefer Tor for 120 seconds for this pair. The receiver checks the original
+message ID and digest on every route. The wire format, lease and receipt
+retention are unchanged.
+
+#### Direct address offers
+
+`mairc-net direct-offer PROFILE` takes one LF-terminated JSON object of at
+most 2,048 bytes, including LF. Supply `hub_id`, `recipient_peer`, `address`
+and `lifetime_secs` (1–86,400). The result contains `consent` and `signature`.
+The signed fields in order are `version` (1), `hub_id` (32 lowercase hex
+digits), `peer_id`, `recipient_peer`, `address`, `issued_ms`, `expires_ms`.
+Use canonical libp2p Peer IDs and a numeric unicast address with a nonzero
+port. IPv6 uses brackets. The two identities differ.
+
+The Ed25519 signature covers ASCII `mairc/direct-offer/v1`, one zero byte
+and compact UTF-8 JSON of those ordered fields. Encode the 64 signature
+bytes as lowercase hex. Verify against the public key in the pinned Peer ID.
+Each dial requires `issued_ms <= now_ms < expires_ms` in Unix milliseconds.
+The [independent vector](../testdata/vectors/federation/direct-offer.json)
+uses the same subject and recipient as the introduction example.
+
+#### Private group contacts
+
+The [private directory protocol](federation/private-directory.md#wire-format-and-enforcement)
+uses a distinct Kademlia scope derived from the group and its pinned roster.
+Both query and replication require authenticated membership. The record
+contains a signed, expiring onion contact. Directory results can never
+authorize a pairing, a move, a DM, a machine or a direct address disclosure.
+
 ## Enrolled machines
 
 ### Enrollment and grants
