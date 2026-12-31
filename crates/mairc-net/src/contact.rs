@@ -170,7 +170,9 @@ fn read_one<T: serde::de::DeserializeOwned>(input: impl BufRead) -> Result<T, &'
         .take((LIMIT + 1) as u64)
         .read_until(b'\n', &mut bytes)
         .map_err(|_| INVALID)?;
-    if bytes.len() > LIMIT || bytes.last() != Some(&b'\n') {
+    // Serde also decodes structs from positional arrays. Version 1 only uses
+    // objects, integers and restricted ASCII strings, none of which allow '['.
+    if bytes.len() > LIMIT || bytes.last() != Some(&b'\n') || bytes.contains(&b'[') {
         return Err(INVALID);
     }
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
@@ -347,6 +349,41 @@ mod tests {
             assert!(read_one::<Card>(input.as_bytes()).is_err());
         }
         assert!(read_one::<Card>(format!("{raw}\n").as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn rejects_positional_arrays_at_every_level() {
+        let card = fixture();
+        let grant = &card.consent;
+        let contact = &grant.contact;
+        let issue = json!([
+            contact.hub_id,
+            contact.onion,
+            grant.introducer_peer,
+            grant.recipient_peer,
+            60
+        ]);
+        assert!(read_one::<Issue>(format!("{issue}\n").as_bytes()).is_err());
+
+        let positional = json!([grant, card.public_key, card.signature]);
+        let mut with_grant = serde_json::to_value(&card).unwrap();
+        with_grant["consent"] = json!([
+            grant.version,
+            contact,
+            grant.introducer_peer,
+            grant.recipient_peer
+        ]);
+        let mut with_contact = serde_json::to_value(&card).unwrap();
+        with_contact["consent"]["contact"] = json!([
+            contact.hub_id,
+            contact.onion,
+            contact.peer_id,
+            contact.issued_ms,
+            contact.expires_ms
+        ]);
+        for value in [positional, with_grant, with_contact] {
+            assert!(read_one::<Card>(format!("{value}\n").as_bytes()).is_err());
+        }
     }
 
     #[cfg(any(unix, windows))]
