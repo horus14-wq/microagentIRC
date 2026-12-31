@@ -46,7 +46,11 @@ brackets. Public IPs, hostnames and wildcard listeners are refused. Nodes
 must agree on the group and hub-to-peer mapping. Member order is immaterial.
 
 `{"status":"ready"}` means the local socket is listening. Invalid initial
-configuration, framing errors and listener failure stop the process.
+configuration, framing errors and a closed listener stop the process.
+The TCP transport retries temporary accept errors. Outbound connections
+use fresh source ports so a restarted reader can reconnect while the OS
+is still retiring a previous connection. The destination must still match
+the configured member address.
 Ordinary invalid commands return `{"status":"refused"}`.
 An operator who controls this process's stdin can publish for this profile.
 
@@ -172,7 +176,9 @@ binary and disposable loopback profiles.
 python3 scripts/federation/test_directory.py --binary "$STAGE/mairc-net"
 ```
 
-This check takes the publisher offline and restarts the reader empty,
-so a successful lookup must come from the third member. It then removes
+This check takes the publisher and reader offline and verifies the third
+member's local copy. It restarts the empty reader three times on its
+original port. The first lookup on every restart must return that same
+contact from the third member. It then removes
 the reader and rotates the group. The old reader tries to query and
 publish while the remaining members exchange a new contact.

@@ -240,7 +240,9 @@ pub(crate) async fn run(profile: &Path) -> Result<(), &'static str> {
                         ready = true;
                         crate::output(format_args!("{{\"status\":\"ready\"}}"))?;
                     }
-                    SwarmEvent::ListenerClosed { .. } | SwarmEvent::ListenerError { .. } => return Err(UNAVAILABLE),
+                    // The TCP transport backs off and retries transient accept
+                    // errors. Only a closed listener has lost the binding.
+                    SwarmEvent::ListenerClosed { .. } => return Err(UNAVAILABLE),
                     SwarmEvent::Behaviour(NetworkEvent::Directory(event)) => {
                         handle(event, swarm.behaviour_mut().kad().store_mut(), &mut pending)?;
                     }

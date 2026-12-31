@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 0f039ed19a0f738569e2057d368d1eb51b722993
+last_checked_commit: e9891d5f9c5a7031ab8fdbd5a0f2036a23cf03d2
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -91,8 +91,10 @@ exercise disclosure choices and revocation. After a lost TCP or QUIC
 acknowledgment, check for two attempts with the same ID, one receipt and
 one delivery. The second attempt uses a loopback SOCKS forwarder.
 Test the [private directory](../federation/private-directory.md)
-separately with an explicit roster. Directory membership grants no DM
-access. The regular CI checks require no public relay or DHT.[^paths][^directory][^ci]
+separately with an explicit roster. Take the publisher offline, verify
+the replica and check the first lookup after each reader restart.
+Directory membership grants no DM access. The regular CI checks require
+no public relay or DHT.[^paths][^directory][^ci]
 
 The [two-host trial](../federation/optional-paths.md#two-host-trial-on-31-december-2026)
 recorded 64 accepted DMs and bidirectional directory lookups. The operators

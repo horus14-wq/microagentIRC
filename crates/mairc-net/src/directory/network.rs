@@ -10,7 +10,7 @@ use std::time::Duration;
 use libp2p::core::{Endpoint, transport::PortUse, upgrade};
 use libp2p::swarm::{
     self, ConnectionDenied, ConnectionId, FromSwarm, NetworkBehaviour, THandler, THandlerInEvent,
-    THandlerOutEvent, ToSwarm,
+    THandlerOutEvent, ToSwarm, dial_opts::DialOpts,
 };
 use libp2p::{
     Multiaddr, PeerId, StreamProtocol, Swarm, Transport, connection_limits, kad, noise, tcp, yamux,
@@ -182,13 +182,73 @@ impl NetworkBehaviour for Pinned {
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<ToSwarm<Self::ToSwarm, THandlerInEvent<Self>>> {
-        self.kad.poll(cx)
+        let mut action = self.kad.poll(cx);
+        if let Poll::Ready(ToSwarm::Dial { opts }) = &mut action
+            && let Some(peer) = opts.get_peer_id()
+        {
+            // Kademlia requests a dial by peer ID and tracks pending RPCs by
+            // peer. Reusing the listener port can collide with TIME_WAIT on
+            // an immediate restart. Directory traffic needs no hole punching.
+            // Keep address selection in handle_pending_outbound_connection.
+            *opts = DialOpts::peer_id(peer).allocate_new_port().build();
+        }
+        action
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn lookup_dials_from_a_fresh_port_even_with_a_matching_listener() {
+        use futures_util::StreamExt;
+        use libp2p::multiaddr::Protocol;
+        use libp2p::swarm::SwarmEvent;
+
+        // Observe an actual TCP dial. Whether immediate port reuse would
+        // succeed or fail depends on the host's TCP stack.
+        let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let remote = probe.local_addr().unwrap();
+        let key = Keypair::generate_ed25519();
+        let addresses = HashMap::from([
+            (
+                key.public().to_peer_id(),
+                "/ip4/127.0.0.1/tcp/0".parse().unwrap(),
+            ),
+            (
+                PeerId::random(),
+                Multiaddr::from(remote.ip()).with(Protocol::Tcp(remote.port())),
+            ),
+        ]);
+        let contacts = Contacts::new("test", Default::default()).unwrap();
+        let mut swarm = Network::listen(&key, addresses, contacts).unwrap();
+        tokio::time::timeout(DEADLINE, async {
+            let listening = loop {
+                if let SwarmEvent::NewListenAddr { address, .. } = swarm.select_next_some().await
+                    && let Some(Protocol::Tcp(port)) = address.iter().last()
+                {
+                    break port;
+                }
+            };
+            swarm
+                .behaviour_mut()
+                .kad()
+                .get_record(kad::RecordKey::new(&"lookup"));
+            loop {
+                tokio::select! {
+                    _ = swarm.select_next_some() => {}
+                    result = probe.accept() => {
+                        let (_socket, source) = result.unwrap();
+                        assert_ne!(source.port(), listening);
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("directory lookup never dialed its configured peer");
+    }
 
     #[test]
     fn pins_guard_handlers_and_the_actual_dial_plan() {

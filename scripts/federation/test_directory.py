@@ -127,21 +127,25 @@ async def _exercise(binary, root):
             await _expect(origin, dict(publish, lifetime_secs=0), "refused")
             await _expect(origin, dict(publish, hub_id=members[1]["hub_id"]), "refused")
             await _expect(origin, publish, "published")
-        # Only B can answer this GET. A is offline and C has an empty store.
-        async with node("c") as reader:
-            result = await _expect(reader, lookup, "found")
-            contact = result["contact"]
-            issued = contact["issued_ms"]
-            if contact != {
-                "hub_id": lookup["hub_id"],
-                "peer_id": lookup["peer_id"],
-                "onion": publish["onion"],
-                "issued_ms": issued,
-                "expires_ms": issued + 300_000,
-            }:
-                raise AssertionError("incorrect replica contact")
-            if await _expect(replica, lookup, "found") != result:
-                raise AssertionError("replica mismatch")
+        # A PUT acknowledgment alone does not prove B accepted the record.
+        # With A and C offline, only B's own store can answer.
+        result = await _expect(replica, lookup, "found")
+        contact = result["contact"]
+        issued = contact["issued_ms"]
+        if contact != {
+            "hub_id": lookup["hub_id"],
+            "peer_id": lookup["peer_id"],
+            "onion": publish["onion"],
+            "issued_ms": issued,
+            "expires_ms": issued + 300_000,
+        }:
+            raise AssertionError("incorrect replica contact")
+        # Each new reader binds the same port with an empty store. Its
+        # first GET must reach B immediately, without sleeps or retries.
+        for _ in range(3):
+            async with node("c") as reader:
+                if await _expect(reader, lookup, "found") != result:
+                    raise AssertionError("replica mismatch after reader restart")
 
     # Restart with a new scope. A stale C still knows both endpoints and pins.
     async with (
