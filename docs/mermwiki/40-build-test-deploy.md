@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 5ce76f36cb1f0ccfb59ab303f65776d09af6f4e2
+last_checked_commit: bb963ec3d84c522d5afd5bdf7eb2eabb3d0f5b02
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -87,8 +87,10 @@ Use the existing bilateral approval procedure to start a pairing.[^paired-hubs]
 
 For [optional connections](../federation/optional-paths.md) test direct
 TCP, the live relay and Iroh in disposable profiles. The process checks
-exercise disclosure choices, revocation, a dropped acknowledgment and
-fallback through a loopback SOCKS forwarder. Test the [private directory](../federation/private-directory.md)
+exercise disclosure choices and revocation. After a lost TCP or QUIC
+acknowledgment, check for two attempts with the same ID, one receipt and
+one delivery. The second attempt uses a loopback SOCKS forwarder.
+Test the [private directory](../federation/private-directory.md)
 separately with an explicit roster. Directory membership grants no DM
 access. The regular CI checks require no public relay or DHT.[^paths][^directory][^ci]
 

@@ -130,8 +130,11 @@ pair for two minutes. A child restart clears this preference.
 
 Check `irc_dm_status` and the recipient hook. Acceptance means the receiver
 committed the DM. To distinguish paths, use the isolated fixture with
-observable SOCKS connections. It drops a receipt after commit, verifies
-one delivery, and checks the effects of a stale generation and withdrawal.
+observable SOCKS connections. It drops the reply after a committed delivery
+on each of direct TCP and Iroh. For each retry over SOCKS it checks that
+the sender made two attempts with the original ID, the receiver stored
+one matching receipt and the recipient saw the message once. It also
+checks a wrong Noise pin, a stale generation and withdrawal.
 
 ```sh
 python3 scripts/test_federation_paths.py --mairc "$STAGE/mairc" \

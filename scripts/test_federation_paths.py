@@ -7,9 +7,11 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import sys
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from subprocess import PIPE
 
@@ -87,7 +89,27 @@ async def _listening(port):
     return True
 
 
-async def _delivery(sender, receiver, origin, body, target="Bob@cat"):
+def _check_receipt(origin, receiver, identifier, attempts):
+    # Check the durable state at both ends using the original MCP ID. An
+    # accepted status alone would not prove the retried DM kept its identity.
+    source = (origin.world.home / "mairc.db").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source, uri=True)) as db:
+        rows = db.execute(
+            "SELECT destination, attempts, state FROM federation_outbox WHERE id = ?",
+            (identifier,),
+        ).fetchall()
+        assert rows == [(receiver.hub["hub_id"], attempts, "accepted")]
+    destination = (receiver.world.home / "mairc.db").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(destination, uri=True)) as db:
+        rows = db.execute(
+            "SELECT outcome, message_id IS NOT NULL FROM federation_inbox_receipt "
+            "WHERE origin_hub_id = ? AND wire_id = ?",
+            (origin.hub["hub_id"], identifier),
+        ).fetchall()
+        assert rows == [("accepted", 1)]
+
+
+async def _delivery(sender, receiver, origin, body, target="Bob@cat", *, attempts=1):
     start = time.monotonic()
     send = await asyncio.to_thread(sender.ok, "irc_send", {"to": target, "text": body})
     assert re.fullmatch(r"queued [0-9a-f]{32}", send), send
@@ -100,6 +122,7 @@ async def _delivery(sender, receiver, origin, body, target="Bob@cat"):
     )
     elapsed = round((time.monotonic() - start) * 1000, 1)
     if receiver:
+        _check_receipt(origin, receiver, identifier, attempts)
         line = VECTOR["remote_line"].format(
             sender="Alice", hub=origin.hub["handle"], body=body
         )
@@ -199,8 +222,7 @@ async def _direct(root, net, a, b, ab, ba, proxy, port):
     await b.start()
     await wait_for(lambda: _listening(port), bool, "direct listener")
     await b.agent("bob", "Bob")
-    for label in ("first direct", "second direct"):
-        await _delivery(alice, b, a, label)
+    await _delivery(alice, b, a, "first direct")
     await _delivery(alice, None, a, "recipient denied", "Carol@cat")
     assert not proxy.seen
 
@@ -209,7 +231,7 @@ async def _direct(root, net, a, b, ab, ba, proxy, port):
     await b.start()
     await wait_for(lambda: _listening(port), bool, "restarted direct listener")
     await b.agent("bob", "Bob")
-    await _delivery(alice, b, a, "lost direct receipt")
+    await _delivery(alice, b, a, "lost direct receipt", attempts=2)
     assert marker.is_file() and proxy.seen == [_host("b")]
     b.net = net
     proxy.seen.clear()
@@ -252,12 +274,21 @@ async def _quic(net, a, b, ab, ba, proxy):
                 peers=[dict(pair=pair, endpoint_id=ids[1 - i], direct=addrs[1 - i])],
             ),
         )
+    b.net, marker = _drop_receipt(b.operator, net)
+    # Forward the first reply normally, then interrupt the next on the same
+    # live endpoint. The listener and pin are already known to work.
+    marker.touch(mode=0o600)
     await b.start()
     await b.agent("bob", "Bob")
     await a.start()
     alice = await a.agent("alice", "Alice")
     await _delivery(alice, b, a, "pinned QUIC")
     assert not proxy.seen
+    marker.unlink()
+    await _delivery(alice, b, a, "lost QUIC receipt", attempts=2)
+    assert marker.is_file() and proxy.seen == [_host("c")]
+    proxy.seen.clear()
+    b.net = net
     await a.stop()
     await _paths(net, a)
     await a.start()
