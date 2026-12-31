@@ -121,7 +121,9 @@ the new identity and permission before approving another optional route.
 An optional route gets up to 12 seconds of the original 120-second opening
 budget. Tor can use the remaining time on failure, including a wrong pin,
 an unavailable endpoint or an expired offer. Only the approved Noise peer
-can negotiate a message stream. Once the sender releases a body, the child
+can negotiate a message stream. If that peer rejects every DM version,
+the sender pauses the pair until a compatible exchange or operator retry.
+Once the sender releases a body, the child
 never resends it independently. The durable outbox decides whether to retry,
 using the same ID. A failed exchange makes the child prefer Tor for that
 pair for two minutes. A child restart clears this preference.

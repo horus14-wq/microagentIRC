@@ -785,8 +785,9 @@ grants only apply on the existing Tor forwarding listener.
 The selected stream still authenticates the approved Noise pin and negotiates
 the [DM protocol](#dm-stream-version-1). A failed optional opening can use
 Tor within the same 120-second opening budget, with at most 12 seconds spent
-on the optional route. The controller supplies no message bytes until
-negotiation succeeds. After opening, only the durable sender can authorize
+on the optional route. An authenticated rejection of every DM version
+pauses the pairing on all transports. The controller supplies no message
+bytes until negotiation succeeds. After opening, only the durable sender can authorize
 another attempt. A lost reply on the optional stream makes the network child
 prefer Tor for 120 seconds for this pair. The receiver checks the original
 message ID and digest on every route. The wire format, lease and receipt

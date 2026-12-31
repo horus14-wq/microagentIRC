@@ -122,6 +122,36 @@ async def _approve(local, remote, alias, recipient):
     return {**approved, "peer_id": remote.peer}
 
 
+async def _wrong_pin(net, root, port, sender, receiver, alice):
+    # An unrelated private test profile occupies the offered address. The
+    # dialer must drop it before Yamux, then reach the real receiver via SOCKS.
+    profile = root / "different-peer"
+    assert await _init(net, profile) not in {sender.peer, receiver.peer}
+    address = f"127.0.0.1:{port}"
+    child = await asyncio.create_subprocess_exec(
+        net,
+        "listen",
+        profile,
+        sender.peer,
+        address,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=PIPE,
+        stderr=PIPE,
+        env=child_env(sender.world.home, sender.world.work),
+    )
+    try:
+        ready = await asyncio.wait_for(child.stdout.readline(), 5)
+        assert ready == f"ready {address}\n".encode()
+        await _delivery(alice, receiver, sender, "wrong direct Noise pin")
+        out, err = await asyncio.wait_for(child.communicate(), 5)
+        assert child.returncode == 1 and not out
+        assert err == b"mairc-net: yamux negotiation failed\n"
+    finally:
+        if child.returncode is None:
+            child.kill()
+            await child.wait()
+
+
 async def _direct(root, net, a, b, ab, ba, proxy, port):
     offer = json.loads(
         await _operator(
@@ -160,6 +190,9 @@ async def _direct(root, net, a, b, ab, ba, proxy, port):
     await b.agent("bob", "Bob")
     await _delivery(alice, b, a, "no listener opt-in")
     assert proxy.seen == [_host("b")] and not await _listening(port)
+    proxy.seen.clear()
+    await _wrong_pin(net, root, port, a, b, alice)
+    assert proxy.seen == [_host("b")]
     proxy.seen.clear()
     await b.stop()
     b.paths = b.profile / "paths.json"

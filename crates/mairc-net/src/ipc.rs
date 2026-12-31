@@ -260,6 +260,20 @@ fn reserve(
 }
 
 impl Hub {
+    fn new(key: Keypair, proxy: SocketAddr, paths: Option<Router>) -> Self {
+        Self {
+            key: Rc::new(key),
+            proxy,
+            paths,
+            pairs: Vec::new(),
+            grants: Vec::new(),
+            jobs: Vec::new(),
+            serial: 0,
+            dm_slots: Arc::new(Semaphore::new(CAP)),
+            machine_slots: Arc::new(Semaphore::new(CAP)),
+        }
+    }
+
     fn machines(&mut self, machines: Vec<Machine>) -> Outcome<()> {
         // Up to CAP live grants and CAP retired pins for authenticated denial.
         if machines.len() > 2 * CAP {
@@ -395,14 +409,21 @@ impl Hub {
             // opened, only the SQLite owner may authorize a retry.
             if let Some(target) = target
                 && pair.tor_until.get().is_none_or(|end| Instant::now() >= end)
-                && let Ok(Ok(path)) = timeout(ALTERNATE_OPEN, pair.alternative(target, &key)).await
             {
-                let mut pending = PendingReceipt(Some(&pair));
-                let reply = timeout(LEASE, path.exchange(send))
-                    .await
-                    .map_err(|_| "timeout")??;
-                pending.0 = None;
-                return Ok(reply);
+                match timeout(ALTERNATE_OPEN, pair.alternative(target, &key)).await {
+                    Ok(Ok(path)) => {
+                        let mut pending = PendingReceipt(Some(&pair));
+                        let reply = timeout(LEASE, path.exchange(send))
+                            .await
+                            .map_err(|_| "timeout")??;
+                        pending.0 = None;
+                        return Ok(reply);
+                    }
+                    // The approved hub explicitly rejected every DM version.
+                    // A different transport cannot change the pairing's policy.
+                    Ok(Err("incompatible")) => return Err("incompatible"),
+                    _ => {}
+                }
             }
             let connection = timeout_at(deadline, async {
                 let socket = transport::dial(proxy, &pair.host, pair.port).await?;
@@ -670,17 +691,7 @@ pub(crate) async fn serve(
     let listen = listener.local_addr().map_err(|_| "listen failed")?;
     emit(json!({"op":"ready","peer":key.public().to_peer_id().to_string(),"listen":listen}))
         .await?;
-    let mut hub = Hub {
-        key: Rc::new(key),
-        proxy,
-        paths,
-        pairs: Vec::new(),
-        grants: Vec::new(),
-        jobs: Vec::new(),
-        serial: 0,
-        dm_slots: Arc::new(Semaphore::new(CAP)),
-        machine_slots: Arc::new(Semaphore::new(CAP)),
-    };
+    let mut hub = Hub::new(key, proxy, paths);
     let (tx, mut rx) = mpsc::channel(1);
     let mut input = std::pin::pin!(commands(tx));
     loop {
@@ -701,22 +712,19 @@ pub(crate) async fn serve(
 }
 
 #[cfg(test)]
+mod path_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn full_spoke_population_preserves_bounded_dm_capacity_and_cancel_releases_it() {
-        let mut hub = Hub {
-            key: Rc::new(Keypair::generate_ed25519()),
-            proxy: "127.0.0.1:1".parse().unwrap(),
-            paths: None,
-            pairs: vec![],
-            grants: vec![],
-            jobs: vec![],
-            serial: 0,
-            dm_slots: Arc::new(Semaphore::new(CAP)),
-            machine_slots: Arc::new(Semaphore::new(CAP)),
-        };
+        let mut hub = Hub::new(
+            Keypair::generate_ed25519(),
+            "127.0.0.1:1".parse().unwrap(),
+            None,
+        );
         let peer = || {
             Keypair::generate_ed25519()
                 .public()
@@ -795,21 +803,11 @@ mod tests {
     async fn pinned_spoke_correlates_two_sessions_and_drops_revoked_stream() {
         let machine = Keypair::generate_ed25519();
         let peer = machine.public().to_peer_id().to_string();
-        let key = Rc::new(Keypair::generate_ed25519());
+        let key = Keypair::generate_ed25519();
         let pin = key.public().to_peer_id();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let mut hub = Hub {
-            key,
-            proxy: addr,
-            paths: None,
-            pairs: vec![],
-            grants: vec![],
-            jobs: vec![],
-            serial: 0,
-            dm_slots: Arc::new(Semaphore::new(CAP)),
-            machine_slots: Arc::new(Semaphore::new(CAP)),
-        };
+        let mut hub = Hub::new(key, addr, None);
         let grant = Machine {
             peer: peer.clone(),
             generation: 2,
