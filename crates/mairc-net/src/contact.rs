@@ -182,22 +182,26 @@ fn read_one<T: serde::de::DeserializeOwned>(input: impl BufRead) -> Result<T, &'
 /// Forwarding and inspection require independently checked public IDs. This
 /// command neither opens network connections nor modifies profile state.
 pub(crate) fn run(args: &[String], input: impl BufRead) -> Result<String, &'static str> {
-    let now_ms = u64::try_from(
-        SystemTime::now()
+    run_with_clock(args, input, || {
+        let elapsed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| "clock unavailable")?
-            .as_millis(),
-    )
-    .map_err(|_| "clock unavailable")?;
-    run_at(args, input, now_ms)
+            .map_err(|_| "clock unavailable")?;
+        u64::try_from(elapsed.as_millis()).map_err(|_| "clock unavailable")
+    })
 }
 
-fn run_at(args: &[String], input: impl BufRead, now_ms: u64) -> Result<String, &'static str> {
+fn run_with_clock(
+    args: &[String],
+    input: impl BufRead,
+    clock_ms: impl FnOnce() -> Result<u64, &'static str>,
+) -> Result<String, &'static str> {
+    // Either read can block past expiry. Sample the clock immediately before use.
     match args {
         [op, profile] if op == "issue" => {
             let request = read_one(input)?;
             let key = crate::identity::load(Path::new(profile))?;
-            serde_json::to_string(&issue(&key, request, now_ms)?).map_err(|_| INVALID)
+            let card = issue(&key, request, clock_ms()?)?;
+            serde_json::to_string(&card).map_err(|_| INVALID)
         }
         [op, profile, hub, subject, other] if matches!(op.as_str(), "forward" | "verify") => {
             let card: Card = read_one(input)?;
@@ -205,6 +209,7 @@ fn run_at(args: &[String], input: impl BufRead, now_ms: u64) -> Result<String, &
                 .public()
                 .to_peer_id()
                 .to_string();
+            let now_ms = clock_ms()?;
             if op == "forward" {
                 card.check(now_ms, hub, subject, &own, other)?;
                 serde_json::to_string(&card).map_err(|_| INVALID)
@@ -346,6 +351,58 @@ mod tests {
 
     #[cfg(any(unix, windows))]
     #[test]
+    fn expiry_is_checked_after_the_card_arrives() {
+        use std::cell::Cell;
+        use std::io::{BufReader, Read};
+
+        struct DelayedCard<'a> {
+            bytes: &'a [u8],
+            clock: &'a Cell<u64>,
+        }
+
+        impl Read for DelayedCard<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let count = self.bytes.read(buf)?;
+                if self.bytes.is_empty() {
+                    self.clock.set(NOW + 60_000);
+                }
+                Ok(count)
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap().join("recipient");
+        let recipient = crate::identity::init(&profile)
+            .unwrap()
+            .public()
+            .to_peer_id();
+        let subject = Keypair::ed25519_from_bytes([1; 32]).unwrap();
+        let example = fixture();
+        let mut consent = request(&example, example.consent.contact.onion.clone());
+        consent.recipient_peer = recipient.to_string();
+        let card = issue(&subject, consent, NOW).unwrap();
+        let args = [
+            "verify".to_string(),
+            profile.to_str().unwrap().to_owned(),
+            card.consent.contact.hub_id.clone(),
+            card.consent.contact.peer_id.clone(),
+            card.consent.introducer_peer.clone(),
+        ];
+        let line = serde_json::to_string(&card).unwrap() + "\n";
+        assert!(run_with_clock(&args, line.as_bytes(), || Ok(NOW)).is_ok());
+        let clock = Cell::new(NOW);
+        let delayed = DelayedCard {
+            bytes: line.as_bytes(),
+            clock: &clock,
+        };
+        assert_eq!(
+            run_with_clock(&args, BufReader::new(delayed), || Ok(clock.get())),
+            Err(INVALID)
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
     fn command_flow_requires_each_operators_own_profile() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
@@ -381,7 +438,7 @@ mod tests {
         let snapshots = profiles.each_ref().map(|path| snapshot(path));
         let call = |args: &[&str], body: &str, now| {
             let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
-            run_at(&args, format!("{body}\n").as_bytes(), now)
+            run_with_clock(&args, format!("{body}\n").as_bytes(), || Ok(now))
         };
         let card = call(&["issue", paths[0]], &input.to_string(), NOW).unwrap();
         let forwarded = call(&["forward", paths[1], hub, subject, recipient], &card, NOW).unwrap();
