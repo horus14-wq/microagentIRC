@@ -731,6 +731,40 @@ clock with the other endpoint's absolute timestamps. At 4,096 live receipts per
 pair or 32,768 per hub, return retry and preserve every live receipt. Allow
 32 active pairs and at most four concurrent exchanges per pair, 32 overall.
 
+### Operator contact cards
+
+`mairc-net contact` reads one LF-terminated JSON object of at most 2,048 bytes
+on stdin. The absolute, private `PROFILE` identifies the local operator's
+existing Ed25519 key. Use the [private exchange procedure](federation/paired-hubs.md#introductions).
+
+| Subcommand | Input | Output |
+| --- | --- | --- |
+| `contact issue PROFILE` | `hub_id`, `onion`, `introducer_peer`, `recipient_peer`, `lifetime_secs` | Signed contact card |
+| `contact forward PROFILE HUB_ID SUBJECT_PEER RECIPIENT_PEER` | Signed contact card | The same card with compact JSON formatting |
+| `contact verify PROFILE HUB_ID SUBJECT_PEER INTRODUCER_PEER` | Signed contact card | The verified `contact` object |
+
+The card has exactly three fields. `consent` is the signed object.
+`public_key` is the subject's raw 32-byte Ed25519 public key and
+`signature` is its 64-byte Ed25519 signature, both in lowercase hex.
+`consent` contains `version` (1), `contact`, `introducer_peer` and
+`recipient_peer`, in that order. The `contact` object contains `hub_id`
+(32 lowercase hex digits), `onion` (v3 onion label and nonzero canonical
+decimal port), `peer_id`, `issued_ms` and `expires_ms`, in that order.
+Peer IDs use their canonical libp2p string form. The three peers are distinct.
+
+The signature covers the ASCII bytes `mairc/contact-card/v1` followed by one
+zero byte and the compact UTF-8 JSON encoding of `consent` in the order above.
+Verification compares the subject's public key to the independently supplied
+Peer ID and checks the signature and all three roles. Timestamps are integers
+in Unix milliseconds. The lifetime is from one to 86,400 seconds on issuance.
+Verification requires `issued_ms <= now_ms < expires_ms` and a lifetime of at
+most 24 hours. The command rejects unknown and duplicate fields. See the
+[signed vector](../testdata/vectors/federation/contact.json).
+
+A valid card conveys permission to share these contact details with the named
+recipient. Pairing approval and Tor client authorization remain separate
+operator actions. These commands never update a current address or a pairing.
+
 ## Enrolled machines
 
 ### Enrollment and grants

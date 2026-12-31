@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: d1c135598d8a5294c8cca24d4abb4bf914dcb950
+last_checked_commit: 8b0605114eb6a330afda8e6da8132dd8db2f6338
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -77,6 +77,11 @@ eight reconnecting spokes.[^capacity]
 ## Paired private messages
 
 For paired messaging, build `mairc`, `maircd` and `mairc-net` at the same revision. The offline public-process suite covers pairing, lost acknowledgment and restart. A separate two-network check uses operator-approved, disposable Tor profiles.[^paired-hubs]
+
+For a private [introduction](../federation/paired-hubs.md#introductions), use
+the existing identity profiles in `mairc-net contact`. Check that forwarding
+requires a signed, unexpired card for the chosen introducer and recipient.
+Use the existing bilateral approval procedure to start a pairing.[^paired-hubs]
 
 The [two-network check](../federation/paired-hubs.md#two-network-result-29-december-2026)
 records the two queue replies, observed acceptance times, restart and cleanup.

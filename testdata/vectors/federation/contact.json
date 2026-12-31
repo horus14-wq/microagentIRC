@@ -1,0 +1,16 @@
+{
+  "consent": {
+    "version": 1,
+    "contact": {
+      "hub_id": "abababababababababababababababab",
+      "onion": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion:9451",
+      "peer_id": "12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5",
+      "issued_ms": 100000,
+      "expires_ms": 160000
+    },
+    "introducer_peer": "12D3KooWJWoaqZhDaoEFshF7Rh1bpY9ohihFhzcW6d69Lr2NASuq",
+    "recipient_peer": "12D3KooWRndVhVZPCiQwHBBBdg769GyrPUW13zxwqQyf9r3ANaba"
+  },
+  "public_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+  "signature": "7470d83a1cecb642ef67ec474de60b05b7a680ae786e389a64816b3566b23d0ff9437c5e74c1ffbdc52c7126d08d669659ee29a3f7273a7f8acb1b8d3256650b"
+}

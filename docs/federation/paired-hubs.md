@@ -76,6 +76,46 @@ a Tor private key to the other operator. Remove obsolete Tor entries separately
 on key replacement or revocation. Keep the service private when removing the
 last entry. Local authorization changes take effect when the database commits.
 
+## Introductions
+
+Three operators need established private, authenticated channels. The
+introducer learns who asked and sees the subject's contact details. The
+recipient sees the subject and the introducer. Share a card only with the
+named operators and remove any retained copy when it expires. A recipient
+can remember or reshare an address, even after expiry.
+
+The subject supplies a JSON object with the full hub ID, onion address and
+numeric port, and the intended introducer and recipient Peer IDs. Choose a
+`lifetime_secs` between 1 and 86400. The subject explicitly signs and shares
+the card. The introducer and recipient independently verify the full hub ID
+and Peer IDs through a trusted channel, outside the forwarded card.
+
+```sh
+# Subject. Send the resulting card to the named introducer privately.
+mairc-net contact issue "$SUBJECT_PROFILE" < "$PRIVATE_REQUEST"
+
+# Introducer. Send the checked card only to the named recipient.
+mairc-net contact forward "$INTRODUCER_PROFILE" "$HUB_ID" "$SUBJECT_PEER" "$RECIPIENT_PEER" < "$PRIVATE_CARD"
+
+# Recipient. Inspect the contact record before making a pairing decision.
+mairc-net contact verify "$RECIPIENT_PROFILE" "$HUB_ID" "$SUBJECT_PEER" "$INTRODUCER_PEER" < "$FORWARDED_CARD"
+```
+
+Use the operator's existing absolute network profile for each command.
+The commands read the existing identity and open no network connections.
+On refusal, check the pins, consent, local clock and expiry before asking
+the subject for a fresh card. Card files contain private routing information.
+Keep them out of Git, logs and shared directories. The card contains no
+Tor client credential. Follow the normal bilateral pairing and Tor setup
+if both operators decide to connect.
+
+For an address change, verify a fresh card against the already pinned
+subject and compare its issuance time with the last accepted update. An
+older card can still verify until it expires. Keep the newer address in
+that case. Use the existing explicit `move` operation only after checking
+the new endpoint. A changed Peer ID requires the independent key replacement
+procedure. See the [contact format](../protocol.md#operator-contact-cards).
+
 ## Windows operator staging
 
 Use a disposable account on local NTFS. Provision a private operator

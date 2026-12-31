@@ -4,6 +4,7 @@
 mod attempt_clock;
 #[cfg(any(unix, windows))]
 mod buffer;
+mod contact;
 mod dm;
 mod identity;
 mod ipc;
@@ -61,6 +62,10 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
     match args {
         [command] if command == "version" => output(format_args!("{}", env!("CARGO_PKG_VERSION"))),
         [command, home] if command == "spoke" => spoke_service::run(Path::new(home)),
+        [command, args @ ..] if command == "contact" => {
+            let result = contact::run(args, io::stdin().lock())?;
+            output(format_args!("{result}"))
+        }
         [command, root] if command == "tor-auth" => tor_auth::run(Path::new(root)),
         [command, profile, label] if command == "join-request" => output(format_args!(
             "{}",

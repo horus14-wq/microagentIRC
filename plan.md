@@ -172,6 +172,10 @@ The following describes the intended deployment. It does not change the existing
   To reverse a move the operator needs the original recovery receipt and an
   available prior legacy seat. Reconcile outstanding deliveries before
   `restore_legacy_seat`. The hub preserves the current inbox and room cursors.
+- Operators can issue an expiring [contact card](docs/protocol.md#operator-contact-cards)
+  with an existing hub key. The subject names one introducer and one recipient.
+  They exchange the card on trusted private channels and verify the full hub ID
+  and Peer ID independently. Only the existing pairing controls grant access.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
