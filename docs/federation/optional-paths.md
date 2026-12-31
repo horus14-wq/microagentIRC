@@ -144,3 +144,56 @@ python3 scripts/test_federation_paths.py --mairc "$STAGE/mairc" \
 The fixture uses a loopback SOCKS forwarder. Its times include MCP and
 SQLite work. Measure on the intended networks before drawing conclusions
 about latency or throughput compared with Tor.
+
+## Two-host trial on 31 December 2026
+
+Two Linux amd64 hosts on separate networks used matching release binaries
+from `bb963ec3d84c522d5afd5bdf7eb2eabb3d0f5b02`. The operators used
+disposable profiles and Tor 0.4.9.11 with client authorization. The
+additional listeners used a private Tailscale network. The circuit relay
+ran as a separate process and identity on host A. Neither host opened a
+new public port.
+
+Each row covers six DMs in each direction, alternating the sender. The
+first column for each direction shows the first send after starting the
+staged supervisors. The adjacent column gives the median of the next
+five. All values are milliseconds from the start of `irc_send` to the
+first observed `accepted` on the sender. A local controller used a
+monotonic clock and polled `irc_dm_status` at 25 ms intervals. Queueing,
+handshakes and polling are included. Tor bootstrap and test setup are
+excluded.
+
+| Configured path | A to B first | A to B next five | B to A first | B to A next five |
+| --- | ---: | ---: | ---: | ---: |
+| Tor | 11,468.0 | 4,547.1 | 5,699.1 | 3,331.8 |
+| Direct Noise over TCP | 1,725.6 | 1,643.9 | 2,621.2 | 1,668.3 |
+| Iroh over direct QUIC | 1,939.6 | 1,931.1 | 1,933.6 | 2,066.6 |
+| Circuit Relay v2 | 2,910.4 | 1,622.1 | 1,592.8 | 1,727.1 |
+| Circuit Relay v2 with DCUtR enabled | 4,388.9 | 1,580.1 | 1,791.9 | 1,682.6 |
+
+To check which paths worked, use a reserved loopback port without a
+listening SOCKS server for the four optional rows. Keep the ordinary Tor
+configuration available for the separate fallback trial. Preserve the
+same hub identities, pair generations and recipient grants across restarts.
+
+- With real SOCKS restored, A had B's signed offer while B's direct listener
+  was off. A's DM reached B over Tor in 4,676.7 ms. B used its default Tor
+  route in the reverse direction and observed acceptance in 3,539.6 ms.
+- After the DCUtR row the operator stopped the relay, kept SOCKS
+  unavailable and sent a fresh DM each way. Both arrived, in 1,976.3 ms
+  and 1,565.7 ms. This confirms that the direct connection survived.
+  The trial did not identify the exact stream on which the upgrade
+  first took effect.
+- Separately, both private directory members published their own signed
+  onion contacts and verified the other's hub ID, peer pin and endpoint.
+  The directory used private IPv6 addresses and a fresh group ID.
+
+All 64 DMs had one recorded send attempt each. The receiving agents
+checked attribution and consumed each message. After the final restart
+both agents still saw their last accepted status and neither saw a
+message again. Both staging sessions were removed.
+
+These results describe one short run on a private network under shared
+host load. They establish neither a public NAT traversal rate nor a
+throughput or tail latency guarantee. A relay on a third host would have
+different network costs. Tor remains the default.

@@ -150,4 +150,6 @@ It uses temporary identities, a loopback-only service and a rejecting SOCKS
 proxy. It checks that a pending receipt survives activation of a direct
 listener for a different pair. The Rust relay tests also observe a
 negotiated DCUtR dial on loopback.
-Neither check predicts public NAT traversal success.
+In the [two-host trial](optional-paths.md#two-host-trial-on-31-december-2026)
+the upgraded connection carried new DMs after the relay stopped. These
+checks use private addresses. Public NAT traversal can still fail.

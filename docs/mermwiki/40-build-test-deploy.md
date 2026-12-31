@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: bb963ec3d84c522d5afd5bdf7eb2eabb3d0f5b02
+last_checked_commit: 0f039ed19a0f738569e2057d368d1eb51b722993
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -93,6 +93,12 @@ one delivery. The second attempt uses a loopback SOCKS forwarder.
 Test the [private directory](../federation/private-directory.md)
 separately with an explicit roster. Directory membership grants no DM
 access. The regular CI checks require no public relay or DHT.[^paths][^directory][^ci]
+
+The [two-host trial](../federation/optional-paths.md#two-host-trial-on-31-december-2026)
+recorded 64 accepted DMs and bidirectional directory lookups. The operators
+disabled SOCKS during the optional path trials and stopped the relay to
+check delivery after DCUtR. The measured latencies apply to that private
+network and workload.[^paths]
 
 The [two-network check](../federation/paired-hubs.md#two-network-result-29-december-2026)
 records the two queue replies, observed acceptance times, restart and cleanup.

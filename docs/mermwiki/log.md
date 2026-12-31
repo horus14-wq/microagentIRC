@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: bb963ec3d84c522d5afd5bdf7eb2eabb3d0f5b02
+last_checked_commit: 0f039ed19a0f738569e2057d368d1eb51b722993
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,13 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2026-12-31 — Record two-host optional path trials
+
+Checked the build guide at 0f039ed against the release binaries from
+bb963ec and linked the private two-host results. The trial included Tor
+fallback and a live direct upgrade. No live deployment changed. Validated
+the guide's sources and footnotes.[^validator]
 
 ## 2026-12-31 — Check receipt recovery on optional paths
 

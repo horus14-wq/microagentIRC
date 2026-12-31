@@ -146,6 +146,8 @@ certificate and reachability separately.
 The [earlier Tor proof](transport-proof.md#two-network-result-on-29-december-2026)
 observed 508–10,604 ms SOCKS setup across two staging networks. The loopback
 test has a different workload and network. Treat its timings as a functional
-baseline only. Before changing a deployment, compare cold opens, failure and
+baseline only. The [two-host trial](optional-paths.md#two-host-trial-on-31-december-2026)
+measured DM acceptance through Tor and direct QUIC on the same pair.
+Before changing a deployment, compare cold opens, failure and
 fallback rates and end-to-end DM acknowledgment times on the same approved
 hosts. Include the cost of maintaining the extra keys and any relay.
