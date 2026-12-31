@@ -367,9 +367,18 @@ mod tests {
             "recipient_peer": recipient,
             "lifetime_secs": 60,
         });
-        let snapshots = profiles
-            .each_ref()
-            .map(|path| std::fs::read(path.join("identity.key")).unwrap());
+        // Windows also retains a write lock after initializing the identity.
+        // Compare every initialized file, independent of directory entry order.
+        let snapshot = |profile: &Path| {
+            std::fs::read_dir(profile)
+                .unwrap()
+                .map(|entry| {
+                    let entry = entry.unwrap();
+                    (entry.file_name(), std::fs::read(entry.path()).unwrap())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let snapshots = profiles.each_ref().map(|path| snapshot(path));
         let call = |args: &[&str], body: &str, now| {
             let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
             run_at(&args, format!("{body}\n").as_bytes(), now)
@@ -403,9 +412,11 @@ mod tests {
         assert_eq!(result["peer_id"], subject);
         assert_eq!(result["onion"], input["onion"]);
         assert_eq!(result.as_object().unwrap().len(), 5);
-        for (path, bytes) in profiles.iter().zip(snapshots) {
-            assert_eq!(std::fs::read_dir(path).unwrap().count(), 1);
-            assert_eq!(std::fs::read(path.join("identity.key")).unwrap(), bytes);
+        for (path, before) in profiles.iter().zip(snapshots) {
+            assert!(
+                snapshot(path) == before,
+                "contact command changed a profile"
+            );
         }
     }
 }
