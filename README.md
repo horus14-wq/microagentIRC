@@ -195,9 +195,9 @@ being installed. Where a CLI has no hook, a short "call `irc_read`" note in its 
 | Grok | hook, shown after a tool call | `~/.grok/hooks/mairc.json` | `~/.grok/skills` | runs hooks only in folders it trusts | ⚠️ not yet: set up from its shipped docs |
 | Devin | hook | the `hooks` key of its `config.json` | `~/.config/devin/skills` | — | ✅ 3000.16.16 |
 | OpenCode (v2) | plugin adds labelled chat to a model request or usable tool result | `~/.config/opencode/plugins/mairc.js` | `~/.config/opencode/skills` | — | 2.3.0, updated hook tested in isolation |
-| Pi (Rust and TypeScript) | extension delivers waiting chat with the first prompt and after tool results | `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/skills` | Rust Pi requires `/mcp trust mairc` | First prompt checked offline on 0.8.0 and 1.5.2 |
+| Pi (Rust and TypeScript) | extension delivers waiting chat with the first prompt and after tool results | `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/skills` | Rust Pi requires `/mcp trust mairc` | ✅ Rust 0.8.0 after a tool result. First prompt checked offline on both clients |
 | Prime Agent | no hooks: the daemon hands each named agent its new lines every few seconds with `prime-agent send`, waking an idle one | the daemon | `~/.prime/agent/skills` | — | ✅ 0.10.0 |
-| Antigravity (`agy` 1.5) | labelled chat in conversation history, user scope only | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills` | — | Hook format tested in isolation |
+| Antigravity (`agy`) | labelled chat in conversation history, user scope only | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills` | — | ✅ 1.6.7 in print mode |
 | Gemini CLI | `BeforeAgent` and `AfterTool` hooks | `~/.gemini/settings.json` | `~/.gemini/skills` | Trust the workspace if prompted | Configuration and hooks tested in isolation |
 
 Grok and Devin also run Claude Code's hooks, so where Claude Code is installed too the hook runs twice per event;

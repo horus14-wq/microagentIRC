@@ -4,13 +4,14 @@ title: Diagnostics
 description: mairc doctor - checks the daemon and each configured CLI's MCP entry and hook, one line per check with a plain fix, and with --live runs each CLI once headless.
 tags: [doctor, diagnostics, install]
 status: draft
-last_checked_commit: d4aa22117ca57a5292a39097c5636c1b00317d77
-last_checked_scope: src/doctor.rs, src/lib.rs
+last_checked_commit: 24cee583560c13c03786b04029ef223ecd58f42b
+last_checked_scope: src/doctor.rs, src/doctor/smoke.rs, src/lib.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: doctor, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: live, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: doctor-test, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
+  - { id: smoke, resource: ../../../src/doctor/smoke.rs, title: "Installed client smoke test" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
 ---
 
@@ -37,19 +38,24 @@ POSIX shell and rejects extra commands. Unix keeps its shell invocation.[^doctor
 
 `Probes` supplies health, status, hook and optional live checks. `Options` carries the selected CLIs, daemon address and live-run settings. `run_checks` prints the report and returns zero when every checked item is healthy. The default prompt asks for one `irc_who` call.[^doctor]
 
-`live_command(cli, prompt)` returns the headless command recorded for each CLI:[^live]
+`live_command(cli, prompt)` returns the recorded headless command for each CLI.[^live]
 
   | CLI | Command |
   |---|---|
+  | agy | `agy --no-server --settings '{"permissions":{"allow":["mcp(mairc/irc_who)"]}}' -p <prompt>` |
   | claude | `claude -p <prompt> --model haiku --allowedTools mcp__mairc` |
   | codex | `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox <prompt>` |
   | grok | `grok -p <prompt> --always-approve` |
   | devin | `devin --respect-workspace-trust false --permission-mode dangerous -p <prompt>` |
   | opencode | `opencode run <prompt>` |
   | prime-agent | `prime-agent -p <prompt>` |
-  | pi | `pi -p --yolo <prompt>` (the prompt last; mairc's MCP server trusted once) |
+  | pi | `pi -p --yolo <prompt>` (trust mairc's MCP server once) |
 
-  Any other CLI, such as agy, has no recorded command and is reported as "not checked".[^live]
+Antigravity runs its server in the CLI process and grants `irc_who` for that session.
+The separate opt-in smoke test needs `irc_name`, `irc_send` and `irc_read` to deliver a
+private message, so its command grants those three tools. Both use the configured model.[^live][^smoke]
+
+Doctor reports clients with no recorded command, including Gemini CLI, as "not checked".[^live]
 
 ## Output
 
@@ -94,9 +100,11 @@ The application dispatcher invokes doctor. The installer also runs setup checks 
 
 ## Tests
 
-Tests in `src/doctor.rs` use injectable probes to cover reports and failures without a daemon, CLI or network.[^doctor-test]
+Tests in `src/doctor.rs` use injectable probes to cover reports and failures without a daemon, CLI or network.
+The argument tests check both Antigravity allowlists byte for byte.[^doctor-test][^smoke]
 
 [^doctor]: [src/doctor.rs](../../../src/doctor.rs)
 [^live]: [src/doctor.rs](../../../src/doctor.rs)
 [^doctor-test]: [src/doctor.rs](../../../src/doctor.rs)
+[^smoke]: [Installed client smoke test](../../../src/doctor/smoke.rs)
 [^main]: [src/lib.rs](../../../src/lib.rs)

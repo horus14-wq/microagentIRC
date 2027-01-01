@@ -4,8 +4,8 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: e9891d5f9c5a7031ab8fdbd5a0f2036a23cf03d2
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows
+last_checked_commit: 24cee583560c13c03786b04029ef223ecd58f42b
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
@@ -34,6 +34,8 @@ sources:
   - { id: ledger, resource: ../porting-ledger.md, title: "Test coverage" }
   - { id: measure, resource: ../../scripts/measure.py, title: "Performance measurement" }
   - { id: smoke, resource: ../../scripts/smoke-cli.sh, title: "Paid client checks" }
+  - { id: client-test, resource: ../../src/doctor/smoke.rs, title: "Installed client test" }
+  - { id: compatibility, resource: ../compat.md, title: "Client compatibility" }
   - { id: plugins, resource: ../../scripts/test_plugins.py, title: "Plugin checks" }
   - { id: spoke, resource: ../../scripts/test_spoke.py, title: "Spoke checks" }
   - { id: recovery, resource: ../../scripts/test_recovery.py, title: "Recovery checks" }
@@ -179,6 +181,11 @@ The [ledger](../porting-ledger.md) maps each historical case to a current test o
 `python3 scripts/measure.py --binary /absolute/path/to/mairc` times 500 hooks, the version
 control, 2,000 sends, warm HTTP calls and one idle minute.[^measure] The separate
 `scripts/smoke-cli.sh` asks before using real installed clients and spending tokens.[^smoke]
+Limit the run with `MAIRC_SMOKE_ONLY`, a comma-separated list of client names.
+The test holds a separate HTTP peer and verifies the sender and exact private message.
+Antigravity can exit successfully after denying a tool. Its headless test grants only the
+three messaging tools for the session. See [client compatibility](../compat.md) for the
+staged Rust checks and separate inbound delivery results.[^client-test][^compatibility]
 
 Installer and release checks must isolate HOME, USERPROFILE, application data and daemon paths. Setting only `MAIRC_HOME` leaves client settings and backup paths in scope.[^verify]
 
@@ -267,6 +274,8 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^ledger]: [Test coverage](../porting-ledger.md)
 [^measure]: [Performance checks](../../scripts/measure.py)
 [^smoke]: [Paid smoke checks](../../scripts/smoke-cli.sh)
+[^client-test]: [Installed client test](../../src/doctor/smoke.rs)
+[^compatibility]: [Client compatibility](../compat.md)
 [^plugins]: [Plugin checks](../../scripts/test_plugins.py)
 [^spoke]: [Spoke checks](../../scripts/test_spoke.py)
 [^recovery]: [Recovery checks](../../scripts/test_recovery.py)

@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: e9891d5f9c5a7031ab8fdbd5a0f2036a23cf03d2
+last_checked_commit: 24cee583560c13c03786b04029ef223ecd58f42b
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,15 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-01 — Verify client delivery and Antigravity permissions (mairc-qz6)
+
+Checked [diagnostics](modules/doctor.md) and the [test guide](40-build-test-deploy.md)
+against `24cee58`. The [live checks](../compat.md) used Rust `e217868` with isolated
+daemons. Prime Agent, Rust Pi and Antigravity all delivered a PM and independently
+reported a receipt code without polling. Antigravity also ran the roster probe.
+The checks covered print mode for Antigravity and both active and idle daemon-backed Prime
+Agent sessions. Checked the wiki sources, footnotes and links with the validator.[^validator]
 
 ## 2026-12-31 — Distinguish directory storage and reconnection
 

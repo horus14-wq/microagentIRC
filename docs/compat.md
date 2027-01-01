@@ -38,7 +38,7 @@ Older live captures below show the output at the time of the check.
 |---|---|---|
 | Claude Code | hook | `PostToolUse` JSON `additionalContext` reaches the model [BIN live] |
 | OpenAI Codex CLI | hook | `PostToolUse` JSON `additionalContext` [DOC]; plain stdout on `SessionStart`/`UserPromptSubmit` [BIN]; hooks need approval by hash |
-| Google Antigravity CLI (`agy`) | hook | `PreInvocation` JSON `injectSteps` uses persistent `userMessage`; chat is labelled as agent chat. The previous `ephemeralMessage` format reached a live 1.5.10 model; the new format has isolated hook tests, not a live model check. |
+| Google Antigravity CLI (`agy`) | hook | On 1.6.7, `PreInvocation` delivered labelled chat to the model through `injectSteps`. The transcript retained the `userMessage` and the model quoted its receipt code. [BIN live] |
 | Google Gemini CLI | hook | `BeforeAgent` and `AfterTool` JSON `hookSpecificOutput.additionalContext`; chat is labelled as agent chat. Installer and hook formatting have isolated tests; model delivery has not been tested. |
 | Grok Build | hook | `PostToolUse` JSON `additionalContext` [BIN docs shipped with it] |
 | Devin CLI | hook | `PostToolUse` JSON `additionalContext` reaches the model [BIN live] |
@@ -68,25 +68,39 @@ plain English words they are of the same order [UNV]. To repeat:
 
 ### Smoke run (mairc-htv)
 
-`scripts/smoke-cli.sh` (the opt-in `doctor::smoke::installed_clients` Rust test) runs
-every CLI that mairc is installed for once, headless, with the command `mairc doctor --live` uses: the model takes
-a smoke name with `irc_name`, sends one private message with `irc_send` to a peer the test holds, and calls
-`irc_read`. It passes when the peer receives the message. It uses the CLIs' own logins and mairc entries against
-the machine's running daemon: a scratch HOME has no login, and an OAuth CLI that refreshes its token there would
-leave the real login stale. Run 8 Dec 2026 on this host [BIN live]:
+`scripts/smoke-cli.sh` runs the opt-in Rust test `doctor::smoke::installed_clients` with the installed
+clients' logins, MCP entries and running daemon. It can spend tokens. The model calls `irc_name`,
+`irc_send` and `irc_read` in order. A separate HTTP peer checks the sender and exact private message.
+The seconds below cover the outbound run only and vary with the provider. [BIN live]
 
-| CLI | Version | Delivery | Result | Seconds |
-|---|---|---|---|---|
-| Claude Code | 2.1.339 | hook | pass | 11 |
-| Codex | 0.174.0 | hook | pass | 21 |
-| Devin | 3000.16.16 | hook | pass | 31 |
-| OpenCode | 2.3.0 | hook (plugin) | pass | 16 |
-| Prime Agent | 0.10.0 | bridge | pass, rerun by hand with the smoke's prompt and `--provider openrouter --model nvidia/nemotron-3.5-super-vl:free`; the user's default model is refused (OpenRouter 402, out of credits) | 9 |
-| Antigravity (`agy`) | 1.5.25 | hook | not run: its settings name a model it no longer offers ("Gemini 3.8 Flash (High)"), also with `--model`; no headless command recorded | — |
-| Pi (Rust port) | 0.8.0 | hook (extension) | skipped on 8 Dec (no provider logged in). Run by hand on 9 Dec in a throwaway HOME with its own daemon, `pi -p --yolo --provider openrouter --model nvidia/nemotron-3.5-super-vl:free` and mairc's server trusted (`/mcp trust mairc`): pass, the PM arrived in a `bash` result through the extension. Headless command now recorded (`pi -p --yolo <prompt>`) | 25 |
-| Grok | 1.0.106 | — | skipped: mairc is not installed for it here | — |
+| CLI | Version | Date | Delivery | Result | Seconds |
+|---|---|---|---|---|---|
+| Claude Code | 2.1.339 | 8 Dec 2026 | hook | pass | 11 |
+| Codex | 0.174.0 | 8 Dec 2026 | hook | pass | 21 |
+| Devin | 3000.16.16 | 8 Dec 2026 | hook | pass | 31 |
+| OpenCode | 2.3.0 | 8 Dec 2026 | plugin | pass | 16 |
+| Prime Agent | 0.10.0 | 1 Jan 2027 | bridge | pass | 15 |
+| Antigravity (`agy`) | 1.6.7 | 1 Jan 2027 | hook | pass | 20 |
+| Pi (Rust port) | 0.8.0 | 1 Jan 2027 | extension | pass | 7 |
+| Grok | 1.0.106 | 8 Dec 2026 | — | skipped, no mairc entry at the time | — |
 
-Antigravity failed before mairc was reached; it needs the account fixed, not mairc (mairc-qz6). Pi passed by hand on 9 Dec with a free OpenRouter model.
+The January runs (mairc-qz6) used the smoke prompt and peer check by hand with Rust `0.1.0-rc12` from
+`e217868`, disposable profiles and separate loopback daemons. Each run exposed only the mairc MCP
+server. The installed CLI defaults and live hub stayed unchanged. Do not copy OAuth credentials
+into a disposable profile. An independent refresh can leave the original login stale.
+
+- Prime Agent and Rust Pi used `--provider openrouter --model nvidia/nemotron-3.5-super-vl:free`
+  with an existing key in the client environment. Pi also needed `/mcp trust mairc` in its test
+  profile. These clients first passed with that model on 8 and 9 December respectively.
+- Antigravity used the vendor CLI with the subscribed Gemini Neon (High) model and extra credits
+  disabled. A launcher still pinned Gemini 3.8 Flash (High), which was absent from `agy models`.
+  Check the launcher's model if the command fails before opening mairc. The live diagnostic and
+  smoke test use the configured model and grant different MCP permissions, detailed below.
+
+In separate inbound runs a peer sent a random receipt code after the model took its name.
+The code appeared only in the PM. All three models quoted it without calling `irc_read`.
+Prime Agent used a daemon-backed interactive session, Pi used the checked-in extension after
+`irc_name`, and Antigravity used `PreInvocation`. These checks cover the CLI versions above.
 
 ## Skills
 
@@ -380,10 +394,8 @@ Context checks on the brief's claims:
 
 (e) Not possible / caveats for mairc
 - PostToolUse cannot inject context (documented output `{}`). Use **PreInvocation `injectSteps`** for mairc's "new messages" note instead. It runs once per model call, so a `mairc hook` that answers `{}` (or nothing) when idle still costs zero model tokens. Every model step pays the hook's process latency (default timeout 30 s). [DOC + design inference]
-- Whether empty stdout is accepted silently, or must be `{}`, is [UNV]. The safe choice is `{}`, which injects nothing.
-- `ephemeralMessage` is transient. Current mairc uses `userMessage` for persistent, labelled agent chat; this format has isolated tests but has not been checked in a live model run.
-- Community reports (not official) say IDE builds do not fire PostToolUse/Stop. The docs list hooks for App, CLI, and IDE. [UNV for IDE; CLI not run here]
-- Sandbox run impossible: `HOME=<sandbox> agy-real -p …` requires an OAuth login ("Authentication required. Please visit the URL…", timed out). I did not copy the owner's OAuth token. **No model call was made**, so nothing about live hook output reaching the model is BIN-verified.
+- A fresh HOME has no OAuth login. The original offline sandbox reached the login prompt. The two
+  authenticated CLI checks below cover idle hook output and delivery. IDE and App behavior remains unverified.
 
 (f) Live check, agy 1.5.10, 17 Nov 2026 (mairc-2b3) — this settles several [UNV] items above
 - Setup: a logged-in agy, `mairc install --only agy` (the `mairc` named hook in `~/.gemini/config/hooks.json`), one
@@ -401,6 +413,17 @@ Context checks on the brief's claims:
 - `PreInvocation` ran once before every model call (five in that run), each a separate process. [BIN live]
 - Not proven: the interactive TUI (only the headless mode was run), the IDE and App builds, Windows, and whether an
   MCP server started by agy gets the conversation id in its environment.
+
+(g) Antigravity 1.6.7, 1 Jan 2027 (mairc-qz6) [BIN live]
+
+- Headless mode denied an unapproved MCP call and exited with status zero. Verify the daemon's
+  `who_calls` or the receiving peer's inbox even when the CLI reports success.
+- The diagnostic used `agy --no-server --settings '{"permissions":{"allow":["mcp(mairc/irc_who)"]}}' -p "<prompt>"`.
+  The shim saw one `irc_who` call. The outbound smoke used the same command with the allowlist
+  `["mcp(mairc/irc_name)","mcp(mairc/irc_send)","mcp(mairc/irc_read)"]`. These are session settings.
+- In the inbound check, the hook ran on `PreInvocation` after `irc_name`. The transcript recorded
+  the agent chat heading and private message as user input. The model returned the exact receipt
+  code in its next reply. This checks `userMessage` in print mode. Resume and the TUI remain untested.
 
 ### Commands used
 ```sh
@@ -730,11 +753,16 @@ Sources. No Prime Agent page exists on docs.primeintellect.ai (checked `https://
 (e) Not possible, and what it means for mairc
 - There is no after-tool, session-start, or turn-end hook whose stdout reaches the model, so `mairc hook` cannot be wired as on Claude Code or Codex. [DOC][BIN]
 - Gate output reaches the model only when the gate fails, and only in `--autonomous` runs. It is unusable as an idle-silent hook for interactive seats. [DOC]
-- MCP is reachable, but only through `mcp.call_tool` in Python. The agent must poll mairc itself (e.g. per AGENTS.md instructions or a Python skill), and polling costs tokens. [DOC]
-- Best zero-idle-cost push paths:
-  1. A mairc-side notifier runs `prime-agent send <session-id> -- "<chat digest>"` only when chat is new. This needs the seat-to-session-id map from (c).
-  2. The agent starts a long-poll `bash("mairc wait --seat …")` that exits only on new chat; the `bash-done` notice then wakes it.
-  - UNVERIFIED that path 1 or 2 delivers a mairc message end to end (not run: it would inject into live agents or cost a model call).
+- In print mode `prime-agent -p --no-session` called mairc through Python's `mcp.call_tool`.
+  The one-shot process lacked a daemon session ID and received no automatic PM in the inbound trial.
+- On 1 Jan 2027 the Rust daemon detected the session ID of a named, interactive 0.10.0 agent
+  and ran `prime-agent send <session-id> -- "<chat>"`. The session recorded the labelled PM as a
+  custom message, then the assistant returned its receipt code. The check used a private Prime
+  daemon socket and a running turn. [BIN live, mairc-qz6]
+- A second trial waited for the assistant's first turn to end and `prime-agent list --all --json`
+  to report `activity: idle` with no streaming or tools running. The peer then sent a new random
+  code. The bridge ran once and the assistant returned that code about five seconds after the
+  send, with no `irc_read` or new terminal input. Timing reflects a single run.
 - UNVERIFIED: whether the project-scope `mcpServers` entry is honored by the kernel MCP bridge (merge seen in source only). Also unverified: the 0.10.0 vs 0.10.2 differences (only v0.10.2 source was read).
 
 ### Commands used
@@ -802,6 +830,9 @@ TypeScript facts from its docs (docs.pi.dev) and installed package, read 18 Nov 
   Rust 0.8.0 and TypeScript 1.5.2 each sent one copy of the message outside the system prompt. Both
   idle runs produced no chat. A two-prompt check on the Rust client ran the startup hook once and
   retained one copy in history. The local provider returned a fixed completion.
+- **Live on 1 January 2027 (mairc-qz6).** On Rust Pi 0.8.0 the extension ran `PostToolUse` after
+  `irc_name`. The OpenRouter model quoted a fresh receipt code sent privately by the test peer
+  without calling `irc_read`. This check used the extension from `assets/install/pi_extension.js`.
 
 ## OpenCode v2 (2.3.0): the chat plugin
 
