@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 492d14ae0911eff4886f8f25132a1d8d4737e5cf
+last_checked_commit: 508ce87314ae4a30f8d20107838bd1600ee0aa2d
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -212,6 +212,11 @@ the way back. Each client reclaims its seat with `irc_name`.[^recovery]
 The two installers also take turns refreshing the same
 profile before removal. Keep the evidence directory private because it includes test
 credentials.[^mixed][^profiles][^recovery]
+For rc11 and rc13 the comparator adds twelve defaults, an empty lock, six
+empty tables and four indexes to the expected Go transcript. After the
+first Rust start, a rollback must keep the additions. The two original
+transcripts remain available for inspection.[^parity]
+
 The roster comparison registers names in reverse alphabetical order so a timestamp tie
 keeps the same order on both builds. It verifies all 52 names on pages of 50 and 2,
 including the default page and offset zero.[^parity]
