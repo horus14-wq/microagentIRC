@@ -4,7 +4,7 @@ title: Chat tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, using the chat backend.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 120c5201f5f997efec6a3dc7469256870f36c827
 last_checked_scope: src/tools.rs, src/daemon.rs, testdata/vectors/tools, docs/protected-workflows.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -74,7 +74,9 @@ and deadlines. See [workflow actions and limits](../../protected-workflows.md).[
 - **irc_send** with `topic: true` calls `set_topic` instead of `send` and answers `topic set`, or
   `topic cleared` for an empty text; with one `#room` as `to` it sets that room's topic, and with names it
   answers `topic is for the room`.[^tools]
-- **irc_read** answers the lines joined with newlines, or `nothing new`. A negative `skip` counts as 0. The
+- **irc_read** answers the lines joined with newlines, or `nothing new`. Both protected
+  and ordinary calls reject malformed counts with `bad arguments` before reserving or
+  consuming mail. A negative `skip` counts as 0. The
   topics at its head come from `read`; the one `irc_who` shows is `topic` for the caller's name and
   `#all`, or the room of a `#team` prefix (`topic #team bob: ...`). A prefix starting with `#` goes to
   `who`, which lists that room's members, or the rooms for `#` alone. Both name the setter's machine only when that is not the caller's.[^tools]
