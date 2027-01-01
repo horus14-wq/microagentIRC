@@ -190,6 +190,35 @@ the newer managed-private tag. Both native CLIs passed required mode on
 mode through the versioned launcher fixture. Each trial included the
 reverse resume and independent fork checks.
 
+### Grok automatic recovery
+
+On 1 January 2027 a real Grok 1.0.124 print process on Linux x86_64
+used a local synthetic model and the [restricted launch](conversations.md#use-a-dedicated-client).
+In a disposable home the launcher resolved to its versioned native
+download. The fixture allowed mairc MCP calls and disabled memory and
+web search. A control without `--no-subagents` stayed pending and
+its hooks produced no mail.
+
+The first trial at `983395a` stayed pending even for the dedicated
+process. Grok sends both spellings of each event. A test that changed
+only the duplicate spelling isolated the cause. The tagged hook now
+accepts the two [specific pairs](../testdata/vectors/hook/managed-events.json) in the raw
+input. It still rejects a disagreement about the event or conversation.
+
+The rc13 build at `492d14a` passed the following sequence with the
+original events in both ordinary managed and required private modes.
+
+1. Start two fresh sessions in one folder. Record a local hint on
+   `SessionStart` without emitting chat. Queue one PM per offline reader.
+2. Restart the hub. Fork the second session into a fresh identity and
+   check its inbox is empty.
+3. Resume the original sessions in reverse order. Each received just
+   its own PM once in `PostToolUse`. Both subsequent reads were empty.
+4. Search the hub files for the test session and profile IDs and, in
+   required mode, for the PM markers. None appeared.
+
+This trial does not cover shared workers, subagents or other Grok builds.
+
 ### Gemini with two dedicated profiles
 
 On 1 January 2027 a separate Linux x86_64 experiment used Gemini CLI 0.50.0
@@ -243,6 +272,19 @@ It needed no account credentials.
 - A second test with `--no-session` and two dedicated profiles also recovered
   mail after restart. The profile selects the connection in both tests.
   These checks give no assurance for automatic routing in shared workers.
+
+### rc13 Linux repeat
+
+The all-feature build at `492d14a` repeated ordinary and required Codex
+and Claude resume and fork checks, both Gemini profile modes and the
+untrusted inherited-ID refusal, and saved-session recovery and a fork with
+Prime Agent. The two [Pi builds and OpenCode](dedicated-plugin-profiles.md)
+repeated protected profile checks. OpenCode still exhibited the late
+cancellation limitation after acknowledgment. The [Devin check](conversations.md#devin-dedicated-stdio-profiles)
+repeated config discovery and a separate stdio launch. Antigravity 1.6.7
+recognized its configuration, a detached hook stayed silent and the
+dedicated profile recovered ordinary mail. These last two checks did not
+exercise an end-to-end prompt through either provider.
 
 ## Native Rust tests
 

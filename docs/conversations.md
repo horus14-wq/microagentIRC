@@ -34,7 +34,7 @@ unrecognized versions and shared workers stay pending. The managed
 `SessionStart` hook only records the hint. Delivery uses a subsequent tool
 call or eligible hook. Grok sends two spellings of each event, including
 `SessionStart` and `session_start` for the same start. Keep both fields
-unchanged. The ordinary Grok installation keeps its existing
+unchanged. The [rc13 trial](native-conversation-checks.md#grok-automatic-recovery) verified recovery after a hub restart. The ordinary Grok installation keeps its existing
 hooks. See [dedicated plugin profiles](dedicated-plugin-profiles.md) for
 the limitations of shared Pi and OpenCode connections.
 
@@ -203,7 +203,7 @@ this recipe. Shared ACP and daemon sessions have no verified per-conversation
 routing here. Loss of the original vault requires the documented key service
 recovery and rebind, with the old identity fenced by the hub.
 
-Linux offline evidence used Devin 3000.18.13 and staged mairc at `6e67518`.
+Linux offline checks used Devin 3000.18.13 and staged mairc at `6e67518` and `492d14a`.
 Devin discovered the local entry without starting the MCP server. A separate
 stdio fixture then launched the exact configured command and environment for
 two accounts, restarted the disposable hub, reversed the launch order and
