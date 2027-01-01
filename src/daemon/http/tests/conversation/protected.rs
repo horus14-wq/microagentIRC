@@ -56,6 +56,32 @@ fn send(hub: &str) -> Value {
 }
 
 #[tokio::test]
+async fn rename_retires_only_the_proven_owners_empty_review_binding() {
+    let mut f = fixture();
+    let (sid, _) = join(&mut f, AGENT, "Ember").await;
+    let bind = json!({"action":"workflow","command":{"kind":"review","fields":{"action":"bind"}}});
+    value(&mut f, &sid, bind.clone()).await;
+    assert_eq!(
+        f.tool(HUB, &sid, "irc_name", json!({"name":"Maple"})).await,
+        "you are Maple"
+    );
+    let binding_count = |f: &Fixture| {
+        f.server
+            .hub
+            .db
+            .query_row("SELECT count(*) FROM review_binding", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(binding_count(&f), 0);
+    value(&mut f, &sid, bind).await;
+    assert_eq!(binding_count(&f), 1);
+    f.send(request(&sid, json!({"op":"release","name":"Maple"})), 200);
+    assert_eq!(binding_count(&f), 0);
+}
+
+#[tokio::test]
 async fn retry_preserves_bytes_and_lease_needs_the_correct_live_session() {
     let mut f = fixture();
     let (a, hub) = join(&mut f, AGENT, "Ember").await;

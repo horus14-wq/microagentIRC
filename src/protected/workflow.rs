@@ -39,6 +39,26 @@ fn owner(id: &str) -> String {
     format!("workflow:{id}")
 }
 
+/// Drop this registration's empty review binding inside a verified name change.
+///
+/// Keep the binding while either party can still query a retained review. The
+/// normal retention pass removes expired records. An unrelated binding or any
+/// later failure in the name transaction leaves the original grants in place.
+pub(crate) fn retire_empty_review_binding(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    seat: &str,
+) -> rusqlite::Result<()> {
+    if let Some(agent) = crate::conversation::agent_id(seat) {
+        tx.execute(
+            "DELETE FROM review_binding WHERE name=?1 AND seat=?2 AND owner=?3
+             AND NOT EXISTS(SELECT 1 FROM review_request WHERE requester=?3 OR reviewer=?3)",
+            params![name, seat, owner(agent)],
+        )?;
+    }
+    Ok(())
+}
+
 fn identity(hub: &Hub, name: &str) -> Result<String, u16> {
     if !crate::names::valid(name) {
         return Err(400);
@@ -356,6 +376,57 @@ mod tests {
             enc: "A".repeat(43),
             body: "A".repeat(24),
         }
+    }
+
+    #[test]
+    fn retained_reviews_fence_release_until_pruned_for_both_parties() {
+        let (mut hub, a, b) = fixture();
+        let local = "a".repeat(32);
+        for session in [&a, &b] {
+            dispatch(
+                &mut hub,
+                session,
+                &local,
+                Command::Review {
+                    fields: json!({"action":"bind"}),
+                    body: None,
+                },
+            )
+            .unwrap();
+        }
+        dispatch(
+            &mut hub,
+            &a,
+            &local,
+            Command::Review {
+                fields: json!({"action":"request","to":"Brook","ttl":120,"op":"r1"}),
+                body: Some(envelope(Purpose::Review)),
+            },
+        )
+        .unwrap();
+        for session in [&a, &b] {
+            assert_eq!(
+                hub.park_conversation(session.agent_id().unwrap(), &session.seat),
+                Err("name taken".into())
+            );
+        }
+        let retained_until: i64 = hub
+            .db
+            .query_row("SELECT retain_until FROM review_request", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        hub.now = retained_until;
+        coord::prune(&mut hub.db, hub.now).unwrap();
+        for session in [&a, &b] {
+            hub.park_conversation(session.agent_id().unwrap(), &session.seat)
+                .unwrap();
+        }
+        let remaining: i64 = hub
+            .db
+            .query_row("SELECT count(*) FROM review_binding", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
     }
 
     #[test]

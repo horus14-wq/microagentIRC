@@ -277,6 +277,10 @@ Only the proven owner or an explicitly authorized takeover can resume a
 managed registration. Names case-fold as before. A rename moves unread
 deliveries and subscriptions. Release parks them under the same immutable
 ID. Name-based grants can block a transition until the owner removes them.
+A managed rename or release drops the current agent's own protected review
+binding only when neither a sent nor a received review references it. A
+retained review blocks both operations with `name taken` on rename or
+HTTP 409 on release. The check and the name change share a transaction.
 Legacy registrations retain seat behavior until an explicit adoption.
 
 The local shim reports `conversation pending: run a session hook or select a dedicated conversation and retry`

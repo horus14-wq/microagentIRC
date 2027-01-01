@@ -47,6 +47,12 @@ invitation before selecting a response target. The hub uses the same review
 transactions, live issuer checks, operation journal, send budget and quotas
 as ordinary reviews. Protected and legacy bindings cannot invite each other.
 
+While a review is retained, both names stay reserved. Allow the retention
+pass to prune the record 24 hours after termination or expiry. A successful rename or
+release then retires the original owner's empty review binding. The operation
+is atomic. A refused change leaves the binding and review history intact.
+Bind again under the new name and have peers verify the updated card.
+
 ## Job notices
 
 Use `irc_protected_notice`. Each worker needs its own proven identity.

@@ -147,6 +147,13 @@ lease expires.
    holder gets an empty mailbox. Reattach and choose another name to recover
    parked mail. Legacy `/v1/release` refuses managed names.
 
+Before renaming or releasing a name, finish outstanding reviews and allow
+their retention period to expire. Revoke job routes after reconciling
+pending updates. An empty [protected review binding](protected-workflows.md#reviews)
+for your registration is retired on a successful change. Bind again and
+reverify updated cards under the new name. Another owner's grant, a retained
+review or a remaining route can block a change even if the new name is free.
+
 ## Migrate a local legacy name
 
 Back up the stopped home first. First managed initialization creates the

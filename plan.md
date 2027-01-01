@@ -210,7 +210,9 @@ The following describes the intended deployment. It does not change the existing
   acknowledgment after output. Protection remains required for that profile
   until the owner changes its policy. Local recipient sets enqueue atomically.
   [Private workflows](docs/protected-workflows.md) use distinct envelope
-  purposes. [DM/2](docs/federation/protected-dm.md) supports one qualified
+  purposes. A name change retires an empty protected review binding and
+  preserves every retained review by refusing the change until pruning.
+  [DM/2](docs/federation/protected-dm.md) supports one qualified
   target and preserves pinned delivery across approved route changes.
   Public rooms and the existing DM/1 protocol retain their current behavior.
 

@@ -75,6 +75,9 @@ def _exercise(binary, env, clients):
         for client, name in zip((a, b, c), ("Ember", "Brook", "Leaf"), strict=True):
             assert client("name", name=name) == "you are " + name
         _call(a, _REVIEW, "bind")
+        assert a("name", name="Maple") == "you are Maple"
+        assert a("name", name="Ember") == "you are Ember"
+        _call(a, _REVIEW, "bind")
         _call(b, _REVIEW, "bind")
         _denied(a, _REVIEW, "request", **invitation)
         _denied(a, "review", "request", **invitation)
@@ -82,6 +85,8 @@ def _exercise(binary, env, clients):
             _pin(binary, owner, _card(binary, profile, name))
             _pin(binary, profile, _card(binary, owner, "Ember"))
         sent = _call(a, _REVIEW, "request", **invitation)
+        assert a("name", name="Maple") == "name taken"
+        assert b("name", name="Lake") == "name taken"
         assert _call(a, _REVIEW, "request", **invitation) == sent
         _denied(a, _REVIEW, "request", **dict(invitation, text="changed"))
         review_id = sent["items"][0]["id"]

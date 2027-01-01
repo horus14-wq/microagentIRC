@@ -397,8 +397,12 @@ impl Hub {
             return Err("name taken".into());
         }
         let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        if !old.is_empty() {
+            crate::protected::workflow::retire_empty_review_binding(&tx, &old, seat)
+                .map_err(|e| e.to_string())?;
+        }
         // Name-keyed grants cannot follow a different owner or be inherited by
-        // a new holder. Require their explicit removal before either transition.
+        // a new holder. Both names must be clear before either transition.
         for sql in [
             "SELECT EXISTS(SELECT 1 FROM notice_route WHERE name IN (?1,?2))",
             "SELECT EXISTS(SELECT 1 FROM review_binding WHERE name IN (?1,?2))",
