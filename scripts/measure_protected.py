@@ -89,6 +89,28 @@ def _initialize(rpc, protected):
         _require(marker is None, "unexpected protection")
 
 
+def _catalogues(rpc, protected):
+    """Count compact UTF-8 result bytes for each protocol before timing delivery."""
+    versions = {
+        "2025-06-18": {},
+        "2026-07-28": {"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }},
+    }
+    expected = {"irc_name", "irc_read", "irc_send", "irc_who"}
+    if protected:
+        expected.update({"irc_protected_review", "irc_protected_notice"})
+    report = {}
+    for version, params in versions.items():
+        result = rpc("tools/list", params)
+        names = [tool["name"] for tool in result["tools"]]
+        _require(len(names) == len(expected) and set(names) == expected, "unexpected tools")
+        size = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+        report[version] = {"tools": len(names), "bytes": size, "target_met": size <= 1200}
+    return report
+
+
 @contextmanager
 def _shim(binary, env):
     # Like test_conversations, with access to initialize metadata and a deadline
@@ -122,7 +144,7 @@ def _shim(binary, env):
 
         try:
             _initialize(rpc, protected)
-            yield call
+            yield call, rpc
             process.stdin.close()
             _require(process.wait(timeout=10) == 0, "stdio exit")
         finally:
@@ -264,7 +286,7 @@ def _pressure(binary, env, sender, report):
         queue["accepted"] += 1
     queue["enqueue_ms"] = _elapsed(start) / 1e6
     start = time.perf_counter_ns()
-    with _shim(binary, env) as reader:
+    with _shim(binary, env) as (reader, _):
         _require(reader("name") == "you are Brook", "reconnect identity")
         report["reconnect_ms"] = _elapsed(start) / 1e6
         start = time.perf_counter_ns()
@@ -292,11 +314,13 @@ def _trial(binary, env, mode, encrypted, samples, report):
             for profile in (a, b):
                 label = "keyd_" + profile["MAIRC_SEAT"]
                 services[label] = stack.enter_context(_service(binary, profile, "keyd"))
-        sender = stack.enter_context(_shim(binary, a))
+        sender, _ = stack.enter_context(_shim(binary, a))
         _require(sender("name", name="Ember") == "you are Ember", "sender join")
-        with _shim(binary, b) as reader:
+        with _shim(binary, b) as (reader, rpc):
             _require(reader("name", name="Brook") == "you are Brook", "reader join")
             report["cold_pair_ms"] = _elapsed(start) / 1e6
+            report["phase"] = "tool catalogues"
+            report["catalogues"] = _catalogues(rpc, mode == "protected")
             report["phase"] = "warmup"
             if mode == "managed":
                 _require(_agent(binary, a) != _agent(binary, b), "managed registration")

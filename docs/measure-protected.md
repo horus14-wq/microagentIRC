@@ -52,6 +52,7 @@ daemon restart time or packet loss behaviour.
 | Fields | Meaning |
 | --- | --- |
 | `daemon_ready_ms`, `cold_pair_ms` | One observation each, from process launch to the matching daemon PID file and to both named shims, respectively. Pair startup includes the key services where applicable. File preparation, database conversion and peer pinning are outside the interval. OS caches stay warm across rows. |
+| `catalogues` | Compact UTF-8 result size and tool count for both protocol versions, excluding the JSON-RPC wrapper. These checks run after startup timing and before warmup. They report the 1,200-byte target independently. Modern schemas and protected workflows can add bytes. |
 | `warm` | End-to-end milliseconds. Send and read include stdio MCP, hooks include the whole process. Sorted zero-based rank is `floor(n × percentile / 100)` as in `scripts/measure.py`. At small n several ranks select the maximum. |
 | `silent_hooks_verified`, `empty_hook_target_met` | Verified silent launches and comparison to the [whole-hook targets](../plan.md#11-performance-targets-each-has-a-test-or-benchmark) of p50 ≤ 15 ms and p99 ≤ 50 ms. Record every miss before proposing a default change. |
 | `services` | Per-process measurements immediately before warm cycles and after queue drain. CPU is the user plus system tick delta in milliseconds. Short runs can round to zero ticks. RSS and private clean plus private dirty pages are KiB snapshots, excluding client processes. |

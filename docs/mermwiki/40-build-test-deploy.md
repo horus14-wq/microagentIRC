@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: b1e93fce213dbea21524b046505b64e50fa060f7
+last_checked_commit: 2ad06c0d67faffb925b3ce1aacd9b0462f5fbbd2
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -236,7 +236,8 @@ Use `scripts/verify-release.py --managed-clients` for the additional installer
 checks. Follow the [native checklist](../native-conversation-checks.md) for
 process identity, IPC and vault coverage on each OS. For [matched Linux
 measurements](../measure-protected.md), verify distinct baseline and candidate
-hashes and use a SQLCipher-capable candidate. A smoke run cannot establish tail latency.[^verify][^native][^measure-p]
+hashes and use a SQLCipher-capable candidate. Inspect separate catalogue sizes
+for each protocol and delivery mode. A smoke run cannot establish tail latency.[^verify][^native][^measure-p]
 
 ## SDK tests
 

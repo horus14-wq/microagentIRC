@@ -54,6 +54,26 @@ class MeasurementTests(unittest.TestCase):
             with nullcontext() if valid else self.assertRaises(m._Failure):
                 m._initialize(Mock(return_value=result), True)
 
+    def test_catalogues(self):
+        """Keep the two wire formats distinct and record every budget miss."""
+        default = ["irc_name", "irc_who", "irc_send", "irc_read"]
+        for required in (True, False):
+            names = default + (["irc_protected_review", "irc_protected_notice"] if required else [])
+            first = {"tools": [{"name": name} for name in names], "text": "🍎"}
+            second = dict(first, text="🍎" * 300)
+            rpc = Mock(side_effect=[first, second])
+            before, after = m._catalogues(rpc, required).values()
+            self.assertEqual(rpc.call_args_list[0].args, ("tools/list", {}))
+            self.assertIn("_meta", rpc.call_args_list[1].args[1])
+            self.assertEqual(after["bytes"] - before["bytes"], 299 * 4)
+            self.assertTrue(before["target_met"])
+            self.assertFalse(after["target_met"])
+            with self.assertRaises(m._Failure):
+                m._catalogues(Mock(return_value=first), not required)
+            first["tools"].append({"name": "irc_read"})
+            with self.assertRaises(m._Failure):
+                m._catalogues(Mock(return_value=first), required)
+
     def test_service_counters(self):
         """Read user and system CPU and both private memory fields for one PID."""
         stat = "12 (worker ) test) S " + "0 " * 10 + "13 27 90 20"
@@ -122,7 +142,7 @@ class MeasurementTests(unittest.TestCase):
         ):
             reader = Mock(side_effect=["you are Brook", *replies, "nothing new"])
             report = {}
-            with patch.object(m, "_shim", return_value=nullcontext(reader)):
+            with patch.object(m, "_shim", return_value=nullcontext((reader, None))):
                 with nullcontext() if ok else self.assertRaises(m._Failure):
                     m._pressure(None, {}, Mock(return_value="sent"), report)
                 self.assertEqual(report["queue"]["accepted"], m._DEPTH)
