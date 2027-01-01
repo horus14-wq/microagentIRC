@@ -40,7 +40,10 @@ def _discovery(binary, profile):
         ("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                         "clientInfo": {"name": "workflow-test", "version": "1"}}),
         ("tools/list", {}),
-        ("tools/list", {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}),
+        ("tools/list", {"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }}),
     ]
     lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": method,
                                 "params": params}) + "\n"
@@ -53,8 +56,18 @@ def _discovery(binary, profile):
                                 text=True, capture_output=True, timeout=20, check=True)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         assert [reply["id"] for reply in replies] == [0, 1, 2]
-        for reply in replies[1:]:
-            names = [tool["name"] for tool in reply["result"]["tools"]]
+        assert replies[0].get("result", {}).get("protocolVersion") == "2025-06-18"
+        for reply, modern in zip(replies[1:], (False, True), strict=True):
+            if "error" in reply:
+                code = reply["error"].get("code")
+                raise AssertionError(
+                    f"tools/list failed (required={required}, modern={modern}, "
+                    f"code={code if isinstance(code, int) else 'unknown'})"
+                )
+            tools = reply["result"]["tools"]
+            [name_tool] = [tool for tool in tools if tool["name"] == "irc_name"]
+            assert ("outputSchema" in name_tool) == modern
+            names = [tool["name"] for tool in tools]
             for name in ("irc_protected_review", "irc_protected_notice"):
                 assert names.count(name) == int(required)
     for command in ("review", "notify", "inbox"):

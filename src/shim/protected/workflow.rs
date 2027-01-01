@@ -418,7 +418,10 @@ pub(super) async fn run(
 /// Extend successful managed tool lists only. Keep JSON-RPC failures intact.
 pub(in crate::shim) fn catalogue(body: &[u8]) -> Option<Vec<u8>> {
     let mut reply: Value = serde_json::from_slice(body).ok()?;
-    if let Some(tools) = reply["result"]["tools"].as_array_mut() {
+    if let Some(tools) = reply
+        .pointer_mut("/result/tools")
+        .and_then(Value::as_array_mut)
+    {
         let label = json!({"type":"string","pattern":"^[a-zA-Z0-9_.:-]{1,64}$"});
         let text = json!({"type":"string","maxLength":256});
         let ttl = json!({"type":"integer","minimum":1,"maximum":299});
@@ -449,6 +452,16 @@ pub(in crate::shim) fn catalogue(body: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_preserves_json_rpc_error() {
+        let original = json!({
+            "jsonrpc":"2.0","id":"list","error":{"code":-32602,"message":"invalid params"}
+        });
+        let bytes = catalogue(original.to_string().as_bytes()).unwrap();
+        assert_eq!(bytes.last(), Some(&b'\n'));
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), original);
+    }
 
     #[test]
     fn discovery_preserves_legacy_and_modern_framing() {
