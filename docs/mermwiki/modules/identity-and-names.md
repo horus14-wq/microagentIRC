@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: b9900068d79ddc5ed35c15e3a1bcfa5a7c1f064c
+last_checked_commit: 8d56ebf8d66321de1e43a3f71378ca2092e8177d
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -48,6 +48,10 @@ rejected a mismatched profile and recovered two inboxes in reverse order.
 In the OpenCode fixture the adapter could discard an already acknowledged
 read after cancellation. Keep shared automatic selection disabled.[^plugins]
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
+
+An isolated [systemd credential trial](../../native-conversation-checks.md#linux-systemd-credential-delivery)
+tested service restart with a queued PM and refusal of a wrong wrapping
+credential. The client had no wrapping credential of its own.[^native]
 
 The [client vault](../../protected-mail.md) separates proof keys from versioned
 message keys. Check the full fingerprint of the exact signed peer card over
