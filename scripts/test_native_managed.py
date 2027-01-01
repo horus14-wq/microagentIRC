@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -80,12 +81,12 @@ def _keys(binary, env, *args, data=None):
 
 
 @contextlib.contextmanager
-def _process(binary, env, *args, pipes=False):
+def _process(binary, env, *args, pipes=False, creationflags=0):
     with subprocess.Popen(
         [binary, *args], cwd=env["HOME"], env=env, encoding="utf-8",
         stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,
         stdout=subprocess.PIPE if pipes else subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, creationflags=creationflags,
     ) as process:
         try:
             yield process
@@ -167,8 +168,9 @@ def _keyd(binary, env):
 
 
 @contextlib.contextmanager
-def _shim(binary, env, *args):
-    with _process(binary, env, "stdio", *args, pipes=True) as process:
+def _shim(binary, env, *args, launcher=None, creationflags=0):
+    command = launcher or (binary, "stdio", *args)
+    with _process(command[0], env, *command[1:], pipes=True, creationflags=creationflags) as process:
         lines = queue.Queue()
 
         def read_stdout():
@@ -285,7 +287,37 @@ def _change_owner(binary, left, right, left_id, right_id, aster, birch):
             _expect(replay("name"), _PROOF_UNAVAILABLE, "takeover approval already spent")
 
 
-def _exercise(binary, env, port, left, right, outage):
+def _launch_profiles(binary, left, right, powershell):
+    """Recover the renamed profile under different parents without changing its identity."""
+    root = Path(right["HOME"])
+    directory = root / "cli with spaces"
+    directory.mkdir(mode=0o700)
+    staged = directory / ("mairc.exe" if os.name == "nt" else "mairc")
+    shutil.copy(binary, staged)
+    launches = [("spaces", (staged, "stdio"), 0)]
+    if powershell is not None:
+        # Keep all shell input static. No profile, message or operator-supplied path
+        # is interpolated. Use cmd /d to suppress AutoRun in the test VM.
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        (root / "launch.cmd").write_bytes(b'@".\\cli with spaces\\mairc.exe" stdio\r\n')
+        launches = [
+            ("no-console", (staged, "stdio"), subprocess.CREATE_NO_WINDOW),
+            ("cmd", (system / "cmd.exe", "/d", "/q", "/c", "launch.cmd"), 0),
+            ("powershell", (powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                            r"& '.\cli with spaces\mairc.exe' stdio; exit $LASTEXITCODE"), 0),
+        ]
+    with _shim(binary, left) as sender:
+        _expect(sender("name"), "you are Aster", "sender reattached")
+        for label, command, flags in launches:
+            _expect(sender("send", to="Cedar", text=label), "sent", f"{label} queue")
+            with _shim(staged, right, launcher=command, creationflags=flags) as reader:
+                _expect(reader("name"), "you are Cedar", f"{label} profile")
+                _expect(reader("read"), f"pm Aster: {label}", f"{label} delivery")
+                _expect(reader("read"), "nothing new", f"{label} single delivery")
+            print(f"PASS {label} profile recovery")
+
+
+def _exercise(binary, env, port, left, right, outage, powershell=None):
     with _daemon(binary, env, port):
         hub_id = _hub_id(env, port)
         left["MAIRC_MANAGED_HUB"] = right["MAIRC_MANAGED_HUB"] = hub_id
@@ -334,13 +366,15 @@ def _exercise(binary, env, port, left, right, outage):
                         "attached sender fails closed during outage")
                 _offline(binary, left)
 
-        with _keyd(binary, left), _shim(binary, left) as aster, _shim(binary, right) as birch:
-            _expect(aster("name"), "you are Aster", "fresh attachment after key service recovery")
-            _expect(_identity(binary, left), left_id, "Aster registration survived the outage")
-            _expect(aster("read"), "pm Birch: only-aster", "pending mail recovered after outage")
-            _expect(aster("read"), "nothing new", "Aster inbox drained once")
-            _expect(birch("read"), "nothing new", "blocked send did not reach Birch")
-            _change_owner(binary, left, right, left_id, right_id, aster, birch)
+        with _keyd(binary, left):
+            with _shim(binary, left) as aster, _shim(binary, right) as birch:
+                _expect(aster("name"), "you are Aster", "fresh attachment after key service recovery")
+                _expect(_identity(binary, left), left_id, "Aster registration survived the outage")
+                _expect(aster("read"), "pm Birch: only-aster", "pending mail recovered after outage")
+                _expect(aster("read"), "nothing new", "Aster inbox drained once")
+                _expect(birch("read"), "nothing new", "blocked send did not reach Birch")
+                _change_owner(binary, left, right, left_id, right_id, aster, birch)
+            _launch_profiles(binary, left, right, powershell)
 
 
 def main():
@@ -350,11 +384,18 @@ def main():
     parser.add_argument("--temp-parent", type=Path, help="trusted local parent for a new temporary home")
     parser.add_argument("--windows-disposable-profile", action="store_true",
                         help="confirm Windows is running under a disposable, loaded OS user profile")
+    parser.add_argument("--windows-pwsh", type=Path,
+                        help="also test CMD, console-free launch and this trusted PowerShell executable")
     args = parser.parse_args()
     if sys.platform not in {"linux", "darwin", "win32"}:
         parser.error("expected Linux, macOS or Windows")
     if os.name == "nt" and not (args.windows_disposable_profile and args.temp_parent):
         parser.error("Windows requires --windows-disposable-profile and --temp-parent for DPAPI")
+    if args.windows_pwsh is not None and (
+        os.name != "nt" or not args.windows_pwsh.is_absolute()
+        or args.windows_pwsh.name.lower() != "pwsh.exe" or not args.windows_pwsh.is_file()
+    ):
+        parser.error("--windows-pwsh requires an absolute path to pwsh.exe on Windows")
     binary = args.binary.resolve(strict=True)
     if not binary.is_file() or (os.name == "nt" and binary.suffix.lower() != ".exe"):
         parser.error("binary must be a staged native executable")
@@ -376,7 +417,7 @@ def main():
         }), encoding="utf-8")
         left, wrapping = _profile(env, root, "a", "one")
         right, _ = _profile(env, root, "b", "two")
-        _exercise(binary, env, port, left, right, _missing_file(wrapping))
+        _exercise(binary, env, port, left, right, _missing_file(wrapping), args.windows_pwsh)
     provider = "Windows DPAPI" if os.name == "nt" else "service credential"
     print(f"PASS {sys.platform} ({provider}): ownership, recovery, name reuse and takeover")
 

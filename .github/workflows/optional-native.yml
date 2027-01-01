@@ -181,7 +181,9 @@ jobs:
               python scripts/test_macos_keychain.py "$binary" --disposable-github-mac
               ;;
             windows)
-              python scripts/test_native_managed.py "$binary" --windows-disposable-profile --temp-parent "$TEMP"
+              shell_path=$(command -v pwsh.exe)
+              python scripts/test_native_managed.py "$binary" --windows-disposable-profile \
+                --temp-parent "$TEMP" --windows-pwsh "$(cygpath -m "$shell_path")"
               ;;
             linux)
               python scripts/test_native_managed.py "$binary"

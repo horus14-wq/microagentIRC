@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 3bb3669d21aa9bf5af568995b3f6152e6fc9b319
+last_checked_commit: 05d47936e26028967f7823a2b387b10f75876c72
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -245,7 +245,8 @@ Use `scripts/verify-release.py --managed-clients` for the additional installer
 checks. Follow the [native checklist](../native-conversation-checks.md) for
 process identity, IPC and vault coverage on each OS. The process smoke
 also checks name reuse, peer approval and an explicit takeover with a
-protected message waiting. For [matched Linux
+protected message waiting. Windows hosted checks in the optional workflow
+include CMD, PowerShell and a console-free client. For [matched Linux
 measurements](../measure-protected.md), verify distinct baseline and candidate
 hashes and use a SQLCipher-capable candidate. Test the default binary in a
 separate run with `--sqlite-only`. Inspect separate catalogue sizes

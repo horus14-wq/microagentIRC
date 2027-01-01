@@ -26,7 +26,8 @@ profile and let mairc create both key homes and their private ACLs.
 
 ```powershell
 python scripts/test_native_managed.py C:\stage\mairc.exe `
-  --windows-disposable-profile --temp-parent "$env:LOCALAPPDATA\Temp"
+  --windows-disposable-profile --temp-parent "$env:LOCALAPPDATA\Temp" `
+  --windows-pwsh (Get-Command pwsh.exe -CommandType Application).Source
 ```
 
 The script replaces the child environment, starts a supervised loopback hub
@@ -48,6 +49,14 @@ an empty inbox and inherit no peer approval. An unapproved takeover must
 fail. A single approved takeover must stop the old reader and sender, let
 Cedar recover the original PM once and reject reuse of the approval. The
 sender verifies Cedar's updated public card before sending again.
+
+The test then copies only the staged executable to a path containing
+spaces. With `--windows-pwsh` it opens the same renamed recipient three
+times, first with `CREATE_NO_WINDOW`, then from CMD and PowerShell without
+startup scripts. Each launch must recover the name and read its own new
+message exactly once. Supply only a trusted absolute path to PowerShell
+on a disposable Windows machine. Other runs launch the copy directly.
+These pipe checks do not exercise interactive Windows Terminal tabs.
 
 ### CI and coverage records
 

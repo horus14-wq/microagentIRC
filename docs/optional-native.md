@@ -24,7 +24,9 @@ temp directory whose ACLs satisfy the native credential check.
 - **Managed conversations.** Each default executable must recover a queued
   protected PM once after a key service outage and preserve ownership
   through rename, reuse and takeover. Linux uses service credentials,
-  Windows uses DPAPI and macOS uses two disposable user Keychains. The
+  Windows uses DPAPI and repeats the renamed profile test through CMD,
+  PowerShell and a console-free launch. Each OS tests a path with spaces.
+  macOS uses two disposable user Keychains. The
   [Keychain trial](native-conversation-checks.md#hosted-macos-keychain-trial)
   temporarily selects a fresh default on the job VM. Run it only there.
 - **Database.** The [native smoke](../scripts/test_native_database.py) uses an
