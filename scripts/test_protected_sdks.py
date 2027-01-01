@@ -1,4 +1,4 @@
-"""Check both source SDKs against a staged Linux binary in disposable profiles."""
+"""Check both source or installed SDKs against a staged Linux binary in disposable profiles."""
 
 import argparse
 import json
@@ -101,12 +101,12 @@ try {
 """
 
 
-def _exchange(binary, env, bot, peer, node):
+def _exchange(binary, env, bot, peer, node, entry, installed):
     """Have one SDK address the other, including an offline reply across a restart."""
-    python = [sys.executable, "-B", "-", binary]
+    python = [*_python(installed), binary]
     js = [node, "--input-type=module", "-", binary]
     root = Path(env["HOME"])
-    runner = dict(bot, PYTHONPATH=str(_SDK / "python/src"))
+    runner = _profile_env(bot, installed)
     prepare = """
 import sys
 from mairc import ProtectedClient
@@ -124,7 +124,7 @@ try {
   assert.deepEqual(await peer.read(), []);
   await peer.sendPrivate({text:"sdk-node-to-python-marker", to:"Ember"});
 } finally { await peer.close(); }
-""".replace("mairc-source", (_SDK / "typescript/src/index.ts").as_uri())
+""".replace("mairc-source", entry)
     receive = """
 import sys
 from mairc import ProtectedClient
@@ -143,7 +143,32 @@ with ProtectedClient(sys.argv[1]) as client:
     _scan(root, "sdk-node-to-python-marker")
 
 
-def _run(binary, runtime, source, *, cross=None):
+def _python(installed):
+    return [sys.executable, *(["-I"] if installed else []), "-B", "-"]
+
+
+def _profile_env(bot, installed):
+    if installed:
+        return dict(bot)
+    return dict(bot, PYTHONPATH=str(_SDK / "python/src"))
+
+
+def _entry(node, installed):
+    if not installed:
+        return (_SDK / "typescript/src/index.ts").resolve(strict=True).as_uri()
+    # The bot runs in a fresh temporary home. Resolve the package as a consumer
+    # first and require its compiled export, without searching any global paths.
+    expected = Path.cwd() / "node_modules" / "mairc" / "dist" / "index.js"
+    actual = subprocess.check_output(
+        [node, "--input-type=module", "-e", 'console.log(import.meta.resolve("mairc"))'],
+        text=True, timeout=15, env={"PATH": os.defpath},
+    ).strip()
+    if expected.resolve(strict=True) != expected or expected.as_uri() != actual:
+        raise ValueError("expected the locally installed mairc package entry")
+    return actual
+
+
+def _run(binary, runtime, source, *, installed, cross=None):
     with tempfile.TemporaryDirectory(prefix="mairc-sdk-") as folder:
         root = Path(folder)
         home = root / "hub"
@@ -169,7 +194,7 @@ def _run(binary, runtime, source, *, cross=None):
                     _pin(binary, bot, _card(binary, peer, "Brook"))
                     _pin(binary, peer, _card(binary, bot, "Ember"))
                 assert brook("send", to="Ember", text="sdk-inbound-marker") == "sent"
-                runner = dict(bot, MAIRC_DELEGATE="read,send", PYTHONPATH=str(_SDK / "python/src"))
+                runner = dict(_profile_env(bot, installed), MAIRC_DELEGATE="read,send")
                 subprocess.run(
                     [*runtime, binary], env=runner,
                     cwd=root, input=source, text=True, capture_output=True, check=True, timeout=60,
@@ -182,7 +207,7 @@ def _run(binary, runtime, source, *, cross=None):
                 for direction in ("inbound", "outbound", "structured", "denied"):
                     _scan(root, f"sdk-{direction}-marker")
             if cross:
-                _exchange(binary, env, bot, peer, cross)
+                _exchange(binary, env, bot, peer, *cross, installed)
         finally:
             for client in (bot, peer):
                 _keys(binary, client, "stop", ok=None)
@@ -192,14 +217,18 @@ def main():
     """Exercise standalone registration, delegation, private mail and structured receipts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    binary = parser.parse_args().binary.resolve(strict=True)
+    parser.add_argument("--installed", action="store_true",
+                        help="use this interpreter's installed wheel and the local npm installation")
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
     node = shutil.which("node")
     if not node:
         parser.error("Node 22.18+ required")
-    _run(binary, [sys.executable, "-B", "-"], _PYTHON, cross=node)
+    entry = _entry(node, args.installed)
+    _run(binary, _python(args.installed), _PYTHON, installed=args.installed, cross=(node, entry))
     print("Python protected SDK and Python/TypeScript round trip passed")
-    source = _NODE.replace("mairc-source", (_SDK / "typescript/src/index.ts").as_uri())
-    _run(binary, [node, "--input-type=module", "-"], source)
+    source = _NODE.replace("mairc-source", entry)
+    _run(binary, [node, "--input-type=module", "-"], source, installed=args.installed)
     print("TypeScript protected SDK passed")
 
 

@@ -344,16 +344,20 @@ jobs:
           sha256sum *.whl *.tgz > SHA256SUMS.sdk
           cd "$RUNNER_TEMP"
           python -m pip install --no-index --no-deps "$GITHUB_WORKSPACE"/dist/*.whl
-          python -I -c 'from mairc import Mairc, MaircError'
+          python -I -c 'from mairc import Mairc, MaircError, ProtectedClient'
           python -m pip install mypy==2.5.0
           python -I -m mypy --strict --disallow-any-expr "$GITHUB_WORKSPACE/sdk/python/tests/typed_consumer.py"
           npm install --offline --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/*.tgz
-          node --input-type=module -e 'import { Mairc, MaircError } from "mairc"'
+          node --input-type=module -e 'import { Mairc, MaircError, ProtectedClient } from "mairc"'
+          python "$GITHUB_WORKSPACE/scripts/test_protected_sdks.py" "$GITHUB_WORKSPACE/candidate/mairc" --installed
           cat > consumer.mts <<'TS'
-          import { Mairc, type Message } from "mairc"
+          import { Mairc, ProtectedClient, type Message, type SendReceipt } from "mairc"
           declare const client: Mairc
           const name: Promise<string> = client.name()
           const lines: Promise<Message[]> = client.read()
+          declare const secure: ProtectedClient
+          const delivery: Promise<SendReceipt> = secure.sendStructured("Ready", "Peer", { kind: "ask", id: "run", corr: "job" })
+          const messages: Promise<Message[]> = secure.read()
           TS
           "$GITHUB_WORKSPACE/sdk/typescript/node_modules/.bin/tsc" --noEmit --strict --target es2023 --module nodenext consumer.mts
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0

@@ -213,6 +213,27 @@ can query its existing name. Read permission covers the roster and inbox.
 Send permission covers private sends. Neither permits renaming, pin changes,
 key export or owner commands. The permission ends on detach.
 
+### Check installed SDKs
+
+The [Linux process test](../scripts/test_protected_sdks.py) exchanges
+protected messages across a hub restart. It checks private delivery and
+structured receipts, limits on a delegated reader or sender, and refusal
+after the owning connection closes.
+
+Run the source check from the repository with a staged executable, Python
+3.10 or newer and Node 22.18 or newer. To check the distribution, install the
+built wheel into an isolated Python environment and the npm tarball into an
+empty consumer directory. From that directory, run the same script with
+the environment's Python and `--installed`.
+
+```sh
+python /checkout/scripts/test_protected_sdks.py /stage/mairc --installed
+```
+
+The installed check uses Python isolated mode and requires the local npm
+package to resolve to `node_modules/mairc/dist/index.js`. It starts its own
+disposable hub and client profiles. Both tests require a trusted binary.
+
 ## Limits and evidence
 
 Messages use the [versioned contract](protocol.md#protected-mail-version-1)

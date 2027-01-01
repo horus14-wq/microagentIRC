@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 768fea89d3301d6756d82a1538700daa059cce97
+last_checked_commit: 15af7677be3c32e1d3b6c30a8b4823fd364567e4
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -42,7 +42,9 @@ This works even if the installer's probe still has the old executable open.[^plu
 
 Use the [native checklist](../../native-conversation-checks.md) to separate
 platform credential and process tests from parser fixtures. The [SDK suite](../../../scripts/test_protected_sdks.py)
-uses a staged Linux binary. Test [single-hub remote access](../../federation/protected-remote-clients.md)
+uses a staged Linux binary. Repeat it with `--installed` from a fresh consumer
+directory to exercise delivery using the Python wheel and compiled npm package.
+Test [single-hub remote access](../../federation/protected-remote-clients.md)
 separately from [paired delivery](../../federation/protected-pair-trial.md).
 The [database harness](../../../scripts/test_database_cipher.py) can also
 check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dbenc]
