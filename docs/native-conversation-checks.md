@@ -58,6 +58,23 @@ message exactly once. Supply only a trusted absolute path to PowerShell
 on a disposable Windows machine. Other runs launch the copy directly.
 These pipe checks do not exercise interactive Windows Terminal tabs.
 
+### Four conversations sharing one vault
+
+The Linux [protected process suite](../scripts/test_protected.py) starts
+two synthetic Codex processes, one synthetic Claude process and a dedicated
+Devin stdio profile in the same folder. They share the OS account, key
+service and vault. Three families deliberately use the same native ID.
+One Codex conversation uses a different ID. The test supplies no seat.
+
+Each conversation registers its own name and room and sends a different
+protected PM to the next participant. Each pair must verify one another
+before sending. The fixture stops all four clients, the hub and the key
+service. It reverses attachment order and switches which automatic
+profiles run their hook first. The same four keys, names and subscriptions
+must return. Each profile reads its own PM once and finds its inbox empty.
+Both SQLite and SQLCipher jobs run this check. It exercises process
+lifetimes and routing. It does not simulate four interactive CLI windows.
+
 ### CI and coverage records
 
 The Linux and macOS process jobs run the smoke against an absolute binary

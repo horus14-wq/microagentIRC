@@ -370,6 +370,81 @@ def _exercise(binary, env, clients, encrypted, lifecycle):
     _scan(root, marker)
 
 
+def _shared_vault(binary, env):
+    """Resume four conversations in one folder and vault with overlapping native IDs."""
+    vault = _profile(env, "mixed")
+    vault.pop("MAIRC_SEAT")
+    for key in ("MAIRC_MANAGED_CLI", "MAIRC_CONVERSATION_ID", "MAIRC_PRIVATE"):
+        vault.pop(key)
+    native = "mixed-private-" + secrets.token_hex(16)
+    marker = "ring-" + secrets.token_hex(16)
+    profiles = {
+        "Lark": ("codex", native),
+        "Finch": ("codex", native + "-other"),
+        "Owl": ("claude", native),
+        "Jay": ("devin", native),
+    }
+    ring = list(profiles)
+    ids = {}
+    expected = {}
+
+    def attach(stack, name, early):
+        family, conversation = profiles[name]
+        if family == "devin":
+            # The shared worker has no reliable per-call ID. Use a dedicated profile.
+            config = dict(vault, MAIRC_MANAGED_CLI=family, MAIRC_CONVERSATION_ID=conversation,
+                          MAIRC_PRIVATE="required", MAIRC_FIXTURE_STDIO_FLAG="--private=required")
+            return stack.enter_context(_shim(binary, config))
+        flag = f"--managed-private={family}"
+        config = dict(vault, MAIRC_FIXTURE_STDIO_FLAG=flag, MAIRC_FIXTURE_HOOK_FLAG=flag)
+        owner = stack.enter_context(_owner(binary, config, family))
+        if early:
+            assert not owner.hook(conversation)
+        owner.start()
+        if not early:
+            assert owner.call("name").startswith("conversation pending")
+            assert not owner.hook(conversation)
+        return owner.call
+
+    def registered():
+        return {row["agent"] for row in _keys(binary, vault, "status")["agents"]}
+
+    try:
+        with _daemon(binary, env), contextlib.ExitStack() as stack:
+            active = {}
+            for i, name in enumerate(ring):
+                call = active[name] = attach(stack, name, i % 2 == 0)
+                room = "#" + name.lower()
+                reply = call("name", name=name, rooms=room)
+                assert reply == f"you are {name} in {room}", (name, reply)
+                (ids[name],) = registered() - set(ids.values())
+            cards = {name: _keys(binary, vault, "public", ids[name], name) for name in ring}
+            for sender, recipient in zip(ring, ring[1:] + ring[:1]):
+                # Pins belong to an identity even when the peers share a service.
+                text = f"{marker}-{recipient}"
+                denied = active[sender]("send", to=recipient, text=text)
+                assert denied.startswith("protected delivery unavailable")
+                for local, peer in ((sender, recipient), (recipient, sender)):
+                    card = cards[peer]
+                    _keys(binary, vault, "trust", ids[local], card["fingerprint"], document=card)
+                assert active[sender]("send", to=recipient, text=text) == "sent"
+                expected[recipient] = f"pm {sender}: {text}"
+        _keys(binary, vault, "stop")
+        with _daemon(binary, env), contextlib.ExitStack() as stack:
+            active = {}
+            for i, name in reversed(list(enumerate(ring))):
+                call = active[name] = attach(stack, name, i % 2 != 0)
+                assert call("name") == f"you are {name} in #{name.lower()}"
+            assert registered() == set(ids.values())
+            for name, call in active.items():
+                assert call("read") == expected[name]
+                assert call("read") == "nothing new"
+        _scan(Path(env["MAIRC_HOME"]), native)
+        _scan(Path(env["HOME"]), marker)
+    finally:
+        _keys(binary, vault, "stop", ok=None)
+
+
 def _run(binary, encrypted, lifecycle):
     with tempfile.TemporaryDirectory(prefix="mairc-pm-") as folder:
         root = Path(folder)
@@ -403,6 +478,8 @@ def _run(binary, encrypted, lifecycle):
         finally:
             for client in clients:
                 _keys(binary, client, "stop", ok=None)
+        if lifecycle:
+            _shared_vault(binary, env)
 
 
 def main():
