@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 902617f771577072b323486ba5847b7fd843ac2d
+last_checked_commit: 1881ff71508afdf720021a2c6ea5e744dcd1fb40
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -49,7 +49,10 @@ directory to exercise delivery using the Python wheel and compiled npm package.
 Test [single-hub remote access](../../federation/protected-remote-clients.md)
 separately from [paired delivery](../../federation/protected-pair-trial.md).
 Check the [remote sender label](../../federation/protected-pair-trial.md#rc13-repeat-with-remote-sender-labels)
-along with the message ID and body after receipt recovery.
+along with the message ID and body after receipt recovery. The
+[published rc13 trials](../../federation/protected-pair-trial.md#published-rc13-on-two-linux-hosts)
+settled on attempt two in five two-host tests. The separate Iroh relay test
+used a private network helper on loopback.
 The [database harness](../../../scripts/test_database_cipher.py) can also
 check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dbenc]
 
