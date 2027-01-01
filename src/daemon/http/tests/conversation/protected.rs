@@ -121,6 +121,38 @@ async fn retry_preserves_bytes_and_lease_needs_the_correct_live_session() {
 }
 
 #[tokio::test]
+async fn protected_receipt_cannot_follow_a_session_switch_or_settle_twice() {
+    let mut f = fixture();
+    let (sender, hub) = join(&mut f, AGENT, "Ember").await;
+    let (first, _) = join(&mut f, OTHER, "Brook").await;
+    let input = send(&hub);
+    f.send(op(&sender, input.clone()), 200);
+    let offer = json!({"action":"offer"});
+    let original = value(&mut f, &first, offer.clone()).await;
+    let stale = json!({"action":"ack","lease":original["offer"]["lease"]});
+
+    f.send(request(&first, json!({"op":"detach"})), 200);
+    f.send(op(&first, stale.clone()), 404);
+    let (other, _) = join(&mut f, &"aa".repeat(16), "Clover").await;
+    f.send(op(&other, stale.clone()), 409);
+    assert!(value(&mut f, &other, offer.clone()).await["offer"].is_null());
+
+    // Even the original agent has to wait for a new offer after reconnecting.
+    let (resumed, _) = join(&mut f, OTHER, "Brook").await;
+    f.send(op(&resumed, stale), 409);
+    assert!(value(&mut f, &resumed, offer.clone()).await["offer"].is_null());
+    f.server.hub.now += 15_000;
+    assert!(value(&mut f, &other, offer.clone()).await["offer"].is_null());
+    let next = value(&mut f, &resumed, offer.clone()).await;
+    assert_eq!(next["offer"]["envelope"], input["targets"][0]["envelope"]);
+    assert_ne!(original["offer"]["lease"], next["offer"]["lease"]);
+    let ack = json!({"action":"ack","lease":next["offer"]["lease"]});
+    f.send(op(&resumed, ack.clone()), 200);
+    f.send(op(&resumed, ack), 409);
+    assert!(value(&mut f, &resumed, offer).await["offer"].is_null());
+}
+
+#[tokio::test]
 async fn remote_hints_do_not_consume_lease_or_disclose_private_contents() {
     let mut f = fixture();
     let (a, hub) = join(&mut f, AGENT, "Ember").await;
