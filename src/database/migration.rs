@@ -268,6 +268,105 @@ mod tests {
         assert_eq!(check_space(u64::MAX, 1 << 30), Err(SPACE));
     }
 
+    #[cfg(unix)]
+    const INTERRUPT_EXIT: i32 = 83;
+
+    #[cfg(unix)]
+    fn test_process() -> std::process::Command {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args([
+            "--exact",
+            "database::migration::tests::interruption_recovery",
+            "--nocapture",
+        ]);
+        child
+    }
+
+    #[cfg(unix)]
+    fn interrupt(path: &Path, action: &str, stop: &str, abrupt: bool) {
+        let db = open(path).unwrap();
+        db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA user_version=25; PRAGMA application_id=73; PRAGMA journal_mode=WAL;").unwrap();
+        db.execute_batch(include_str!("../../assets/sql/schema.sql"))
+            .unwrap();
+        db.execute_batch("INSERT INTO message(at_ms,sender,kind,body) VALUES(1,'a','pm','fixture'),(2,'b','pm','later');
+          DELETE FROM message WHERE id=2;
+          INSERT INTO delivery(message_id,recipient) VALUES(1,'b');
+          INSERT INTO agent_room VALUES ('a','all',1);
+          CREATE TRIGGER trigger1 AFTER UPDATE ON agent BEGIN SELECT 1; END;").unwrap();
+        drop(db);
+        if action != "enable" {
+            run(path, Format::Plain, "enable").unwrap();
+        }
+        let db = open(path).unwrap();
+        db.execute_batch(
+            "INSERT INTO message(at_ms,sender,kind,body) VALUES
+               (3,'a','pm','accepted'), (4,'a','pm','deleted');
+             DELETE FROM message WHERE id=4;",
+        )
+        .unwrap();
+        drop(db);
+        let outcome = convert(path, detect(path).unwrap(), action, &mut |step| {
+            if step == stop {
+                if abrupt {
+                    // No Rust destructor can close a handle or tidy up staging.
+                    std::process::exit(INTERRUPT_EXIT);
+                }
+                Err("test interruption")
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(outcome.unwrap_err(), "test interruption", "{action} {stop}");
+    }
+
+    #[cfg(unix)]
+    fn check_recovery(path: &Path, action: &str, stop: &str) {
+        if matches!(stop, "checkpoint" | "backup" | "staged") {
+            assert!(open(path).is_ok());
+            run(path, detect(path).unwrap(), action).unwrap();
+        } else {
+            assert!(open(path).is_err());
+            if stop == "intent" {
+                let wal = suffix(path, "-wal");
+                fs::write(&wal, b"stale").unwrap();
+                assert_eq!(resume(path), Err(BUSY));
+                fs::remove_file(wal).unwrap();
+                let original = fs::read(path).unwrap();
+                fs::write(path, b"newer source").unwrap();
+                assert_eq!(resume(path), Err(INTERRUPTED));
+                fs::write(path, original).unwrap();
+            }
+            resume(path).unwrap();
+        }
+        let db = open(path).unwrap();
+        verify::integrity(&db, true).unwrap();
+        let body: String = db
+            .query_row("SELECT body FROM message WHERE id=3", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(body, "accepted");
+        let preserved: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM delivery WHERE message_id=1 AND recipient='b')
+                    AND EXISTS(SELECT 1 FROM agent_room WHERE name='a' AND room='all' AND cursor=1)
+                    AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='trigger1')
+                    AND (SELECT count(*) FROM message)=2
+                    AND (SELECT seq FROM sqlite_sequence WHERE name='message')=4",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(preserved, "{action} {stop}");
+        assert_eq!(db.pragma_query_one::<i64>(None, "auto_vacuum").unwrap(), 2);
+        assert_eq!(
+            db.pragma_query_one::<i64>(None, "user_version").unwrap(),
+            25
+        );
+        assert_eq!(
+            db.pragma_query_one::<i64>(None, "application_id").unwrap(),
+            73
+        );
+    }
+
     #[test]
     #[cfg(unix)]
     fn interruption_recovery() {
@@ -280,21 +379,24 @@ mod tests {
                 drop(platform::create(&path).unwrap());
                 fs::write(path, rand::random::<[u8; 32]>()).unwrap();
             }
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
+            let result = test_process()
                 .env_clear()
                 .env("CREDENTIALS_DIRECTORY", root.path())
                 .env("MAIRC_DATABASE_TEST_CHILD", "1")
                 .env("HOME", root.path())
                 .env("MAIRC_HOME", root.path())
-                .args([
-                    "--exact",
-                    "database::migration::tests::interruption_recovery",
-                    "--nocapture",
-                ])
                 .status()
                 .unwrap();
             assert!(result.success());
             return;
+        }
+        if let Ok(case) = std::env::var("MAIRC_DATABASE_TEST_EXIT") {
+            // The parent owns the temporary directory and must survive this exit.
+            let root = std::env::current_dir().unwrap().join("abrupt");
+            platform::directory(&root).unwrap();
+            let (action, stop) = case.split_once('/').unwrap();
+            interrupt(&root.join("mairc.db"), action, stop, true);
+            panic!("did not exit at {case}");
         }
         for action in ["enable", "rotate", "restore"] {
             for stop in [
@@ -308,65 +410,21 @@ mod tests {
             ] {
                 let root = tempfile::tempdir().unwrap();
                 let path = root.path().join("mairc.db");
-                let db = open(&path).unwrap();
-                db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA user_version=25; PRAGMA application_id=73; PRAGMA journal_mode=WAL;").unwrap();
-                db.execute_batch(include_str!("../../assets/sql/schema.sql"))
+                interrupt(&path, action, stop, false);
+                check_recovery(&path, action, stop);
+
+                let result = test_process()
+                    .current_dir(root.path())
+                    .env("MAIRC_DATABASE_TEST_EXIT", format!("{action}/{stop}"))
+                    .output()
                     .unwrap();
-                db.execute_batch("INSERT INTO message(at_ms,sender,kind,body) VALUES(1,'a','pm','fixture'),(2,'b','pm','later');
-                  DELETE FROM message WHERE id=2;
-                  INSERT INTO delivery(message_id,recipient) VALUES(1,'b');
-                  INSERT INTO agent_room VALUES ('a','all',1);
-                  CREATE TRIGGER trigger1 AFTER UPDATE ON agent BEGIN SELECT 1; END;").unwrap();
-                drop(db);
-                if action != "enable" {
-                    run(&path, Format::Plain, "enable").unwrap();
-                }
-                let db = open(&path).unwrap();
-                db.execute_batch(
-                    "INSERT INTO message(at_ms,sender,kind,body) VALUES(3,'a','pm','accepted');",
-                )
-                .unwrap();
-                drop(db);
-                let outcome = convert(&path, detect(&path).unwrap(), action, &mut |step| {
-                    if step == stop {
-                        Err("test interruption")
-                    } else {
-                        Ok(())
-                    }
-                });
-                assert_eq!(outcome.unwrap_err(), "test interruption", "{action} {stop}");
-                if matches!(stop, "checkpoint" | "backup" | "staged") {
-                    assert!(open(&path).is_ok());
-                    run(&path, detect(&path).unwrap(), action).unwrap();
-                } else {
-                    assert!(open(&path).is_err());
-                    if stop == "intent" {
-                        let wal = suffix(&path, "-wal");
-                        fs::write(&wal, b"stale").unwrap();
-                        assert_eq!(resume(&path), Err(BUSY));
-                        fs::remove_file(wal).unwrap();
-                        let original = fs::read(&path).unwrap();
-                        fs::write(&path, b"newer source").unwrap();
-                        assert_eq!(resume(&path), Err(INTERRUPTED));
-                        fs::write(&path, original).unwrap();
-                    }
-                    resume(&path).unwrap();
-                }
-                let db = open(&path).unwrap();
-                verify::integrity(&db, true).unwrap();
-                let body: String = db
-                    .query_row("SELECT body FROM message WHERE id=3", [], |r| r.get(0))
-                    .unwrap();
-                assert_eq!(body, "accepted");
-                assert_eq!(db.pragma_query_one::<i64>(None, "auto_vacuum").unwrap(), 2);
                 assert_eq!(
-                    db.pragma_query_one::<i64>(None, "user_version").unwrap(),
-                    25
+                    result.status.code(),
+                    Some(INTERRUPT_EXIT),
+                    "{action} {stop}: {}",
+                    String::from_utf8_lossy(&result.stderr)
                 );
-                assert_eq!(
-                    db.pragma_query_one::<i64>(None, "application_id").unwrap(),
-                    73
-                );
+                check_recovery(&root.path().join("abrupt/mairc.db"), action, stop);
             }
         }
     }

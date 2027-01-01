@@ -142,8 +142,16 @@ The portable smoke checks plaintext status, conversion, ordinary SQLite
 rejection, rotation, wrong service credential, recovery and encrypted export.
 With `--plain`, it also checks ordinary-binary status before and refusal after
 conversion. It does not exercise native message delivery or simulated power
-loss. Feature-gated Rust tests on Unix inject failures across enable, rotate and
-restore. Record each tested OS and architecture separately. All six native targets,
+loss. The Unix [interruption test](../src/database/migration.rs) exercises
+enable, rotate and restore at seven boundaries. Each case runs both with
+a returned error and a separate process exiting without Rust cleanup.
+Before switch publication it retries conversion. After publication it
+checks the stop on normal open and resumes the switch. Assertions cover
+the accepted PM, outstanding delivery, room cursor, deleted row's sequence
+number, trigger, integrity and database settings. Process exit leaves OS
+caches intact. A power cut can affect durability differently.
+
+Record each tested OS and architecture separately. All six native targets,
 provider and license review, binary size, power-loss testing and encrypted-DM
 combinations require separate release evidence.
 
