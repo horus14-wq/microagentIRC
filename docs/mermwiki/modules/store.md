@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: e8a8c78a6685a1608641d193781a935e459c282a
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -34,7 +34,9 @@ The [format gate](../../../src/database.rs) runs before normal WAL configuration
 The optional codec supplies the data key before it reads the schema. A
 missing or inconsistent key record fails closed. The [offline migration](../../../src/database/migration.rs)
 verifies the complete schema, sequence counters and typed rows before
-switching files. Use [the recovery guide](../../database-encryption.md)
+switching files. The size estimate reads an integer page size on plaintext
+SQLite and parses decimal text on a keyed SQLCipher session. Preview a
+rotation on an encrypted database to exercise the latter path. Use [the recovery guide](../../database-encryption.md)
 if a conversion was interrupted.[^store-test]
 
 ## Recovering a stopped hub
