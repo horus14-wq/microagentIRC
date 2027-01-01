@@ -614,10 +614,9 @@ mod tests {
 
     #[test]
     fn ambiguous_seats_and_unnamed_children_cannot_read_a_parents_mail() {
-        let mut hub = Hub::new(
-            rusqlite::Connection::open_in_memory().unwrap(),
-            Default::default(),
-        );
+        // A hook checks the durable seat before using an in-memory match.
+        let mut hub = Hub::open_memory(Default::default()).unwrap();
+        hub.db_upsert_agent("Alice", "@host/env:work", 1).unwrap();
         let mut s = Sessions::default();
         add(&mut s, "parent", "Alice", 101);
         add(&mut s, "child", "", 102);
@@ -629,7 +628,10 @@ mod tests {
         assert_eq!(s.resolve(&mut hub, &req).unwrap(), "");
         req.pids.clear();
         assert_eq!(s.resolve(&mut hub, &req).unwrap(), "Alice");
+        let neighbor = crate::identity::own_seat(&req.seat, "01234567");
+        hub.db_upsert_agent("Bob", &neighbor, 2).unwrap();
         add(&mut s, "neighbor", "Bob", 103);
+        s.connections.get_mut("neighbor").unwrap().session.seat = neighbor;
         assert_eq!(s.resolve(&mut hub, &req).unwrap(), "");
         req.pids = vec![103, 101];
         assert_eq!(s.resolve(&mut hub, &req).unwrap(), "Bob");

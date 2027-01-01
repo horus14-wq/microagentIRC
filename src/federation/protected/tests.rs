@@ -7,10 +7,7 @@ use super::{
 use crate::{
     core::{Hub, SendLimit, Session, Settings},
     federation::{
-        pairs::{
-            self, Pair,
-            tests::{approval, fixture},
-        },
+        pairs::{self, Pair, tests::approval},
         wire::Outcome,
     },
     protected::{Request, dispatch},
@@ -141,11 +138,14 @@ fn hub(packet: &Packet, sender: bool) -> (Hub, Pair, Session) {
             "Mica",
         )
     };
-    let db = fixture();
-    crate::federation::migrate(&db).unwrap();
-    db.execute("UPDATE federation_hub SET hub_id=?", [own])
+    // Exercise the same chat and coordination migrations as a real paired
+    // daemon. Renaming checks notice and review grants in those tables.
+    let mut hub = Hub::open_memory(Settings::default()).unwrap();
+    crate::federation::migrate(&hub.db).unwrap();
+    pairs::initialize(&mut hub.db, "LocalHub").unwrap();
+    hub.db
+        .execute("UPDATE federation_hub SET hub_id=?", [own])
         .unwrap();
-    let mut hub = Hub::new(db, Settings::default());
     hub.now = NOW;
     hub.federation_enabled = true;
     crate::conversation::hub_id(&mut hub).unwrap();
