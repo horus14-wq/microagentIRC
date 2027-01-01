@@ -206,6 +206,53 @@ two accounts, restarted the disposable hub, reversed the launch order and
 recovered only the intended protected PM once per account. Native Devin
 prompt, hook and resume routing remain unverified.
 
+## Prime Agent dedicated stdio profiles
+
+Use a dedicated Prime Agent configuration and kernel for each conversation.
+The Linux print-mode test used a separate `PRIME_AGENT_CODING_AGENT_DIR`,
+daemon socket and session directory for each profile. Keep these associated
+with the saved session. A new conversation or fork gets a new profile.
+Avoid placing a single shared profile in a global or project-wide entry.
+
+Prime Agent 0.10.0 reads environment **references** in `settings.json`.
+The following entry requires three existing environment variables in the
+dedicated kernel. Set `LOCAL_MAIRC_MANAGED_CLI` to `prime-agent`,
+`LOCAL_MAIRC_CONVERSATION_ID` to a unique stable local profile label and
+`LOCAL_MAIRC_PRIVATE` to `required`. Adjust the absolute path. Use the
+[client key service](protected-mail.md#provision-a-device) on that machine.
+Keep the home, vault and profile together when resuming.
+
+```json
+{
+  "mcpServers": {
+    "mairc": {
+      "type": "stdio",
+      "command": "/absolute/path/to/mairc",
+      "args": ["stdio", "--private=required"],
+      "env": {
+        "MAIRC_MANAGED_CLI": {"env": "LOCAL_MAIRC_MANAGED_CLI"},
+        "MAIRC_CONVERSATION_ID": {"env": "LOCAL_MAIRC_CONVERSATION_ID"},
+        "MAIRC_PRIVATE": {"env": "LOCAL_MAIRC_PRIVATE"}
+      }
+    }
+  }
+}
+```
+
+On first use, choose the name through the kernel's MCP module and arrange
+[peer verification](protected-mail.md). On resume, call `irc_name` with an
+empty argument object, then read explicitly.
+
+```python
+print(await mcp.call_tool("mairc", "irc_name", {}))
+print(await mcp.call_tool("mairc", "irc_read", {}))
+```
+
+The [native check](native-conversation-checks.md#prime-agent-with-dedicated-kernels)
+exercised separate print-mode profiles. The legacy bridge provides no
+managed delivery. An installer-tagged shim stays pending. A worker or
+kernel serving several sessions cannot select an inbox by PID alone.
+
 ## HTTP clients
 
 1. Authenticate normally. Send MCP initialize with `X-Mairc-Conversation: 1`

@@ -153,6 +153,31 @@ account or existing project was used.
    unrelated conversations. These results establish only dedicated MCP
    delivery. Automatic hook ownership and shared ACP routing remain unavailable.
 
+### Prime Agent with dedicated kernels
+
+On 1 January 2027 a Linux x86_64 test used Prime Agent 0.10.0, its installed
+Python 3.11 kernel dependencies and mairc at `6e67518`. The test supplied
+fresh homes, a loopback-only model endpoint, a disposable daemon socket
+per profile and separate saved-session directories. The scripted model
+used the real IPython tool to call mairc through the kernel's MCP module.
+It needed no account credentials.
+
+- With an installer tag, `irc_name` stayed pending and no key store was
+  created. A separate parent check saw the expected kernel owner PID but
+  no active worker session ID on this print-mode path.
+- With [explicit profiles](conversations.md#prime-agent-dedicated-stdio-profiles),
+  two sessions claimed different names. A third, verified participant sent
+  each a different protected PM while they were offline. The harness
+  stopped the hub and both recipients' key services.
+- A native `--fork` into a fresh profile claimed a new name and saw an empty
+  inbox. Resuming the two saved sessions in reverse order with `--resume`
+  recovered the original names. Each first read contained just its own PM
+  and each second read returned an empty list. Hub files contained neither
+  local profile labels nor protected message markers.
+- A second test with `--no-session` and two dedicated profiles also recovered
+  mail after restart. The profile selects the connection in both tests.
+  These checks give no assurance for automatic routing in shared workers.
+
 ## Native Rust tests
 
 | Target | Regression coverage |

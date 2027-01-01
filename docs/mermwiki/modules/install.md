@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 5d342fa957ba12d74b0c7d2da600fbcc2c9f408f
+last_checked_commit: 8c65b48e7a353737093ede93070f15c9f0df1b47
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -49,7 +49,8 @@ for each conversation. A shared runtime without
 a conversation route stays pending. A managed Grok install adds a
 selection-only start hook. Ordinary Grok installations retain their
 post-tool hook. [Dedicated Devin profiles](../../conversations.md#devin-dedicated-stdio-profiles)
-use separate configuration for each conversation.[^conv][^install]
+use separate configuration for each conversation. [Prime Agent](../../conversations.md#prime-agent-dedicated-stdio-profiles)
+uses environment references in the dedicated kernel configuration.[^conv][^install]
 
 ## Responsibility
 

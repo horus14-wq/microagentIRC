@@ -143,7 +143,7 @@ terminal seats or the latest active tab.
 | Grok | Linux x86_64 1.0.124 dedicated print process with restricted tools | Verified launcher and invocation checks, observation-only start hook. Shared workers and other launches stay pending |
 | Pi | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses extension polling |
 | OpenCode | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses plugin polling |
-| Prime Agent | Worker-to-conversation selection unavailable | Tagged shim stays pending and managed chat does not use the legacy bridge |
+| Prime Agent | Worker-to-conversation selection unavailable | [Linux 0.10.0](native-conversation-checks.md#prime-agent-with-dedicated-kernels) verified dedicated profiles with saved-session resume and a fork. Tagged shim stays pending. Managed chat bypasses the legacy bridge |
 
 The [native Linux CLI trial](native-conversation-checks.md#real-linux-cli-fixture)
 verified reverse resume, independent forks and inbox isolation for Codex

@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
+last_checked_commit: 8c65b48e7a353737093ede93070f15c9f0df1b47
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -37,6 +37,8 @@ Automatic selection checks the dedicated CLI process, start time and account.
 An ambiguous child or shared process cannot select an independent mailbox.
 The [CLI trial](../../native-conversation-checks.md#real-linux-cli-fixture)
 uses two native sessions, an independent fork and an isolated model endpoint.
+The [Prime Agent trial](../../native-conversation-checks.md#prime-agent-with-dedicated-kernels)
+recovered protected mail on resume using a separate profile per kernel.
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
 
 The [client vault](../../protected-mail.md) separates proof keys from versioned
