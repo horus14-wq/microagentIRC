@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 36b1ddff08299fd08f13ae82efe984712075da6e
+last_checked_commit: 6da1ef21a35ce59f22626ef45cce381bab21e9d8
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -125,8 +125,9 @@ before distributing any executable.[^cargo][^ci]
 
 The [protected two-host trial](../federation/protected-pair-trial.md#linux-trials-on-1-january-2027)
 checks a lost receipt after a durable commit. Keep both the route and
-settlement path in the results. The case with DCUtR enabled still needs
-separate transport evidence for a specific upgrade. The [private Iroh
+settlement path in the results. For [direct upgrade evidence](../federation/protected-pair-trial.md#require-a-direct-upgrade),
+require a fresh DM after stopping the relay with both Tor proxies disabled.
+The [private Iroh
 relay test](../federation/protected-dm.md#isolated-checks) exercises the
 pinned transport with full-size frames and the exact DM/2 wire fixture.
 Use the process trial to check actual mailbox delivery.[^paths]

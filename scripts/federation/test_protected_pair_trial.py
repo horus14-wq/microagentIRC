@@ -28,7 +28,7 @@ _ACCEPTED = {**_CONSUMED, "attempts": 2}
 def _args(**overrides):
     return argparse.Namespace(**{
         "route": "tor", "online": False, "a_address": None, "b_address": None,
-        "relay_address": None, "approve_ephemeral_identities": True,
+        "relay_address": None, "approve_ephemeral_identities": True, "require_upgrade": False,
         **overrides,
     })
 
@@ -59,6 +59,7 @@ class ControllerTest(unittest.TestCase):
         """Optional paths require online opt-in and only the addresses they use."""
         for args in (
             _args(approve_ephemeral_identities=False),
+            _args(online=True, require_upgrade=True),
             _args(route="direct", b_address="10.1.2.3:1245"),
             _args(route="tor", b_address="10.1.2.3:1245", online=True),
             _args(route="iroh-direct", online=True, a_address="10.1.2.3:1", b_address="10.1.2.3:2"),
@@ -146,7 +147,7 @@ class ControllerTest(unittest.TestCase):
         both.assert_called_once_with(nodes, "verify_stage")
         approve.assert_not_called()
 
-    def _retry(self, route, *, after=_ACCEPTED, saved=_PENDING):
+    def _retry(self, route, *, after=_ACCEPTED, saved=_PENDING, direct_bytes=2000):
         operations = []
 
         def call(side, op, **fields):
@@ -155,6 +156,9 @@ class ControllerTest(unittest.TestCase):
                 return {"offer": {"fixture": True}}
             if op == "relay_start":
                 return {"relay_id": "fixture"}
+            if op == "upgrade_sample":
+                samples = sum(name == op for _, name, _ in operations)
+                return {"bytes_acked": 100 + direct_bytes * samples, "bytes_received": 75 * samples}
             if op == "queue":
                 return {"id": _ID}
             if op == "source_row":
@@ -170,13 +174,15 @@ class ControllerTest(unittest.TestCase):
             "tor": {},
             "direct": {"b_address": "10.1.2.3:1212"},
             "circuit": {"relay_address": "10.1.2.3:1010"},
+            "circuit-dcutr": {"relay_address": "10.1.2.3:1010", "a_address": "10.1.2.2:1111",
+                              "b_address": "10.1.2.3:1212"},
         }
         output = io.StringIO()
         return nodes, operations, output, _args(route=route, online=True, **configs[route])
 
     def test_optional_retry_preserves_the_message(self):
         """Withdraw B's route before reconnecting A with Tor and the existing queue."""
-        for route in ("direct", "circuit", "tor"):
+        for route in ("direct", "circuit", "circuit-dcutr", "tor"):
             with self.subTest(route=route):
                 nodes, ops, output, args = self._retry(route)
                 with contextlib.redirect_stdout(output):
@@ -187,7 +193,7 @@ class ControllerTest(unittest.TestCase):
                     ops.index(("B", "app_start", {})),
                     ops.index(("A", "app_start", {"paths": alt})),
                 )
-                if route == "circuit":
+                if route in ("circuit", "circuit-dcutr"):
                     self.assertLess(ops.index(("B", "relay_stop", {})), ops.index(("B", "app_start", {})))
                 self.assertEqual([op for _, op, _ in ops].count("queue"), 1)
                 self.assertIn(("A", "source_row", {"id": _ID, "state": "accepted", "timeout": 150}), ops)
@@ -196,6 +202,41 @@ class ControllerTest(unittest.TestCase):
                 self.assertEqual(reports[-1]["attempts"], 2)
                 self.assertNotIn(_ID, output.getvalue())
                 self.assertNotIn(_DIGEST, output.getvalue())
+
+    def test_upgrade_stops_relay_and_blocks_both_proxies_before_new_send(self):
+        """Prove the upgrade using a new message after the relay has been reaped."""
+        nodes, ops, output, args = self._retry("circuit-dcutr")
+        args.require_upgrade = True
+        trial._validate(args)
+        with contextlib.redirect_stdout(output):
+            trial._retry(nodes, args)
+        self.assertIn(("A", "app_start", {"paths": True, "fault": True, "block_tor": True}), ops)
+        self.assertIn(("B", "app_start", {"paths": True, "block_tor": True}), ops)
+        should_precede = [
+            ("B", "queue", {"phase": "upgrade"}),
+            ("A", "receive", {"phase": "upgrade"}),
+            ("B", "upgrade_sample", {}),
+            ("B", "queue", {"phase": "upgrade-check"}),
+            ("A", "receive", {"phase": "upgrade-check"}),
+            ("B", "relay_stop", {}),
+            ("A", "queue", {"phase": "retry"}),
+            ("A", "source_row", {"id": _ID, "state": "queued", "withheld": True}),
+            ("B", "app_start", {}),
+        ]
+        positions = [ops.index(item) for item in should_precede]
+        self.assertEqual(sorted(positions), positions)
+        self.assertEqual(ops.count(("B", "relay_stop", {})), 1)
+        self.assertEqual(ops.count(("B", "upgrade_sample", {})), 2)
+        self.assertIn("verified without relay or Tor", output.getvalue())
+
+    def test_circuit_only_does_not_qualify_as_an_upgrade(self):
+        """A live relay and an idle direct TCP connection cannot establish delivery."""
+        nodes, ops, output, args = self._retry("circuit-dcutr", direct_bytes=1)
+        args.require_upgrade = True
+        with contextlib.redirect_stdout(output), self.assertRaises(trial.paired_proof._Failure):
+            trial._retry(nodes, args)
+        self.assertNotIn(("A", "queue", {"phase": "retry"}), ops)
+        self.assertNotIn("verified without relay or Tor", output.getvalue())
 
     def test_missing_retry_or_mismatched_envelope_fails(self):
         """An acceptance alone cannot establish the withheld-receipt retry."""
@@ -215,6 +256,20 @@ class ControllerTest(unittest.TestCase):
 
 class EndpointTest(unittest.TestCase):
     """Check the endpoint's evidence extraction without opening network sockets."""
+
+    def test_direct_sample_selects_only_the_configured_socket(self):
+        """Both TCP counters must be present on one established connection."""
+        local, peer = "10.1.2.3:4000", "10.1.2.4:5500"
+        active = "bytes_sent:9 bytes_acked:8 bytes_received:20 "
+        with patch.object(endpoint.subprocess, "run") as probe:
+            for text in ("", active * 2, "bytes_acked:1", "bytes_acked:1 bytes_received:0"):
+                probe.return_value.stdout = text
+                self.assertIsNone(endpoint._direct_traffic(local, peer))
+            probe.return_value.stdout = active
+            self.assertEqual(
+                endpoint._direct_traffic(local, peer), {"bytes_acked": 8, "bytes_received": 20}
+            )
+            self.assertEqual(probe.call_args.args[0][-1], f"( src {local} and dst {peer} )")
 
     def test_stage_digests_refuse_symlinked_executables(self):
         """Only owner-staged, matching executables qualify for the proof."""

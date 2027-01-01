@@ -63,6 +63,8 @@ def _ssh_command(command, host, port, identity, known_hosts):
 
 def _validate(args):
     _require(args.approve_ephemeral_identities, "operator approval of fresh synthetic identities required")
+    _require(not args.require_upgrade or args.route == "circuit-dcutr",
+             "proof of a direct upgrade requires circuit-dcutr")
     options = (args.a_address, args.b_address, args.relay_address)
     needed = {
         "tor": (False, False, False),
@@ -158,7 +160,10 @@ def _baseline(source, destination, phase):
              "baseline receipt did not match the offline inbox")
     _receive(destination, identifier, phase, pending)
     source.call("agent_close")
-    _event("Tor delivery and offline recipient verified", direction=phase)
+    if phase == "upgrade":
+        _event("circuit established with both Tor proxies disabled")
+    elif phase != "upgrade-check":
+        _event("Tor delivery and offline recipient verified", direction=phase)
 
 
 def _retry(nodes, args):
@@ -166,8 +171,24 @@ def _retry(nodes, args):
     optional = args.route != "tor"
     paired_proof._both(nodes, "app_stop")
     _configure_optional(nodes, args)
-    b.call("app_start", paths=optional)
+    b.call("app_start", paths=optional, block_tor=args.require_upgrade)
     a.call("app_start", paths=optional, fault=True, block_tor=optional)
+    if args.require_upgrade:
+        # B sends first so A's outbound receipt fault is still armed. Stop
+        # and reap the relay *before* creating the message we want to prove.
+        # A successful subsequent delivery now needs the live direct connection.
+        _baseline(b, a, "upgrade")
+        before = b.call("upgrade_sample")
+        _baseline(b, a, "upgrade-check")
+        after = b.call("upgrade_sample")
+        _require(
+            after["bytes_acked"] - before["bytes_acked"] >= len(endpoint._MARKERS["upgrade-check"].encode())
+            and after["bytes_received"] > before["bytes_received"],
+            "no bidirectional traffic on the upgraded connection",
+        )
+        _event("bidirectional traffic verified on the approved direct connection")
+        b.call("relay_stop")
+        _event("relay stopped before sending the protected retry message")
     a.call("managed_open")
     identifier = a.call("queue", phase="retry")["id"]
     pending = b.call("inbox_row", id=identifier, state="pending", timeout=90)
@@ -179,11 +200,13 @@ def _retry(nodes, args):
     )
     paired_proof._both(nodes, "scan_hub")
     _event("committed envelope with sender receipt withheld", route=args.route)
+    if args.require_upgrade:
+        _event("protected direct delivery verified without relay or Tor")
 
     # Retain A's optional route configuration. Remove B's listener/reservation
     # before re-enabling A's real Tor SOCKS and releasing its retry.
     paired_proof._both(nodes, "app_stop")
-    if args.route in ("circuit", "circuit-dcutr"):
+    if args.route in ("circuit", "circuit-dcutr") and not args.require_upgrade:
         b.call("relay_stop")
     b.call("app_start")
     a.call("app_start", paths=optional)
@@ -231,6 +254,8 @@ def main():
     parser.add_argument("--approve-ephemeral-identities", action="store_true")
     parser.add_argument("--online", action="store_true")
     parser.add_argument("--route", choices=_ROUTES, default="tor")
+    parser.add_argument("--require-upgrade", action="store_true",
+                        help="require direct delivery after closing the DCUtR relay")
     parser.add_argument("--a-address", help="A's private IPv4:port (Iroh or DCUtR)")
     parser.add_argument("--b-address", help="B's private IPv4:port (direct, Iroh or DCUtR)")
     parser.add_argument("--relay-address", help="B's private Circuit Relay IPv4:port")

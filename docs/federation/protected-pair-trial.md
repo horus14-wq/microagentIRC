@@ -107,9 +107,29 @@ SOCKS endpoint during the initial optional-route attempt. The fixture requires
 B's durable commit before restoring Tor. It then removes B's optional
 listener or reservation, stops the ephemeral relay where applicable, and
 restarts A with its optional configuration still present and Tor available.
-Acceptance over Tor must settle the original queued ID. The DCUtR mode
-verifies a route with upgrades enabled. Negotiation of an actual upgrade
-requires separate evidence.
+Acceptance over Tor must settle the original queued ID.
+
+### Require a direct upgrade
+
+To establish that a live direct connection can carry a protected message,
+add `--require-upgrade` to the `circuit-dcutr` run. This extra check needs
+Linux iproute2 at `/usr/bin/ss` on B. Use the matching endpoint script on
+both hosts. The ordinary DCUtR trial can pass on the circuit alone.
+
+1. Start both hubs with their Tor proxies blocked. Send a protected message
+   from B to A to establish a circuit. Leave A's outgoing receipt fault armed.
+2. Wait for the approved TCP endpoints to have exchanged data. Send another
+   protected message from B to A. Require the acknowledged byte count on
+   the direct connection to increase by at least the body size in bytes
+   and the reverse count to increase as well. The counters only establish
+   activity. They do not attribute packets to a message.
+3. Shut down the relay and wait for its process to exit. Only then create
+   a fresh protected message on A. Both Tor proxies remain blocked. Require
+   B to have the exact pending envelope and A to have received the reply
+   in the pipe fixture. A failed upgrade leaves this step unverified.
+4. Restart both hubs, remove B's optional path, enable Tor and complete the
+   ordinary lost-receipt check. A new message would fail the original ID
+   and digest checks.
 
 ## Interpret and retain evidence
 

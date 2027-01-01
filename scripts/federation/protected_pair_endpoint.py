@@ -35,7 +35,7 @@ _BINARIES = {
     "client_sha256": "mairc",
     "daemon_sha256": "maircd",
 }
-_STAGES = ("baseline-a", "baseline-b", "retry", "refusal")
+_STAGES = ("baseline-a", "baseline-b", "upgrade", "upgrade-check", "retry", "refusal")
 _MARKERS = {stage: f"mairc-stage5-synthetic-{stage}-body " + '🟩"' * 120 for stage in _STAGES}
 _MARKER_PREFIXES = tuple(body.split()[0] for body in _MARKERS.values())
 _LEGACY_BODY = "mairc-stage5-synthetic-dm1"
@@ -146,6 +146,21 @@ def _opaque(blob):
     return hashlib.sha256(blob).hexdigest()
 
 
+def _direct_traffic(local, peer):
+    # Ask the kernel only about this trial's explicit IPv4 pair. Do not
+    # retain the socket table, unrelated peers or any payload bytes.
+    stats = subprocess.run(
+        ["/usr/bin/ss", "-Htni", "state", "established", f"( src {local} and dst {peer} )"],
+        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, timeout=3,
+    ).stdout
+    fields = re.findall(r"\b(bytes_acked|bytes_received):([0-9]+)\b", stats)
+    if len(fields) != 2 or len(dict(fields)) != 2:
+        return None
+    counters = {name: int(value) for name, value in fields}
+    return counters if all(counters.values()) else None
+
+
 def _scan(home):
     needles = [prefix.encode() for prefix in _MARKER_PREFIXES]
     overlap = max(map(len, needles)) - 1
@@ -215,6 +230,7 @@ class _ProtectedEndpoint(application_endpoint._Application):
         self.fault_marker = root / "reply-withheld"
         self.pair = self.peer_hub = self.id = self.pin = None
         self.relay = self.socks_guard = None
+        self.upgrade_path = None
 
     def verify_stage(self, _request):
         """Fingerprint the staged executables before any starts."""
@@ -603,6 +619,14 @@ class _ProtectedEndpoint(application_endpoint._Application):
                 relay.stdout.close()
                 relay.stderr.close()
 
+    def upgrade_sample(self, request):
+        """Observe bidirectional TCP traffic on the approved DCUtR endpoints only."""
+        _require(
+            self.upgrade_path and self.daemon is not None and self.socks_guard is not None
+            and self.relay is not None and self.relay.poll() is None, _BAD_STATE,
+        )
+        return _poll(lambda: _direct_traffic(*self.upgrade_path), bool, _deadline(request, 15))
+
     def configure_path(self, request):
         """Install one optional route pinned to the already approved pair."""
         _require(self.running is not None and self.daemon is None and self.pair is not None, _BAD_STATE)
@@ -634,6 +658,9 @@ class _ProtectedEndpoint(application_endpoint._Application):
                       "peers": [peer]}
         key = {"circuit": "relay", "circuit-dcutr": "relay", "iroh-direct": "iroh"}.get(kind, kind)
         _require(not self._net_command("paths", {"version": 1, key: config}), _BAD_PROTOCOL)
+        self.upgrade_path = None
+        if kind == "circuit-dcutr":
+            self.upgrade_path = (peer["dcutr"]["listen"], peer["dcutr"]["remote"])
 
     def app_stop(self, request):
         """Reap daemon and shim while preserving trial identities for restart."""
@@ -686,6 +713,7 @@ _OPERATIONS.update({
     "iroh_id": (set(), set()),
     "relay_start": ({"address"}, {"timeout"}),
     "relay_stop": (set(), set()),
+    "upgrade_sample": (set(), {"timeout"}),
     "configure_path": ({"kind", "fields"}, set()),
 })
 
