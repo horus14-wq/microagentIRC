@@ -44,6 +44,7 @@ _MODERN = {
     "io.modelcontextprotocol/clientCapabilities": {},
 }
 _PRIVATE_NETS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+_SHARED_NET = ipaddress.ip_network("100.64.0.0/10")
 _HEX_ID = re.compile(r"[0-9a-f]{32}")
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 _BAD_STATE = "application_state_invalid"
@@ -51,16 +52,43 @@ _BAD_PROTOCOL = "application_protocol_failed"
 _BAD_DELIVERY = "application_delivery_failed"
 
 
+def _tailscale_path(address):
+    # Shared address space alone says nothing about which network owns it.
+    if address not in _SHARED_NET:
+        return False
+
+    def ip(*args):
+        result = subprocess.run(
+            ["/usr/sbin/ip", "-j", "-4", *args], check=True, timeout=3,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        return json.loads(result.stdout)
+
+    try:
+        [interface] = ip("address", "show", "dev", "tailscale0")
+        if interface["ifname"] != "tailscale0" or "UP" not in interface["flags"]:
+            return False
+        local = {entry["local"] for entry in interface["addr_info"] if entry["family"] == "inet"}
+        [route] = ip("route", "get", str(address))
+        if route["dst"] != str(address):
+            return False
+        if route.get("type") == "local":
+            return str(address) in local
+        return route["dev"] == "tailscale0" and route["prefsrc"] in local
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        return False
+
+
 def private_address(value):
-    """Accept only a canonical RFC 1918 IPv4 address and a numeric port."""
+    """Require RFC 1918 or a verified Tailscale route, and a numeric port."""
     host, sep, port = value.partition(":") if isinstance(value, str) else ("", "", "")
     try:
         address = ipaddress.IPv4Address(host)
     except ValueError:
         raise tor_stage._StageError("invalid private path address") from None
     _require(
-        sep and any(address in net for net in _PRIVATE_NETS)
-        and re.fullmatch(r"[1-9][0-9]{0,4}", port) and int(port) <= 65535,
+        sep and re.fullmatch(r"[1-9][0-9]{0,4}", port) and int(port) <= 65535
+        and (any(address in net for net in _PRIVATE_NETS) or _tailscale_path(address)),
         "invalid private path address",
     )
     return value

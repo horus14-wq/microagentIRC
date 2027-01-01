@@ -84,8 +84,12 @@ this fixture.
 ### Optional private paths
 
 Every optional run first proves the two-way Tor baseline. Supply only addresses
-on an approved RFC 1918 private link with access restricted to the trial
-accounts or hosts. The operator owns network provisioning and firewall
+on an approved private link with access restricted to the trial
+accounts or hosts. Use RFC 1918 addresses or the two hosts' Tailscale IPv4
+addresses. For shared address space the harness requires a live `tailscale0`
+interface. It checks the local assignment or the remote route and source
+address with `/usr/sbin/ip` before using each address. Carrier-grade NAT
+space on an ordinary network is insufficient. The operator owns network provisioning and firewall
 policy. Choose unused ports and ensure B owns its advertised address, A owns
 its advertised address when required, and B owns the Circuit Relay bind
 address. The harness binds exactly the supplied addresses and uses the same

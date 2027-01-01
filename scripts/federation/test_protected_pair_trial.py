@@ -73,6 +73,30 @@ class ControllerTest(unittest.TestCase):
             with self.subTest(address=address), self.assertRaises(endpoint.tor_stage._StageError):
                 endpoint.private_address(address)
 
+    def test_shared_address_requires_a_verified_private_interface(self):
+        """CGNAT space must never authorize an unrelated ISP or local network."""
+        host = "100.80.1.10"
+        peer = "100.80.2.20"
+        interface = {"ifname": "tailscale0", "flags": ["UP"], "addr_info": [{"family": "inet", "local": host}]}
+        for address, device, source, kind, ok in (
+            (peer, "tailscale0", host, "unicast", True),
+            (host, "lo", host, "local", True),
+            (peer, "lo", peer, "local", False),
+            (peer, "eth0", host, "unicast", False),
+            (peer, "tailscale0", "100.80.3.30", "unicast", False),
+        ):
+            route = {"dev": device, "dst": address, "prefsrc": source, "type": kind}
+            replies = [Mock(stdout=json.dumps([item])) for item in (interface, route)]
+            with self.subTest(route=route), patch.object(endpoint.subprocess, "run", side_effect=replies):
+                if ok:
+                    self.assertEqual(endpoint.private_address(address + ":1001"), address + ":1001")
+                else:
+                    with self.assertRaises(endpoint.tor_stage._StageError):
+                        endpoint.private_address(address + ":1001")
+        with patch.object(endpoint.subprocess, "run", side_effect=FileNotFoundError), \
+                self.assertRaises(endpoint.tor_stage._StageError):
+            endpoint.private_address(peer + ":1001")
+
     def test_offline_never_starts_tor(self):
         """Offline checks use only the operator and local client RPC sequence."""
         nodes = (Mock(), Mock())
