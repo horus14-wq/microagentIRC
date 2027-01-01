@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: e8a8c78a6685a1608641d193781a935e459c282a
+last_checked_commit: e954b7d0922ff99b92a3f3fb946d35145ab0138f
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -48,7 +48,10 @@ current database with the recovery credential. An interrupted switch with
 on an isolated copy. Back up configuration and federation state separately.[^dbenc]
 
 The [client vault backup](../../protected-mail.md#backup-and-device-recovery)
-has its own recovery credential and restore approvals.[^mail]
+has its own recovery credential and restore approvals. The [database
+rehearsal](../../database-encryption.md#verification-scope) also checks
+that rekeying preserves two queued protected messages independently of
+client vault recovery.[^mail][^dbenc]
 
 ## Legacy seat recovery
 

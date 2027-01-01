@@ -17,8 +17,10 @@ from pathlib import Path
 
 if __package__:
     from .test_conversations import _daemon, _owner, _shim, _shim_streams
+    from .test_database_cipher import _run as _database
 else:
     from test_conversations import _daemon, _owner, _shim, _shim_streams
+    from test_database_cipher import _run as _database
 
 
 def _credential(directory, name):
@@ -122,6 +124,21 @@ def _stored(home):
             "select envelope from protected_mail_v1 where state='pending' order by seq"
         )
         return [json.loads(blob) for (blob,) in rows]
+
+
+def _recover_database(binary, env):
+    """Recover the current encrypted queue after losing a disposable service key."""
+    assert "key version 2" in _database(binary, env, "rotate")
+    service = Path(env["CREDENTIALS_DIRECTORY"]) / "mairc-database"
+    previous = service.read_bytes()
+    replacement = secrets.token_bytes(32)
+    service.write_bytes(replacement)
+    _database(binary, env, "status", ok=False)
+    assert "key version 3" in _database(binary, env, "restore")
+    service.write_bytes(previous)
+    _database(binary, env, "status", ok=False)
+    service.write_bytes(replacement)
+    assert "SQLCipher" in _database(binary, env, "status")
 
 
 def _interrupt_read(binary, env, client):
@@ -279,7 +296,12 @@ def _exercise(binary, env, clients, encrypted, lifecycle):
         _scan(root, marker)
     # The two recipients return in different terminal seats after a hub restart.
     bob["MAIRC_SEAT"], carol["MAIRC_SEAT"] = "new-one", "new-two"
-    if not encrypted:
+    if encrypted and lifecycle:
+        # The online queue received both PMs after the pre-conversion backup.
+        # Restoring a stale snapshot would lose both accepted messages.
+        _recover_database(binary, env)
+        _scan(root, marker)
+    elif not encrypted:
         _interrupt_read(binary, env, bob)
     if lifecycle:
         _policy(binary, env, alice)
@@ -357,7 +379,7 @@ def _run(binary, encrypted, lifecycle):
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMPDIR",
             "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME",
         )}
-        env.update(MAIRC_HOME=str(home), PATH=os.defpath, CREDENTIALS_DIRECTORY=str(home))
+        env.update(MAIRC_HOME=str(home), PATH=os.defpath)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -365,14 +387,14 @@ def _run(binary, encrypted, lifecycle):
             "listen": f"127.0.0.1:{port}", "private_cooldown_s": 0,
         }))
         if encrypted:
+            credentials = root / "database-credentials"
+            credentials.mkdir(mode=0o700)
+            env["CREDENTIALS_DIRECTORY"] = str(credentials)
             for name in ("mairc-database", "mairc-database-recovery"):
-                _credential(home, name)
+                _credential(credentials, name)
             with _daemon(binary, env):
                 pass
-            subprocess.run(
-                [binary, "database", "enable"], cwd=home, env=env, check=True,
-                timeout=60, capture_output=True, stdin=subprocess.DEVNULL,
-            )
+            assert "key version 1" in _database(binary, env, "enable")
         if lifecycle and not encrypted:
             _owner_under_load(binary, env)
         clients = [_profile(env, tag) for tag in ("a", "b", "c", "restore")]

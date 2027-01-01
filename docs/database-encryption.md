@@ -127,3 +127,17 @@ loss. Feature-gated Rust tests on Unix inject failures across enable, rotate and
 restore. Record each tested OS and architecture separately. All six native targets,
 provider and license review, binary size, power-loss testing and encrypted-DM
 combinations require separate release evidence.
+
+On Linux, run the [protected queue rehearsal](../scripts/test_protected.py)
+with the SQLCipher-enabled executable to test recovery with accepted work.
+
+```sh
+python3 -B scripts/test_protected.py /absolute/stage/mairc --encrypted
+```
+
+It queues a different envelope for each of two offline recipients after
+conversion. With the hub stopped, it rotates the database key, replaces the
+disposable service credential and recovers the current database with the
+independent recovery credential. It checks that the old service credential
+is refused, then restarts the hub. Each recipient must recover the original PM.
+The test uses its own temporary database and vault credentials.

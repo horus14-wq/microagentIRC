@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 5d342fa957ba12d74b0c7d2da600fbcc2c9f408f
+last_checked_commit: e954b7d0922ff99b92a3f3fb946d35145ab0138f
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -51,6 +51,8 @@ The [protected process test](../../../scripts/test_protected.py) starts two
 first-use commands together, holds 128 client connections open and checks
 that the operator can still revoke an identity. It breaks an attached
 reader’s output pipe and checks that a later read recovers the leased mail.
+The SQLCipher run replaces the database service credential and restores the
+active database while two offline recipients have protected mail waiting.
 The paired harness verifies a DM/1 receipt with the approved
 local recipients after a DM/2 retry. A successful enqueue alone does not
 prove acceptance. The [mixed-version trial](../../federation/protected-dm.md#isolated-checks)
