@@ -216,30 +216,56 @@ The disposable key was discarded. The Rust helper uses the MIT-licensed
 `nostr` 0.45.12 primitives with std and OS randomness and a bounded
 tokio-tungstenite transport instead of a background SDK relay pool. Run
 `cargo test --locked --features discovery --bin mairc-discovery` through
-the project wrapper. The Linux fixture uses OpenSSL to create an ephemeral
-certificate and a test-only root on a loopback SOCKS5 listener. Run
-`python3 src/bin/discovery/process.py PATH_TO_STAGED_HELPER` for the
-disposable CLI refusal and restart check. Native packaging, licence notices
-and platform checks remain separate release gates.
+the project wrapper. The Linux Rust test
+`separate_installations_publish_find_retry_withdraw` uses OpenSSL, an
+ephemeral certificate and a test-only root on a loopback SOCKS5 listener.
+It checks actual relay acceptance and query responses.
+
+Run `python src/bin/discovery/process.py PATH_TO_STAGED_HELPER` from the
+repository root with a trusted build. The CLI smoke creates a second copy
+for a reader with its own profile. Only the publisher gets a disposable
+signing key. Both use a bound, non-listening loopback proxy and a reserved
+invalid relay domain. The harness checks refusal, restart and retry, then
+compares the signed event in the journal with the approved preview.
+Between CLI invocations the harness seeds the disposable reader cache with
+that event and a synthetic source. It checks tamper rejection, filtered search,
+offline inspection and suppression after seeding the signed withdrawal.
+The reader verifies signatures on display. This exercise does not establish
+network delivery or merge order. Keep the Rust relay tests as a separate gate.
 
 ## Optional archive trial
 
-Hand a trusted, staged discovery build and reviewed third-party notices for
-that feature and target to a matching native CI runner. Use a private local
-temporary directory and a new output path. For example, on Linux x86-64 run
+Use the same revision for the staged discovery helper and the reviewed
+`THIRD-PARTY.txt` from the CI notices job. That job uses cargo-about 0.9.3,
+`cargo fetch --locked` and `python scripts/collect_notices.py` for all
+workspace features, including the bundled secp256k1 source licence. The
+archive checks selected notice markers. Review the full report separately.
+
+Use a matching native runner and Python 3.13 or newer with sqlite3 and assertions
+enabled. Substitute `python3` if that selects the intended interpreter.
+Use an executable private local temporary directory and a fresh output
+path. On Windows set TEMP and TMP under the disposable runner's local
+profile on fixed NTFS with trusted ancestors. The harness uses inbox
+Windows PowerShell without profiles to create the two store directories
+with a protected full-control rule for the account SID alone. The helper
+checks the owner and ACL. On Unix the directories use mode 0700 and the
+service credential check also exercises rejection of loose permissions.
+
+For example, from the repository root on Linux x86-64 run
 
 ```sh
-python3 -m unittest scripts.test_discovery_archive
-python3 scripts/discovery-archive.py ./stage/mairc-discovery linux amd64 \
+python -m unittest scripts.test_discovery_archive
+python scripts/discovery-archive.py ./stage/mairc-discovery linux amd64 \
   --licenses ./stage/THIRD-PARTY.txt --out ./trial-linux --native
 ```
 
 Use `linux` or `darwin` for tar.gz, or `windows` with `mairc-discovery.exe`
 for ZIP. Select `amd64` or `arm64`. Each archive contains only the helper,
 this guide, LICENSE, NOTICE and THIRD-PARTY.txt. The script checks each
-unpacked file by SHA-256. With `--native` it runs the refusing loopback
-process check before removing the staged bundle and comparing the disposable
-private files, including the withdrawal journal. Temporary profiles are
+unpacked file by SHA-256. With `--native` it runs the two-installation
+process check first. Removal checks staged bytes, deletes only the bundle
+members and compares the disposable private tree before and after removal,
+including the withdrawal journal and reader cache. Temporary profiles are
 then discarded. Keep the archive checksum sidecar and record the runner,
 revision and result. Omitting `--native` checks packaging and removal only.
 The trial changes no installed files or default archives.

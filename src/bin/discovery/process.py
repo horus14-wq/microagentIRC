@@ -3,19 +3,43 @@
 import json
 import os
 import secrets
+import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
 
-def exercise(binary: Path, root: Path) -> None:
-    """Check independent grants, exact preview, restart, refusal and cancellation."""
-    publisher, reader = root / "publisher", root / "reader"
-    for folder in (publisher, reader):
+def _private_store(folder):
+    if os.name != "nt":
         folder.mkdir(mode=0o700)
+        return
+    # Python's 0700 ACL includes administrators. The Rust store requires a
+    # protected, single-ACE DACL and an explicit token-user owner at creation.
+    shell = (
+        Path(os.environ["SystemRoot"])
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    script = """
+    $ErrorActionPreference = 'Stop'
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm("O:${sid}D:P(A;;FA;;;${sid})")
+    [void][IO.Directory]::CreateDirectory($env:STORE_PATH, $acl)
+    """
+    subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", script],
+        check=True,
+        timeout=20,
+        env={**_environment(folder.parent), "STORE_PATH": str(folder)},
+    )
+
+
+def _environment(root):
     env = {
         name: str(root)
         for name in (
@@ -26,22 +50,86 @@ def exercise(binary: Path, root: Path) -> None:
             "XDG_DATA_HOME",
             "XDG_CONFIG_HOME",
             "XDG_STATE_HOME",
+            "XDG_RUNTIME_DIR",
             "MAIRC_HOME",
             "TMPDIR",
+            "TMP",
+            "TEMP",
         )
     }
     if "SystemRoot" in os.environ:
         env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
+def _seed_cache(publisher, reader, preview, relay, *, tamper=False):
+    # Only in disposable stores, between processes. Simulate a cached result
+    # without adding a test trust anchor or an import command to the CLI.
+    def snapshot(db):
+        return json.loads(
+            db.execute("SELECT body FROM snapshot WHERE id=1").fetchone()[0]
+        )
+
+    with closing(
+        sqlite3.connect(
+            (publisher / "publisher-v1.sqlite").as_uri() + "?mode=ro", uri=True
+        )
+    ) as db:
+        event = snapshot(db)["current"]["event"]
+    assert event["sig"] and {k: v for k, v in event.items() if k != "sig"} == preview
+    if tamper:
+        # Valid listing shape, but the event signature no longer covers it.
+        listing = json.loads(event["content"])
+        listing["label"] = "Other"
+        event["content"] = json.dumps(listing, separators=(",", ":"))
+    with (
+        closing(
+            sqlite3.connect(
+                (reader / "browser-v1.sqlite").as_uri() + "?mode=rw", uri=True
+            )
+        ) as db,
+        db,
+    ):
+        cache = snapshot(db)
+        cache["authors"][event["pubkey"]] = {"event": event, "sources": [relay]}
+        db.execute("UPDATE snapshot SET body=? WHERE id=1", (json.dumps(cache),))
+
+
+def exercise(binary: Path, root: Path) -> None:
+    """Exercise two disposable installs with separate profiles and no public traffic."""
+    if not __debug__:
+        raise ValueError("process smoke requires Python assertions")
+    binary = binary.resolve(strict=True)
+    root = root.resolve(strict=True)
+    with tempfile.TemporaryDirectory(dir=root, prefix="reader install ") as directory:
+        copy = Path(directory) / binary.name
+        shutil.copyfile(binary, copy)
+        if os.name == "posix":
+            copy.chmod(0o700)
+        _exercise(binary, copy, root)
+
+
+def _exercise(binary, reader_binary, root):
+    owner, browser = root / "owner", root / "browser"
+    publisher, reader = owner / "publisher", browser / "reader"
+    for folder in (publisher, reader):
+        folder.parent.mkdir(mode=0o700)
+        _private_store(folder)
     secret = secrets.token_bytes(32)
 
     def invoke(*args, signing=False, success=True):
+        reading = args[0] in ("find", "inspect")
+        profile = browser if reading else owner
+        env = _environment(profile)
+        if args[0] == "--service-key":
+            env["CREDENTIALS_DIRECTORY"] = str(owner)
         result = subprocess.run(
-            [binary, *args],
+            [reader_binary if reading else binary, *args],
             input=secret if signing else b"",
             capture_output=True,
             timeout=20,
             env=env,
-            cwd=root,
+            cwd=profile,
             check=False,
         )
         if (
@@ -49,7 +137,7 @@ def exercise(binary: Path, root: Path) -> None:
             or secret.hex().encode() in result.stdout + result.stderr
         ):
             raise RuntimeError("credential leaked")
-        if (result.returncode == 0) != success:
+        if result.returncode != (0 if success else 1):
             raise RuntimeError("unexpected CLI status for " + args[0])
         return result.stdout
 
@@ -59,15 +147,14 @@ def exercise(binary: Path, root: Path) -> None:
         route = {"tor": "127.0.0.1:" + str(proxy.getsockname()[1])}
         author = invoke("fingerprint", signing=True).decode().strip()
         if os.name == "posix":
-            env["CREDENTIALS_DIRECTORY"] = str(root)
-            credential = root / "mairc-listing"
+            credential = owner / "mairc-listing"
             credential.touch(mode=0o600)
             credential.write_bytes(secret)
             assert invoke("--service-key", "fingerprint").decode().strip() == author
+            invoke("--service-key", "inspect", reader, author, success=False)
             credential.chmod(0o644)
             invoke("--service-key", "fingerprint", signing=True, success=False)
-            credential.chmod(0o600)
-            invoke("--service-key", "inspect", reader, author, success=False)
+            credential.unlink()
         created = int(time.time()) - 10
         relay = "wss://relay.invalid/"
         grant = {
@@ -81,11 +168,14 @@ def exercise(binary: Path, root: Path) -> None:
                 "state": "active",
                 "label": "Orchard",
                 "capabilities": ["paired_direct_messages"],
-                "introduction": {"type": "https", "value": "https://example.org/contact"},
+                "introduction": {
+                    "type": "https",
+                    "value": "https://example.org/contact",
+                },
                 "expires_at": created + 86400,
             },
         }
-        path = root / "grant.json"
+        path = owner / "grant.json"
         path.write_text(json.dumps(grant))
         preview = json.loads(invoke("preview", path))
         event = preview["event_before_signature"]
@@ -94,34 +184,65 @@ def exercise(binary: Path, root: Path) -> None:
         approval = preview["approval"]
         invoke("publish", publisher, path, "wrong", success=False)
         invoke("publish", publisher, path, approval, success=False)
-        invoke("find", reader, path, "--browse", success=False)
+        query = browser / "query.json"
+        filters = {
+            "browse_relays": [relay],
+            "route": route,
+            "label": "orchard",
+            "capability": "paired_direct_messages",
+        }
+        query.write_text(json.dumps(grant))
+        invoke("find", reader, query, "--browse", success=False)
+        query.write_text(json.dumps(filters))
+        invoke("find", reader, query, success=False)
         assert not list(publisher.iterdir()) and not list(reader.iterdir())
         for _ in range(2):
             invoke("publish", publisher, path, approval, signing=True, success=False)
             status = json.loads(invoke("status", publisher))
             assert status["id"] == event["id"]
             assert status["outcomes"][relay] == "NIP-40 unavailable"
+
+        def search():
+            output = invoke("find", reader, query, "--browse", success=False)
+            coverage, *rows = map(json.loads, output.splitlines())
+            assert coverage == {"relay": relay, "coverage": "proxy failed"}
+            return rows
+
+        def inspect():
+            return list(map(json.loads, invoke("inspect", reader, author).splitlines()))
+
+        assert search() == [{"leads": 0, "offline": False}]
+        _seed_cache(publisher, reader, event, relay, tamper=True)
+        assert not invoke("inspect", reader, author, success=False)
+        _seed_cache(publisher, reader, event, relay)
+        lead, summary = search()
+        assert summary == {"leads": 1, "offline": False}
+        assert lead["unverified_lead"] == author and lead["id"] == event["id"]
+        assert lead["sources"] == [relay] and lead["cached_only"] is True
+        assert lead["listing"] == grant["listing"]
+        query.write_text(json.dumps(dict(filters, label="Other")))
+        assert search() == [{"leads": 0, "offline": False}]
+        query.write_text(json.dumps(filters))
+        inspected, summary = inspect()
+        assert summary == {"leads": 1, "offline": True}
+        assert inspected.pop("age_seconds") >= lead.pop("age_seconds")
+        assert inspected == lead
+
         withdraw = dict(
             grant,
             created_at=created + 1,
             listing={"version": 1, "state": "withdrawn", "expires_at": created + 86401},
         )
-        stop = root / "withdraw.json"
+        stop = owner / "withdraw.json"
         stop.write_text(json.dumps(withdraw))
-        token = json.loads(invoke("preview", stop))["approval"]
+        inactive = json.loads(invoke("preview", stop))
+        token = inactive["approval"]
         invoke("withdraw", publisher, stop, token, signing=True, success=False)
         invoke("publish", publisher, path, approval, signing=True, success=False)
         assert json.loads(invoke("status", publisher))["state"] == "withdrawn"
-        query = root / "query.json"
-        query.write_text(json.dumps({"browse_relays": [relay], "route": route}))
-        invoke("find", reader, query, success=False)
-        assert not list(reader.iterdir())
-        output = invoke("find", reader, query, "--browse", success=False)
-        assert json.loads(output.splitlines()[0])["coverage"] == "proxy failed"
-        assert json.loads(invoke("inspect", reader, author)) == {
-            "leads": 0,
-            "offline": True,
-        }
+        _seed_cache(publisher, reader, inactive["event_before_signature"], relay)
+        assert search() == [{"leads": 0, "offline": False}]
+        assert inspect() == [{"leads": 0, "offline": True}]
         assert not (reader / "publisher-v1.sqlite").exists()
         assert not (publisher / "browser-v1.sqlite").exists()
 

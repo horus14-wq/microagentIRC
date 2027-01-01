@@ -24,6 +24,27 @@ def _read(path):
     return path.read_bytes()
 
 
+def _notices(path):
+    # Catch a default-only report or a missing bundled C notice. The reviewed
+    # all-feature collector remains responsible for the complete license set.
+    data = _read(path)
+    for marker in (
+        b"* nostr ",
+        b"* tokio-tungstenite ",
+        b"* rusqlite ",
+        b" / depend/secp256k1/COPYING",
+    ):
+        if marker not in data:
+            raise ValueError("incomplete discovery notices from collect_notices.py")
+    return data
+
+
+def _host():
+    machine = platform.machine().lower()
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    return platform.system().lower(), arch
+
+
 def _pack(files, windows):
     # Fix timestamps, ownership and permissions independently of the build host.
     stream = io.BytesIO()
@@ -73,7 +94,7 @@ def _unpack(blob, files, windows, stage):
                 if (
                     entry.orig_filename != entry.filename
                     or entry.external_attr & 0x410
-                    or not stat.S_ISREG(entry.external_attr >> 16)
+                    or entry.external_attr >> 16 != (stat.S_IFREG | 0o644)
                 ):
                     raise ValueError("invalid ZIP member")
                 with bundle.open(entry) as source:
@@ -92,9 +113,11 @@ def _unpack(blob, files, windows, stage):
 
 def _snapshot(home):
     return {
-        path.relative_to(home): hashlib.sha256(path.read_bytes()).digest()
+        path.relative_to(home): (
+            path.stat().st_mode,
+            hashlib.sha256(path.read_bytes()).digest() if path.is_file() else None,
+        )
         for path in home.rglob("*")
-        if path.is_file()
     }
 
 
@@ -107,10 +130,14 @@ def _trial(stage, files, binary, native):
         if not __debug__:
             raise ValueError("process smoke requires Python assertions")
         runpy.run_path(str(SMOKE))["exercise"](stage / binary, home)
-        _read(home / "publisher/publisher-v1.sqlite")
+        _read(home / "owner/publisher/publisher-v1.sqlite")
+        _read(home / "browser/reader/browser-v1.sqlite")
     before = _snapshot(home)
-    for name in files:
-        (stage / name).unlink()
+    for name, expected in files.items():
+        path = stage / name
+        if _read(path) != expected:
+            raise ValueError("staged file changed during trial")
+        path.unlink()
     stage.rmdir()
     if marker.read_bytes() != b"private state" or _snapshot(home) != before:
         raise ValueError("removal changed private state")
@@ -132,16 +159,13 @@ def main():
     name = "mairc-discovery.exe" if windows else "mairc-discovery"
     if args.binary.name != name:
         parser.error(f"expected {name}")
-    if args.native:
-        machine = platform.machine().lower()
-        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
-        if (platform.system().lower(), arch) != (args.platform, args.architecture):
-            parser.error("--native requires a matching host")
+    if args.native and _host() != (args.platform, args.architecture):
+        parser.error("--native requires a matching host")
     files = {
         name: _read(args.binary),
         "LICENSE": _read(ROOT / "LICENSE"),
         "NOTICE": _read(ROOT / "NOTICE"),
-        "THIRD-PARTY.txt": _read(args.licenses),
+        "THIRD-PARTY.txt": _notices(args.licenses),
         "nostr.md": _read(ROOT / "docs/federation/nostr.md"),
     }
     if (
