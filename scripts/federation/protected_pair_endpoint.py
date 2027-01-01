@@ -254,7 +254,8 @@ class _ProtectedEndpoint(application_endpoint._Application):
         tor_stage._write(self.hub_home / "config.json", _payload(settings))
         tor_stage._write(
             self.client_home / "config.json",
-            _payload({"hub": f"http://127.0.0.1:{self.http_port}"}),
+            # The local API is loopback. The separate hub setting requires TLS.
+            _payload({"listen": f"127.0.0.1:{self.http_port}"}),
         )
         tor_stage._write(self.credentials / "mairc-vault", secrets.token_bytes(32))
         command = shlex.join([

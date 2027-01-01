@@ -112,9 +112,9 @@ class ControllerTest(unittest.TestCase):
         def both(_nodes, op, **_fields):
             operations.append(op)
             return {
-                "verify_stage": [{"net_sha256": _DIGEST}, {"net_sha256": _DIGEST}],
+                "verify_stage": [{"ok": True, "net_sha256": _DIGEST} for _ in nodes],
                 "prepare": [{"net_sha256": _DIGEST, "facts": {}}, {"net_sha256": _DIGEST, "facts": {}}],
-                "app_start": prepared, "public_identity": identities,
+                "app_start": prepared, "public_identity": [{"ok": True, **i} for i in identities],
             }.get(op)
 
         with (
@@ -161,7 +161,7 @@ class ControllerTest(unittest.TestCase):
                 return _QUEUED if fields["state"] == "queued" else after
             if op == "inbox_row":
                 if fields["state"] == "delivered":
-                    return _CONSUMED
+                    return {"ok": True, **_CONSUMED}
                 return saved if sum(op == "inbox_row" for _, op, _ in operations) == 1 else _PENDING
             return None
 

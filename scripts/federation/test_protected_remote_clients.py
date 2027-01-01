@@ -48,6 +48,23 @@ class RemoteClients(unittest.TestCase):
         """Allocate a new private root for each test."""
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
+    def test_name_attach_forwards_requested_name_and_rooms(self):
+        """Keep the requested display name separate from the MCP tool name."""
+        shim = trial._Shim(None)
+        for expected, arguments in (
+            (trial.LOCAL, {"name": trial.LOCAL}),
+            (trial.REMOTE, {"name": trial.REMOTE, "rooms": "#trial"}),
+            (trial.REMOTE, {}),
+        ):
+            reply = {"result": {"content": [{"text": f"you are {expected} in #trial"}]}}
+            with self.subTest(arguments=arguments), mock.patch.object(
+                shim, "request", return_value=reply,
+            ) as request:
+                trial._name(shim, expected, **arguments)
+                request.assert_called_once_with("tools/call", {
+                    "name": "irc_name", "arguments": arguments,
+                })
+
     def test_https_relay_requires_valid_ca_and_loopback_identity(self):
         """Require a valid certificate before passing any request to the backend."""
         context, trust = trial._certificate(self.root)

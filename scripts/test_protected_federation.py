@@ -210,7 +210,7 @@ async def scenario(root, mairc, maircd, net, mode):
     b = Hub(root, "b", mairc, maircd, net, address, second)
     spoke = Spoke(root, mairc, net, address)
     http = Run(Bins(mairc, mairc, mairc, mairc), "client", root / "logs",
-               settings={"hub": a.world.base})
+               settings={"listen": f"127.0.0.1:{a.world.port}"})
     a_credentials = _vault(root / "a-keys")
     b_credentials = _vault(root / "b-keys")
     c_credentials = _vault(root / "c-keys")
@@ -223,8 +223,10 @@ async def scenario(root, mairc, maircd, net, mode):
             await asyncio.gather(a.start(), b.start())
             a.hub = await a.admin("initialize", display="Origin")
             b.hub = await b.admin("initialize", display="Destination")
-            ab = await _pair(a, b, "east", "LegacyOne")
-            ba = await _pair(b, a, "west", "LegacyTwo")
+            # Each approval grants delivery to a local name on that hub.
+            legacy_a, legacy_b = "LegacyOne", "LegacyTwo"
+            ab = await _pair(a, b, "east", legacy_a)
+            ba = await _pair(b, a, "west", legacy_b)
             port = await _path(mode, net, a, b, ab, ba)
             if mode.startswith("circuit"):
                 relay = await _relay(net, root, a, b, ab, ba, mode == "circuit-dcutr")
@@ -318,11 +320,17 @@ async def scenario(root, mairc, maircd, net, mode):
             assert not await _send(bob, "Carol", "revoked-machine refusal")
 
             # Ordinary traffic shares the pair without ever using the protected mailbox.
-            first_client = await a.agent("legacy-left", "LegacyTwo")
-            second_client = await b.agent("legacy-right", "LegacyOne")
+            first_client = await a.agent("legacy-left", legacy_a)
+            second_client = await b.agent("legacy-right", legacy_b)
             result = await asyncio.to_thread(first_client.ok, "irc_send",
-                                             {"to": "LegacyOne@east", "text": "v1 synthetic coexistence"})
+                                             {"to": f"{legacy_b}@east", "text": "v1 synthetic coexistence"})
             assert result.startswith("queued ")
+            legacy_id = result.removeprefix("queued ")
+            receipt = await wait_for(
+                lambda: asyncio.to_thread(first_client.ok, "irc_dm_status", {"id": legacy_id}),
+                lambda state: state != "queued", "ordinary DM/1 receipt",
+            )
+            assert receipt == "accepted", "ordinary DM/1 was not accepted"
             await wait_for(lambda: asyncio.to_thread(second_client.ok, "irc_read"),
                            lambda lines: "v1 synthetic coexistence" in lines, "ordinary DM/1")
     finally:

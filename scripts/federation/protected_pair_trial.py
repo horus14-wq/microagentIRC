@@ -82,7 +82,9 @@ def _validate(args):
 
 
 def _bootstrap(nodes, digests):
-    _require(paired_proof._both(nodes, "verify_stage") == [digests, digests],
+    # The controller retains the endpoint's success flag in every reply.
+    expected = {"ok": True, **digests}
+    _require(paired_proof._both(nodes, "verify_stage") == [expected, expected],
              "staged executable mismatch")
     prepared = paired_proof._both(nodes, "prepare")
     _require(all(all(data.get(key) == val for key, val in digests.items()) for data in prepared),
@@ -100,8 +102,8 @@ def _bootstrap(nodes, digests):
     _require(identities[0]["conversation"] != identities[1]["conversation"]
              and identities[0]["document"]["fingerprint"] != identities[1]["document"]["fingerprint"],
              "duplicate protected identity")
-    a.call("trust_peer", **identities[1])
-    b.call("trust_peer", **identities[0])
+    for node, peer in zip(nodes, reversed(identities), strict=True):
+        node.call("trust_peer", conversation=peer["conversation"], document=peer["document"])
     paired_proof._both(nodes, "pair_grant", allow=True)
     paired_proof._both(nodes, "refuse_send")
     paired_proof._both(nodes, "agent_close")
@@ -142,7 +144,7 @@ def _receive(destination, identifier, phase, pending):
     destination.call("managed_open")
     destination.call("receive", phase=phase)
     consumed = destination.call("inbox_row", id=identifier, state="delivered")
-    _require(consumed == {"digest": pending["digest"], "envelope": None},
+    _require(consumed == {"ok": True, "digest": pending["digest"], "envelope": None},
              "recipient acknowledgment did not clear the same envelope")
     destination.call("agent_close")
 

@@ -296,7 +296,7 @@ class _Shim:
             "clientInfo": {"name": "protected-remote-fixture", "version": "1"},
         })
 
-    def tool(self, name, *, error=False, **arguments):
+    def tool(self, name, /, *, error=False, **arguments):
         """Return one tool result, checking its success or error shape."""
         response = self.request("tools/call", {"name": "irc_" + name, "arguments": arguments})
         result = response.get("result", {})
