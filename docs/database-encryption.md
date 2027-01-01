@@ -99,7 +99,31 @@ remain outside database encryption. Protect these separately.
 
 Run `scripts/test_database_cipher.py` with Python 3, the staged SQLCipher
 binary and optionally `--plain` followed by a staged ordinary candidate.
-It uses only disposable Linux homes and loopback listeners. The feature-gated
-Rust database tests inject failures across enable, rotate and restore.
-All six native targets, provider and license review, binary size, power-loss
-testing and encrypted-DM combinations require separate release evidence.
+It uses only disposable Linux homes and loopback listeners and covers WAL,
+message delivery and recovery in greater depth. The [optional native
+matrix](optional-native.md) runs Python 3 on each target with explicit
+absolute paths.
+
+```text
+python scripts/test_native_database.py --binary /absolute/path/to/sqlcipher-mairc --plain /absolute/path/to/ordinary-mairc
+```
+
+On Windows use native executable paths and add `--disposable-windows-runner`.
+This flag asserts that the OS account and runner are disposable. Windows
+account state extends beyond `USERPROFILE`. Use a local fixed NTFS volume
+with trusted ancestors. Windows PowerShell creates the two directories and
+credential files with a protected ACL granting full access only to the
+account SID. The native reader independently checks them and their ancestors.
+On Unix credentials use private file modes. The script supplies isolated
+home, configuration, temporary
+and credential paths, starts only the explicit binary on loopback, and removes
+the temporary tree afterward. It never provisions a real service credential.
+
+The portable smoke checks plaintext status, conversion, ordinary SQLite
+rejection, rotation, wrong service credential, recovery and encrypted export.
+With `--plain`, it also checks ordinary-binary status before and refusal after
+conversion. It does not exercise native message delivery or simulated power
+loss. Feature-gated Rust tests on Unix inject failures across enable, rotate and
+restore. Record each tested OS and architecture separately. All six native targets,
+provider and license review, binary size, power-loss testing and encrypted-DM
+combinations require separate release evidence.

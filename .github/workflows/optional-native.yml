@@ -1,0 +1,185 @@
+name: Optional native verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native:
+    name: Optional binaries (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-latest, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl}
+          - {runner: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl}
+          - {runner: macos-26-intel, platform: darwin, arch: amd64, target: x86_64-apple-darwin}
+          - {runner: macos-15, platform: darwin, arch: arm64, target: aarch64-apple-darwin}
+          - {runner: windows-latest, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc}
+          - {runner: windows-11-arm, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+      EXE: ${{ matrix.platform == 'windows' && '.exe' || '' }}
+    steps:
+      - name: Require the matching hosted runner
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted ]]; then
+            echo 'This workflow requires a disposable GitHub-hosted runner' >&2
+            exit 1
+          fi
+          case "$RUNNER_OS/$RUNNER_ARCH:$PLATFORM/$ARCH" in
+            Linux/X64:linux/amd64|Linux/ARM64:linux/arm64|\
+            macOS/X64:darwin/amd64|macOS/ARM64:darwin/arm64|\
+            Windows/X64:windows/amd64|Windows/ARM64:windows/arm64) ;;
+            *) echo "Runner $RUNNER_OS/$RUNNER_ARCH cannot verify $TARGET natively" >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
+      - name: Check native Python and select the pinned Rust host and target
+        run: |
+          python -I - <<'PY'
+          import os
+          import platform
+          import sysconfig
+
+          arch = os.environ["ARCH"]
+          machine = platform.machine().lower()
+          detected = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+          if detected != arch or platform.system().lower() != os.environ["PLATFORM"]:
+              raise SystemExit(f"Python reports {platform.system()}/{machine}")
+          if os.name == "nt" and sysconfig.get_platform() != f"win-{arch}":
+              raise SystemExit(f"Expected native Windows Python, got {sysconfig.get_platform()}")
+          PY
+          # The GNU host toolchain drives the musl target on the same CPU.
+          host="${TARGET/%-unknown-linux-musl/-unknown-linux-gnu}"
+          toolchain="$RUSTUP_TOOLCHAIN-$host"
+          rustup toolchain install "$toolchain" --profile minimal --target "$TARGET"
+          actual_host=$(rustc "+$toolchain" -vV | tr -d '\r' | sed -n 's/^host: //p')
+          if [[ "$actual_host" != "$host" ]]; then
+            echo "Expected Rust host $host for $TARGET, got $actual_host" >&2
+            exit 1
+          fi
+          stage_parent="$RUNNER_TEMP"
+          if [[ "$PLATFORM" == windows ]]; then stage_parent=$(cygpath -m "$stage_parent"); fi
+          {
+            echo "RUSTUP_TOOLCHAIN=$toolchain"
+            echo "STAGE=$stage_parent/optional-native"
+          } >> "$GITHUB_ENV"
+      - name: Set up the native musl C compiler and linker
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          cc_target=${TARGET//-/_}
+          {
+            echo "CC_$cc_target=musl-gcc"
+            echo "CARGO_TARGET_${cc_target^^}_LINKER=musl-gcc"
+          } >> "$GITHUB_ENV"
+      - name: Use the static Windows runtime and local profile temp
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $profileTemp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+          "TEMP=$profileTemp" >> $env:GITHUB_ENV
+          "TMP=$profileTemp" >> $env:GITHUB_ENV
+          "TMPDIR=$profileTemp" >> $env:GITHUB_ENV
+      - name: Build the default executable and discovery helper
+        id: base
+        run: |
+          mkdir -p "$STAGE/plain" "$STAGE/discovery"
+          release="target/$TARGET/release"
+          build=(cargo build --locked --release --target "$TARGET")
+          "${build[@]}" --bin mairc
+          cp "$release/mairc$EXE" "$STAGE/plain/"
+          "${build[@]}" --no-default-features --features discovery --bin mairc-discovery
+          cp "$release/mairc-discovery$EXE" "$STAGE/discovery/"
+      - name: Select Windows Perl for vendored OpenSSL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $perl = (Get-Command perl.exe -ErrorAction Stop).Source
+          & $perl -e 'exit($^O ne q(MSWin32))'
+          if ($LASTEXITCODE) { throw 'Vendored OpenSSL requires Windows Perl with MSVC' }
+          "OPENSSL_SRC_PERL=$perl" >> $env:GITHUB_ENV
+      - name: Build the SQLCipher executable
+        id: cipher
+        env:
+          OPENSSL_NO_VENDOR: '0'
+          OPENSSL_STATIC: '1'
+        run: |
+          mkdir "$STAGE/sqlcipher"
+          cargo build --locked --release --target "$TARGET" --no-default-features --features sqlcipher --bin mairc
+          cp "target/$TARGET/release/mairc$EXE" "$STAGE/sqlcipher/"
+      - name: Report executable sizes and check Linux static linkage
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          CIPHER_BUILT: ${{ steps.cipher.outcome == 'success' }}
+        run: |
+          python -I - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          stage = Path(os.environ["STAGE"])
+          exe = os.environ["EXE"]
+          rows = [f'### {os.environ["TARGET"]}', "", "| Executable | Bytes |", "| --- | ---: |"]
+          binaries = {
+              "Default mairc": stage / "plain" / f"mairc{exe}",
+              "SQLCipher mairc": stage / "sqlcipher" / f"mairc{exe}",
+              "Discovery helper": stage / "discovery" / f"mairc-discovery{exe}",
+          }
+          if os.environ["CIPHER_BUILT"] != "true":
+              del binaries["SQLCipher mairc"]
+              rows.append("| SQLCipher mairc | Unverified |")
+          for label, binary in binaries.items():
+              rows.append(f"| {label} | {binary.stat().st_size} |")
+          summary = "\n".join(rows) + "\n"
+          print(summary, end="")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as report:
+              report.write(summary)
+          if os.environ["PLATFORM"] == "linux":
+              for binary in binaries.values():
+                  linkage = subprocess.check_output(["readelf", "-l", "-d", binary], text=True)
+                  if "INTERP" in linkage or "NEEDED" in linkage:
+                      raise SystemExit(f"Expected static musl linkage: {binary}")
+          PY
+      - name: Smoke SQLCipher and default SQLite compatibility
+        if: ${{ !cancelled() && steps.cipher.outcome == 'success' }}
+        run: |
+          if [[ "$PLATFORM" == darwin ]]; then export TMPDIR=/private/tmp; fi
+          smoke=(--binary "$STAGE/sqlcipher/mairc$EXE" --plain "$STAGE/plain/mairc$EXE")
+          if [[ "$PLATFORM" == windows ]]; then smoke+=(--disposable-windows-runner); fi
+          python scripts/test_native_database.py "${smoke[@]}"
+      - name: Collect notices and smoke the separate discovery archive
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: |
+          if [[ "$PLATFORM" == darwin ]]; then export TMPDIR=/private/tmp; fi
+          # The Windows runtime flag applies to the staged binaries, not host build tools.
+          unset RUSTFLAGS
+          cargo install --locked --features cli cargo-about@0.9.3
+          cargo fetch --locked
+          python scripts/collect_notices.py --output "$STAGE/THIRD-PARTY.txt"
+          python scripts/discovery-archive.py "$STAGE/discovery/mairc-discovery$EXE" \
+            "$PLATFORM" "$ARCH" --licenses "$STAGE/THIRD-PARTY.txt" \
+            --out "$STAGE/discovery-archive" --native
