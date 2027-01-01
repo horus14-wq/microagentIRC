@@ -10,6 +10,7 @@ from scripts import parity
 
 PAIR = ("0.1.0-rc11", "0.1.0-rc13")
 GO, RUST = ({"kind": "http", "path": "/v1/status", "body": f'{{"version":"{v}","uptime_s":1}}'} for v in PAIR)
+GO_CLI, RUST_CLI = ({"kind": "proc", "role": "cli", "args": ["version"], "stdout": v + "\n"} for v in PAIR)
 DB = {"kind": "db", "schema": [["table", "message", "legacy"]], "tables": {"message": [[1, "body"]]}}
 FILES = {"kind": "files", "files": []}
 CLI = {"kind": "proc", "role": "cli", "args": ["config"], "stdout": "hub = \n"}
@@ -34,7 +35,7 @@ class ReleaseParity(unittest.TestCase):
         for pair in (None, (PAIR[0], "0.1.0-rc12"), (PAIR[1], PAIR[1])):
             with self.subTest(pair=pair):
                 self.assertEqual(_compare(GO, DB, FILES, CLI, pair=pair)[1:], [DB, FILES, CLI])
-        _, db, files, cli = _compare(GO, DB, FILES, CLI)
+        _, _, db, files, cli = _compare(GO, GO_CLI, DB, FILES, CLI)
         self.assertEqual(len(db["schema"]), 11)
         self.assertEqual(len(db["tables"]), 7)
         self.assertEqual(db["tables"]["message"], [[1, "body"]])
@@ -43,9 +44,17 @@ class ReleaseParity(unittest.TestCase):
         self.assertTrue(cli["stdout"].endswith("spoke_buffer_ms = 30000\n"))
         self.assertEqual(_compare(RUST, db, files, cli)[1:], [db, files, cli])
 
+    def test_config_defaults_follow_the_cli_build(self):
+        """Keep mixed CLI and daemon comparisons independent in both directions."""
+        _, _, full = _compare(GO, GO_CLI, CLI)
+        self.assertEqual(_compare(RUST, GO_CLI, CLI)[-1], full)
+        self.assertEqual(_compare(GO, RUST_CLI, full)[-1], full)
+        self.assertNotEqual(_compare(GO, RUST_CLI, CLI)[-1], full)
+        self.assertEqual(_compare(GO, CLI)[-1], CLI)
+
     def test_candidate_damage_is_not_normalized(self):
         """Missing additions, modified SQL, new data or a nonempty lock must differ."""
-        _, db, files, cli = _compare(GO, DB, FILES, CLI)
+        _, _, db, files, cli = _compare(GO, GO_CLI, DB, FILES, CLI)
         for expected, actual in ((db, DB), (files, FILES), (cli, CLI)):
             self.assertNotEqual(_compare(RUST, actual)[1], expected)
         for key in ("message", "protected_workflow_v1", "federation_message"):

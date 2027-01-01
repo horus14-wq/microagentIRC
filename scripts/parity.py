@@ -1189,6 +1189,7 @@ def _release_lines(path, releases):
     pair = releases and set(releases) == _RC11_RC13
     extra = _rc13_objects() if pair else []
     legacy = False
+    legacy_cli = False
     upgraded = False
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if pair:
@@ -1198,8 +1199,12 @@ def _release_lines(path, releases):
                 body = event.get("body", "")
                 legacy = body.startswith('{"version":"0.1.0-rc11",')
                 upgraded |= body.startswith('{"version":"0.1.0-rc13",')
-            elif legacy and kind == "proc" and event.get("role") == "cli" and event.get("args") == ["config"]:
-                event["stdout"] += _RC13_CONFIG
+            elif kind == "proc" and event.get("role") == "cli":
+                # The CLI lists its own defaults even if the hub is newer.
+                if event.get("args") == ["version"]:
+                    legacy_cli = event.get("stdout") == "0.1.0-rc11\n"
+                elif legacy_cli and event.get("args") == ["config"]:
+                    event["stdout"] += _RC13_CONFIG
             elif legacy and not upgraded and kind == "files":
                 event["files"].append({"path": "daemon.lock", "size": 0, "text": "", "sha256": "<SHA>"})
                 event["files"].sort(key=lambda item: item["path"])
