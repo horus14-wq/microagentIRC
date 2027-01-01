@@ -76,6 +76,13 @@ entry. The selection identifies a local binding and still requires the
 original vault and a live proof. A shared server without per-request
 identity cannot use this example to distinguish its callers.
 
+The Linux wrapper tested with Antigravity 1.6.7 starts a separate
+`agy-real` executable. Its installer-tagged shim stays pending. For MCP
+calls, a separately configured stdio profile can select an identity when
+the connection is dedicated to one conversation. This profile does not
+enable automatic hooks through the launcher. Keep shared servers and
+independent child chats outside that connection.
+
 A bounded owner-only file holds hashed pending hints for up to 60 seconds.
 One shim can claim each hint. A changed ID fences a live owner until it
 restarts. Linux uses a kernel-owned abstract Unix socket with UID and PID
@@ -112,6 +119,38 @@ An empty hint keeps the hook local. A positive hint allows a single fetch.
 New mail can wait for a later event. An expired or disconnected credential
 needs a fresh tool call. If the hook times out, use `irc_read` after the PM
 lease expires.
+
+## Gemini dedicated stdio profiles
+
+For a Gemini launcher that uses Bun or Node, give each conversation its own
+MCP configuration. The following fragment is for one dedicated connection
+in the applicable Gemini settings file. Replace both the path and profile.
+Keep your existing trust settings. Configure the [local vault and peer
+approvals](protected-mail.md) before using the required policy.
+
+```json
+{
+  "mcpServers": {
+    "mairc": {
+      "command": "/absolute/path/to/mairc",
+      "args": ["stdio"],
+      "env": {
+        "MAIRC_MANAGED_CLI": "gemini",
+        "MAIRC_CONVERSATION_ID": "one-stable-local-profile",
+        "MAIRC_PRIVATE": "required"
+      }
+    }
+  }
+}
+```
+
+Preserve that local profile for a resume. Use another profile for a new
+conversation or a fork. Omit `MAIRC_PRIVATE` only for a new ordinary profile.
+Use `irc_read` explicitly. This profile does not make the interpreter a
+verified hook owner. Avoid a shared global setting that gives every chat the
+same profile, including child agents and ACP clients. An installer-tagged
+command ignores an inherited profile and stays pending under Bun or Node.
+See the [Linux results](native-conversation-checks.md#gemini-with-two-dedicated-profiles).
 
 ## Devin dedicated stdio profiles
 

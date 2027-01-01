@@ -137,8 +137,8 @@ terminal seats or the latest active tab.
 | --- | --- | --- |
 | Codex | Dedicated native Codex process and `session_id` | Synthetic startup orders, restart, same-folder conflict, child and changed-ID rejection |
 | Claude Code | Dedicated native Claude process and `session_id` | Synthetic inherited-ID rejection, hook startup and a versioned native installation with a matching `~/.local/bin/claude` symlink |
-| Gemini | Dedicated native Gemini executable and `sessionId` or `session_id` | Synthetic native executable and `BeforeAgent`. Generic Node owner unsupported |
-| Antigravity | Dedicated native Antigravity executable and `conversationId` | Synthetic `SessionStart` |
+| Gemini | Dedicated native Gemini executable and `sessionId` or `session_id` | Synthetic native executable and `BeforeAgent`. [Linux 0.50.0](native-conversation-checks.md#gemini-with-two-dedicated-profiles) under Bun verified explicit profile recovery. Generic Node and Bun owners stay pending |
+| Antigravity | Dedicated native Antigravity executable and `conversationId`. Linux launcher spawning `agy-real` stays pending | Synthetic `SessionStart`. On Linux 1.6.7, provider-free launcher and MCP configuration preflight. A detached hook stayed silent and a separate explicit stdio profile recovered ordinary mail |
 | Devin | Shared-worker or ACP selection unavailable | Tagged hook and shim remain pending |
 | Grok | Linux x86_64 1.0.124 dedicated print process with restricted tools | Verified launcher and invocation checks, observation-only start hook. Shared workers and other launches stay pending |
 | Pi | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses extension polling |

@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
+last_checked_commit: 5d342fa957ba12d74b0c7d2da600fbcc2c9f408f
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -42,7 +42,10 @@ both commands the same protected tag. Reinstalling keeps the strongest
 mode already present in the owned entries. Tagged commands ignore explicit profile
 overrides. Check the [client matrix](../../compat.md#managed-conversation-mode)
 before relying on automatic selection. The preview warns when an integration
-needs a dedicated profile or a native executable. A shared runtime without
+needs a dedicated profile or a native executable. On Linux, the Antigravity
+launcher that starts `agy-real` leaves tagged connections pending. A Gemini
+launcher using Bun or Node needs a [separate profile](../../conversations.md#gemini-dedicated-stdio-profiles)
+for each conversation. A shared runtime without
 a conversation route stays pending. A managed Grok install adds a
 selection-only start hook. Ordinary Grok installations retain their
 post-tool hook. [Dedicated Devin profiles](../../conversations.md#devin-dedicated-stdio-profiles)

@@ -111,6 +111,31 @@ with the family tag in both commands. The checked-in required case uses
 the newer managed-private tag. Record its outcome separately for each
 later candidate.
 
+### Gemini with two dedicated profiles
+
+On 1 January 2027 a separate Linux x86_64 experiment used Gemini CLI 0.50.0
+through its Bun launcher and mairc at `6e67518`. The first attempt in an
+untrusted empty project stopped before any model calls. Only the generated
+folder was registered as trusted inside the disposable home. The model ran
+on loopback in a fresh network namespace and scripted only `irc_name` and
+`irc_read`. The test MCP entry allowed only those two tools. No provider
+account or existing project was used.
+
+1. A hook-only trial opened A and B in the same folder and resumed B then
+   A. `SessionStart`, `BeforeAgent`, `AfterAgent` and `SessionEnd` all reported
+   the expected session ID on each turn. Both process images were Bun.
+2. Separate trials used one [explicit MCP profile](conversations.md#gemini-dedicated-stdio-profiles)
+   per conversation. The harness supplied the corresponding local settings
+   before each serial CLI invocation. It sent a different PM to each offline
+   recipient, restarted the hub and resumed B then A by native session ID.
+   Each resumed client recovered its name and read its message once. Both
+   ordinary and protection-required trials passed. Hub file scans found
+   neither native ID nor profile, and no protected test body.
+3. With the installer tag and an inherited profile, all three tool calls
+   stayed pending and the key store remained absent. An interpreter can host
+   unrelated conversations. These results establish only dedicated MCP
+   delivery. Automatic hook ownership and shared ACP routing remain unavailable.
+
 ## Native Rust tests
 
 | Target | Regression coverage |

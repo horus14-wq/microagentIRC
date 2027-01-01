@@ -297,6 +297,12 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
                         );
                     }
                 }
+                "agy" if matches!(o.goos.as_str(), "" | "linux") => {
+                    let _ = writeln!(
+                        out,
+                        "agy: automatic managed chat requires a dedicated native agy or antigravity process. Launchers that run agy-real stay pending."
+                    );
+                }
                 "gemini" => {
                     let _ = writeln!(
                         out,
@@ -1641,6 +1647,33 @@ mod tests {
         if let Ok(remaining) = std::fs::read_to_string(&path) {
             assert!(!remaining.contains("SessionStart"));
             assert!(!remaining.contains("PostToolUse"));
+        }
+    }
+
+    #[test]
+    fn agy_preview_explains_pending_linux_wrapper() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notice = "agy: automatic managed chat requires a dedicated native agy or antigravity process. Launchers that run agy-real stay pending.";
+        for (platform, managed, private, notices) in [
+            ("linux", false, None, 0),
+            ("linux", true, None, 1),
+            ("linux", true, Some("required"), 1),
+            ("darwin", true, Some("required"), 0),
+            ("windows", true, Some("required"), 0),
+        ] {
+            let mut options = base_opts(tmp.path());
+            options.goos = platform.into();
+            options.only = vec!["agy".into()];
+            options.dry_run = true;
+            options.managed = managed;
+            options.private = private.map(str::to_owned);
+            let (code, output) = run_opts(&mut options);
+            assert_eq!(code, 0, "{output}");
+            assert_eq!(
+                output.lines().filter(|line| *line == notice).count(),
+                notices
+            );
+            assert!(tmp.path().read_dir().unwrap().next().is_none());
         }
     }
 
