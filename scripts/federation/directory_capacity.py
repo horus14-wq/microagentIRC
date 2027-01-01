@@ -174,7 +174,7 @@ async def isolated_v1_copies(cluster, publications):
     return observations, observed_after
 
 
-async def refresh(cluster, sequence, report):
+async def refresh(cluster, sequence, report, samples):
     """Measure one publish/readback/lookup round and preserve its native outcomes."""
     started = time.monotonic()
     bytes_before = cluster.sampler.bytes()
@@ -184,6 +184,7 @@ async def refresh(cluster, sequence, report):
     publications = dict(zip(cluster.hubs, receipts, strict=True))
     native = [(receipt["status"] == "published", receipt["latency"]) for receipt in receipts]
     statuses = collections.Counter(receipt["status"] for receipt in receipts)
+    samples["publication_native"].extend(native)
     report.update({
         "round": sequence,
         "publication_native": summarize(native, elapsed),
@@ -213,15 +214,17 @@ async def refresh(cluster, sequence, report):
         for hub in cluster.hubs
     ]
     validated = sum(ok for ok, _ in observed)
+    confirmed = [
+        (ok and receipt["status"] == "published", duration)
+        for (ok, duration), receipt in zip(observed, receipts, strict=True)
+    ]
+    samples["readback_validation"].extend(observed)
+    samples["native_and_readback_validation"].extend(confirmed)
     report.update({
         "readback_validation": summarize(observed, validated_at - started),
         "readback_elapsed_seconds": validated_at - published_at,
         "validated_per_publication_phase_second": validated / elapsed,
-        "native_and_readback_validation": summarize(
-            [(ok and receipt["status"] == "published", duration)
-             for (ok, duration), receipt in zip(observed, receipts, strict=True)],
-            validated_at - started,
-        ),
+        "native_and_readback_validation": summarize(confirmed, validated_at - started),
         "replica_copies": [len(copies[hub]) for hub in cluster.hubs],
         "replica_distribution": dict(collections.Counter(hub for hubs in copies.values() for hub in hubs)),
         "copy_observation": "v1 isolated sampled replicas" if cluster.legacy else "v2 exact fixed-set readback",
@@ -239,6 +242,7 @@ async def refresh(cluster, sequence, report):
         parallelism=read_parallelism,
     )
     report["hot_reads"] = lookup_summary(reads, time.monotonic() - read_start)
+    samples["hot_reads"].extend(reads)
     end_bytes = cluster.sampler.bytes()
     report["network_rx_bytes"] = None if end_bytes is None else end_bytes - bytes_before
     return publications[subject]
@@ -249,10 +253,27 @@ async def baseline(cluster, report):
     for hub in cluster.hubs:
         await cluster.start(hub)
     cluster.sampler.sample()
+    samples = collections.defaultdict(list)
+    started = time.monotonic()
     for sequence in range(1, cluster.args.rounds + 1):
         row = {}
         report["rounds"].append(row)
-        latest = await refresh(cluster, sequence, row)
+        latest = await refresh(cluster, sequence, row, samples)
+
+    # Pool individual observations. Averaging per-round percentiles or rates
+    # would give a short, fast round the same influence as a long, slow one.
+    elapsed = time.monotonic() - started
+    pooled = {
+        key: (lookup_summary if key == "hot_reads" else summarize)(
+            values, sum(row[key]["elapsed_seconds"] for row in report["rounds"])
+        )
+        for key, values in samples.items()
+    }
+    report["refresh_workload"] = {
+        "phases": pooled, "elapsed_seconds": elapsed,
+        "validated_per_second": pooled["native_and_readback_validation"]["successes"] / elapsed,
+        "fresh_per_second": pooled["hot_reads"]["successes"] / elapsed,
+    }
 
     subject = cluster.hubs[0]
     if not cluster.legacy:
@@ -358,8 +379,10 @@ def parse_args(argv=None):
         args.confirmations = args.replicas if legacy else min(3, args.replicas)
     if not 1 <= args.confirmations <= args.replicas <= min(127 if legacy or control else 7, args.members - 1):
         parser.error("invalid replica/confirmation policy")
-    if not 1 <= args.readback_target <= args.replicas or not 1 <= args.reads <= 128 or not 1 <= args.rounds <= 4:
+    if not 1 <= args.readback_target <= args.replicas or not 1 <= args.reads <= 128:
         parser.error("invalid readback target, read count or round count")
+    if not 1 <= args.rounds <= (4 if legacy else 64):
+        parser.error("invalid round count")
     if not 1 <= args.parallelism <= 16 or args.parallelism * args.replicas > RPC_BUDGET:
         parser.error("parallelism outside the finite wave budget")
     if not 1 <= args.convergence_window <= 30 or not 30 <= args.deadline <= 1500:

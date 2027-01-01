@@ -123,6 +123,7 @@ class PolicyTest(unittest.TestCase):
         """Support v1 boundaries and all required v2/full-fanout pairs."""
         for members in (2, 16):
             self.assertEqual(args_for("--mode", "v1", "--members", str(members)).replicas, members - 1)
+        self.assertEqual(args_for("--mode", "v2", "--members", "17", "--rounds", "64").rounds, 64)
         for members in ("17", "32", "64", "128"):
             for replicas in ("3", "5", "7"):
                 with self.subTest(members=members, replicas=replicas):
@@ -136,6 +137,8 @@ class PolicyTest(unittest.TestCase):
         """Refuse out-of-range members, policies, samples and fanout."""
         cases = [
             ["--mode", "v1", "--members", "17"],
+            ["--mode", "v1", "--members", "16", "--rounds", "5"],
+            ["--mode", "v2", "--members", "17", "--rounds", "65"],
             ["--mode", "v1", "--members", "2", "--scenario", "faults"],
             ["--mode", "v2", "--members", "17", "--replicas", "8"],
             ["--mode", "v2", "--members", "4", "--replicas", "3", "--confirmations", "4"],
@@ -240,6 +243,14 @@ class TrialTest(unittest.IsolatedAsyncioTestCase):
             report = await capacity.trial("unused", Path(root), args)
         self.assertTrue(report["complete"])
         self.assertEqual(report["wrong_digest_readback_copies"], 0)
+        workload = report["refresh_workload"]
+        phases = workload["phases"]
+        self.assertEqual(phases["native_and_readback_validation"]["successes"], 4)
+        self.assertEqual(phases["readback_validation"]["successes"], 6)
+        self.assertEqual(phases["hot_reads"]["attempts"], 4)
+        self.assertEqual(workload["validated_per_second"], 4 / workload["elapsed_seconds"])
+        self.assertEqual(phases["hot_reads"]["elapsed_seconds"],
+                         sum(row["hot_reads"]["elapsed_seconds"] for row in report["rounds"]))
         for row in report["rounds"]:
             self.assertEqual(row["readback_validation"]["successes"], 3)
             self.assertEqual(row["native_and_readback_validation"]["successes"], 2)

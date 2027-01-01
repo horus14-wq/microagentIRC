@@ -47,6 +47,16 @@ fixed replica count. Repeat the 16-member workload on v2 at the same
 size for a direct boundary comparison. Replica count and native
 confirmation thresholds in v1 always equal the number of remote peers.
 
+For longer v2 and control trials, use up to 64 refresh rounds with the
+same processes and profiles. V1 remains limited to four rounds. Match
+the round and read counts within each pair. `refresh_workload.phases`
+pools each operation's individual samples across all completed rounds
+and divides successes by the sum of the corresponding phase durations.
+The enclosing `validated_per_second` and `fresh_per_second` share the
+entire refresh workload as their denominator, including all publish,
+readback and lookup phases. They exclude initial startup and the final
+publisher outage. Incomplete workloads keep their per-round records.
+
 A v2 round issues one fresh publication per member in bounded parallel
 waves, followed by readback and a hot lookup phase. The second round
 refreshes the same subjects at different synthetic endpoints. A hot
