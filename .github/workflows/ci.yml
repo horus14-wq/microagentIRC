@@ -90,7 +90,7 @@ jobs:
           done
           python scripts/test_federation_end_to_end.py "${bundle[@]}"
           python scripts/test_federation_paths.py "${bundle[@]}"
-          for check in relay iroh directory; do
+          for check in relay iroh directory directory_v2; do
             python "scripts/federation/test_$check.py" --binary "$stage/mairc-net"
           done
           python scripts/test_spoke_end_to_end.py "${bundle[@]}"
@@ -115,6 +115,18 @@ jobs:
             scripts.federation.test_process_canary scripts.federation.test_linux_supervisor \
             scripts.federation.test_report_limits scripts.test_federation_limits
 
+  discovery:
+    name: Optional discovery and offline relay tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
+      - run: cargo clippy --locked --features discovery --bin mairc-discovery -- -D warnings
+      - run: cargo test --locked --features discovery --bin mairc-discovery
+      - run: cargo build --locked --features discovery --bin mairc-discovery
+      - run: python3 src/bin/discovery/process.py "$GITHUB_WORKSPACE/target/debug/mairc-discovery"
+
   notices:
     name: Check dependencies and collect notices
     runs-on: ubuntu-latest
@@ -127,7 +139,7 @@ jobs:
       - run: cargo audit
       - run: cargo fetch --locked
       - name: Collect distribution notices for every workspace member
-        run: cargo about generate --workspace --locked --offline --fail scripts/licenses.hbs --output-file THIRD-PARTY.txt
+        run: python3 scripts/collect_notices.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: rust-notices

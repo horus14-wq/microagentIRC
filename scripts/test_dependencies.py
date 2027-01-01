@@ -51,6 +51,22 @@ class DependencyGuardTests(unittest.TestCase):
         """The reviewed declarations and a pinned registry entry are sufficient."""
         self.check(True)
 
+    def test_optional_providers_do_not_change_silently(self):
+        """Reject unintended relay, codec and HPKE provider changes."""
+        original = self.manifest
+        for before, after in (
+            ("[features]", '[features]\ndefault = ["discovery"]'),
+            ('"getrandom", "x25519"', '"getrandom", "p256"'),
+            ('"std", "os-rng"', '"std", "os-rng", "all-nips"'),
+            ('version = "=0.45.12"', 'version = "0.45"'),
+            ("rusqlite/bundled-sqlcipher-vendored-openssl", "rusqlite/sqlcipher"),
+            ('"dep:tokio-socks"', '"tokio-socks"'),
+        ):
+            with self.subTest(change=before):
+                self.assertIn(before, original)
+                self.manifest = original.replace(before, after, 1)
+                self.check(False)
+
     def test_transport_features_are_explicit(self):
         """Review default transports, discovery and platform-specific additions."""
         original = self.net
@@ -214,6 +230,10 @@ class RemoteBuildGuardTests(unittest.TestCase):
     def test_reviewed_builds_use_remote_execution(self):
         """Each accepted selector must reach the stub with remote execution required."""
         for args in (
+            ("--bin", "mairc-discovery", "--features", "discovery"),
+            ("--release", "-p", "mairc", "-p", "mairc-net", "--bin", "mairc",
+             "--bin", "maircd", "--bin", "mairc-net", "--bin", "mairc-discovery",
+             "--features", "discovery"),
             ("--bin", "mairc"),
             ("--bin", "mairc", "-p", "mairc"),
             ("--bin", "maircd"),

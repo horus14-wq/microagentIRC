@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 844c1a98b5bd757b8d367fed7a921105bee30fb3
+last_checked_commit: 5c8a3009e89c16e36e97b110b02a90912c31790b
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -103,6 +103,12 @@ with a staged network binary. Verify its independent placement vector,
 partial coverage, repair, expiry and membership changes. Keep v1 small-group
 results separate from v2 readback counts. A test roster size alone does
 not establish the supported capacity.[^directory]
+
+The [optional discovery binary](../federation/nostr.md) has its own
+feature and executable. Its local tests use disposable TLS relays and
+a private SOCKS endpoint. Keep its credential outside the chat home.
+Check all providers with [the notices collector](../../scripts/collect_notices.py)
+before distributing any executable.[^cargo][^ci]
 
 The [two-host trial](../federation/optional-paths.md#two-host-trial-on-31-december-2026)
 recorded 64 accepted DMs and bidirectional directory lookups. The operators

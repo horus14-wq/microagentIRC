@@ -828,6 +828,19 @@ of a stored copy. A partial read cannot establish absence. The
 [placement vector](../testdata/vectors/federation/directory-v2.json)
 covers three, five and seven replicas at the boundary above v1.
 
+#### Optional public listing
+
+The [discovery helper](federation/nostr.md#version-1-wire-contract-and-limits)
+uses a dedicated listing key, a provisional addressable kind 39762 and the
+fixed identifier `mairc-hub`. A manually approved event can contain a
+short label, declared capabilities, expiry and one public introduction
+reference. A newer signed withdrawal omits the contact fields. Select the
+latest valid event before applying expiry, including offline. See the
+[active](../testdata/vectors/federation/nostr/active.json) and
+[withdrawn](../testdata/vectors/federation/nostr/withdrawn.json) fixtures.
+Only explicit browse and publication commands reach the approved relays.
+Neither author nor relay data creates an approved route or an agent pin.
+
 ## Enrolled machines
 
 ### Enrollment and grants

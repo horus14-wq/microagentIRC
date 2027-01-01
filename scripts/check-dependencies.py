@@ -8,9 +8,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = frozenset(
     """
-    axum futures-util hex hostname hyper hyper-util libc rand reqwest rusqlite rustls
+    axum base64 chacha20poly1305 ed25519-dalek futures-util hex hostname hpke hyper hyper-util
+    http-body-util libc nostr rand reqwest rusqlite rustls security-framework
+    tokio-rustls tokio-socks tokio-tungstenite webpki-roots
     serde serde_json sha2 subtle time tokio tokio-stream tokio-util
-    unicode-general-category url windows-sys
+    unicode-general-category url windows-sys zeroize
 """.split()
 )
 NET_RUNTIME = frozenset(
@@ -36,6 +38,46 @@ TRANSPORT_FEATURES = {
     },
     ("dev-dependencies", "iroh-relay"): {"server", "test-utils"},
 }
+
+PROTECTION_FEATURES = {
+    "hpke": {"alloc", "chacha", "getrandom", "x25519"},
+    "nostr": {"std", "os-rng"},
+    "tokio-rustls": {"ring", "tls12"},
+    "tokio-tungstenite": {"handshake", "rustls-tls-webpki-roots"},
+}
+
+
+def check_protection(manifest):
+    """Keep public discovery and the codec opt-in and freeze cryptographic providers."""
+    deps = manifest["dependencies"]
+    features = manifest.get("features", {})
+    if set(features) != {"discovery", "sqlcipher"} or features["sqlcipher"] != [
+        "rusqlite/bundled-sqlcipher-vendored-openssl"
+    ]:
+        raise SystemExit("review optional codec and discovery features")
+    if set(deps["rusqlite"].get("features", [])) != {"bundled"}:
+        raise SystemExit("the executable must include SQLite without a default codec")
+    optional = {
+        "nostr", "tokio-tungstenite", "tokio-socks", "tokio-rustls",
+        "webpki-roots", "http-body-util",
+    }
+    if {k for k, v in deps.items() if isinstance(v, dict) and v.get("optional")} != optional:
+        raise SystemExit("review optional discovery dependencies")
+    if set(features["discovery"]) != {f"dep:{k}" for k in optional} | {
+        "futures-util/sink", "hyper/client"
+    }:
+        raise SystemExit("review public discovery features")
+    for name, enabled in PROTECTION_FEATURES.items():
+        spec = deps.get(name)
+        if (
+            not isinstance(spec, dict)
+            or spec.get("default-features") is not False
+            or set(spec.get("features", [])) != enabled
+            or any(name in g.get("dependencies", {}) for g in manifest.get("target", {}).values())
+        ):
+            raise SystemExit(f"review the protection features for {name}")
+    if deps["nostr"].get("version") != "=0.45.12":
+        raise SystemExit("review the Nostr event implementation")
 
 
 def dependency_names(manifest, section):
@@ -103,8 +145,7 @@ def main():
             raise SystemExit("review the development dependency change")
         if dependency_names(package, "build-dependencies"):
             raise SystemExit("review the build dependency change")
-    if "bundled" not in manifest["dependencies"]["rusqlite"].get("features", []):
-        raise SystemExit("the executable must include SQLite")
+    check_protection(manifest)
     locked = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
     local = set()
     for package in locked:

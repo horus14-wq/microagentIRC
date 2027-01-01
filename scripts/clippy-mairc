@@ -2,6 +2,13 @@
 # Use only the VPS's shared Clippy slots. CI uses ordinary Cargo.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+targets=(--workspace --all-targets)
+case "${1:-}" in
+  ""|--check) ;;
+  --discovery) targets+=(--features discovery) ;;
+  --all-features) targets+=(--all-features) ;;
+  *) echo 'Usage: scripts/clippy-mairc [--check|--discovery|--all-features]' >&2; exit 2 ;;
+esac
 slots=/data/tmp/local-clippy-slots
 until=/data/tmp/local-clippy-until
 count=/data/tmp/local-clippy-nslots
@@ -32,7 +39,7 @@ for ((i=1; i<=limit; i++)); do
     echo "Using shared Clippy slot $i/$limit" >&2
     if [[ ${1:-} == --check ]]; then exit 0; fi
     RCH_ENABLED=0 RCH_CARGO_WRAPPER_BYPASS=1 nice -n 15 ionice -c3 \
-      "$cargo_bin" clippy --locked --workspace --all-targets -j3 -- -D warnings {fd}>&-
+      "$cargo_bin" clippy --locked "${targets[@]}" -j3 -- -D warnings {fd}>&-
     exit $?
   fi
   exec {fd}>&-

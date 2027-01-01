@@ -30,13 +30,13 @@ case "${1:-}" in
         --workspace|--all|--bins|--all-targets|--lib|--examples|--example|--example=*|--tests|--test|--test=*|--benches|--bench|--bench=*|--) echo 'Specify one reviewed binary' >&2; exit 2 ;;
       esac
     done
-    # The staged three-binary suite must share a single source receipt and build profile.
-    if [[ "${bins[*]}" == "mairc maircd mairc-net" && "${packages[*]}" == "mairc mairc-net" && " $* " == *" --release "* ]]; then
+    # The staged release suite shares one receipt, including optional discovery.
+    if [[ ( "${bins[*]}" == "mairc maircd mairc-net" || "${bins[*]}" == "mairc maircd mairc-net mairc-discovery" ) && "${packages[*]}" == "mairc mairc-net" && " $* " == *" --release "* ]]; then
       :
     elif [[ ${#bins[@]} != 1 ]] ||
-       ! { [[ ( "${bins[0]}" == mairc || "${bins[0]}" == maircd ) && ( ${#packages[@]} == 0 || ( ${#packages[@]} == 1 && "${packages[0]}" == mairc ) ) ]] ||
+       ! { [[ ( "${bins[0]}" == mairc || "${bins[0]}" == maircd || "${bins[0]}" == mairc-discovery ) && ( ${#packages[@]} == 0 || ( ${#packages[@]} == 1 && "${packages[0]}" == mairc ) ) ]] ||
            [[ "${bins[0]}" == mairc-net && ${#packages[@]} == 1 && "${packages[0]}" == mairc-net ]]; }; then
-      echo 'Specify --bin mairc, --bin maircd or --bin mairc-net -p mairc-net' >&2
+      echo 'Specify --bin mairc, --bin maircd, --bin mairc-discovery or --bin mairc-net -p mairc-net' >&2
       exit 2
     fi
     ;;

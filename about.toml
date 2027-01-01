@@ -9,3 +9,19 @@ targets = [
   "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
   "aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc",
 ]
+
+# Additional declarations are scoped to reviewed optional providers.
+[bitcoin-consensus-encoding]
+accepted = ["CC0-1.0"]
+[bitcoin-internals]
+accepted = ["CC0-1.0"]
+[bitcoin_hashes]
+accepted = ["CC0-1.0"]
+[hex-conservative]
+accepted = ["CC0-1.0"]
+[secp256k1]
+accepted = ["CC0-1.0"]
+[secp256k1-sys]
+accepted = ["CC0-1.0"]
+[sqlcipher-src]
+accepted = ["blessing", "WTFPL"]

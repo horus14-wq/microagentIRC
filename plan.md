@@ -190,6 +190,10 @@ The following describes the intended deployment. It does not change the existing
   approved roster for each contact. A new group ID, fresh consent and an
   explicit replication policy are required. A failed lookup never expands
   into a roster-wide search. Capacity trials count independently read copies.
+- An optional [Nostr helper](docs/federation/nostr.md) lets an operator
+  preview, approve, renew and withdraw a public introduction. Browsing
+  needs a separate relay selection. Discovery never changes access or
+  sends chat messages, and the hub never launches this helper.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport

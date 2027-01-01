@@ -1,0 +1,218 @@
+# Operator discovery on Nostr
+
+This experimental helper is for isolated interoperability tests. Kind **39762**
+was absent from the [registry schema](https://github.com/nostr-protocol/registry-of-kinds/blob/master/schema.yaml)
+when checked on 1 January 2027. It is provisional and unregistered. Recheck
+before interoperability review. Do not use public relays for these tests.
+
+The optional Cargo feature `discovery` builds `mairc-discovery`. Installation,
+chat, hooks, upgrades, federation and both private directory modes have no
+reason to launch it. No default relays, listeners, background jobs, MCP tools,
+profile imports or pairing actions exist. Browser and publisher grants are
+different JSON types. Only `find ... --browse`, `publish` and `withdraw` can
+initiate network requests. No command opens the contact page.
+
+## Before testing
+
+Build the standalone tool with
+`cargo build --locked --release --features discovery --bin mairc-discovery`.
+On the shared VPS use `scripts/rch-mairc` in place of `cargo`. Keep this
+optional executable and its notices separate from the ordinary chat bundle.
+Test with `python3 src/bin/discovery/process.py /absolute/path/to/mairc-discovery`.
+That process check uses a refusing loopback proxy. The Rust test suite uses
+disposable local TLS relays and an isolated trust root.
+
+Use a new private directory for each publisher identity and a separate one for
+each browser. The helper requires an existing directory. On Unix it checks
+ownership and denies group and other access. On Windows provision an owner-only
+ACL on a local NTFS directory. The helper checks it before opening state.
+Use trusted parent directories. Never point it at a hub, agent
+profile or private directory database. Restrict the OS account if the helper
+must be physically unable to read other applications' files. Same-account code
+can otherwise use that account's permissions.
+
+Generate a dedicated, uniformly random secp256k1 secret in an operator
+credential store. Redirect exactly **32 raw bytes**, followed by EOF within ten seconds, from a
+protected pipe or binary credential file to `mairc-discovery fingerprint`.
+The single output line is the public listing key in lowercase hex. Keep the
+secret out of arguments, environment variables, terminal history, notebooks,
+logs, backups of public state and crash dumps. Do not use an agent, Noise, Tor,
+database or other Nostr key. The helper rejects interactive credential entry.
+Prefer a private OS credential pipe and limit access to the operator. The input
+buffer is zeroized. No promise is made about copies in OS or library memory.
+
+For a service manager, put a dedicated 32-byte credential named
+`mairc-listing` in its private `CREDENTIALS_DIRECTORY`. Prefix the signing
+command with `--service-key`, for example
+`mairc-discovery --service-key fingerprint`. A missing or insecure file
+fails without trying stdin. The switch works only for `fingerprint`,
+`publish` and `withdraw`. No browsing operation needs this credential.
+
+A listening relay can correlate times, listing and contact identities, network
+addresses and queries. The label and URL path can themselves identify a
+person. Review every character and use a public page without private tokens or
+tracking data. Public copies can survive indefinitely. Withdrawal cannot recall
+them or affect an existing pair.
+
+## Preview and consent
+
+Prepare a UTF-8 grant file of at most 8192 bytes. This non-routable example
+uses a synthetic public vector. Supply your own fingerprint, approved test
+relay and current Unix times in seconds. The route is either `"direct"` or an
+object containing the numeric loopback address of an approved SOCKS5 proxy,
+as below. Set it explicitly for each operation. The helper does not inherit a
+hub's proxy settings. For Tor-only accounts, also enforce proxy-only egress
+outside the process.
+
+```json
+{
+  "author": "4fd0e7e71750ae200309dc21d008cf8667f1e5bdfb4429626f52a73c7115e1b7",
+  "created_at": 1800000000,
+  "listing": {
+    "version": 1,
+    "state": "active",
+    "expires_at": 1800086400,
+    "label": "Orchard",
+    "capabilities": ["paired_direct_messages"],
+    "introduction": {"type": "https", "value": "https://example.org/contact"}
+  },
+  "publish_relays": ["wss://relay.invalid/"],
+  "route": {"tor": "127.0.0.1:9050"},
+  "nip40": true
+}
+```
+
+1. Run `mairc-discovery preview GRANT` offline. Inspect the exact event fields
+   before signing, the signing identity, route, expiry, selected relays and
+   manual renewal policy. The event ID commits to the content and tags.
+2. Only after review, redirect the same dedicated credential to
+   `mairc-discovery publish DIR GRANT APPROVAL` with the preview's approval
+   digest. It binds the public fields, event ID, relay order, route and manual
+   policy. It prevents accidental changes. It is public and grants no signing
+   authority alone. The person controlling credential delivery authorizes the
+   operation. Never pipe approval automatically from untrusted input.
+3. Use `mairc-discovery status DIR` offline to see the current ID, expiry and
+   per-relay outcomes. Only a positive matching NIP-01 OK means accepted.
+   Visibility and durable storage remain unknown. A negative OK means refused.
+   A timeout, lost reply, unrelated ID or interrupted write can leave the
+   outcome unknown. A nonzero exit may still mean some relays accepted.
+4. Retry manually with the same file, approval and credential. A retry reuses
+   the stored signed event and skips accepted writes. One attempt per remaining
+   relay per invocation. Respect relay rate limits before retrying. To renew
+   or edit, choose a strictly newer second, refresh the expiry and preview and
+   approve again. No automatic renewal or implicit extension exists.
+5. To stop, use a newer grant with the same author and previous relay set.
+   Replace the entire listing by
+   `{"version":1,"state":"withdrawn","expires_at":1800086401}` for a creation
+   time of 1800000001. The withdrawal lifetime must be exactly 86400 seconds.
+   Preview again, then redirect the credential to
+   `mairc-discovery withdraw DIR GRANT APPROVAL`. This replaces the local
+   revision before network access. Pending older revisions cannot be retried.
+   An already transmitted write can still arrive. Retry outstanding withdrawals
+   through their expiry. Removing a live relay requires a withdrawal accepted
+   there first, or waiting for expiry. The last withdrawal outcomes survive the
+   next revision. No [NIP-09](https://github.com/nostr-protocol/nips/blob/master/09.md)
+   deletion request is issued.
+
+The helper probes [NIP-11](https://github.com/nostr-protocol/nips/blob/master/11.md)
+via HTTPS on the same approved route and path. With `nip40: true` it sends
+only to relays advertising [NIP-40](https://github.com/nostr-protocol/nips/blob/master/40.md).
+If support is missing or unknown, a newly previewed revision may explicitly
+use `nip40: false` for the set. Signed content expiry always applies. An
+untagged attempt is blocked when the entire set advertises support. A changed
+tag requires a new event and timestamp.
+
+## Browse and inspect
+
+Use a separate reader-selected query, for example
+
+```json
+{
+  "browse_relays": ["wss://relay.invalid/"],
+  "route": {"tor": "127.0.0.1:9050"},
+  "label": "Orchard",
+  "capability": "paired_direct_messages"
+}
+```
+
+Run `mairc-discovery find DIR QUERY --browse`. Only an optional exact hex
+`author` is forwarded along with kind, fixed identifier and limit. Label
+(case-insensitive exact match) and capability filters stay local. No signing
+key is requested. Both roles decline [NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md)
+authentication. The helper never supplies a browser credential. Results require
+overlapping coverage. Incomplete results are marked and exit nonzero. Inspect
+the JSON lines even on failure. Previously observed leads can be marked
+`cached_only` when no current relay returns them. An empty offline result says
+nothing about a relay's contents.
+
+Run `mairc-discovery inspect DIR AUTHOR` offline with the full listing
+fingerprint. Output includes age, source relays, expiry, capabilities, event ID
+and public contact. Treat all fields as inert, untrusted data. Do not execute
+or automatically open them. A valid signature proves control of the listing
+key only. Independently confirm the fingerprint, full hub ID and Noise pin
+together through a trusted channel. Keep verified references outside the
+search cache and follow [manual pairing](paired-hubs.md#authority-and-setup).
+A key change requires fresh verification.
+
+## Version 1 wire contract and limits
+
+* One [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md)
+  addressable event per author, kind 39762. The only tags, in order, are
+  `["d","mairc-hub"]` and optionally `["expiration","1800086400"]` matching
+  the exact decimal content expiry. [NIP-78](https://github.com/nostr-protocol/nips/blob/master/78.md)
+  personal data events are outside this protocol.
+* Maximum event 4096 encoded bytes, content 2048 bytes. Only the fields in
+  the examples are permitted. Reject duplicates, null content fields,
+  unknown fields, extra tags, invalid IDs or signatures, future timestamps
+  and lifetimes outside 1–86400 seconds. Active labels are 1–80 ASCII bytes
+  drawn from letters, digits, spaces, underscore and hyphen, with no exterior
+  spaces. The sole supported capability is required exactly once.
+* A reference is either a canonical ASCII HTTPS domain URL up to 512 bytes,
+  without credentials, escapes, nonstandard port, query or fragment, or
+  `{"type":"public_key","value":"<64 lowercase hex digits>"}` encoding a
+  valid x-only contact key. The latter is also displayed as
+  [NIP-19 npub](https://github.com/nostr-protocol/nips/blob/master/19.md).
+  URL syntax cannot establish public reachability or ownership. No DNS
+  lookup is performed for contacts. Withdrawal omits all three active fields.
+* One to six distinct canonical WSS domain URLs, each up to 256 bytes.
+  TLS uses rustls ring and WebPKI roots. No redirects, learned relays or
+  direct fallback. Tor sends the relay domain through SOCKS5 for both HTTPS
+  and WSS. Each connection has a six-second deadline and 192 KiB decrypted
+  read budget. NIP-11 body limit 16 KiB. WebSocket frame and message limits
+  8 KiB. At most 32 event responses per relay and one retained revision per
+  author, 512 authors and 12 sources per author. A full cache declines new
+  authors while preserving replay protection. There are no automatic retries.
+* Verify before merging. Select the newest creation second and then lowest
+  event ID on ties. Apply expiry and withdrawal afterwards on every display.
+  Preserve the winning revision for 24 hours from creation, including after
+  an earlier signed expiry. Cache cleanup runs on read or update. Refuse a
+  reader clock rollback. A new or disconnected reader may see an old copy
+  until expiry. Maintain a trusted clock.
+
+## Recovery and verification
+
+The separate SQLite snapshots `publisher-v1.sqlite` and `browser-v1.sqlite`
+contain public data and sensitive metadata including relay selections.
+Protect them and their side files. Stop helper invocations before upgrades,
+back up the complete private directory, and keep using the same journal for
+the same author. Never run independent publishers for one key. Restoring an
+old journal can forget withdrawals. If the latest state is unavailable,
+wait out the maximum replay window before reusing an identity. If the key
+is lost, no withdrawal can be signed. Let the listing expire, provision a
+fresh identity and repeat approval and private verification. To disable the
+feature, stop invoking it. Withdraw before removal if possible, keep state
+through expiry, then remove only the dedicated helper directories and
+credential. Removing the optional binary has no effect on chat.
+
+The independent [active](../../testdata/vectors/federation/nostr/active.json)
+and [withdrawn](../../testdata/vectors/federation/nostr/withdrawn.json)
+fixtures use Python compact JSON, SHA-256 and coincurve 21 Schnorr signing.
+The disposable key was discarded. The Rust helper uses the MIT-licensed
+`nostr` 0.45.12 primitives with std and OS randomness and a bounded
+tokio-tungstenite transport instead of a background SDK relay pool. Run
+`cargo test --locked --features discovery --bin mairc-discovery` through
+the project wrapper. The Linux fixture uses OpenSSL to create an ephemeral
+certificate and a test-only root on a loopback SOCKS5 listener. Run
+`python3 src/bin/discovery/process.py PATH_TO_STAGED_HELPER` for the
+disposable CLI refusal and restart check. Native packaging, licence notices
+and platform checks remain separate release gates.
