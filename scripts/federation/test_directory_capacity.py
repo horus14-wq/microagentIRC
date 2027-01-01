@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import directory_capacity as capacity
-from directory_trial_faults import wait_for_convergence
+from directory_trial_faults import check_retired_reader, wait_for_convergence
 from directory_trial_metrics import (
     ResourceSampler,
     established_connections,
@@ -29,6 +29,24 @@ def args_for(*args):
 
 class MetricsTest(unittest.TestCase):
     """Verify aggregation without a network or clock."""
+
+    def test_removed_replica_may_only_report_its_own_empty_read(self):
+        """Keep local empty observations separate from remote roster responses."""
+        targets = ["a", "b", "c"]
+        for reader, local in (("a", 1), ("d", 0)):
+            old = {"targets": targets, "coverage": "partial", "responses": local}
+            removed = {"status": "refused"}
+            self.assertEqual(check_retired_reader(old, removed, targets, reader), local)
+            for unsafe, current in (
+                (dict(old, responses=local + 1), removed),
+                (dict(old, contact={}), removed),
+                (old, dict(removed, contact={})),
+            ):
+                with self.assertRaisesRegex(AssertionError, "crossed directory epochs"):
+                    check_retired_reader(unsafe, current, targets, reader)
+            if local:
+                with self.assertRaisesRegex(AssertionError, "crossed directory epochs"):
+                    check_retired_reader(dict(old, responses=0), removed, targets, reader)
 
     def test_percentiles_and_failures(self):
         """Use nearest-rank percentiles over successful samples only."""

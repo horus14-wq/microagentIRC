@@ -122,8 +122,10 @@ default. A probe already running can finish beyond that window. The
 report keeps its latency and treats it as late. The trial also checks
 that a restarted replica lacks its former body until repaired and
 that repair preserves the revision and digest. After rotation to a
-fresh reduced group, it checks that the old reader gets no authenticated
-responses and that the new group refuses the removed pin. For bounded
+fresh reduced group, it checks that the old reader gets no remote responses
+or contacts and that the new group refuses the removed pin. When the old
+reader was itself a target, its empty local observation counts as exactly
+one response. The trial reports this separately. For bounded
 placement, a disposable sentinel on every non-target endpoint detects
 out-of-set dials during the fault phase. Full fanout has no non-target
 endpoint.

@@ -45,6 +45,19 @@ async def wait_for_convergence(cluster, subject, publication, started):
     return observed
 
 
+def check_retired_reader(old, removed_pin, targets, removed):
+    """Reject contacts and any response beyond the reader's own empty replica."""
+    check_targets(old, targets)
+    check_coverage(old, targets)
+    # Full fanout makes the retired reader a target in its original roster.
+    # On restart its volatile contact is gone. The local empty read counts as
+    # one observation without making a connection into the new epoch.
+    local = int(removed in targets)
+    if "contact" in old or "contact" in removed_pin or old["responses"] != local:
+        raise AssertionError("retired membership crossed directory epochs")
+    return local
+
+
 async def rotate(cluster, subject, removed):
     """Measure isolation between the retired roster and a fresh reduced epoch."""
     for hub in list(cluster.nodes):
@@ -63,17 +76,16 @@ async def rotate(cluster, subject, removed):
     check_targets(publication, targets, list_field="acked_hubs")
     member = cluster.members[subject]
     old = await retired.request(v2._lookup(member, 0))
-    check_targets(old, cluster.targets[subject])
-    check_coverage(old, cluster.targets[subject])
     removed_pin = await origin.request(v2._lookup(cluster.members[removed], 0))
-    if "contact" in old or "contact" in removed_pin or old["responses"] != 0:
-        raise AssertionError("retired membership crossed directory epochs")
+    local = check_retired_reader(old, removed_pin, cluster.targets[subject], removed)
     exact = await origin.request(v2._readback(member, publication, 0))
     check_targets(exact, targets, list_field="copy_hubs")
     check_coverage(exact, targets)
     return {
         "native_publication": publication["status"], "new_scope_revision": publication["revision"],
         "validated_copies": exact["copies"], "removed_reader_status": old["status"],
+        "removed_reader_local_responses": local,
+        "removed_reader_remote_responses": old["responses"] - local,
         "lookup_of_removed_pin": removed_pin["status"],
         "passed": (
             publication["status"] == "published" and publication["revision"] == 1
