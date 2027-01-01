@@ -1,4 +1,5 @@
 //! Resolve callers by session, process ancestry and seat, in that order.
+mod managed;
 use super::{digest, header};
 use crate::{
     core::{Hub, Session},
@@ -36,6 +37,7 @@ pub(super) struct Sessions {
 }
 
 pub(super) struct Connection {
+    managed: Option<managed::Managed>,
     pub session: Session,
     pub machine: String,
     pub hook: String,
@@ -45,6 +47,13 @@ pub(super) struct Connection {
     pub watchers: usize,
 }
 impl Connection {
+    /// Revoked or rotated bearers cannot keep an owner alive through a stale watch.
+    pub(super) fn valid_scope(&self, active: &std::collections::HashSet<String>) -> bool {
+        self.managed
+            .as_ref()
+            .is_none_or(|managed| active.contains(&managed.scope))
+    }
+
     pub fn live(&self, now: i64) -> bool {
         !self.session.acting && (self.watchers != 0 || self.grace > now)
     }
@@ -114,6 +123,9 @@ impl Sessions {
     }
 
     pub fn on_machine(&mut self, hub: &mut Hub, name: &str, machine: &str) -> bool {
+        if name.starts_with('!') {
+            return false;
+        }
         let key = name.to_ascii_lowercase();
         if let Some(host) = self.hosts.get(&key) {
             return machine.is_empty() || host == machine;
@@ -233,6 +245,7 @@ impl Sessions {
                 pid: 0,
                 touched: hub.now,
                 grace: 0,
+                managed: None,
                 watchers: 0,
             };
             if !s.acting {
@@ -265,6 +278,9 @@ impl Sessions {
         self.hosts.remove(&name.to_ascii_lowercase());
         self.hosts.remove(&old.to_ascii_lowercase());
         if name.is_empty() {
+            return;
+        }
+        if c.managed.is_some() {
             return;
         }
         if !hook.is_empty() && !self.bindings.contains_key(&hook) {
@@ -307,7 +323,7 @@ impl Sessions {
         let Some(c) = self.connections.get(id) else {
             return;
         };
-        if c.session.acting || c.session.name.is_empty() {
+        if c.managed.is_some() || c.session.acting || c.session.name.is_empty() {
             return;
         }
         let key = c.session.name.to_ascii_lowercase();
@@ -384,6 +400,9 @@ impl Sessions {
                     name = Self::remembered(hub, &r.seat)?;
                 }
             }
+        }
+        if !name.is_empty() && !self.on_machine(hub, &name, "") {
+            return Ok(String::new());
         }
         if has_id && !name.is_empty() {
             self.bind(hub, &r.session, &name);
@@ -508,7 +527,13 @@ impl Sessions {
     pub fn prune(&mut self, hub: &mut Hub) -> Result<(), String> {
         let now = hub.now;
         const DAY: i64 = 86_400_000;
-        self.connections.retain(|_, c| now - c.touched <= DAY);
+        self.connections.retain(|_, c| {
+            if c.managed.is_some() {
+                c.live(now)
+            } else {
+                now - c.touched <= DAY
+            }
+        });
         self.bindings.retain(|_, b| now - b.touched <= 7 * DAY);
         self.claims.retain(|_, c| now - c.at <= 60_000);
         let keep: Vec<_> = self
@@ -623,6 +648,7 @@ mod tests {
                 hook: String::new(),
                 touched: 100,
                 grace: 0,
+                managed: None,
                 watchers: 1,
             },
         );

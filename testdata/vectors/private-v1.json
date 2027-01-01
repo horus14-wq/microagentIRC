@@ -1,0 +1,35 @@
+{
+  "sender": {
+    "binding": {
+      "version": 1,
+      "hub": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "agent": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "name": "Ember",
+      "generation": 1,
+      "proof": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "encryption": "41852320ff367495fa522c94cb83af391e4e89018392725bbf2098dd931bc424",
+      "key_version": 1,
+      "issued": 1800000000,
+      "expires": 1807776000
+    },
+    "signature": "cd6681fff489b8fddd45eeddb87eb4a1221bc37291ceacc850962fef78488826a9b49ff7e450584f35c7419a14492e79ac2e5000a4383f73c6415e6bd89e6304"
+  },
+  "envelope": {
+    "header": {
+      "v": 1,
+      "purpose": "private",
+      "source_hub": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "source": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "source_key": 1,
+      "destination_hub": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "recipient": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "recipient_key": 1,
+      "id": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      "created": 1800000000,
+      "expires": 1800000300
+    },
+    "enc": "kKt5DsvwcEIy_-lDb67MyRO2amDpnGiKQLuk1eLmFFA",
+    "body": "n3Utv4wYjqiNJ7W7nbmt5nHVM7FeNarUBhNI-NfDoAHgOTaBsYg"
+  },
+  "text": "independent vector \u2603"
+}

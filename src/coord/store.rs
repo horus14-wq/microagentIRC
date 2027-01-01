@@ -99,7 +99,8 @@ pub fn migrate(db: &Connection) -> Result<(), rusqlite::Error> {
             [],
         )?;
     }
-    db.execute_batch(REVIEW_SCHEMA)
+    db.execute_batch(REVIEW_SCHEMA)?;
+    db.execute_batch(include_str!("../../assets/sql/protected-workflow-v1.sql"))
 }
 
 /// Removes expired routes, reviews and send receipts (`Store.PruneCoordination`).
@@ -116,6 +117,10 @@ pub fn prune(db: &mut Connection, now: i64) -> Result<(), rusqlite::Error> {
     tx.execute(
         "DELETE FROM send_receipt WHERE accepted_ms<=?",
         params![now - RETRY_WINDOW_MS],
+    )?;
+    tx.execute(
+        "DELETE FROM protected_workflow_spent_v1 WHERE expires_ms<=?",
+        [now],
     )?;
     tx.commit()
 }
@@ -446,6 +451,33 @@ fn register_notice(hub: &mut Hub, c: &NoticeCommand, p: &mut NoticePage) -> Resu
             ],
         )
         .map_err(db_err)?;
+    if let Some((worker, delegation, expires_ms)) = &c.delegation {
+        hub.db.execute(
+            "DELETE FROM protected_workflow_spent_v1 WHERE expires_ms<=?",
+            [c.now],
+        )?;
+        let full: bool = hub.db.query_row(
+            "SELECT count(*)>=8192 FROM protected_workflow_spent_v1",
+            [],
+            |r| r.get(0),
+        )?;
+        if full {
+            return Err(CoordError::Quota);
+        }
+        if c.deadline > *expires_ms
+            || hub.db.execute(
+                "INSERT OR IGNORE INTO protected_workflow_spent_v1(route,expires_ms) VALUES(?,?)",
+                params![c.grant, expires_ms],
+            )? != 1
+        {
+            return Err(CoordError::Conflict);
+        }
+
+        hub.db.execute(
+            "INSERT INTO protected_workflow_v1(route,worker,delegation) VALUES(?,?,?)",
+            params![c.grant, worker, delegation],
+        )?;
+    }
     Ok(())
 }
 
@@ -866,7 +898,10 @@ fn invite_review(
     charged: &mut bool,
 ) -> Result<Review, CoordError> {
     let mut r = Review::default();
-    if !(1..=86400).contains(&c.ttl) {
+    if !(1..=86400).contains(&c.ttl)
+        || c.protected_until_ms
+            .is_some_and(|end| c.now + c.ttl * 1000 > end)
+    {
         return Err(CoordError::Conflict);
     }
     let row = hub
@@ -893,7 +928,9 @@ fn invite_review(
     };
     r.from = from;
     r.to = to;
-    if peer == c.owner
+    // The two protocols share quotas and transitions but never exchange bodies.
+    if peer.starts_with("workflow:") != c.owner.starts_with("workflow:")
+        || peer == c.owner
         || !allow.permits(hub, &c.issuer, &r.to)
         || !allow.permits(hub, &issuer, &r.from)
     {
@@ -915,7 +952,13 @@ fn invite_review(
         return Err(CoordError::Quota);
     }
     reserve_send(hub, charged)?;
-    r.id = hex::encode(rand::random::<[u8; 16]>());
+    // Bind the invitation to its authenticated envelope ID. Legacy callers
+    // still receive a fresh hub-generated review ID.
+    r.id = if c.owner.starts_with("workflow:") {
+        c.id.clone()
+    } else {
+        hex::encode(rand::random::<[u8; 16]>())
+    };
     r.text = c.text.clone();
     r.state = "pending".into();
     r.revision = 1;

@@ -51,6 +51,12 @@ enum Command {
         hub: String,
         generation: u64,
     },
+    #[serde(rename = "open_protected")]
+    OpenProtected {
+        id: String,
+        hub: String,
+        generation: u64,
+    },
     Send {
         id: String,
         wire: String,
@@ -139,11 +145,16 @@ impl Pair {
         })
     }
 
-    async fn alternative(&self, target: Target, key: &Keypair) -> Outcome<dm::Prepared> {
+    async fn alternative(
+        &self,
+        target: Target,
+        key: &Keypair,
+        protected: bool,
+    ) -> Outcome<dm::Prepared> {
         let socket = target.connect(self.pin).await?;
         let (_, connection) =
             transport::pinned(socket, key, Role::Dial, |id| id == self.pin).await?;
-        dm::prepare(connection).await
+        dm::prepare(connection, protected).await
     }
 }
 
@@ -366,7 +377,13 @@ impl Hub {
         Ok(())
     }
 
-    fn open(&mut self, id: String, hub: String, generation: u64) -> Outcome<Option<Value>> {
+    fn open(
+        &mut self,
+        id: String,
+        hub: String,
+        generation: u64,
+        protected: bool,
+    ) -> Outcome<Option<Value>> {
         if !identifier(&id) || !identifier(&hub) || generation == 0 {
             return Err(BAD);
         }
@@ -410,7 +427,7 @@ impl Hub {
             if let Some(target) = target
                 && pair.tor_until.get().is_none_or(|end| Instant::now() >= end)
             {
-                match timeout(ALTERNATE_OPEN, pair.alternative(target, &key)).await {
+                match timeout(ALTERNATE_OPEN, pair.alternative(target, &key, protected)).await {
                     Ok(Ok(path)) => {
                         let mut pending = PendingReceipt(Some(&pair));
                         let reply = timeout(LEASE, path.exchange(send))
@@ -432,9 +449,14 @@ impl Hub {
             })
             .await
             .map_err(|_| "timeout")??;
-            timeout(LEASE, dm::transaction(connection, Role::Dial, send))
-                .await
-                .map_err(|_| "timeout")?
+            timeout(LEASE, async {
+                dm::prepare(connection, protected)
+                    .await?
+                    .exchange(send)
+                    .await
+            })
+            .await
+            .map_err(|_| "timeout")?
         });
         self.jobs.push(Job {
             id: Some(id),
@@ -558,7 +580,14 @@ impl Hub {
                 id,
                 hub,
                 generation,
-            } => return self.open(id, hub, generation),
+            } => return self.open(id, hub, generation, false),
+            Command::OpenProtected {
+                id,
+                hub,
+                generation,
+            } => {
+                return self.open(id, hub, generation, true);
+            }
             Command::Cancel { id } => self.jobs.retain(|job| job.id.as_ref() != Some(&id)),
             Command::Send { id, wire } => {
                 if let Some(job) = self
@@ -689,7 +718,7 @@ pub(crate) async fn serve(
         .await
         .map_err(|_| "listen failed")?;
     let listen = listener.local_addr().map_err(|_| "listen failed")?;
-    emit(json!({"op":"ready","peer":key.public().to_peer_id().to_string(),"listen":listen}))
+    emit(json!({"op":"ready","peer":key.public().to_peer_id().to_string(),"listen":listen,"protectedDm":2}))
         .await?;
     let mut hub = Hub::new(key, proxy, paths);
     let (tx, mut rx) = mpsc::channel(1);
@@ -771,11 +800,15 @@ mod tests {
         assert_eq!(hub.machine_slots.available_permits(), 0);
         for id in 0..CAP {
             let route = format!("{:032x}", id / 4);
-            assert!(hub.open(format!("{id:032x}"), route, 1).unwrap().is_none());
+            assert!(
+                hub.open(format!("{id:032x}"), route, 1, false)
+                    .unwrap()
+                    .is_none()
+            );
             if id == 3 {
                 // A fifth exchange for one pairing cannot spend a global slot.
                 assert!(
-                    hub.open("f".repeat(32), "0".repeat(32), 1)
+                    hub.open("f".repeat(32), "0".repeat(32), 1, false)
                         .unwrap()
                         .is_some()
                 );
@@ -785,12 +818,12 @@ mod tests {
         assert_eq!(hub.dm_slots.available_permits(), 0);
         let ninth = format!("{:032x}", 8);
         assert!(
-            hub.open("e".repeat(32), ninth.clone(), 1)
+            hub.open("e".repeat(32), ninth.clone(), 1, false)
                 .unwrap()
                 .is_some()
         );
         hub.command(Command::Cancel { id: "0".repeat(32) }).unwrap();
-        assert!(hub.open("e".repeat(32), ninth, 1).unwrap().is_none());
+        assert!(hub.open("e".repeat(32), ninth, 1, false).unwrap().is_none());
         hub.machines(vec![]).unwrap();
         assert_eq!(hub.machine_slots.available_permits(), CAP);
         assert_eq!(hub.dm_slots.available_permits(), 0);

@@ -916,6 +916,9 @@ fn ask_spend(cli: &str, yes: bool) -> bool {
 /// args excludes the command name. Synchronous: the probes use
 /// reqwest::blocking, which must not run inside the async runtime.
 pub fn run(args: &[String]) -> i32 {
+    if args == ["--managed"] {
+        return crate::keys::doctor();
+    }
     const USAGE: &str =
         "usage: mairc doctor [--only cli,...] [--live] [--yes] [--scope user|project]";
     let specs = [

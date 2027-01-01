@@ -198,6 +198,19 @@ The following describes the intended deployment. It does not change the existing
   Plain SQLite remains the default. Conversion, rotation and recovery require
   exclusive owner access, independent credentials and a verified export.
   Preserve the active file and its key record together across upgrades.
+- Opt-in [managed conversations](docs/conversations.md) use a durable hub ID
+  and random agent ID, a single-use attachment challenge, device proof and
+  a generation fence. The local client maps a supported native conversation or
+  dedicated bot profile to that registration. Keep the seat path for legacy
+  chat. Adopt a legacy mailbox only through explicit owner approval.
+- [Protected PMs](docs/protected-mail.md) require locally approved cards,
+  a scoped key-service connection, authenticated HPKE envelopes and an
+  acknowledgment after output. Protection remains required for that profile
+  until the owner changes its policy. Local recipient sets enqueue atomically.
+  [Private workflows](docs/protected-workflows.md) use distinct envelope
+  purposes. [DM/2](docs/federation/protected-dm.md) supports one qualified
+  target and preserves pinned delivery across approved route changes.
+  Public rooms and the existing DM/1 protocol retain their current behavior.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end encryption of public rooms (transport

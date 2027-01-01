@@ -33,7 +33,9 @@ impl Input {
     fn origin_forbidden(&self) -> bool {
         match self.uri.path() {
             "/mcp" => !self.get("origin").is_empty(),
-            "/v1/reviews" | "/v1/notices" => self.headers.contains_key("origin"),
+            "/v1/cards" | "/v1/conversation" | "/v1/reviews" | "/v1/notices" => {
+                self.headers.contains_key("origin")
+            }
             _ => false,
         }
     }
@@ -119,7 +121,13 @@ pub(super) async fn serve(
             Some(Upload::Respond(out)) => return Ok(out),
             None => return Ok(empty(503)),
         };
-        match time::timeout(Duration::from_secs(5), to_bytes(Body::new(body), 65536)).await {
+        // Up to 16 independently sealed 4 KiB payloads with base64 and routing data.
+        let limit = if input.uri.path() == "/v1/conversation" {
+            131072
+        } else {
+            65536
+        };
+        match time::timeout(Duration::from_secs(5), to_bytes(Body::new(body), limit)).await {
             Ok(Ok(bytes)) => input.body = bytes.to_vec(),
             Ok(Err(_)) => input.read_error = Some(413),
             Err(_) => input.read_error = Some(400),
@@ -151,7 +159,8 @@ impl Server {
             return false;
         };
         match r.uri.path() {
-            "/mcp" | "/v1/hook" | "/v1/reviews" | "/v1/notices" => true,
+            "/mcp" | "/v1/cards" | "/v1/conversation" | "/v1/hook" | "/v1/reviews"
+            | "/v1/notices" => true,
             "/v1/release" => caller.machine.is_empty(),
             _ => false,
         }
@@ -197,8 +206,10 @@ impl Server {
         } else {
             self.finish(&caller, path, status);
         }
-        if matches!(path, "/v1/notices" | "/v1/reviews")
-            || (path == "/mcp" && r.headers.contains_key("x-mairc-review"))
+        if matches!(
+            path,
+            "/v1/cards" | "/v1/conversation" | "/v1/notices" | "/v1/reviews"
+        ) || (path == "/mcp" && r.headers.contains_key("x-mairc-review"))
         {
             out.headers_mut()
                 .insert("cache-control", HeaderValue::from_static("no-store"));
@@ -213,9 +224,8 @@ impl Server {
         }
         let method = match path {
             "/v1/watch" | "/v1/status" | "/v1/tail" => "GET",
-            "/mcp" | "/v1/hook" | "/v1/reload" | "/v1/release" | "/v1/notices" | "/v1/reviews" => {
-                "POST"
-            }
+            "/mcp" | "/v1/cards" | "/v1/conversation" | "/v1/hook" | "/v1/reload"
+            | "/v1/release" | "/v1/notices" | "/v1/reviews" => "POST",
             _ => return Err(404),
         };
         if r.method.as_str() != method {
@@ -229,6 +239,21 @@ impl Server {
         }
         match path {
             "/mcp" => self.rpc(r, d, c),
+            "/v1/cards" => {
+                let reply =
+                    crate::keys::cards::dispatch(&mut self.hub, &c.machine, &c.limit, &r.body)?;
+                Ok(json_response(200, go_json(&reply)))
+            }
+            "/v1/conversation" => {
+                if r.headers.get_all("mcp-session-id").iter().count() != 1 {
+                    return Err(400);
+                }
+                let reply =
+                    self.seats
+                        .conversation(&mut self.hub, c, r.get("mcp-session-id"), &r.body)?;
+                self.wake();
+                Ok(json_response(200, go_json(&reply)))
+            }
             "/v1/hook" => {
                 let (code, body) = self.seats.hook(&mut self.hub, &c.machine, &r.body);
                 if code == 200 {
@@ -247,7 +272,7 @@ impl Server {
                     .seats
                     .connections
                     .get_mut(id)
-                    .filter(|s| s.machine == c.machine)
+                    .filter(|s| s.permitted(c, self.hub.now))
                 else {
                     return Err(404);
                 };
@@ -359,7 +384,15 @@ impl Server {
         let raw: Value = serde_json::from_slice(&r.body).unwrap_or_default();
         let initialize = modern.is_none() && raw["method"] == "initialize" && !raw["id"].is_null();
         let sid = r.get("mcp-session-id");
-        let (id, mut session) = if initialize || (sid.is_empty() && modern.is_some()) {
+        let mut capability = None;
+        let (id, mut session) = if initialize && r.headers.contains_key("x-mairc-conversation") {
+            if r.get("x-mairc-conversation") != "1" || r.headers.contains_key("origin") {
+                return Err(400);
+            }
+            let (id, hub) = self.seats.provisional(&mut self.hub, c)?;
+            capability = Some(hub);
+            (id, Session::default())
+        } else if initialize || (sid.is_empty() && modern.is_some()) {
             if !c.machine.is_empty() && host_of(r.get("x-mairc-seat")) != c.machine {
                 return Err(403);
             }
@@ -376,17 +409,28 @@ impl Server {
                 .seats
                 .connections
                 .get_mut(sid)
-                .filter(|x| x.machine == c.machine)
+                .filter(|x| x.permitted(c, self.hub.now))
             else {
                 return Err(404);
             };
-            conn.touched = self.hub.now;
+            if conn.provisional()
+                && !matches!(
+                    raw["method"].as_str(),
+                    Some("notifications/initialized" | "ping" | "tools/list" | "server/discover")
+                )
+            {
+                return Err(409);
+            }
+            conn.touch(self.hub.now);
             (sid.to_owned(), conn.session.clone())
         };
         session.limit = c.limit.clone();
         if modern.is_some() && !id.is_empty() {
-            session.send_scope =
-                digest(&format!("send:{id}:{}", session.name.to_ascii_lowercase()));
+            session.send_scope = if let Some(agent) = session.agent_id() {
+                digest(&format!("conversation-send:{agent}"))
+            } else {
+                digest(&format!("send:{id}:{}", session.name.to_ascii_lowercase()))
+            };
         }
         if modern
             .as_ref()
@@ -402,6 +446,9 @@ impl Server {
             .map(|(_, x)| x.session.name.to_ascii_lowercase())
             .collect();
         if modern.is_some() && r.headers.contains_key("x-mairc-review") {
+            if session.agent_id().is_some() {
+                return Err(403);
+            }
             session.review_supplied = true;
             if let Some(key) = self.review_key(r, c) {
                 session.review_key = key.into();
@@ -412,6 +459,19 @@ impl Server {
         self.hub.chat.rebound_name = None;
         let mcp::Reply { status, body, .. } =
             self.protocol.handle(&mut self.hub, &mut session, &r.body);
+        // A room update can fail after the name transaction has committed.
+        // Never keep operating as the previous name after such a partial failure.
+        if session.agent_id().is_some() && raw["params"]["name"] == "irc_name" {
+            let Ok(current) = self.hub.name_for_seat(&session.seat) else {
+                self.seats.connections.remove(&id);
+                return Err(500);
+            };
+            session.name = if current.starts_with('!') {
+                String::new()
+            } else {
+                current
+            };
+        }
         // The store knows whether an assignment committed, even if a later
         // part of the tool failed or the client used a one-shot request.
         let rebound = self.hub.chat.rebound_name.take();
@@ -439,6 +499,12 @@ impl Server {
         } else {
             json_response(status, body)
         };
+        if let Some(hub) = capability {
+            out.headers_mut()
+                .insert("x-mairc-conversation", HeaderValue::from_static("1"));
+            out.headers_mut()
+                .insert("x-mairc-hub", hub.parse().map_err(|_| 500u16)?);
+        }
         if initialize {
             out.headers_mut()
                 .insert("mcp-session-id", id.parse().map_err(|_| 500u16)?);
@@ -466,7 +532,12 @@ impl Server {
         let id = r.get("mcp-session-id");
         let conn = self.seats.connections.get(id).ok_or(403u16)?;
         let s = &conn.session;
-        if conn.machine != c.machine || s.acting || s.name.is_empty() || s.seat.is_empty() {
+        if !conn.permitted(c, self.hub.now)
+            || s.agent_id().is_some()
+            || s.acting
+            || s.name.is_empty()
+            || s.seat.is_empty()
+        {
             return Err(403);
         }
         Ok(s)

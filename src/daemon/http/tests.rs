@@ -1,6 +1,7 @@
 //! End-to-end HTTP dispatch with real SQLite, a fixed clock and isolated credentials.
 mod concurrency;
 mod contract;
+mod conversation;
 mod modern;
 mod performance;
 mod private;

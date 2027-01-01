@@ -99,9 +99,19 @@ impl Server {
                 .issuers
                 .insert(format!("{hash}:{name}"), limits[name].clone());
         }
-        self.seats
-            .connections
-            .retain(|_, c| c.machine.is_empty() || machines.values().any(|m| m == &c.machine));
+        let scopes = self
+            .hub
+            .issuers
+            .keys()
+            .map(|issuer| digest(issuer))
+            .collect();
+        let hub = &self.hub;
+        self.seats.connections.retain(|_, c| {
+            c.spoke_scope(hub).unwrap_or_else(|| {
+                c.valid_scope(&scopes)
+                    && (c.machine.is_empty() || machines.values().any(|m| m == &c.machine))
+            })
+        });
         self.auth.machines = machines;
         self.wake();
         result

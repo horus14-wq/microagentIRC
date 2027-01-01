@@ -182,6 +182,13 @@ pub(crate) struct Session {
     pub issuer: String,
 }
 
+impl Session {
+    /// Stable managed identity after proof. Legacy and provisional sessions have none.
+    pub(crate) fn agent_id(&self) -> Option<&str> {
+        crate::conversation::agent_id(&self.seat)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Agent {
     pub name: String,
@@ -507,6 +514,8 @@ pub(crate) struct Hub {
     pub legacy_restricted: bool,
     /// The authenticated spoke coordinator owns private reads during a scoped MCP operation.
     pub spoke_room_only: bool,
+    /// Preserve pending ordinary private mail when an encrypted-only client reads rooms.
+    pub protected_room_only: bool,
     pub settings: Settings,
     pub now: i64,
     pub chat: crate::chat::ChatState,
@@ -525,6 +534,7 @@ impl Hub {
             federation_enabled: false,
             legacy_restricted: false,
             spoke_room_only: false,
+            protected_room_only: false,
             settings,
             now: now_ms(),
             chat: Default::default(),

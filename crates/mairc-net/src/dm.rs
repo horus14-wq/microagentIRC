@@ -13,6 +13,8 @@ use multistream_select::NegotiationError;
 use crate::transport::{Connection, Role, drive, negotiate};
 
 const VERSIONS: &[&str] = &["/mairc/federation/dm/1"];
+const PROTECTED: &str = "/mairc/federation/dm/2";
+const ACCEPT: &[&str] = &[PROTECTED, "/mairc/federation/dm/1"];
 const FAILED: &str = "transport";
 
 // multistream-select reports both EOF and a final explicit rejection as
@@ -74,7 +76,11 @@ pub(crate) async fn transaction<T, F>(
 where
     F: Future<Output = Result<T, &'static str>>,
 {
-    transaction_with_versions(connection, role, VERSIONS, operation).await
+    let versions = match role {
+        Role::Dial => VERSIONS,
+        Role::Accept => ACCEPT,
+    };
+    transaction_with_versions(connection, role, versions, operation).await
 }
 
 /// A pinned, negotiated stream awaiting the daemon's authorization to send.
@@ -101,8 +107,12 @@ impl Prepared {
 }
 
 /// Finish negotiation before committing an optional route to a DM attempt.
-pub(crate) async fn prepare(connection: Connection) -> Result<Prepared, &'static str> {
-    prepare_with_versions(connection, Role::Dial, VERSIONS).await
+pub(crate) async fn prepare(
+    connection: Connection,
+    protected: bool,
+) -> Result<Prepared, &'static str> {
+    let versions = if protected { &[PROTECTED] } else { VERSIONS };
+    prepare_with_versions(connection, Role::Dial, versions).await
 }
 
 async fn transaction_with_versions<T, F>(
@@ -211,6 +221,49 @@ mod tests {
             .unwrap()
         };
         tokio::join!(dial, accept)
+    }
+
+    #[tokio::test]
+    async fn protected_offer_never_negotiates_an_ordinary_dm() {
+        let a = Keypair::generate_ed25519();
+        let b = Keypair::generate_ed25519();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        timeout(Duration::from_secs(10), async {
+            let (sender, receiver) = pinned_connections(&listener, &a, &b).await;
+            let (offer, old) = tokio::join!(
+                prepare(sender, true),
+                prepare_with_versions(receiver, Role::Accept, VERSIONS),
+            );
+            assert!(matches!(offer, Err("incompatible")));
+            assert!(matches!(old, Err(FAILED)));
+
+            // A fresh ordinary call on the very same authenticated pair still works.
+            for (protected, expected) in [(false, VERSIONS[0]), (true, PROTECTED)] {
+                let (sender, receiver) = pinned_connections(&listener, &a, &b).await;
+                let dial = async {
+                    prepare(sender, protected)
+                        .await
+                        .unwrap()
+                        .exchange(|version, mut stream| async move {
+                            assert_eq!(version, expected);
+                            write(&mut stream, b"opaque").await?;
+                            read(&mut stream).await
+                        })
+                        .await
+                };
+                let accept =
+                    transaction(receiver, Role::Accept, |version, mut stream| async move {
+                        assert_eq!(version, expected);
+                        assert_eq!(read(&mut stream).await?, b"opaque");
+                        write(&mut stream, b"receipt").await
+                    });
+                let (reply, accepted) = tokio::join!(dial, accept);
+                assert_eq!(reply.unwrap(), b"receipt");
+                accepted.unwrap();
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

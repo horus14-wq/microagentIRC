@@ -6,9 +6,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod chat;
 mod cli;
 mod config;
+mod conversation;
 mod coord;
 mod core;
-#[cfg(feature = "sqlcipher")]
 mod credentials;
 mod daemon;
 mod database;
@@ -17,8 +17,10 @@ mod federation;
 mod hook;
 mod identity;
 mod install;
+mod keys;
 mod mcp;
 mod names;
+mod protected;
 mod shim;
 mod spoke;
 mod store;
@@ -65,10 +67,7 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let command = cmd.as_str();
-    if matches!(command, "version" | "daemon" | "stdio" | "status")
-        && !flags.is_empty()
-        && flags != ["--"]
-    {
+    if matches!(command, "version" | "daemon" | "status") && !flags.is_empty() && flags != ["--"] {
         eprintln!("usage: mairc {command}");
         return 2;
     }
@@ -76,8 +75,12 @@ pub fn run(args: &[String]) -> i32 {
         println!("{VERSION}");
         return 0;
     }
-    if command == "database" {
-        return database::command(flags);
+    match command {
+        "keyd" if flags.is_empty() => return keys::run(),
+        "keys" => return keys::command(flags),
+        "database" => return database::command(flags),
+        "conversation" => return conversation::admin(flags),
+        _ => {}
     }
     // Installer probes and ordinary doctor checks use the blocking HTTP client.
     if command == "install" {
@@ -108,6 +111,8 @@ pub fn run(args: &[String]) -> i32 {
         match command {
             "hook" => hook::run(flags).await,
             "stdio" => shim::run(flags).await,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            "delegate" if flags.is_empty() => conversation::local::delegate::run().await,
             "daemon" => match daemon::run().await {
                 Ok(()) => 0,
                 Err(e) => {

@@ -96,7 +96,7 @@ fn verified_pair(
     .map_err(sql)
 }
 
-fn take_token(
+pub(super) fn take_token(
     tx: &Transaction<'_>,
     origin: Option<&str>,
     rate: i64,

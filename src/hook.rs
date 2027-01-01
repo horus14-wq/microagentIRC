@@ -27,6 +27,11 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     let Some(flags) = parse_flags(args) else {
         return 0;
     };
+    let local = flags.managed_cli.as_deref();
+    let managed = local.is_some() || crate::conversation::local::enabled();
+    if crate::shim::protected::configured() && (!crate::shim::protected::required() || !managed) {
+        return 0;
+    }
     if !matches!(
         flags.client.as_str(),
         "claude" | "plain" | CLIENT_AGY | CLIENT_GEMINI
@@ -43,7 +48,7 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     } else {
         flags.name
     };
-    let session = if identity::valid_session(&flags.session) {
+    let session = if managed || identity::valid_session(&flags.session) {
         flags.session
     } else {
         identity::session_from_env()
@@ -55,7 +60,7 @@ pub(crate) async fn run(args: &[String]) -> i32 {
         return 0;
     };
     let is_spoke = crate::spoke::configured(&paths.home);
-    let token = if is_spoke {
+    let token = if is_spoke || managed {
         String::new()
     } else {
         let Ok(token) = config::read_token(&paths.token) else {
@@ -64,7 +69,23 @@ pub(crate) async fn run(args: &[String]) -> i32 {
         token
     };
     let stdin = std::io::stdin();
-    let stdin_bytes = (!stdin.is_terminal()).then(|| bounded_input(stdin.lock()));
+    let stdin_bytes = if stdin.is_terminal() {
+        None
+    } else if managed {
+        let mut bytes = Vec::new();
+        if stdin
+            .lock()
+            .take(MAX_STDIN as u64 + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > MAX_STDIN
+        {
+            return 0;
+        }
+        Some(bytes)
+    } else {
+        Some(bounded_input(stdin.lock()))
+    };
     let job = HookJob {
         base_url: config::base_url(&settings),
         token,
@@ -72,17 +93,48 @@ pub(crate) async fn run(args: &[String]) -> i32 {
         client: flags.client,
         event: flags.event,
         name,
-        seat: if is_spoke {
+        seat: if managed {
+            String::new()
+        } else if is_spoke {
             identity::seat()
         } else {
             identity::host_seat(&identity::seat())
         },
-        pids: identity::ancestors(std::process::id().into(), 8, identity::parent_of),
+        pids: if managed {
+            Vec::new()
+        } else {
+            identity::ancestors(std::process::id().into(), 8, identity::parent_of)
+        },
         stdin: stdin_bytes,
-        host: host_from(getenv),
+        host: if managed {
+            crate::conversation::local::hook_host(local).to_owned()
+        } else {
+            host_from(getenv)
+        },
         session,
         has_stdout: true,
     };
+    if managed {
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(job.timeout_ms.max(1) as u64);
+        if (!is_spoke || crate::shim::protected::required())
+            && let Ok(Some((out, delivery))) =
+                tokio::time::timeout_at(deadline, managed_hook(&job, local)).await
+        {
+            let success = {
+                let mut stdout = std::io::stdout().lock();
+                !out.is_empty()
+                    && stdout
+                        .write_all(out.as_bytes())
+                        .and_then(|_| stdout.flush())
+                        .is_ok()
+            };
+            if success {
+                let _ = tokio::time::timeout_at(deadline, delivery.confirm()).await;
+            }
+        }
+        return 0;
+    }
     if is_spoke {
         deliver_spoke(&job, &paths.home).await;
         return 0;
@@ -94,6 +146,91 @@ pub(crate) async fn run(args: &[String]) -> i32 {
         let _ = std::io::stdout().lock().write_all(out.as_bytes());
     }
     0
+}
+
+async fn managed_hook(
+    job: &HookJob,
+    installed: Option<&str>,
+) -> Option<(String, crate::conversation::local::Output)> {
+    let facts = read_stdin(job.stdin.as_deref());
+    if installed.is_some() && facts.session.is_empty() {
+        return None;
+    }
+    let data = match job.stdin.as_deref().filter(|bytes| !bytes.is_empty()) {
+        Some(bytes) => Some(serde_json::from_slice::<Value>(bytes).ok()?),
+        None => None,
+    };
+    let event = if !job.event.is_empty() {
+        job.event.as_str()
+    } else if !facts.event.is_empty() {
+        facts.event.as_str()
+    } else {
+        data.as_ref()
+            .and_then(|data| data.get("hookEventName"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    if !matches!(
+        event,
+        "SessionStart"
+            | "UserPromptSubmit"
+            | "PostToolUse"
+            | "PreToolUse"
+            | "PreInvocation"
+            | "BeforeAgent"
+            | "AfterTool"
+    ) || (job.client != CLIENT_GEMINI && !host_delivers(&job.host, event))
+        || (job.client == CLIENT_AGY && !agy_delivers(event))
+        || (job.client == CLIENT_GEMINI && event != "BeforeAgent" && event != "AfterTool")
+    {
+        return None;
+    }
+    let native = if facts.session.is_empty() {
+        &job.session
+    } else {
+        &facts.session
+    };
+    if let Some(data) = &data {
+        if !data.is_object()
+            || [
+                "agent_id",
+                "agentId",
+                "subagent_id",
+                "subagentId",
+                "parent_session_id",
+                "parentSessionId",
+            ]
+            .iter()
+            .any(|key| data.get(key).is_some())
+        {
+            return None;
+        }
+        for key in ["hook_event_name", "hookEventName"] {
+            if let Some(other) = data.get(key)
+                && other.as_str() != Some(event)
+            {
+                return None;
+            }
+        }
+        for key in ["session_id", "sessionId", "conversationId"] {
+            if let Some(other) = data.get(key)
+                && other.as_str() != Some(native)
+            {
+                return None;
+            }
+        }
+    }
+    if !job.session.is_empty() && job.session != *native {
+        return None;
+    }
+    let start = matches!(event, "SessionStart" | "BeforeAgent");
+    let body = crate::conversation::local::hook(installed, native, start).await?;
+    let kind = if !job.host.is_empty() && job.client != CLIENT_AGY && job.client != CLIENT_GEMINI {
+        "json"
+    } else {
+        &job.client
+    };
+    Some((format_delivery(kind, event, &body.body), body))
 }
 
 async fn deliver_spoke(job: &HookJob, home: &std::path::Path) {
@@ -195,6 +332,7 @@ struct HookFlags {
     event: String,
     name: String,
     session: String,
+    managed_cli: Option<String>,
 }
 
 fn parse_flags(args: &[String]) -> Option<HookFlags> {
@@ -203,6 +341,7 @@ fn parse_flags(args: &[String]) -> Option<HookFlags> {
         event: String::new(),
         name: String::new(),
         session: String::new(),
+        managed_cli: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -219,7 +358,7 @@ fn parse_flags(args: &[String]) -> Option<HookFlags> {
             Some((key, value)) => (key, Some(value.to_string())),
             None => (stripped, None),
         };
-        if !matches!(key, "client" | "event" | "name" | "session") {
+        if !matches!(key, "client" | "event" | "name" | "session" | "managed-cli") {
             return None;
         }
         let value = if let Some(value) = inline {
@@ -236,6 +375,7 @@ fn parse_flags(args: &[String]) -> Option<HookFlags> {
             "event" => out.event = value,
             "name" => out.name = value,
             "session" => out.session = value,
+            "managed-cli" if out.managed_cli.is_none() => out.managed_cli = Some(value),
             _ => return None,
         }
         index += 1;

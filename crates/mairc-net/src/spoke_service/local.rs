@@ -65,6 +65,23 @@ pub(super) async fn request(state: &Shared, mut input: Value) -> Outcome<Value> 
             input["start"] == true,
             Instant::now(),
         ),
+        Some("managed") => {
+            let seat = input["seat"]
+                .as_str()
+                .filter(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                .ok_or(LOCAL)?;
+            let session = input["session"]
+                .as_str()
+                .filter(|s| {
+                    s.is_empty() || (s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                })
+                .ok_or(LOCAL)?;
+            let body = input
+                .get("body")
+                .filter(|body| body.is_object())
+                .ok_or(LOCAL)?;
+            link::managed(state, seat, session, body).await
+        }
         Some("mcp" | "close") => {
             let closing = input["op"] == "close";
             let body = if closing {

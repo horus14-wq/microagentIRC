@@ -376,11 +376,104 @@ impl Hub {
         Ok(())
     }
 
+    /// Release only the display name. Its private rows stay at an unaddressable
+    /// key until the same authenticated conversation chooses its next name.
+    pub(crate) fn park_conversation(&mut self, agent: &str, seat: &str) -> Result<(), String> {
+        self.bind_managed(&format!("!{agent}"), seat)
+    }
+
+    // Managed names move the existing mailbox. A released legacy row can still
+    // carry unread mail and therefore cannot be adopted through irc_name.
+    fn bind_managed(&mut self, name: &str, seat: &str) -> Result<(), String> {
+        let old = self.name_for_seat(seat)?;
+        if self.db_agent(name)?.1 && !old.eq_ignore_ascii_case(name) {
+            return Err("name taken".into());
+        }
+        if old.eq_ignore_ascii_case(name) {
+            return self.db_upsert_agent(name, seat, self.now);
+        }
+        // A legacy remote outbox and its name grants require operator migration.
+        if !old.is_empty() && self.legacy_restricted {
+            return Err("name taken".into());
+        }
+        let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        // Name-keyed grants cannot follow a different owner or be inherited by
+        // a new holder. Require their explicit removal before either transition.
+        for sql in [
+            "SELECT EXISTS(SELECT 1 FROM notice_route WHERE name IN (?1,?2))",
+            "SELECT EXISTS(SELECT 1 FROM review_binding WHERE name IN (?1,?2))",
+        ] {
+            if tx
+                .query_row(sql, [old.as_str(), name], |r| r.get::<_, bool>(0))
+                .map_err(|e| e.to_string())?
+            {
+                return Err("name taken".into());
+            }
+        }
+        if tx
+            .table_exists(None, "federation_owner")
+            .map_err(|e| e.to_string())?
+            && tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM federation_owner WHERE sender IN (?1,?2))",
+                    [old.as_str(), name],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?
+        {
+            return Err("name taken".into());
+        }
+        if tx
+            .table_exists(None, "federation_recipient")
+            .map_err(|e| e.to_string())?
+            && tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM federation_recipient WHERE recipient IN (?1,?2))",
+                    [old.as_str(), name],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?
+        {
+            return Err("name taken".into());
+        }
+        if old.is_empty() {
+            drop(tx);
+            return self.db_upsert_agent(name, seat, self.now);
+        }
+        for sql in [
+            "UPDATE delivery SET recipient=?1 WHERE recipient=?2",
+            "UPDATE agent_room SET name=?1 WHERE name=?2",
+        ] {
+            tx.execute(sql, [name, &old]).map_err(|e| e.to_string())?;
+        }
+        let moved = tx
+            .execute(
+                "UPDATE agent SET name=?1,last_seen_ms=?2 WHERE seat=?3 AND name=?4",
+                rusqlite::params![
+                    name,
+                    if name.starts_with('!') { 0 } else { self.now },
+                    seat,
+                    old
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if moved != 1 {
+            return Err("name taken".into());
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        self.chat.agents.remove(&names::key(&old));
+        self.chat.agents.remove(&names::key(name));
+        if let Some(at) = self.chat.urgent_at.remove(&names::key(&old)) {
+            self.chat.urgent_at.insert(names::key(name), at);
+        }
+        Ok(())
+    }
+
     fn bind_name(&mut self, want: &str, seat: &str) -> Result<String, String> {
         let now = self.now;
         if want.is_empty() {
             let (agent, ok) = self.db_agent_by_seat(seat)?;
-            if ok {
+            if ok && !agent.name.starts_with('!') {
                 return Ok(agent.name);
             }
             for _ in 0..NAME_ATTEMPTS {
@@ -392,7 +485,12 @@ impl Hub {
                     let rnd = &mut self.chat.rnd;
                     names::generate(rnd, &mut taken)?
                 };
-                match self.db_upsert_agent(&generated, seat, now) {
+                let result = if crate::conversation::agent_id(seat).is_some() {
+                    self.bind_managed(&generated, seat)
+                } else {
+                    self.db_upsert_agent(&generated, seat, now)
+                };
+                match result {
                     Ok(()) => return Ok(generated),
                     Err(error) if error == "name taken" => continue,
                     Err(error) => return Err(error),
@@ -408,7 +506,11 @@ impl Hub {
                 name = agent.name;
             }
         }
-        self.db_upsert_agent(&name, seat, now)?;
+        if crate::conversation::agent_id(seat).is_some() {
+            self.bind_managed(&name, seat)?;
+        } else {
+            self.db_upsert_agent(&name, seat, now)?;
+        }
         Ok(name)
     }
 
@@ -562,6 +664,37 @@ impl Hub {
         true
     }
 
+    /// Resolve the last local PM per current recipient across both delivery modes.
+    pub(crate) fn managed_private_since(
+        &self,
+        agent: &str,
+        since: i64,
+    ) -> Result<HashMap<String, i64>, String> {
+        let mut query = self
+            .db
+            .prepare(
+                "SELECT recipient,max(at_ms) FROM (
+                SELECT d.recipient,m.at_ms FROM conversation_sender_v1 s
+                JOIN message m ON m.id=s.message_id JOIN delivery d ON d.message_id=m.id
+                WHERE s.agent=?1 AND m.at_ms>=?2 AND NOT EXISTS(
+                    SELECT 1 FROM federation_message f WHERE f.message_id=m.id)
+                UNION ALL
+                SELECT a.name,c.accepted_ms FROM conversation_cooldown_v1 c
+                JOIN conversation_v1 r ON r.agent=c.recipient
+                JOIN agent a ON a.seat=r.seat
+                WHERE c.sender=?1 AND c.accepted_ms>=?2
+             ) GROUP BY recipient COLLATE NOCASE",
+            )
+            .map_err(|e| e.to_string())?;
+        query
+            .query_map(rusqlite::params![agent, since], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<HashMap<_, _>, _>>()
+            .map_err(|e| e.to_string())
+    }
+
     fn check_cooldown(
         &self,
         from: &str,
@@ -587,7 +720,12 @@ impl Hub {
             }
         } else {
             let since = now - cooldown - 1000;
-            let last = self.db_private_since(from, since)?;
+            let seat = self.seat_of(from)?;
+            let last = if let Some(agent) = crate::conversation::agent_id(&seat) {
+                self.managed_private_since(agent, since)?
+            } else {
+                self.db_private_since(from, since)?
+            };
             for recipient in recipients {
                 let recipient_key = names::key(recipient);
                 for (to, at) in &last {
@@ -861,7 +999,7 @@ impl Hub {
         let machine = self.machine_of(name)?;
         let policy = self.policy.clone();
         let rooms = {
-            let room_only = self.spoke_room_only;
+            let room_only = self.spoke_room_only || self.protected_room_only;
             let state = self.state_mut(name)?;
             if !room_only {
                 state.has_unread_pm = false;
@@ -878,7 +1016,7 @@ impl Hub {
                 out.push(message);
             }
         }
-        if !self.spoke_room_only {
+        if !self.spoke_room_only && !self.protected_room_only {
             let (pms, _) = self.unread_pms(name, now, 0)?;
             out.extend(pms);
         }
@@ -1030,6 +1168,39 @@ impl Hub {
         Ok(out)
     }
 
+    /// Report possible work for the next remote hook without advancing any
+    /// counter, cursor, lease or acknowledgment. A start hook can repeat topics.
+    pub(crate) fn hook_hint(
+        &mut self,
+        name: &str,
+        ordinary_mail: bool,
+    ) -> Result<(bool, bool), String> {
+        if name.is_empty() {
+            return Ok((false, false));
+        }
+        self.ensure_state(name)?;
+        let key = names::key(name);
+        let rooms = ordered_rooms(&self.chat.agents[&key].cursors, &self.policy);
+        let mut pending = ordinary_mail && self.chat.agents[&key].has_unread_pm;
+        let mut start = false;
+        for room in rooms {
+            self.ensure_room(&room)?;
+            let state = &self.chat.agents[&key];
+            let current = &self.chat.rooms[&room];
+            pending |= current.max_id > state.cursors.get(&room).copied().unwrap_or_default();
+            if !current.topic.text.is_empty() {
+                start = true;
+                pending |=
+                    current.topic.at != state.topic_at.get(&room).copied().unwrap_or_default();
+            }
+        }
+        if !pending && self.federation_enabled {
+            pending = !crate::federation::status::pending_notices(&self.db, self.now, name, 1)?
+                .is_empty();
+        }
+        Ok((pending, pending || start))
+    }
+
     /// Counts one hook event and returns everything due for delivery now.
     ///
     /// Returned private messages and room lines are already consumed. Topic
@@ -1079,7 +1250,7 @@ impl Hub {
                 (false, false)
             }
         };
-        if private_due && unread {
+        if private_due && unread && !self.protected_room_only {
             let (pms, more) = self.unread_pms(name, now, HOOK_PM_LIMIT)?;
             if let Some(state) = self.chat.agents.get_mut(&names::key(name)) {
                 state.has_unread_pm = more;

@@ -104,6 +104,8 @@ pub struct NoticeCommand {
     pub action: String,
     pub owner: String,
     pub grant: String,
+    /// Proven worker ID, sealed delegation and envelope expiry in Unix milliseconds.
+    pub(crate) delegation: Option<(String, String, i64)>,
     pub issuer: String,
     pub name: String,
     pub seat: String,
@@ -135,6 +137,8 @@ pub struct ReviewCommand {
     pub now: i64,
     /// Seconds.
     pub ttl: i64,
+    /// Only new protected invitations must fit within their envelope lifetime.
+    pub(crate) protected_until_ms: Option<i64>,
     pub revision: i64,
 }
 

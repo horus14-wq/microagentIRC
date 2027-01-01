@@ -290,7 +290,13 @@ pub(crate) fn ensure_directory(path: &Path) -> Result<(), &'static str> {
 }
 
 fn read_at(dir: &File, name: &str, limit: usize, user: &User) -> io::Result<Option<Vec<u8>>> {
-    if limit > MAX_BYTES || name.eq_ignore_ascii_case(LOCK) || name.eq_ignore_ascii_case(STAGING) {
+    // Only keyd's two encrypted containers may request a larger bound. Keep
+    // the lower bound for all existing configuration and credential readers.
+    let max = match name {
+        "vault.v1" | "backup.v1" => 8 * 1024 * 1024,
+        _ => MAX_BYTES,
+    };
+    if limit > max || name.eq_ignore_ascii_case(LOCK) || name.eq_ignore_ascii_case(STAGING) {
         return Err(denied());
     }
     let Some(mut file) = child(dir, name, user, Open::Read)? else {
@@ -305,7 +311,7 @@ fn read_at(dir: &File, name: &str, limit: usize, user: &User) -> io::Result<Opti
     Ok(Some(bytes))
 }
 
-/// Read up to limit bytes (at most 64 KiB), distinguishing only an absent child.
+/// Read up to 64 KiB (8 MiB for keyd containers), distinguishing only an absent child.
 pub(crate) fn read_optional(dir: &Path, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
     let user = User::current()?;
     read_at(&walk(dir, &user, false)?, name, limit, &user)

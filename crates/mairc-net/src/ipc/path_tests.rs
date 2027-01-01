@@ -46,7 +46,7 @@ async fn fixture() -> Fixture {
         onion: format!("{}.onion:4278", "a".repeat(56)),
     };
     hub.replace(vec![route.clone()]).unwrap();
-    assert!(hub.open(ID.into(), HUB.into(), 7).unwrap().is_none());
+    assert!(hub.open(ID.into(), HUB.into(), 7, false).unwrap().is_none());
     Fixture {
         hub,
         listener,

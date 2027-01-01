@@ -354,51 +354,56 @@ async fn private_official_v3_relay_carries_a_pinned_dm_without_peer_udp() {
         assert!(ep.addr().ip_addrs().next().is_none());
         assert!(ep.address_lookup().unwrap().is_empty());
     }
-    let addr = EndpointAddr::new(b.id()).with_relay_url(url.clone());
-    let (reply, opened) = oneshot::channel();
-    let (tx, mut rx) = mpsc::channel(1);
-    let source = dial(a.clone(), addr, Dial { peer: pin_b, reply });
-    let destination = async {
-        let attempt = b.accept().await.unwrap();
-        let expected = receiver
-            .source(&attempt.remote_addr(), Some(&url))
-            .expect("approved relay ID and peer");
-        accept(attempt, expected.endpoint_id, pin_a, tx).await
-    };
-    let client = async {
-        let socket = opened.await.expect("opened authenticated QUIC");
-        let (_, conn) = transport::pinned(socket, &noise_a, Role::Dial, |id| id == pin_b)
-            .await
-            .unwrap();
-        let stream = dm::prepare(conn).await.unwrap();
-        let answer = stream
-            .exchange(|protocol, mut s| async move {
-                assert_eq!(protocol, "/mairc/federation/dm/1");
-                dm::write(&mut s, &[0xab; 8192]).await?;
-                dm::read(&mut s).await
+    for (protected, version) in [
+        (false, "/mairc/federation/dm/1"),
+        (true, "/mairc/federation/dm/2"),
+    ] {
+        let addr = EndpointAddr::new(b.id()).with_relay_url(url.clone());
+        let (reply, opened) = oneshot::channel();
+        let (tx, mut rx) = mpsc::channel(1);
+        let source = dial(a.clone(), addr, Dial { peer: pin_b, reply });
+        let destination = async {
+            let attempt = b.accept().await.unwrap();
+            let expected = receiver
+                .source(&attempt.remote_addr(), Some(&url))
+                .expect("approved relay ID and peer");
+            accept(attempt, expected.endpoint_id, pin_a, tx).await
+        };
+        let client = async {
+            let socket = opened.await.expect("opened authenticated QUIC");
+            let (_, conn) = transport::pinned(socket, &noise_a, Role::Dial, |id| id == pin_b)
+                .await
+                .unwrap();
+            let stream = dm::prepare(conn, protected).await.unwrap();
+            let answer = stream
+                .exchange(|protocol, mut s| async move {
+                    assert_eq!(protocol, version);
+                    dm::write(&mut s, &[0xab; 8192]).await?;
+                    dm::read(&mut s).await
+                })
+                .await
+                .unwrap();
+            assert_eq!(answer, vec![0xcd; 8192]);
+        };
+        let server = async {
+            let socket = rx.recv().await.unwrap().socket;
+            let (_, conn) = transport::pinned(socket, &noise_b, Role::Accept, |id| id == pin_a)
+                .await
+                .unwrap();
+            dm::transaction(conn, Role::Accept, |protocol, mut s| async move {
+                assert_eq!(protocol, version);
+                assert_eq!(dm::read(&mut s).await?, vec![0xab; 8192]);
+                dm::write(&mut s, &[0xcd; 8192]).await
             })
             .await
             .unwrap();
-        assert_eq!(answer, vec![0xcd; 8192]);
-    };
-    let receiver = async {
-        let socket = rx.recv().await.unwrap().socket;
-        let (_, conn) = transport::pinned(socket, &noise_b, Role::Accept, |id| id == pin_a)
-            .await
-            .unwrap();
-        dm::transaction(conn, Role::Accept, |protocol, mut s| async move {
-            assert_eq!(protocol, "/mairc/federation/dm/1");
-            assert_eq!(dm::read(&mut s).await?, vec![0xab; 8192]);
-            dm::write(&mut s, &[0xcd; 8192]).await
+        };
+        timeout(Duration::from_secs(45), async {
+            tokio::join!(source, destination, client, server);
         })
         .await
         .unwrap();
-    };
-    timeout(Duration::from_secs(45), async {
-        tokio::join!(source, destination, client, receiver);
-    })
-    .await
-    .unwrap();
+    }
     tokio::join!(a.close(), b.close());
     server.shutdown().await.unwrap();
 }

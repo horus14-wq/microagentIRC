@@ -74,6 +74,12 @@ pub(crate) fn lookup(hub: &mut Hub, session: &Session, id: &str) -> Result<Strin
     if !hub.federation_enabled || !pairs::valid_id(id) || !bound(hub, session)? {
         return Err("unknown message".into());
     }
+    if let Some(agent) = session.agent_id() {
+        super::protected::maintain(&hub.db, hub.now)?;
+        if let Some(state) = super::protected::status(&hub.db, agent, id)? {
+            return Ok(state);
+        }
+    }
     outbox::expire(&mut hub.db, hub.now)?;
     status::get(&hub.db, hub.now, sender, id)?
         .map(|state| state.as_str().to_owned())

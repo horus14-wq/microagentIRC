@@ -148,7 +148,7 @@ impl Audience {
         let id = header(&self.headers, "mcp-session-id");
         if !id.is_empty() {
             return s.seats.connections.get(id).is_some_and(|c| {
-                c.machine == *machine
+                c.permitted(&current, s.hub.now)
                     && c.session.name == session.name
                     && c.session.seat == session.seat
             });

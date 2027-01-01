@@ -5,6 +5,9 @@
 
 use sha2::{Digest, Sha256};
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) mod process;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -74,6 +77,10 @@ where
 ///
 /// The result borrows `seat`; no allocation or normalization is performed.
 pub(crate) fn host_of(seat: &str) -> &str {
+    // Do not render the internal conversation namespace as a machine label.
+    if crate::conversation::agent_id(seat).is_some() {
+        return seat.rsplit_once('/').map_or("", |(_, machine)| machine);
+    }
     let Some(rest) = seat.strip_prefix(HOST_MARK) else {
         return "";
     };

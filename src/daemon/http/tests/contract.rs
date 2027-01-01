@@ -10,6 +10,8 @@ fn protocol_doc_lists_endpoints_headers_and_wire_examples() {
         [
             "### `GET /healthz`",
             "### `POST /mcp`",
+            "### `POST /v1/conversation`",
+            "### `POST /v1/cards`",
             "### `POST /v1/hook`",
             "### `POST /v1/reload`",
             "### `POST /v1/release`",

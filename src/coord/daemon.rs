@@ -89,6 +89,15 @@ struct NoticeWire {
 impl NoticeInput {
     /// Strict decode plus `valid()`: unknown fields, trailing data and bad UTF-8 all reject.
     pub fn parse(body: &[u8]) -> Option<Self> {
+        Self::decode(body, false)
+    }
+
+    /// Protected registration uses an authenticated delegation instead of a bearer.
+    pub(crate) fn protected(body: &[u8]) -> Option<Self> {
+        Self::decode(body, true)
+    }
+
+    fn decode(body: &[u8], protected: bool) -> Option<Self> {
         let w: NoticeWire = serde_json::from_slice(body).ok()?;
         let input = Self {
             action: w.action,
@@ -101,11 +110,25 @@ impl NoticeInput {
             state: w.state,
             summary: w.summary,
         };
-        input.valid().then_some(input)
+        let valid = if protected {
+            input.valid_for(true)
+        } else {
+            input.valid()
+        };
+        valid.then_some(input)
+    }
+
+    /// Job labels are routing metadata, including on worker-side grant lookups.
+    pub(crate) fn valid_job(job: &str) -> bool {
+        notice_label(job)
     }
 
     /// `noticeInput.valid`: fields each action forbids, then per-action rules.
     pub fn valid(&self) -> bool {
+        self.valid_for(false)
+    }
+
+    fn valid_for(&self, protected: bool) -> bool {
         if (self.action != "poll" && self.wait_ms != 0)
             || (self.action != "register" && (!self.grant.is_empty() || self.ttl != 0))
             || (self.action != "register" && self.action != "revoke" && !self.job.is_empty())
@@ -118,7 +141,11 @@ impl NoticeInput {
         match self.action.as_str() {
             "register" => {
                 notice_label(&self.job)
-                    && notice_key(&self.grant)
+                    && (if protected {
+                        self.grant.is_empty()
+                    } else {
+                        notice_key(&self.grant)
+                    })
                     && (1..=86400).contains(&self.ttl)
             }
             "revoke" => notice_label(&self.job),

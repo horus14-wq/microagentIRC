@@ -722,7 +722,11 @@ pub(crate) fn recipients(to: &str) -> Vec<String> {
         .collect()
 }
 
-fn limited(limit: &crate::core::SendLimit, to: &[String], topic: bool) -> Option<String> {
+pub(crate) fn limited(
+    limit: &crate::core::SendLimit,
+    to: &[String],
+    topic: bool,
+) -> Option<String> {
     if limit.read_only {
         return Some(READ_ONLY.into());
     }

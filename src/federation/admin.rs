@@ -275,6 +275,9 @@ fn command(db: &mut rusqlite::Connection, now: i64, request: Value) -> Result<Va
     };
     let op = field("op")?;
     match op.as_str() {
+        "protected_conversation" | "protected_pair" | "protected_revoke" | "protected_status" => {
+            super::protected::admin(db, &op, &request)
+        }
         "configure_endpoint" | "move_endpoint" => {
             let address = field("onion")?;
             let pin = field("pin")?;

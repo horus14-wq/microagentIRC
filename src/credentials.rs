@@ -47,9 +47,15 @@ pub(crate) fn private(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
 
 /// Read an exact binary service credential. Paths alone may be supplied by the environment.
 pub(crate) fn service(name: &str) -> Result<Secret> {
-    let dir = env::var_os("CREDENTIALS_DIRECTORY")
-        .map(PathBuf::from)
-        .ok_or(Unavailable)?;
+    // Keep a recovery-only mount independent of the vault provider. In
+    // particular, a desktop using DPAPI or Keychain must be able to supply a
+    // backup secret without selecting a service credential for its live key.
+    let directory = if name == "mairc-recovery" {
+        env::var_os("MAIRC_RECOVERY_DIRECTORY").or_else(|| env::var_os("CREDENTIALS_DIRECTORY"))
+    } else {
+        env::var_os("CREDENTIALS_DIRECTORY")
+    };
+    let dir = directory.map(PathBuf::from).ok_or(Unavailable)?;
     if !dir.is_absolute() {
         return Err(Unavailable);
     }

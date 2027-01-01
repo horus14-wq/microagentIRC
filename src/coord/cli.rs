@@ -642,6 +642,10 @@ fn read_stdin() -> Vec<u8> {
 /// `coord::run`: dispatch `notify`, `inbox` and `review` (command included in `args`).
 /// Validation order matches Go: arguments, then the stdin credential, then config, then HTTP.
 pub async fn run(args: &[String]) -> i32 {
+    if crate::shim::protected::configured() {
+        eprintln!("unavailable in protected mode");
+        return 1;
+    }
     let Some(command) = args.first().map(String::as_str) else {
         return 2;
     };

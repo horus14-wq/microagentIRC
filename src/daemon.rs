@@ -36,7 +36,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .and_then(|h| h.to_str().ok())
         .unwrap_or_default()
 }
-fn digest(input: &str) -> String {
+pub(crate) fn digest(input: &str) -> String {
     hex::encode(Sha256::digest(input.as_bytes()))
 }
 
@@ -72,6 +72,9 @@ impl Server {
     }
 
     fn tick(&mut self) {
+        if crate::protected::maintain(&self.hub).is_err() {
+            self.log("error: prune protected mail");
+        }
         if self.hub.federation_enabled && crate::federation::maintain(&mut self.hub).is_err() {
             self.log("error: prune federation");
         }

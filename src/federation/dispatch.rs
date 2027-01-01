@@ -30,6 +30,7 @@ pub(crate) struct Driver {
     ready: bool,
     machines: BTreeMap<String, i64>,
     sessions: super::machine::Sessions,
+    protected: super::protected::Driver,
     routes: BTreeMap<String, Pair>,
     flights: HashMap<String, Flight>,
     unavailable: HashMap<String, (u32, i64)>,
@@ -172,6 +173,8 @@ impl Driver {
                 _ => {}
             }
         }
+        self.protected
+            .poll(hub, &self.routes, event.as_ref(), &mut commands)?;
         self.schedule(hub, &mut commands)?;
         Ok(commands)
     }

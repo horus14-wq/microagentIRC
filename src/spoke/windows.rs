@@ -9,12 +9,15 @@ use std::ptr::null_mut;
 use std::time::Duration;
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use windows_sys::Win32::{
-    Foundation::ERROR_PIPE_BUSY,
+    Foundation::{ERROR_PIPE_BUSY, WAIT_TIMEOUT},
     Security::{Authorization::SE_KERNEL_OBJECT, TOKEN_QUERY},
     Storage::FileSystem::SECURITY_IDENTIFICATION,
     System::{
         Pipes::GetNamedPipeServerProcessId,
-        Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+        Threading::{
+            OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            WaitForSingleObject,
+        },
     },
 };
 
@@ -41,7 +44,8 @@ pub(super) async fn connect(home: &Path) -> io::Result<NamedPipeClient> {
     }
 }
 
-fn authenticate(pipe: &NamedPipeClient) -> io::Result<()> {
+/// Check both the pipe ACL and the current server process token.
+pub(crate) fn authenticate(pipe: &NamedPipeClient) -> io::Result<()> {
     let owner = User::current()?;
     owner.verify(pipe.as_handle(), SE_KERNEL_OBJECT)?;
     let mut pid = 0;
@@ -49,8 +53,14 @@ fn authenticate(pipe: &NamedPipeClient) -> io::Result<()> {
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: Request only the right needed to query the server process token.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    // SAFETY: Request only token-query and liveness-check access to this PID.
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
     if process.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -63,7 +73,21 @@ fn authenticate(pipe: &NamedPipeClient) -> io::Result<()> {
     }
     // SAFETY: The successful call transferred ownership of a fresh token handle.
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    owner.verify_token(token.as_handle())
+    owner.verify_token(token.as_handle())?;
+    let mut confirmed_pid = 0;
+    // SAFETY: Both handles are open and the PID output is writable. The
+    // wait only queries liveness and cannot block.
+    if unsafe {
+        GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut confirmed_pid) == 0
+            || confirmed_pid != pid
+            || WaitForSingleObject(process.as_raw_handle(), 0) != WAIT_TIMEOUT
+    } {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "named pipe server changed during authentication",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

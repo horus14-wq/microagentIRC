@@ -118,6 +118,39 @@ async fn remote(state: &Shared, seat: &str, body: Value) -> Outcome<(Instant, Va
     Ok((started, reply))
 }
 
+/// Relay managed traffic without entering legacy binding, prefetch or report state.
+pub(super) async fn managed(
+    state: &Shared,
+    seat: &str,
+    session: &str,
+    body: &Value,
+) -> Outcome<Value> {
+    let (client, epoch) = {
+        let s = state.borrow();
+        (s.client.clone().ok_or(s.status)?, s.epoch)
+    };
+    let reply = client
+        .call_with_start(seat, json!({"op":"managed","session":session,"body":body}))
+        .await
+        .map_err(|_| HUB)?
+        .1;
+    let mut state = state.borrow_mut();
+    if state.epoch != epoch {
+        return Err(HUB);
+    }
+    if reply["ok"] == true {
+        return Ok(reply);
+    }
+    if reply["sessionInvalid"] == true {
+        return Err("session expired");
+    }
+    let error = reason(&reply);
+    if matches!(error, "revoked" | "incompatible") {
+        state.reset(error);
+    }
+    Err(error)
+}
+
 fn apply_reply(
     s: &mut State,
     epoch: u64,

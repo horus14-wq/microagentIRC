@@ -5,7 +5,7 @@ mod attempt_clock;
 pub(crate) mod bindings;
 mod delivery;
 pub(crate) mod dispatch;
-mod grants;
+pub(crate) mod grants;
 pub(crate) mod inbox;
 pub(crate) mod ipc;
 mod machine;
@@ -18,6 +18,7 @@ mod outbox;
     )
 )]
 mod pairs;
+pub(crate) mod protected;
 pub(crate) mod send;
 pub(crate) mod status;
 mod wire;
@@ -40,12 +41,14 @@ pub(crate) fn migrate(db: &rusqlite::Connection) -> Result<(), String> {
     inbox::migrate(db)?;
     grants::migrate(db)?;
     bindings::migrate(db)?;
-    delivery::migrate(db)
+    delivery::migrate(db)?;
+    protected::migrate(db)
 }
 
 /// Reconcile expiry even if networking is disabled, provisioning failed, or the child is down.
 pub(crate) fn maintain(hub: &mut crate::core::Hub) -> Result<(), String> {
     outbox::expire(&mut hub.db, hub.now)?;
     inbox::prune(&mut hub.db, hub.now)?;
-    delivery::prune(&mut hub.db, hub.now)
+    delivery::prune(&mut hub.db, hub.now)?;
+    protected::maintain(&hub.db, hub.now)
 }

@@ -4,7 +4,16 @@
 //! watch open, forwards event streams beside ordinary requests and answers unavailable
 //! without ever replaying a structured send across a replacement session.
 
-use crate::{config, identity};
+pub(crate) mod protected;
+
+use crate::{
+    config,
+    conversation::{
+        client::{Managed, Route, UNSUPPORTED},
+        local,
+    },
+    identity,
+};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Method, Request, Response, StatusCode, redirect};
@@ -35,22 +44,53 @@ const HTTPS_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Runs `mairc stdio` with arguments after the subcommand name.
 ///
-/// Any argument or flag is a usage error. Configuration and process failures return zero
+/// An installed client may supply one explicit family tag. Configuration failures return zero
 /// as in Go: the shim itself reports daemon failure to the MCP client instead of stderr.
 pub(crate) async fn run(args: &[String]) -> i32 {
-    if !(args.is_empty() || (args.len() == 1 && args[0] == "--")) {
-        eprintln!("usage: mairc stdio");
+    let installed = match args {
+        [] => None,
+        [arg] if arg == "--" => None,
+        // SDKs pass this in addition to policy in the environment. An old
+        // executable must reject the invocation before seeing a private body.
+        [arg] if arg == "--private=required" && protected::required() => None,
+        [arg]
+            if arg
+                .strip_prefix("--managed-cli=")
+                .is_some_and(local::valid_family) =>
+        {
+            arg.strip_prefix("--managed-cli=").map(str::to_owned)
+        }
+        _ => {
+            eprintln!("usage: mairc stdio");
+            return 2;
+        }
+    };
+    let managed = installed.is_some() || local::enabled();
+    if protected::configured() && (!managed || !protected::required()) {
+        eprintln!("private mode requires a dedicated managed conversation");
         return 2;
     }
     let Ok(paths) = config::resolve_paths() else {
         return 0;
     };
     if crate::spoke::configured(&paths.home) {
+        if managed {
+            if !protected::required() || protected::ordinary_requested() {
+                return 2;
+            }
+            return protected::spoke_stdio(&paths.home, installed).await;
+        }
         crate::spoke::stdio(&paths.home, identity::seat()).await;
         return 0;
     }
-    let settings = config::load(&paths.config).unwrap_or_default();
-    let can_start = settings.hub.is_empty();
+    let settings = match config::load(&paths.config) {
+        Ok(s) => s,
+        Err(_) if managed => return 2,
+        Err(_) => Default::default(),
+    };
+    // A pinned loopback endpoint can be an SSH forward. Losing the tunnel
+    // must not turn this machine into a replacement hub.
+    let can_start = settings.hub.is_empty() && !local::pinned();
     let mut token = config::read_token(&paths.token).unwrap_or_default();
     if token.is_empty() && can_start {
         let _ = start_daemon(&paths);
@@ -58,6 +98,7 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     }
     let token_path = paths.token.clone();
     let options = ShimOptions {
+        installed,
         base_url: config::base_url(&settings),
         token,
         review_key: read_review_key(&env_string("MAIRC_REVIEW_KEY_FILE")),
@@ -373,6 +414,8 @@ fn open_review_key(path: &str) -> io::Result<File> {
 
 /// Options for one stdio forwarding session.
 pub(crate) struct ShimOptions {
+    /// Installer tag for a dedicated family, independent of shell environment inheritance.
+    pub installed: Option<String>,
     pub base_url: String,
     pub token: String,
     pub review_key: String,
@@ -396,7 +439,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let client = shim_client(false)?;
+    let client = shim_client(options.installed.is_some() || local::enabled())?;
     let no_redirect = shim_client(true)?;
     let mut shim = Shim::new(options, client, no_redirect, output);
     shim.start().await?;
@@ -432,6 +475,7 @@ type OpenStreams = Arc<Mutex<OpenStreamMap>>;
 
 struct Shim<W> {
     options: ShimOptions,
+    managed: Option<Managed>,
     client: Client,
     no_redirect: Client,
     out: Arc<Mutex<W>>,
@@ -449,8 +493,10 @@ where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     fn new(options: ShimOptions, client: Client, no_redirect: Client, output: W) -> Self {
+        let managed = options.installed.is_some() || local::enabled();
         Self {
             options,
+            managed: managed.then(Managed::default),
             client,
             no_redirect,
             out: Arc::new(Mutex::new(output)),
@@ -513,6 +559,9 @@ where
     }
 
     async fn finish(&mut self) {
+        if self.managed.is_some() {
+            self.detach_conversation().await;
+        }
         if let Some(task) = self.watch_task.take() {
             task.abort();
         }
@@ -520,8 +569,91 @@ where
         while self.streams.join_next().await.is_some() {}
     }
 
+    /// A closed shim must not keep a conversation occupied until its lease expires.
+    async fn detach_conversation(&mut self) {
+        let Some(managed) = &mut self.managed else {
+            return;
+        };
+        managed.reset();
+        if !self.session_id.is_empty() {
+            let route = Route::http(
+                self.no_redirect.clone(),
+                self.options.base_url.clone(),
+                self.options.token.clone(),
+                std::mem::take(&mut self.session_id),
+            );
+            let _ = route.call(serde_json::json!({"op":"detach"})).await;
+        }
+    }
+
+    async fn ensure_conversation(&mut self, id: Option<Vec<u8>>) -> bool {
+        // Restore the proof on a fresh session *before* any user request. A
+        // transport error after a send is never a reason to seal it again.
+        let live = match self.managed.as_ref().and_then(|m| m.credential.clone()) {
+            Some(key) => tokio::task::spawn_blocking(move || key.is_live())
+                .await
+                .unwrap_or(false),
+            None => true,
+        };
+        if self.managed.is_some()
+            && !self.init_line.is_empty()
+            && (!live
+                || self.session_id.is_empty()
+                || self.watch_task.as_ref().is_some_and(|t| t.is_finished()))
+        {
+            self.detach_conversation().await;
+            let init = self.init_line.clone();
+            match self.post(&init, true, None).await {
+                Ok(response) if response.status() == StatusCode::OK => {
+                    self.take_session(&response);
+                    self.watch();
+                }
+                _ => {
+                    self.unavailable(id).await;
+                    return false;
+                }
+            }
+        }
+        let Some(managed) = &mut self.managed else {
+            return true;
+        };
+        let route = Route::http(
+            self.no_redirect.clone(),
+            self.options.base_url.clone(),
+            self.options.token.clone(),
+            self.session_id.clone(),
+        );
+        if let Err(message) = managed
+            .attach(route, self.options.installed.as_deref())
+            .await
+        {
+            self.conversation_error(id, message).await;
+            return false;
+        }
+        true
+    }
+
+    async fn conversation_error(&self, id: Option<Vec<u8>>, message: &str) {
+        if let Some(id) = id.and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()) {
+            let mut line=serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32001,"message":message}}).to_string();
+            line.push('\n');
+            write_bytes(self.out.clone(), line.as_bytes()).await;
+        }
+    }
+
     async fn forward(&mut self, line: &[u8]) {
         let probe = probe_line(line);
+        // A cached workflow tool must not leak arguments after a profile change.
+        if probe.workflow && !protected::required() {
+            self.conversation_error(probe.id_bytes(), "unavailable in protected mode")
+                .await;
+            return;
+        }
+        if protected::configured() && !crate::mcp::json::valid_call(line) {
+            self.conversation_error(probe.id_bytes(), "invalid protected message")
+                .await;
+            return;
+        }
         if self.down {
             if self.healthy().await {
                 self.down = false;
@@ -533,6 +665,21 @@ where
         let is_init = probe.method == "initialize";
         if probe.modern.is_some() && self.init_line.is_empty() && !self.initialize().await {
             self.unavailable(probe.id_bytes()).await;
+            return;
+        }
+        let private = !matches!(
+            probe.method.as_str(),
+            "initialize"
+                | "notifications/initialized"
+                | "ping"
+                | "tools/list"
+                | "server/discover"
+                | "notifications/cancelled"
+        );
+        if private && !self.ensure_conversation(probe.id_bytes()).await {
+            return;
+        }
+        if private && protected::configured() && self.protected_request(line, &probe).await {
             return;
         }
         if probe.method == "notifications/cancelled" {
@@ -583,6 +730,9 @@ where
                 self.unavailable(probe.id_bytes()).await;
                 return;
             }
+            if private && !self.ensure_conversation(probe.id_bytes()).await {
+                return;
+            }
             result = self.post(line, is_init, probe.modern.as_ref()).await;
         }
         let response = match result {
@@ -592,10 +742,42 @@ where
                 return;
             }
         };
+        if is_init
+            && self.managed.is_some()
+            && header_text(response.headers(), "x-mairc-conversation") != "1"
+        {
+            self.conversation_error(probe.id_bytes(), UNSUPPORTED).await;
+            return;
+        }
         if is_init && response.status() == StatusCode::OK {
             self.take_session(&response);
             self.init_line = line.to_vec();
             self.watch();
+            if protected::required() && self.managed.is_some() {
+                if let Ok(mut response) = response.json::<Value>().await {
+                    protected::mark_protected(&mut response);
+                    let mut bytes = response.to_string().into_bytes();
+                    bytes.push(b'\n');
+                    write_bytes(self.out.clone(), &bytes).await;
+                } else {
+                    self.unavailable(probe.id_bytes()).await;
+                }
+                return;
+            }
+        }
+        if probe.method == "tools/list"
+            && protected::required()
+            && self.managed.is_some()
+            && response.status() == StatusCode::OK
+        {
+            if let Ok(body) = response.bytes().await
+                && let Some(line) = protected::workflow::catalogue(&body)
+            {
+                write_bytes(self.out.clone(), &line).await;
+            } else {
+                self.unavailable(probe.id_bytes()).await;
+            }
+            return;
         }
         Self::answer(response, probe.id_bytes(), self.out.clone()).await;
     }
@@ -654,7 +836,10 @@ where
             reqwest::header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
-        if is_init {
+        if is_init && self.managed.is_some() {
+            headers.insert("x-mairc-conversation", HeaderValue::from_static("1"));
+            headers.insert("x-mairc-watch", HeaderValue::from_static("1"));
+        } else if is_init {
             headers.insert("x-mairc-seat", header_value(&self.options.seat));
             headers.insert(
                 "x-mairc-pid",
@@ -665,7 +850,7 @@ where
             }
             headers.insert("x-mairc-watch", HeaderValue::from_static("1"));
         }
-        if !self.session_id.is_empty() {
+        if !self.session_id.is_empty() && !(is_init && self.managed.is_some()) {
             headers.insert("mcp-session-id", header_value(&self.session_id));
         }
         if let Some(modern) = modern {
@@ -686,12 +871,22 @@ where
 
     fn uses_review_key(&self, is_init: bool, modern: Option<&ModernRequest>) -> bool {
         !is_init
+            && !protected::configured()
             && self.options.review_key != self.options.token
             && valid_review_key(&self.options.review_key)
             && modern.is_some_and(review_request)
     }
 
     fn take_session(&mut self, response: &Response) {
+        if let Some(managed) = &mut self.managed {
+            managed.reset();
+            self.session_id.clear();
+            managed.hub = if header_text(response.headers(), "x-mairc-conversation") == "1" {
+                header_text(response.headers(), "x-mairc-hub")
+            } else {
+                String::new()
+            };
+        }
         let id = header_text(response.headers(), "mcp-session-id");
         if !id.is_empty() {
             self.session_id = id;
@@ -884,6 +1079,7 @@ struct Probe<'a> {
     id: Option<&'a RawValue>,
     method: String,
     modern: Option<ModernRequest>,
+    workflow: bool,
     has_mairc_message: bool,
 }
 
@@ -917,6 +1113,7 @@ fn probe_line(line: &[u8]) -> Probe<'_> {
             id: None,
             method: String::new(),
             modern: None,
+            workflow: false,
             has_mairc_message: false,
         };
     };
@@ -934,8 +1131,14 @@ fn probe_line(line: &[u8]) -> Probe<'_> {
             method: method.clone(),
             name: raw_string(params.name),
         });
+    let workflow = method == "tools/call"
+        && matches!(
+            raw_string(params.name).as_str(),
+            "irc_protected_review" | "irc_protected_notice"
+        );
     Probe {
         id,
+        workflow,
         method,
         modern,
         has_mairc_message: params.meta.contains_key("mairc/message"),
@@ -1295,6 +1498,7 @@ mod tests {
 
     fn options(base_url: String) -> ShimOptions {
         ShimOptions {
+            installed: None,
             base_url,
             token: "old-token".into(),
             review_key: String::new(),
@@ -2056,6 +2260,7 @@ mod tests {
     fn review_credential_scope_matches_go_table() {
         let key = "a".repeat(64);
         let options = ShimOptions {
+            installed: None,
             base_url: "http://example.test".into(),
             token: String::new(),
             review_key: key,

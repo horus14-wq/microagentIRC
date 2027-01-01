@@ -7,7 +7,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWrite
 #[cfg(windows)]
 mod pipe_name;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 const MAX_LINE: usize = 16 * 1024;
 const CONNECT: Duration = Duration::from_millis(250);
@@ -150,7 +150,7 @@ async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Option
     bounded_line(reader, MAX_LINE).await
 }
 
-async fn bounded_line<R: AsyncBufRead + Unpin>(
+pub(crate) async fn bounded_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     limit: usize,
 ) -> io::Result<Option<Vec<u8>>> {
@@ -235,6 +235,19 @@ async fn forward<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         };
         let id = body.get("id").cloned();
             let method = body.get("method").and_then(Value::as_str).unwrap_or("");
+            if method == "tools/call"
+                && matches!(body["params"]["name"].as_str(), Some("irc_protected_review" | "irc_protected_notice"))
+            {
+                if let Some(id) = id {
+                    let reply = json!({"jsonrpc":"2.0","id":id,
+                        "error":{"code":-32001,"message":"unavailable in protected mode"}});
+                    let mut wire = serde_json::to_vec(&reply).map_err(io::Error::other)?;
+                    wire.push(b'\n');
+                    output.write_all(&wire).await?;
+                    output.flush().await?;
+                }
+                continue;
+            }
             if method == "initialize" {
                 initialize = Some(body.clone());
             }

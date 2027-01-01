@@ -235,7 +235,20 @@ async fn session(config: &Network, dispatch: &Dispatch) -> Result<(), ()> {
                 // time blocked in the child, the pipe and the dispatch queue.
                 let event =
                     event.and_then(|value| at_admission(value, super::attempt_clock::now_ms));
-                let result = server.federation.poll(&mut server.hub, event);
+                let managed = event
+                    .as_ref()
+                    .and_then(|event| server.spoke_managed_event(event));
+                let result = if let Some(reply) = managed {
+                    server
+                        .federation
+                        .poll(&mut server.hub, None)
+                        .map(|mut messages| {
+                            messages.insert(0, reply);
+                            messages
+                        })
+                } else {
+                    server.federation.poll(&mut server.hub, event)
+                };
                 if server.federation.committed() && result.is_ok() {
                     server.wake();
                 }
