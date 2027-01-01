@@ -224,8 +224,10 @@ It checks actual relay acceptance and query responses.
 Run `python src/bin/discovery/process.py PATH_TO_STAGED_HELPER` from the
 repository root with a trusted build. The CLI smoke creates a second copy
 for a reader with its own profile. Only the publisher gets a disposable
-signing key. Both use a bound, non-listening loopback proxy and a reserved
-invalid relay domain. The harness checks refusal, restart and retry, then
+signing key. Both use a reserved invalid relay domain and a loopback
+proxy that explicitly refuses SOCKS5 authentication. It counts all seven
+greetings. This keeps the refusal deterministic even if the OS silently
+drops traffic to unopened ports. The harness checks refusal, restart and retry, then
 compares the signed event in the journal with the approved preview.
 Between CLI invocations the harness seeds the disposable reader cache with
 that event and a synthetic source. It checks tamper rejection, filtered search,

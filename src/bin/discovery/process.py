@@ -4,14 +4,38 @@ import json
 import os
 import secrets
 import shutil
-import socket
+import socketserver
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def _refusing_proxy():
+    """Reject SOCKS5 explicitly so a filtered port cannot turn refusal into timeout."""
+    greetings = []
+
+    class _Refuse(socketserver.StreamRequestHandler):
+        def handle(self):
+            """Read only the greeting and refuse every authentication method."""
+            self.connection.settimeout(3)
+            greetings.append(self.rfile.read(3))
+            self.wfile.write(b"\x05\xff")
+
+    with socketserver.TCPServer(("127.0.0.1", 0), _Refuse) as server:
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,))
+        thread.start()
+        try:
+            yield {"tor": f"127.0.0.1:{server.server_address[1]}"}
+        finally:
+            server.shutdown()
+            thread.join()
+    assert greetings == [b"\x05\x01\x00"] * 7, "unexpected SOCKS5 attempts"
 
 
 def _private_store(folder):
@@ -141,10 +165,7 @@ def _exercise(binary, reader_binary, root):
             raise RuntimeError("unexpected CLI status for " + args[0])
         return result.stdout
 
-    with socket.socket() as proxy:
-        # Bound but never listening. The only approved route must fail closed.
-        proxy.bind(("127.0.0.1", 0))
-        route = {"tor": "127.0.0.1:" + str(proxy.getsockname()[1])}
+    with _refusing_proxy() as route:
         author = invoke("fingerprint", signing=True).decode().strip()
         if os.name == "posix":
             credential = owner / "mairc-listing"
