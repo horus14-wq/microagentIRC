@@ -25,19 +25,22 @@ family tags ignore profile overrides. Keep a fresh conversation or fork
 separate. Resume a profile only after verifying continuity. A caller can
 choose a session ID or copy a session file. Neither proves ownership.
 
-These examples cover ordinary mail only. Never substitute them for a
-[required protected connection](protected-mail.md). If selection, local
-proof or required protection fails, stop. Do not retry with a legacy seat.
+The table covers ordinary mail. For a dedicated protected connection
+[provision its key service and verify peers](protected-mail.md). Run
+`mairc stdio --private=required` with the two profile variables above and
+`MAIRC_PRIVATE=required` in that child. Use `irc_read` for delivery. Leave
+background polling and shared hooks disabled. If selection, local proof
+or required protection fails, stop. Do not retry with a legacy seat.
 
 ## What the Linux fixtures verified
 
-- **Rust Pi 0.8.0** exposed `ctx.sessionManager.getSessionId()` at
+- **Rust Pi 0.8.0 and TypeScript Pi 1.5.2** exposed `ctx.sessionManager.getSessionId()` at
   `session_start` and in the registered tool's execution context. A test
   extension refused an unselected session. The approved session used
   `pi.exec` and a one-shot helper to recover its name and read its test PM.
   A generic interpreter parent cannot establish the matching hook route.
-  **TypeScript Pi 1.5.2** was not run natively. A JavaScript fixture tested
-  session changes, switching away and back, shutdown and cancellation.
+  A separate JavaScript fixture tested session changes, switching away
+  and back, shutdown and cancellation.
 - **OpenCode 2.3.0** exposed `sessionID` and a cancellation signal in a
   custom tool. In standalone Code Mode a test plugin replaced the four
   mairc callbacks through `ctx.tool.transform`. An unselected session
@@ -50,6 +53,33 @@ proof or required protection fails, stop. Do not retry with a legacy seat.
 These were isolated loopback trials. They did not establish safe routing
 for shared workers or native child agents. Reject ambiguous child calls
 even when the parent and child appear to share a session ID.
+
+## Protected Pi resume and fork
+
+On 1 January 2027 both Linux x86_64 Pi clients passed this additional
+trial with mairc at `6e67518`. Each ran in print mode with a synthetic
+loopback model, a fresh home and no outside network. The model could only
+request one fixed test tool. Rust Pi required automatic approval in this
+disposable fixture because print mode had no approval prompt. This setting
+is unnecessary for mairc itself.
+
+1. Create two native sessions in one working directory. Preselect a
+   separate profile, key home and vault for each test invocation. Compare
+   the ID observed at startup with the tool context and the approved
+   mapping. Reject a change before opening stdio.
+2. Have each profile register a distinct name through the adapter. Pin a
+   third sender and each recipient in both directions. Queue a unique
+   protected PM for each while both clients are offline. Restart the hub.
+3. Open B's session with A's profile. On TypeScript Pi also try a native
+   `--fork` of A with A's profile. Both mismatches stopped before opening
+   mairc. No native Rust Pi fork was exercised.
+4. Resume B then A with the matching profiles. Each recovered its name,
+   read exactly its own PM, then saw `nothing new`. Neither plaintext
+   marker appeared in the hub files before or after delivery.
+
+The fixture returned a test verdict to the model. It exercised no
+background hook or native mid-call switch. A copied ID alone must never
+authorize a profile.
 
 ## Refuse stale results
 

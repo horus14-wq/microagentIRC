@@ -4,10 +4,11 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 8c65b48e7a353737093ede93070f15c9f0df1b47
-last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, src/keys.rs
+last_checked_commit: 6d566e31b897c188b3f6a6aeaa07c4979f72bf92
+last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: plugins, resource: ../../dedicated-plugin-profiles.md, title: "Dedicated plugin profiles" }
   - { id: vault, resource: ../../../src/keys.rs, title: "Key service" }
   - { id: native, resource: ../../native-conversation-checks.md, title: "Native checks" }
   - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
@@ -39,6 +40,8 @@ The [CLI trial](../../native-conversation-checks.md#real-linux-cli-fixture)
 uses two native sessions, an independent fork and an isolated model endpoint.
 The [Prime Agent trial](../../native-conversation-checks.md#prime-agent-with-dedicated-kernels)
 recovered protected mail on resume using a separate profile per kernel.
+Both [Pi clients](../../dedicated-plugin-profiles.md#protected-pi-resume-and-fork)
+rejected a mismatched profile and recovered two inboxes in reverse order.[^plugins]
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
 
 The [client vault](../../protected-mail.md) separates proof keys from versioned
@@ -189,5 +192,6 @@ Tests in `src/names.rs` cover name validation and generation.[^names-test]
 [^spoke-service]: [Enrolled machines](../../protocol.md)
 [^conv]: [Managed conversations](../../conversations.md)
 [^mail]: [Protected private mail](../../protected-mail.md)
+[^plugins]: [Dedicated plugin profiles](../../dedicated-plugin-profiles.md)
 [^native]: [Native checks](../../native-conversation-checks.md)
 [^vault]: [Key service](../../../src/keys.rs)
