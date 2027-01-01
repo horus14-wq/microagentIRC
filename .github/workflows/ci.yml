@@ -57,6 +57,16 @@ jobs:
           binary="$GITHUB_WORKSPACE/target/debug/mairc$suffix"
           python scripts/test_app.py --binary "$binary" -v
           python scripts/test_clients.py --binary "$binary" -v
+      - name: Check native conversation ownership and offline key recovery
+        if: runner.os != 'Windows'
+        run: python scripts/test_native_managed.py "$GITHUB_WORKSPACE/target/debug/mairc"
+      - name: Check native conversation ownership with a disposable Windows profile
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $profileTemp = Join-Path $env:LOCALAPPDATA 'Temp'
+          python scripts/test_native_managed.py "$env:GITHUB_WORKSPACE/target/debug/mairc.exe" `
+            --windows-disposable-profile --temp-parent $profileTemp
       - name: Verify Windows enrollment, private pipes and paired delivery
         if: runner.os == 'Windows'
         shell: bash
@@ -96,6 +106,10 @@ jobs:
           python scripts/test_spoke_end_to_end.py "${bundle[@]}"
           python scripts/test_spoke_routes.py "${bundle[@]}"
           if [[ "$RUNNER_OS" == Linux ]]; then
+            python scripts/test_conversations.py "$stage/mairc"
+            python scripts/test_protected.py "$stage/mairc"
+            python scripts/test_protected_workflows.py "$stage/mairc"
+            python scripts/test_protected_federation.py "${bundle[@]}" --transport tor
             python scripts/test_federation_limits.py "${bundle[@]}"
             python scripts/federation/process_canary.py --mairc "$stage/mairc" --restore-seats
             python -B -c 'import sys; from scripts.federation.test_process_canary import check_interruption; check_interruption(sys.argv[1])' "$stage/mairc"
@@ -113,19 +127,31 @@ jobs:
             scripts.federation.test_rollback_probe scripts.federation.test_cohort \
             scripts.federation.test_canary scripts.federation.test_retire_group \
             scripts.federation.test_process_canary scripts.federation.test_linux_supervisor \
-            scripts.federation.test_report_limits scripts.test_federation_limits
+            scripts.federation.test_report_limits scripts.test_federation_limits \
+            scripts.federation.test_directory_capacity scripts.federation.test_protected_pair_trial \
+            scripts.federation.test_protected_remote_clients scripts.test_measure_protected \
+            scripts.test_discovery_archive
+          python -I scripts/federation/protected_remote_clients.py \
+            --mairc "$GITHUB_WORKSPACE/target/debug/mairc" --transport https
 
   discovery:
-    name: Optional discovery and offline relay tests
+    name: Optional storage and offline discovery
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
-      - run: cargo clippy --locked --features discovery --bin mairc-discovery -- -D warnings
-      - run: cargo test --locked --features discovery --bin mairc-discovery
-      - run: cargo build --locked --features discovery --bin mairc-discovery
-      - run: python3 src/bin/discovery/process.py "$GITHUB_WORKSPACE/target/debug/mairc-discovery"
+      - run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo test --locked --all-features --lib --bin mairc-discovery
+      - name: Verify SQLCipher conversion, compatibility and encrypted delivery
+        run: |
+          stage="$GITHUB_WORKSPACE/target/debug"
+          cargo build --locked --bin mairc
+          cp "$stage/mairc" "$RUNNER_TEMP/ordinary-mairc"
+          cargo build --locked --all-features --bin mairc --bin mairc-discovery
+          python3 scripts/test_database_cipher.py "$stage/mairc" --plain "$RUNNER_TEMP/ordinary-mairc"
+          python3 scripts/test_protected.py "$stage/mairc" --encrypted
+          python3 src/bin/discovery/process.py "$stage/mairc-discovery"
 
   notices:
     name: Check dependencies and collect notices
@@ -307,6 +333,8 @@ jobs:
           npm --prefix sdk/typescript run build
           version=$(python -c "import json; print(json.load(open('plugin.json'))['version'])")
           python scripts/parity.py check --binary "$PWD/candidate/mairc" --version "$version" --out "$RUNNER_TEMP/check"
+          python scripts/verify-release.py "$PWD/candidate/mairc" "$version" --bundle --managed-clients
+          python scripts/test_protected_sdks.py "$PWD/candidate/mairc"
       - name: Pack and test installed SDKs
         run: |
           mkdir dist

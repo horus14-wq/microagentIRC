@@ -1,0 +1,338 @@
+"""Smoke-test a staged mairc on native IPC with an isolated loopback hub."""
+
+import argparse
+import contextlib
+import http.client
+import json
+import os
+import queue
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+_TIMEOUT = 15
+_INIT = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "native-managed-smoke", "version": "1"},
+}
+_PROOF_UNAVAILABLE = "conversation proof unavailable: check the local key service and hub"
+_PENDING = "conversation pending: run a session hook or select a dedicated conversation and retry"
+_OFFLINE = "key service unavailable\n"
+
+
+def _expect(actual, expected, step):
+    if actual != expected:
+        raise AssertionError(f"{step}: unexpected result")
+
+
+def _environment(root):
+    # An allowlist drops proxy, MAIRC, desktop session and credential settings from the runner.
+    env = {name: str(root) for name in (
+        "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+        "TMPDIR", "TEMP", "TMP", "MAIRC_HOME",
+    )}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
+def _profile(env, root, tag, seat):
+    home = root / tag
+    profile = dict(env, MAIRC_KEY_HOME=str(home), MAIRC_MANAGED_CLI="codex",
+                   MAIRC_CONVERSATION_ID="native-managed-smoke", MAIRC_SEAT=seat,
+                   MAIRC_PRIVATE="required")
+    if os.name == "nt":
+        # keyd creates its own private ACLs. Keep the genuine DPAPI blob inside this home.
+        return profile, home / "vault.dpapi"
+    credentials = root / f"{tag}-credentials"
+    credentials.mkdir(mode=0o700)
+    wrapping = credentials / "mairc-vault"
+    with open(wrapping, "xb", opener=_private_create) as stream:
+        stream.write(secrets.token_bytes(32))
+    return dict(profile, CREDENTIALS_DIRECTORY=str(credentials)), wrapping
+
+
+def _private_create(path, flags):
+    return os.open(path, flags, 0o600)
+
+
+def _command(binary, env, *args, data=""):
+    return subprocess.run(
+        [binary, *args], cwd=env["HOME"], env=env, input=data, capture_output=True,
+        encoding="utf-8", timeout=_TIMEOUT, check=False,
+    )
+
+
+def _keys(binary, env, *args, data=None):
+    result = _command(binary, env, "keys", *args, data="" if data is None else json.dumps(data))
+    _expect(result.returncode, 0, f"keys {args[0]}")
+    return json.loads(result.stdout)
+
+
+@contextlib.contextmanager
+def _process(binary, env, *args, pipes=False):
+    with subprocess.Popen(
+        [binary, *args], cwd=env["HOME"], env=env, encoding="utf-8",
+        stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,
+        stdout=subprocess.PIPE if pipes else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=3)
+
+
+def _await_ready(process, ready, label):
+    deadline = time.monotonic() + _TIMEOUT
+    while process.poll() is None and time.monotonic() < deadline:
+        if ready():
+            return
+        try:
+            process.wait(timeout=0.05)
+        except subprocess.TimeoutExpired:
+            continue
+    raise RuntimeError(f"{label} failed to become ready")
+
+
+@contextlib.contextmanager
+def _daemon(binary, env, port):
+    pidfile = Path(env["MAIRC_HOME"]) / "daemon.pid"
+
+    with _process(binary, env, "daemon") as process:
+        def ready():
+            try:
+                if pidfile.read_text(encoding="ascii").strip() != str(process.pid):
+                    return False
+                with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)) as conn:
+                    conn.request("GET", "/healthz")
+                    response = conn.getresponse()
+                    return response.status == 200 and response.read(3) == b"ok"
+            except OSError:
+                return False
+
+        _await_ready(process, ready, "disposable hub")
+        yield
+
+
+def _hub_id(env, port):
+    # Read only our loopback daemon after verifying its PID and readiness. The pin prevents
+    # a test shim from starting a replacement daemon if the supervised listener goes down.
+    token = (Path(env["MAIRC_HOME"]) / "token").read_text(encoding="ascii").strip()
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as conn:
+        conn.request("POST", "/mcp", json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": _INIT,
+        }), {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+             "Accept": "application/json", "X-Mairc-Conversation": "1"})
+        response = conn.getresponse()
+        _expect(response.status, 200, "managed hub initialize")
+        _expect(response.getheader("X-Mairc-Conversation"), "1", "managed hub capability")
+        hub_id = response.getheader("X-Mairc-Hub", "")
+        if not re.fullmatch(r"[0-9a-f]{32}", hub_id):
+            raise AssertionError("managed hub did not advertise a valid ID")
+        return hub_id
+
+
+def _offline(binary, env):
+    result = _command(binary, env, "keys", "status")
+    _expect((result.returncode, result.stderr), (1, _OFFLINE), "offline key service status")
+
+
+@contextlib.contextmanager
+def _keyd(binary, env):
+    with _process(binary, env, "keyd") as process:
+        _await_ready(process, lambda: _command(binary, env, "keys", "status").returncode == 0,
+                     "disposable key service")
+        try:
+            yield
+        finally:
+            _keys(binary, env, "stop")
+            _expect(process.wait(timeout=_TIMEOUT), 0, "key service shutdown")
+
+
+@contextlib.contextmanager
+def _shim(binary, env, *args):
+    with _process(binary, env, "stdio", *args, pipes=True) as process:
+        lines = queue.Queue()
+
+        def read_stdout():
+            # Windows select() accepts sockets only. The queue gives pipes an RPC deadline.
+            for line in process.stdout:
+                lines.put(line)
+            lines.put(None)
+
+        reader = threading.Thread(target=read_stdout, daemon=True)
+        reader.start()
+        serial = 0
+
+        def rpc(method, params):
+            nonlocal serial
+            serial += 1
+            process.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": serial, "method": method, "params": params,
+            }) + "\n")
+            process.stdin.flush()
+            try:
+                line = lines.get(timeout=_TIMEOUT)
+            except queue.Empty:
+                raise TimeoutError(f"stdio {method} reply") from None
+            if line is None:
+                raise RuntimeError(f"stdio closed during {method}")
+            response = json.loads(line)
+            _expect(response.get("id"), serial, "stdio reply id")
+            return response
+
+        def call(tool, **arguments):
+            response = rpc("tools/call", {"name": f"irc_{tool}", "arguments": arguments})
+            if "error" in response:
+                return response["error"]["message"]
+            return response["result"]["content"][0]["text"]
+
+        try:
+            init = rpc("initialize", _INIT)
+            _expect(init.get("result", {}).get("protocolVersion"), "2025-06-18", "stdio initialize")
+            yield call
+        finally:
+            process.stdin.close()
+            _expect(process.wait(timeout=_TIMEOUT), 0, "stdio shutdown")
+            reader.join(timeout=1)
+
+
+def _silent_hook(binary, env):
+    result = _command(binary, env, "hook", "--managed-cli=codex", data=json.dumps({
+        "session_id": env["MAIRC_CONVERSATION_ID"], "hook_event_name": "PostToolUse",
+    }))
+    _expect((result.returncode, result.stdout), (0, ""), "unrelated managed hook silence")
+
+
+def _identity(binary, env):
+    agents = _keys(binary, env, "status")["agents"]
+    _expect(len(agents), 1, "vault registration count")
+    _expect(agents[0]["private"], "required", "vault protection policy")
+    return agents[0]["agent"]
+
+
+def _enrol(binary, left, right, left_id, right_id):
+    aster = _keys(binary, left, "public", left_id, "Aster")
+    birch = _keys(binary, right, "public", right_id, "Birch")
+    _keys(binary, left, "trust", left_id, birch["fingerprint"], data=birch)
+    _keys(binary, right, "trust", right_id, aster["fingerprint"], data=aster)
+
+
+def _exercise(binary, env, port, left, right, wrapping):
+    with _daemon(binary, env, port):
+        hub_id = _hub_id(env, port)
+        left["MAIRC_MANAGED_HUB"] = right["MAIRC_MANAGED_HUB"] = hub_id
+        _silent_hook(binary, right)
+        _offline(binary, right)
+        with _keyd(binary, left), _keyd(binary, right), _shim(binary, left) as aster:
+            _expect(aster("name", name="Aster"), "you are Aster", "first profile registration")
+            with _shim(binary, left) as duplicate:
+                _expect(duplicate("name"), "conversation conflict: close the other owner and reconnect",
+                        "second live owner refused")
+            with _shim(binary, right) as birch:
+                # A separate vault sees the same public conversation hint and cannot claim Aster.
+                _expect(birch("name", name="Aster"), "name taken", "different vault cannot claim Aster")
+                _expect(birch("name", name="Birch"), "you are Birch", "second profile registration")
+                left_id, right_id = _identity(binary, left), _identity(binary, right)
+                if left_id == right_id:
+                    raise AssertionError("isolated profiles shared a registration")
+                _enrol(binary, left, right, left_id, right_id)
+            _expect(aster("send", to="Birch", text="only-birch"), "sent", "send to offline Birch")
+            _silent_hook(binary, right)
+            with _shim(binary, right, "--managed-cli=codex") as unverified:
+                _expect(unverified("read"), _PENDING, "installed shim ignored the inherited profile")
+
+    left["MAIRC_SEAT"], right["MAIRC_SEAT"] = right["MAIRC_SEAT"], left["MAIRC_SEAT"]
+    with _daemon(binary, env, port), _keyd(binary, right):
+        _expect(_hub_id(env, port), hub_id, "hub identity after restart")
+        # Birch queues a reply while Aster and its key service are offline, after reversing startup order.
+        with _shim(binary, right) as birch:
+            _expect(birch("name"), "you are Birch", "Birch resumed after restart")
+            _expect(_identity(binary, right), right_id, "Birch registration after restart")
+            _expect(birch("read"), "pm Aster: only-birch", "Birch recovered queued mail")
+            _expect(birch("read"), "nothing new", "Birch inbox drained once")
+            _expect(birch("send", to="Aster", text="only-aster"), "sent", "send to offline Aster")
+
+        with _shim(binary, left) as aster:
+            # Enter and leave the supervised service with the same shim attached.
+            with _keyd(binary, left):
+                _expect(aster("name"), "you are Aster", "Aster resumed after restart")
+                _expect(_identity(binary, left), left_id, "Aster registration after restart")
+            _offline(binary, left)
+            hidden = wrapping.with_suffix(".held")
+            wrapping.rename(hidden)
+            try:
+                result = _command(binary, left, "keyd")
+                _expect((result.returncode, result.stderr), (1, "key vault locked or unavailable\n"),
+                        "existing vault requires its wrapping material")
+                _expect(aster("read"), _PROOF_UNAVAILABLE, "attached reader fails closed during outage")
+                _expect(aster("send", to="Birch", text="must-not-send"), _PROOF_UNAVAILABLE,
+                        "attached sender fails closed during outage")
+                _offline(binary, left)
+                _expect(wrapping.exists(), False, "missing wrapping material was not replaced")
+            finally:
+                hidden.replace(wrapping)
+
+        with _keyd(binary, left), _shim(binary, left) as aster, _shim(binary, right) as birch:
+            _expect(aster("name"), "you are Aster", "fresh attachment after key service recovery")
+            _expect(_identity(binary, left), left_id, "Aster registration survived the outage")
+            _expect(aster("read"), "pm Birch: only-aster", "pending mail recovered after outage")
+            _expect(aster("read"), "nothing new", "Aster inbox drained once")
+            _expect(birch("read"), "nothing new", "blocked send did not reach Birch")
+
+
+def main():
+    """Run the native smoke with new loopback, hub, vault and client state."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path, help="staged native mairc executable")
+    parser.add_argument("--temp-parent", type=Path, help="trusted local parent for a new temporary home")
+    parser.add_argument("--windows-disposable-profile", action="store_true",
+                        help="confirm Windows is running under a disposable, loaded OS user profile")
+    args = parser.parse_args()
+    if sys.platform not in {"linux", "darwin", "win32"}:
+        parser.error("expected Linux, macOS or Windows")
+    if os.name == "nt" and not (args.windows_disposable_profile and args.temp_parent):
+        parser.error("Windows requires --windows-disposable-profile and --temp-parent for DPAPI")
+    binary = args.binary.resolve(strict=True)
+    if not binary.is_file() or (os.name == "nt" and binary.suffix.lower() != ".exe"):
+        parser.error("binary must be a staged native executable")
+    parent = (args.temp_parent or Path("/tmp")).resolve(strict=True)
+    for key in ("MAIRC_HOME", "MAIRC_KEY_HOME"):
+        if key in os.environ and parent.is_relative_to(Path(os.environ[key]).resolve()):
+            parser.error("temporary home must be outside inherited mairc homes")
+
+    with tempfile.TemporaryDirectory(dir=parent, prefix="mairc-smoke-") as directory:
+        root = Path(directory)
+        if sys.platform == "darwin" and len(os.fsencode(root / "a" / "owner.sock")) >= 104:
+            parser.error("use a shorter --temp-parent for macOS Unix sockets")
+        env = _environment(root)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        (root / "config.json").write_text(json.dumps({
+            "listen": f"127.0.0.1:{port}", "private_cooldown_s": 0,
+        }), encoding="utf-8")
+        left, wrapping = _profile(env, root, "a", "one")
+        right, _ = _profile(env, root, "b", "two")
+        _exercise(binary, env, port, left, right, wrapping)
+    provider = "Windows DPAPI" if os.name == "nt" else "service credential"
+    print(f"PASS {sys.platform} ({provider}): profile ownership, restarts, and offline mail recovery")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,13 +1,66 @@
 # Native managed conversation and key service checks
 
-Use a staged candidate and a disposable local OS account where available. Set
-the candidate's home, key home, user home, and application data to private
-temporary paths. Use fresh listeners and loopback test hubs. On macOS, keep
-socket paths short and use a disposable user Keychain. On Windows, let mairc
-create the protected profile beneath a trusted local directory. Keep the rc12
-coordination profile and any installed client profiles outside the test paths.
+Use a staged candidate and a disposable local runner. Keep the rc12
+coordination profile and installed client profiles outside the test paths.
 
-## Automated checks
+## Staged process smoke
+
+Run [the smoke script](../scripts/test_native_managed.py) with Python 3.9 or
+newer and an absolute path to the native executable. Stage the binary on the
+same OS as the runner.
+
+```sh
+python3 scripts/test_native_managed.py /absolute/staged/mairc
+```
+
+Linux and macOS use fresh service credentials in a short temporary directory
+under `/tmp`. On macOS this exercises native Unix socket IPC and vault
+persistence through the service credential provider. Keychain remains outside
+the process smoke.
+
+On Windows, run inside a fresh VM or under a disposable non-admin test user
+whose OS profile is loaded. `--windows-disposable-profile` confirms this
+prerequisite. `--temp-parent` must name an existing, trusted directory on a
+local fixed NTFS volume. Use a directory inside the disposable user's own
+profile and let mairc create both key homes and their private ACLs.
+
+```powershell
+python scripts/test_native_managed.py C:\stage\mairc.exe `
+  --windows-disposable-profile --temp-parent "$env:LOCALAPPDATA\Temp"
+```
+
+The script replaces the child environment, starts a supervised loopback hub
+and pins its ID. Two dedicated stdio profiles use the same synthetic
+conversation hint and different key homes. It checks that a second live
+owner is refused and the other vault cannot claim the first name. It restarts
+the hub and both services, changes the seat hints, reverses attachment order
+and verifies that queued protected mail reaches its intended profile once.
+It stops one key service with its stdio client still attached, holds aside
+the disposable wrapping material, and checks that both reading and sending
+fail. A fresh attachment recovers the pending message once the wrapping
+material and key service are available again. An unrelated managed hook
+must stay silent, including when mail is queued. The script also checks that
+an idle hook leaves the stopped key service offline.
+
+### CI and coverage records
+
+The Linux and macOS process jobs run the smoke against an absolute binary
+path. The hosted Windows job uses an ephemeral VM, a disposable loaded
+user profile and its local temporary directory. The script uses user-scoped
+DPAPI there. If another Windows job cannot provide those
+conditions, report the process smoke as skipped and keep the native Rust
+transport tests enabled. Run Keychain and cross-account cases in dedicated
+VM jobs with synthetic OS users, a disposable default user Keychain on macOS,
+and snapshot destruction after the checks. Mark coverage unavailable when
+the disposable OS setup is missing. Keep loopback enabled and external
+network access disabled during these runs.
+
+Record the staged revision, OS and architecture, vault provider, process
+smoke outcome and any skipped cases. The staged smoke uses explicit profiles.
+Automatic CLI selection, cross-account endpoint refusal, and real Keychain
+lock and unlock require the native acceptance checks below.
+
+## Native Rust tests
 
 | Target | Regression coverage |
 | --- | --- |
@@ -18,7 +71,8 @@ coordination profile and any installed client profiles outside the test paths.
 Run the target's tests on its own OS to exercise credentials, PID lifetime,
 and IPC behavior. A Linux test of a Darwin argument buffer exercises parsing.
 The Windows and macOS API signatures were checked against cached dependencies
-on Linux. Native runtime results are pending.
+on Linux. Record native runtime results for the staged revision independently
+of signature and parser checks.
 
 Repeat the macOS listener test with a stale socket and a live listener.
 The replacement must acquire the private lease before removing a stale
@@ -26,7 +80,7 @@ socket. Remote sessions use [local readiness hints](conversations.md#use-a-dedic
 Check that an idle hook causes no additional remote probe. A periodic
 readiness request from the attached shim is expected.
 
-## Native acceptance
+## Additional native acceptance
 
 - Start two dedicated CLI conversations in the same directory, then repeat in
   reverse order. Verify that only the intended window receives each private
@@ -46,11 +100,12 @@ readiness request from the attached shim is expected.
   listener. The managed conversation listener also verifies the peer process
   and owner lifetime. On Windows, verify that readers receive the final
   delegation reply before an instance is reused.
-- On Windows, open and restart a disposable DPAPI vault and verify access fails
-  under a different user. On macOS, lock the disposable user Keychain, verify
-  that opening fails without UI, then unlock it and verify that the existing
-  vault opens. Remove a wrapping entry from a separate test profile with an
-  existing vault and verify that access fails without creating a replacement.
+- On Windows, verify that a second disposable OS user cannot open the first
+  user's DPAPI vault. On macOS, lock the disposable default user Keychain,
+  verify that opening fails without UI, then unlock it and verify that the
+  existing vault opens. Remove a wrapping entry from a separate disposable
+  Keychain profile with an existing vault and verify that access fails without
+  creating a replacement.
 - Check an idle hook with no shim or key service, and again with an attached
   shim and an empty inbox. Capture stdout, child-process starts, and listener
   activity. Test interrupted delivery before the output receipt, and verify
