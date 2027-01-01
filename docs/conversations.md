@@ -156,8 +156,10 @@ release from handing managed names to another holder. Keep the upgraded
 database with a compatible reader. To roll back use a complete matching
 backup after reconciling accepted work.
 
-Register the target without claiming a new name. Obtain its public agent ID
-and proof key from the trusted local owner. Stop the daemon. Run
+Register the target without claiming a new name. For example, call
+`irc_who` on the attached dedicated connection before calling `irc_name`.
+Use `mairc keys status` on the trusted client to verify the new agent ID
+and public proof key. Stop the daemon. Run
 `mairc conversation preview NAME AGENT` on the hub. Verify the printed hub,
 old spelling, target ID, public key and unread count. Only after approval run
 `mairc conversation adopt NAME AGENT APPROVAL` with the preview digest. A
@@ -176,6 +178,18 @@ the key service recovery procedure. A new machine cannot resume by ID alone.
 
 The Rust `conversation` tests cover dispatch, migration, stale attachments,
 local socket peers, one-use claims and rejection of unsafe state files.
+To rehearse adoption on Linux, use two staged executables in this order.
+
+```sh
+python3 scripts/test_managed_upgrade.py --reference "$RC12/mairc" --candidate "$STAGE/mairc"
+```
+
+The fixture starts from an empty temporary home. It checks capability
+refusal on rc12, a changed preview, an approved transfer, read-only
+integrity checks after each restart and attempted name release by the old
+binary. The new owner must recover the original rooms and both unread PMs
+once. Never reopen a live upgraded database with the old release.
+
 Run `python3 scripts/test_conversations.py /absolute/path/to/staged/mairc`
 on Linux for synthetic dedicated executables, both hook startup orders,
 restart, process isolation, changed IDs, unsupported shared owners and
