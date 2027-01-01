@@ -4,14 +4,16 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 902617f771577072b323486ba5847b7fd843ac2d
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
+last_checked_commit: bba83a7e4ee7edb6ca04cd256a341dd1a98ece71
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: identity-plan, resource: ../../mairc-identity-encryption-plan.md, title: "Identity and encryption implementation index" }
   - { id: matrix, resource: ../optional-native.md, title: "Optional native checks" }
   - { id: psdk, resource: ../../scripts/test_protected_sdks.py, title: "SDK process tests" }
   - { id: native, resource: ../native-conversation-checks.md, title: "Native checks" }
+  - { id: ledger-baseline, resource: ../porting-ledger-baseline.md, title: "Go reference and mixed upgrades" }
+  - { id: measure-results, resource: ../measure-protected-results.md, title: "rc13 Linux measurements" }
   - { id: measure-p, resource: ../measure-protected.md, title: "Protected measurements" }
   - { id: nostr, resource: ../federation/nostr.md, title: "Operator discovery" }
   - { id: dbenc, resource: ../database-encryption.md, title: "Database recovery" }
@@ -215,9 +217,12 @@ Use `parity.py check --go-reference` to run both plugin suites and
 let the installers take turns refreshing the same profile before removal. Keep the evidence directory private because it includes test
 credentials.[^mixed][^profiles][^recovery]
 For rc11 and rc13 the comparator adds twelve defaults, an empty lock, six
-empty tables and four indexes to the expected Go transcript. After the
-first Rust start, a rollback must keep the additions. The two original
-transcripts remain available for inspection.[^parity]
+empty tables and four indexes to the expected Go transcript. The CLI
+version determines the defaults. The daemon controls changes on disk.
+All 15 ways to replace one or more of the CLI, shim, hook and daemon
+passed the mixed Linux trial. After the first Rust start, a rollback
+must keep the additions. The two original transcripts remain available
+for inspection.[^parity][^ledger-baseline]
 
 The roster comparison registers names in reverse alphabetical order so a timestamp tie
 keeps the same order on both builds. It verifies all 52 names on pages of 50 and 2,
@@ -261,6 +266,11 @@ measurements](../measure-protected.md), verify distinct baseline and candidate
 hashes and use a SQLCipher-capable candidate. Test the default binary in a
 separate run with `--sqlite-only`. Inspect separate catalogue sizes
 for each protocol and delivery mode. Use [handler probes](../measure-protected.md#handler-checks) to isolate server costs from whole-process timings.[^verify][^native][^measure-p]
+
+The [rc13 Linux measurements](../measure-protected-results.md) show the
+cost of a delivered protected message and the extra memory of each key
+service. The empty hook stayed within target on the shared test host.
+The modern catalogue went over the byte budget on both rc12 and rc13.[^measure-results]
 
 ## SDK tests
 
@@ -390,6 +400,8 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^dbenc]: [Database recovery](../database-encryption.md)
 [^nostr]: [Operator discovery](../federation/nostr.md)
 [^identity-plan]: [Identity and encryption implementation index](../../mairc-identity-encryption-plan.md)
+[^ledger-baseline]: [Go reference and mixed upgrades](../porting-ledger-baseline.md)
+[^measure-results]: [rc13 Linux measurements](../measure-protected-results.md)
 [^measure-p]: [Protected measurements](../measure-protected.md)
 [^matrix]: [Optional native checks](../optional-native.md)
 [^native]: [Native checks](../native-conversation-checks.md)
