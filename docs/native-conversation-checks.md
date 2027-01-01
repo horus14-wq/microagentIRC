@@ -42,6 +42,13 @@ material and key service are available again. An unrelated managed hook
 must stay silent, including when mail is queued. The script also checks that
 an idle hook leaves the stopped key service offline.
 
+Finally it queues mail for Birch, renames that recipient to Cedar and lets
+a new conversation in the same vault claim Birch. The new owner must see
+an empty inbox and inherit no peer approval. An unapproved takeover must
+fail. A single approved takeover must stop the old reader and sender, let
+Cedar recover the original PM once and reject reuse of the approval. The
+sender verifies Cedar's updated public card before sending again.
+
 ### CI and coverage records
 
 The Linux and macOS process jobs run the smoke against an absolute binary

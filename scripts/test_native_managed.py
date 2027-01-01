@@ -25,6 +25,8 @@ _INIT = {
 _PROOF_UNAVAILABLE = "conversation proof unavailable: check the local key service and hub"
 _PENDING = "conversation pending: run a session hook or select a dedicated conversation and retry"
 _OFFLINE = "key service unavailable\n"
+_CONFLICT = "conversation conflict: close the other owner and reconnect"
+_UNAVAILABLE = "protected delivery unavailable: check attachment, key service and peer pins"
 
 
 def _expect(actual, expected, step):
@@ -244,6 +246,45 @@ def _missing_file(wrapping):
         hidden.replace(wrapping)
 
 
+def _change_owner(binary, left, right, left_id, right_id, aster, birch):
+    """Exercise name reuse and one-use takeover with a protected PM still queued."""
+    _expect(aster("send", to="Birch", text="before-rename"), "sent", "queue before rename")
+    _expect(birch("name", name="Cedar"), "you are Cedar", "rename protected recipient")
+    _expect(_identity(binary, right), right_id, "rename preserved recipient identity")
+
+    # The new conversation uses the same OS user, vault and old spelling.
+    fresh = dict(right, MAIRC_CONVERSATION_ID="native-new-chat")
+    with _shim(binary, fresh) as other:
+        _expect(other("name", name="Birch"), "you are Birch", "fresh registration reused name")
+        _expect(other("read"), "nothing new", "fresh owner cannot read previous mail")
+        _expect(aster("send", to="Birch", text="old-pin"), _UNAVAILABLE,
+                "reused name does not inherit peer verification")
+        _expect(other("read"), "nothing new", "unverified send delivered nothing")
+
+    # Only an approved owner may replace a live attachment. The old connection must
+    # lose both send and read access before the replacement recovers the queued PM.
+    takeover = dict(right, MAIRC_TAKEOVER="1")
+    with _shim(binary, takeover) as refused:
+        _expect(refused("name"), _PROOF_UNAVAILABLE, "takeover without owner approval")
+    _keys(binary, right, "takeover", right_id)
+    with _shim(binary, takeover) as successor:
+        _expect(successor("name"), "you are Cedar", "approved takeover")
+        _expect(birch("read"), _CONFLICT, "old reader fenced")
+        _expect(birch("send", to="Aster", text="stale"), _CONFLICT, "old sender fenced")
+        _expect(successor("read"), "pm Aster: before-rename", "mail retained after rename")
+        _expect(successor("read"), "nothing new", "recovered mail drained once")
+        _expect(aster("read"), "nothing new", "stale sender delivered nothing")
+        _expect(aster("send", to="Cedar", text="before-pin"), _UNAVAILABLE,
+                "new spelling needs a new verified card")
+        cedar = _keys(binary, right, "public", right_id, "Cedar")
+        _keys(binary, left, "trust", left_id, cedar["fingerprint"], data=cedar)
+        _expect(aster("send", to="Cedar", text="verified"), "sent", "accept updated card")
+        _expect(successor("read"), "pm Aster: verified", "new PM after verification")
+        _expect(successor("read"), "nothing new", "no other PM after verification")
+        with _shim(binary, takeover) as replay:
+            _expect(replay("name"), _PROOF_UNAVAILABLE, "takeover approval already spent")
+
+
 def _exercise(binary, env, port, left, right, outage):
     with _daemon(binary, env, port):
         hub_id = _hub_id(env, port)
@@ -253,8 +294,7 @@ def _exercise(binary, env, port, left, right, outage):
         with _keyd(binary, left), _keyd(binary, right), _shim(binary, left) as aster:
             _expect(aster("name", name="Aster"), "you are Aster", "first profile registration")
             with _shim(binary, left) as duplicate:
-                _expect(duplicate("name"), "conversation conflict: close the other owner and reconnect",
-                        "second live owner refused")
+                _expect(duplicate("name"), _CONFLICT, "second live owner refused")
             with _shim(binary, right) as birch:
                 # A separate vault sees the same public conversation hint and cannot claim Aster.
                 _expect(birch("name", name="Aster"), "name taken", "different vault cannot claim Aster")
@@ -300,6 +340,7 @@ def _exercise(binary, env, port, left, right, outage):
             _expect(aster("read"), "pm Birch: only-aster", "pending mail recovered after outage")
             _expect(aster("read"), "nothing new", "Aster inbox drained once")
             _expect(birch("read"), "nothing new", "blocked send did not reach Birch")
+            _change_owner(binary, left, right, left_id, right_id, aster, birch)
 
 
 def main():
@@ -337,7 +378,7 @@ def main():
         right, _ = _profile(env, root, "b", "two")
         _exercise(binary, env, port, left, right, _missing_file(wrapping))
     provider = "Windows DPAPI" if os.name == "nt" else "service credential"
-    print(f"PASS {sys.platform} ({provider}): profile ownership, restarts, and offline mail recovery")
+    print(f"PASS {sys.platform} ({provider}): ownership, recovery, name reuse and takeover")
 
 
 if __name__ == "__main__":

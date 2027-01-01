@@ -22,7 +22,8 @@ needs a Windows Perl executable for that build and a fixed local NTFS profile
 temp directory whose ACLs satisfy the native credential check.
 
 - **Managed conversations.** Each default executable must recover a queued
-  protected PM once after a key service outage. Linux uses service credentials,
+  protected PM once after a key service outage and preserve ownership
+  through rename, reuse and takeover. Linux uses service credentials,
   Windows uses DPAPI and macOS uses two disposable user Keychains. The
   [Keychain trial](native-conversation-checks.md#hosted-macos-keychain-trial)
   temporarily selects a fresh default on the job VM. Run it only there.
