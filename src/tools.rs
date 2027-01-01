@@ -524,18 +524,21 @@ fn outcome_fields(outcome: &str) -> BTreeMap<String, Value> {
     BTreeMap::from([("outcome".into(), Value::String(outcome.into()))])
 }
 
+/// Decode the room window before either ordinary or protected delivery can
+/// move a cursor or reserve private mail. Null fields use the defaults.
+pub(crate) fn read_window(object: &Map<String, Value>) -> Option<(i64, i64)> {
+    let n = optional_i64(object, "n")?.unwrap_or(0);
+    let skip = optional_i64(object, "skip")?.unwrap_or(0).max(0);
+    Some((n, skip))
+}
+
 fn irc_read(backend: &mut dyn Backend, sess: &mut Session, args: &[u8]) -> ToolResult {
     let Some(object) = parse_object(args) else {
         return fail(BAD_ARGUMENTS);
     };
-    let Some(n) = optional_i64(&object, "n") else {
+    let Some((n, skip)) = read_window(&object) else {
         return fail(BAD_ARGUMENTS);
     };
-    let Some(skip) = optional_i64(&object, "skip") else {
-        return fail(BAD_ARGUMENTS);
-    };
-    let n = n.unwrap_or(0);
-    let skip = skip.unwrap_or(0).max(0);
     let msgs = match backend.read(&sess.name, n, skip) {
         Ok(msgs) => msgs,
         Err(err) => return fail(&err),

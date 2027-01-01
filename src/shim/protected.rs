@@ -385,19 +385,24 @@ impl<W: AsyncWrite + Send + Unpin + 'static> Shim<W> {
                 })
             }
             "irc_read" => {
-                let request = json!({"action":"read","n":args["n"].as_i64().unwrap_or(0),"skip":args["skip"].as_i64().unwrap_or(0),"ordinary":ordinary_requested()});
-                receive(route, credential.clone(), request)
-                    .await
-                    .map(|value| {
-                        let text = if value.lines.is_empty() {
-                            "nothing new".to_owned()
-                        } else {
-                            value.lines.join("\n")
-                        };
-                        let fields = json!({"lines":value.lines});
-                        delivery = Some(value);
-                        (text, fields)
-                    })
+                if let Some((n, skip)) = read_window(&args) {
+                    let request =
+                        json!({"action":"read","n":n,"skip":skip,"ordinary":ordinary_requested()});
+                    receive(route, credential.clone(), request)
+                        .await
+                        .map(|value| {
+                            let text = if value.lines.is_empty() {
+                                "nothing new".to_owned()
+                            } else {
+                                value.lines.join("\n")
+                            };
+                            let fields = json!({"lines":value.lines});
+                            delivery = Some(value);
+                            (text, fields)
+                        })
+                } else {
+                    Err(tools::BAD_ARGUMENTS)
+                }
             }
             _ => Err(UNSUPPORTED),
         };
@@ -427,9 +432,34 @@ impl<W: AsyncWrite + Send + Unpin + 'static> Shim<W> {
     }
 }
 
+fn read_window(args: &Value) -> Option<(i64, i64)> {
+    if args.is_null() {
+        return Some((0, 0));
+    }
+    tools::read_window(args.as_object()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_read_cannot_reserve_private_mail() {
+        for args in [
+            serde_json::json!([]),
+            serde_json::json!({"n": "2"}),
+            serde_json::json!({"skip": false}),
+            serde_json::json!({"N": 1.5}),
+            serde_json::json!({"skip": u64::MAX}),
+        ] {
+            assert!(super::read_window(&args).is_none());
+        }
+        assert_eq!(super::read_window(&serde_json::json!(null)), Some((0, 0)));
+        assert_eq!(
+            super::read_window(&serde_json::json!({"n": 4, "skip": -3})),
+            Some((4, 0))
+        );
+    }
 
     #[test]
     fn a_hub_line_cannot_impersonate_a_verified_private_sender() {

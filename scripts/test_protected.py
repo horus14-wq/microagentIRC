@@ -200,6 +200,8 @@ def _exercise(binary, env, clients, encrypted, lifecycle):
         _policy(binary, env, alice)
     with _daemon(binary, env), _shim(binary, alice) as a, _shim(binary, bob) as b:
         assert b("name") == "you are Brook"
+        assert b("read", n="invalid") == "bad arguments"
+        assert b("read", skip=1.5) == "bad arguments"
         assert b("read") == "pm Ember: " + marker
         assert b("read") == "nothing new"
         assert a("name") == "you are Ember"
