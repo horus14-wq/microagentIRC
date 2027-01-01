@@ -1,8 +1,24 @@
 # Conversation identity, encryption and hub discovery for mairc
 
-**Design proposal · 1 January 2027 · baseline `fec7012` (Rust rc12)**
+**Approved design and implementation index · 1 January 2027 · baseline `fec7012` (Rust rc12)**
 
-This is a plan for future work. The current [scope](plan.md#1-scope) excludes message encryption, a public DHT and automatic peer discovery. The first change for each approved feature would update that scope, the [protocol](docs/protocol.md), affected vectors and security documentation together. The proposed Nostr directory is opt-in and operator-driven. The DHT stays private. This document makes no change to the current contract.
+The scenarios below describe the goals set against rc12. Use the [current scope](plan.md#1-scope), [protocol](docs/protocol.md) and [vectors](testdata/vectors/) for the implemented contract. The candidate keeps the rc12 defaults. Each operator chooses which features to try. The private directory never publishes to Nostr.
+
+## What is available in the candidate
+
+The tracker groups these changes under `mairc-v3kb`. The numbers in this table are its child issues. A successful process test only establishes the paths and platforms it exercises.
+
+| Work | Issues | Where to start | Boundary |
+| --- | --- | --- | --- |
+| Baseline and adoption | .1, .2 | [rc12 fixture](scripts/test_conversation_baseline.py), [upgrade rehearsal](scripts/test_managed_upgrade.py) | Keep the original home and working executable for rollback. Name reuse confers no mailbox access. |
+| Conversations and clients | .2, .3 | [Setup and recovery](docs/conversations.md), [nine-client matrix](docs/compat.md#managed-conversation-mode), [native tests](docs/native-conversation-checks.md) | Use a dedicated connection. An ambiguous owner stays pending. Shared workers need an independently verified route before automatic selection. |
+| Key service and protected PMs | .4, .6 | [Service setup](docs/linux-key-service.md), [pinning, delivery and key recovery](docs/protected-mail.md) | Unrestricted processes under one account share local authority. Peers verify keys independently. Ordinary chat stays visible to the hub. |
+| Database | .5 | [Conversion, rotation and recovery](docs/database-encryption.md) | Optional SQLCipher build and independent credentials. Decrypting a database does not open protected PMs. |
+| Federation | .7 | [Remote clients](docs/federation/protected-remote-clients.md), [DM/2](docs/federation/protected-dm.md), [two-host trial](docs/federation/protected-pair-trial.md) | Each protected paired send targets one verified recipient. Both operators must opt in. |
+| Recipient sets and workflows | .8 | [Protected reviews and notices](docs/protected-workflows.md) | Local recipient sets and same-hub workflows. Private rooms remain at the [design evaluation](docs/protected-workflows.md#separate-evaluation-of-private-rooms) stage. |
+| Private directory | .9, .10 | [Versions and membership](docs/federation/private-directory.md), [capacity checks](docs/federation/directory-capacity.md) | Existing groups keep v1. The bounded v2 trial needs a new group and explicit agreement. |
+| Public listings | .11 | [Nostr operator guide](docs/federation/nostr.md) | Separate helper, provisional kind, independent browse and publication consent. A listing grants no access. |
+| Verification | .12 | [Native matrix](docs/optional-native.md), [matched workloads](docs/measure-protected.md) | Check target-specific evidence and rehearse restore before enabling a mode. |
 
 ## What the user should experience
 
@@ -164,7 +180,7 @@ Private rooms require a separate design decision on topics, mentions, urgency, h
 
 ## Delivery and release checks
 
-Use these work packages as a future breakdown. They have no active claims or ticket numbers.
+The original work packages below define acceptance. The [implementation index](#what-is-available-in-the-candidate) maps them to the tracker and records support limits.
 
 | Work package | Main surfaces | Finish when |
 | --- | --- | --- |

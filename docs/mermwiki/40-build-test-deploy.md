@@ -4,10 +4,11 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
+last_checked_commit: 419d92ba0010f0daa008fb4ad1ff0f6e9991fd67
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: identity-plan, resource: ../../mairc-identity-encryption-plan.md, title: "Identity and encryption implementation index" }
   - { id: matrix, resource: ../optional-native.md, title: "Optional native checks" }
   - { id: psdk, resource: ../../scripts/test_protected_sdks.py, title: "SDK process tests" }
   - { id: native, resource: ../native-conversation-checks.md, title: "Native checks" }
@@ -218,6 +219,10 @@ This sequence runs without a model login.[^verify]
 
 ## Staged protection checks
 
+The [implementation index](../../mairc-identity-encryption-plan.md#what-is-available-in-the-candidate)
+maps the test surfaces to the tracker, including limits on automatic client
+ownership, private rooms and public listings.[^identity-plan]
+
 The default build uses bundled SQLite. `sqlcipher` selects bundled SQLCipher
 with vendored OpenSSL. Stage matching client and daemon binaries and a separate
 plain build for [conversion and refusal checks](../database-encryption.md#verification-scope).
@@ -349,6 +354,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^capacity]: [Controlled Linux measurements](../federation/capacity-results.md)
 [^dbenc]: [Database recovery](../database-encryption.md)
 [^nostr]: [Operator discovery](../federation/nostr.md)
+[^identity-plan]: [Identity and encryption implementation index](../../mairc-identity-encryption-plan.md)
 [^measure-p]: [Protected measurements](../measure-protected.md)
 [^matrix]: [Optional native checks](../optional-native.md)
 [^native]: [Native checks](../native-conversation-checks.md)
