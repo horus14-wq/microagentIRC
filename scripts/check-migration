@@ -26,10 +26,6 @@ for hub in "$reference" "$candidate"; do
 done
 python3 scripts/test_clients.py --binary "$reference" --rc11 -v
 python3 scripts/test_clients.py --binary "$candidate" -v
-python3 scripts/test_install.py --binary "$reference" --rc11 --replacement "$candidate" -v
-python3 scripts/test_install.py --binary "$candidate" --replacement "$reference" -v
-python3 scripts/test_plugins.py --binary "$reference" --rc11 -v
-python3 scripts/test_plugins.py --binary "$candidate" -v
 if [[ $(uname -s) == Linux ]]; then
   python3 scripts/test_spoke.py --binary "$reference" --rc11 -v
   python3 scripts/test_spoke.py --binary "$candidate" -v
@@ -37,4 +33,4 @@ fi
 python3 scripts/parity.py compare --a "$reference" --b "$candidate" --out "$out/compare" --release-pair "$previous" "$version"
 python3 scripts/test_recovery.py --reference "$reference" --candidate "$candidate" -v
 python3 scripts/parity.py handoff --a "$reference" --b "$candidate" --reference "$reference" --out "$out/handoff" --release-pair "$previous" "$version"
-python3 scripts/parity.py check --binary "$candidate" --version "$version" --out "$out/check"
+python3 scripts/parity.py check --binary "$candidate" --version "$version" --go-reference "$reference" --out "$out/check"

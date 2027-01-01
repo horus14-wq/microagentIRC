@@ -20,7 +20,8 @@ Subcommands:
             with --reference, against reference binaries
   ledger    regenerate docs/porting-ledger.md from the frozen source inventory,
             verify freshness with --verify, or set one case's status with `set`
-  check     run scripts/eval-skill.py, scripts/verify-release.py and both SDK
+  check     optionally run mixed Go installer and plugin suites, then run
+            scripts/eval-skill.py, scripts/verify-release.py and both SDK
             end-to-end suites with MAIRC_BIN=<binary>, and verify the daemon
             tests actually ran rather than skipped
 """
@@ -1597,6 +1598,26 @@ def check_suites(args, work):
     env["MAIRC_BIN"] = binary
     results = []
 
+    if args.go_reference:
+        if os.name == "nt":
+            raise SystemExit("--go-reference requires the POSIX installer and plugin fixtures")
+        reference = check_binary(args.go_reference, "--go-reference")
+        version = subprocess.check_output([reference, "version"], cwd=work, env=env, timeout=10, text=True)
+        if version.strip() != "0.1.0-rc11":
+            raise SystemExit("--go-reference must be the archived rc11 executable")
+        # Both installation orders need their own pristine home. The inner
+        # suites create one per case under this already isolated parent.
+        for label, first, second, flags in (
+            ("upgrade", reference, binary, ["--rc11"]),
+            ("rollback", binary, reference, []),
+        ):
+            for suite in ("install", "plugins"):
+                script = REPO / "scripts" / f"test_{suite}.py"
+                args_for_suite = ["--replacement", second] if suite == "install" else []
+                results.append(run_logged(
+                    [sys.executable, str(script), "--binary", first, *flags, *args_for_suite, "-v"],
+                    REPO, env, out, f"{suite}-{label}"))
+
     results.append(run_logged(
         [sys.executable, str(REPO / "scripts" / "eval-skill.py"), "--binary", binary],
         REPO, env, out, "eval-skill"))
@@ -1697,6 +1718,7 @@ def main():
     p = sub.add_parser("check", help="run eval-skill, verify-release and both SDK e2e suites")
     p.add_argument("--binary", required=True, help="mairc executable under test (absolute path)")
     p.add_argument("--version", help="expected `mairc version` output for verify-release.py")
+    p.add_argument("--go-reference", help="also test both POSIX installer orders and plugins with Go rc11")
     p.add_argument("--out", required=True, help="evidence directory")
     p.set_defaults(fn=cmd_check)
 

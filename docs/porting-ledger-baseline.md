@@ -35,6 +35,12 @@ cargo build --locked --release --bin mairc
 scripts/check-migration "$scratch/mairc" "$PWD/target/release/mairc" "$scratch/evidence"
 ```
 
+The runner uses `parity.py check --go-reference` for both installation
+orders and the plugin suites. Run it on a POSIX host with the matching
+archived executable. The parent process redirects HOME, USERPROFILE,
+application data, the daemon home and temporary files. Each installer test
+then creates a private home under that temporary directory.
+
 The runner verifies the reference version and the current manifest, then runs
 the process cases for each client and hub pairing. It checks CLI and discovery
 versions against the chosen binaries. The comparison permits the two declared
