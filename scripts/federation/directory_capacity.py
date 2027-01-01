@@ -174,6 +174,21 @@ async def isolated_v1_copies(cluster, publications):
     return observations, observed_after
 
 
+def replica_distribution(members, copies):
+    """Count distinct remote copies for every roster member, including idle replicas."""
+    counts = dict.fromkeys(members, 0)
+    if copies.keys() != counts.keys():
+        raise AssertionError("incomplete readback roster")
+    for subject, holders in copies.items():
+        if len(set(holders)) != len(holders) or subject in holders:
+            raise AssertionError("invalid remote copy count")
+        for holder in holders:
+            if holder not in counts:
+                raise AssertionError("unexpected replica outside roster")
+            counts[holder] += 1
+    return counts
+
+
 async def refresh(cluster, sequence, report, samples):
     """Measure one publish/readback/lookup round and preserve its native outcomes."""
     started = time.monotonic()
@@ -226,7 +241,7 @@ async def refresh(cluster, sequence, report, samples):
         "validated_per_publication_phase_second": validated / elapsed,
         "native_and_readback_validation": summarize(confirmed, validated_at - started),
         "replica_copies": [len(copies[hub]) for hub in cluster.hubs],
-        "replica_distribution": dict(collections.Counter(hub for hubs in copies.values() for hub in hubs)),
+        "replica_distribution": replica_distribution(cluster.hubs, copies),
         "copy_observation": "v1 isolated sampled replicas" if cluster.legacy else "v2 exact fixed-set readback",
     })
 

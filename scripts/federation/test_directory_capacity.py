@@ -30,6 +30,16 @@ def args_for(*args):
 class MetricsTest(unittest.TestCase):
     """Verify aggregation without a network or clock."""
 
+    def test_replica_distribution_counts_idle_members(self):
+        """Keep zeros in the load range and reject impossible readbacks."""
+        roster = ["a", "b", "c"]
+        copies = {"a": ["b"], "b": ["a"], "c": ["a"]}
+        self.assertEqual(capacity.replica_distribution(roster, copies), {"a": 2, "b": 1, "c": 0})
+        for invalid in ({"a": ["b"]}, dict(copies, a=["d"]), dict(copies, a=["a"]),
+                        dict(copies, c=["a", "a"])):
+            with self.assertRaises(AssertionError):
+                capacity.replica_distribution(roster, invalid)
+
     def test_removed_replica_may_only_report_its_own_empty_read(self):
         """Keep local empty observations separate from remote roster responses."""
         targets = ["a", "b", "c"]

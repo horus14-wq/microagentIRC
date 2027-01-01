@@ -158,7 +158,10 @@ one retried. Run both checks on the candidate.
   expose digests or replica-specific replies. Its per-replica counts
   show the sampled copies. Its end-to-end validation rate includes the
   cost of isolation and is specific to that observer. V2 distributions
-  report all exact copies returned by its readback.
+  report all exact copies returned by its readback. Count every roster
+  member in the load range. A member holding no remote copies contributes
+  zero. Older reports omit these keys, so fill the missing entries with
+  zeros up to the recorded roster size before comparing distributions.
 - Fresh lookups verify the latest expected publication and live contact
   window. Cached-only responses and mismatching publications have
   separate outcome counts. V1 does not identify the origin of a hot

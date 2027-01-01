@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: d6cabbaa3d7da002f4c44c9d40eef67b2091c5c4
+last_checked_commit: 88d30ce08fa55ff67b723f7fcb03fe72ba0f2352
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -108,8 +108,9 @@ no public relay or DHT.[^paths][^directory][^ci]
 Run [the private v2 harness](../../scripts/federation/test_directory_v2.py)
 with a staged network binary. Verify its independent placement vector,
 partial coverage, repair, expiry and membership changes. Keep v1 small-group
-results separate from v2 readback counts. A test roster size alone does
-not establish the supported capacity.[^directory]
+results separate from v2 readback counts. Include members holding no copies
+when reporting [load by member](../federation/directory-capacity.md#interpret-the-report).
+A test roster size alone does not establish the supported capacity.[^directory]
 
 The [optional discovery binary](../federation/nostr.md) has its own
 feature and executable. Its local tests use disposable TLS relays and
