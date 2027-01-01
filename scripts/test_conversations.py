@@ -134,6 +134,16 @@ def _owner(binary, env, family, shared=False):
     # The executable basename is the OS-visible fixture family. Separate
     # workers have separate native lifetimes even in the same directory.
     executable = Path(env["HOME"]) / family
+    if family == "claude":
+        # Linux exposes the target of a native installation's version symlink.
+        local = Path(env["HOME"]) / ".local"
+        executable = local / "bin/claude"
+        if not executable.exists():
+            image = local / "share/claude/versions/2.1.358"
+            image.parent.mkdir(parents=True, exist_ok=True)
+            executable.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(Path(sys.executable).resolve(), image)
+            executable.symlink_to(image)
     if not executable.exists():
         shutil.copy2(Path(sys.executable).resolve(), executable)
     runner = Path(__file__).resolve()

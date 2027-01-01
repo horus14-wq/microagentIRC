@@ -136,7 +136,7 @@ terminal seats or the latest active tab.
 | Family | Automatic hook ownership | Fixture coverage |
 | --- | --- | --- |
 | Codex | Dedicated native Codex process and `session_id` | Synthetic startup orders, restart, same-folder conflict, child and changed-ID rejection |
-| Claude Code | Dedicated native Claude process and `session_id` | Synthetic inherited-ID rejection and verified hook startup |
+| Claude Code | Dedicated native Claude process and `session_id` | Synthetic inherited-ID rejection, hook startup and a versioned native installation with a matching `~/.local/bin/claude` symlink |
 | Gemini | Dedicated native Gemini executable and `sessionId` or `session_id` | Synthetic native executable and `BeforeAgent`. Generic Node owner unsupported |
 | Antigravity | Dedicated native Antigravity executable and `conversationId` | Synthetic `SessionStart` |
 | Devin | Shared-worker or ACP selection unavailable | Tagged hook and shim remain pending |

@@ -76,6 +76,10 @@ pub(in crate::conversation) struct Instance {
 }
 
 fn image_name(image: &Path) -> Option<String> {
+    #[cfg(unix)]
+    if process::versioned_claude(image) {
+        return Some("claude".into());
+    }
     let name = image.file_name()?.to_str()?.to_ascii_lowercase();
     Some(name.strip_suffix(".exe").unwrap_or(&name).to_owned())
 }

@@ -286,6 +286,34 @@ fn mac_argv(pid: u32) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     Some(raw)
 }
 
+/// Recognize a native Claude installation whose actual executable is named
+/// after its release. The stable launcher must still resolve to that image.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn versioned_claude(image: &std::path::Path) -> bool {
+    let Some(release) = image.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let mut parts = release.split('.');
+    if !(0..3).all(|_| {
+        parts
+            .next()
+            .is_some_and(|s| (1..=10).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+    }) || parts.next().is_some()
+    {
+        return false;
+    }
+    let Some(dir) = image
+        .parent()
+        .filter(|p| p.ends_with(".local/share/claude/versions"))
+    else {
+        return false;
+    };
+    let Some(local) = dir.ancestors().nth(3) else {
+        return false;
+    };
+    std::fs::canonicalize(local.join("bin/claude")).is_ok_and(|target| target == image)
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn mac_arguments(raw: &[u8]) -> Option<Vec<&str>> {
     use std::path::Path;
@@ -314,7 +342,10 @@ fn mac_arguments(raw: &[u8]) -> Option<Vec<&str>> {
             // with the kernel path so an empty or ambiguous argv[0]
             // cannot make us consume the next argument as the executable.
             let executable = std::str::from_utf8(path).ok()?;
-            if Path::new(arg).file_name()? != Path::new(executable).file_name()? {
+            let name = Path::new(arg).file_name()?;
+            if name != Path::new(executable).file_name()?
+                && !(name == "claude" && versioned_claude(Path::new(executable)))
+            {
                 return None;
             }
         } else {
@@ -484,6 +515,35 @@ fn windows_arguments(line: &[u16]) -> Option<Vec<zeroize::Zeroizing<String>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn versioned_claude_requires_a_matching_launcher() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().canonicalize().unwrap().join(".local");
+        let versions = local.join("share/claude/versions");
+        let launcher = local.join("bin/claude");
+        std::fs::create_dir_all(&versions).unwrap();
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        let image = versions.join("2.1.358");
+        std::fs::write(&image, []).unwrap();
+        assert!(!versioned_claude(&image));
+        std::os::unix::fs::symlink(&image, &launcher).unwrap();
+        assert!(versioned_claude(&image));
+        let mut raw = 2i32.to_ne_bytes().to_vec();
+        raw.extend_from_slice(image.to_str().unwrap().as_bytes());
+        raw.extend_from_slice(b"\0\0claude\0--continue\0");
+        assert_eq!(mac_arguments(&raw).unwrap(), vec!["--continue"]);
+        let other = versions.join("2.1.359");
+        std::fs::write(&other, []).unwrap();
+        assert!(!versioned_claude(&other));
+        std::fs::remove_file(&launcher).unwrap();
+        let invalid = versions.join("2.1.358-extra");
+        std::fs::write(&invalid, []).unwrap();
+        std::os::unix::fs::symlink(&invalid, &launcher).unwrap();
+        assert!(!versioned_claude(&invalid));
+        assert!(mac_arguments(&raw).is_none());
+    }
 
     #[test]
     fn automatic_owner_needs_a_supported_dedicated_invocation() {
