@@ -4,10 +4,11 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
-last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md, docs/conversations.md, docs/protected-workflows.md, assets/sql/identity-v1.sql, assets/sql/protected-v1.sql
+last_checked_commit: 70e63f11c65ec5653b92b952beb9d79d34594d31
+last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md, docs/conversations.md, docs/protected-workflows.md, assets/sql/identity-v1.sql, assets/sql/protected-v1.sql, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: db-safety, resource: ../database-encryption.md, title: "Database conversion and recovery" }
   - { id: pmsql, resource: ../../assets/sql/protected-v1.sql, title: "Envelope schema" }
   - { id: idsql, resource: ../../assets/sql/identity-v1.sql, title: "Identity schema" }
   - { id: work, resource: ../protected-workflows.md, title: "Protected reviews and notices" }
@@ -54,7 +55,12 @@ a file. [Offline conversion](../database-encryption.md) makes a protected
 backup, verifies the new copy and journals the switch. The daemon and the
 offline commands share one home lock. Encryption at rest covers the database
 and its WAL. It leaves bearer files, logs and client-side material outside
-that protection.[^store]
+that protection.[^db-safety]
+
+In the [Linux low-space trial](../database-encryption.md#linux-low-space-and-interrupted-backup-trial),
+interruption during the backup left a partial directory and no switch
+marker. Status still selected the previous database. Check the outcome and
+rehearse restore before treating any export as complete.[^db-safety]
 
 ## Enrolled machines
 
@@ -453,6 +459,7 @@ See also: [boundary interfaces](05-boundary-interfaces.md), [room delivery](flow
 
 [^schema]: [assets/sql/schema.sql](../../assets/sql/schema.sql)
 [^queries]: [assets/sql/queries.sql](../../assets/sql/queries.sql)
+[^db-safety]: [Database conversion and recovery](../database-encryption.md)
 [^store]: [src/store.rs](../../src/store.rs)
 [^receipts]: [src/store.rs](../../src/store.rs)
 [^notices]: [src/coord/store.rs](../../src/coord/store.rs)
