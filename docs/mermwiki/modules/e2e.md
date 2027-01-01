@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: f6af4d20665b8a19347eaee310f5fad64127f06d
+last_checked_commit: 902617f771577072b323486ba5847b7fd843ac2d
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -48,6 +48,8 @@ uses a staged Linux binary. Repeat it with `--installed` from a fresh consumer
 directory to exercise delivery using the Python wheel and compiled npm package.
 Test [single-hub remote access](../../federation/protected-remote-clients.md)
 separately from [paired delivery](../../federation/protected-pair-trial.md).
+Check the [remote sender label](../../federation/protected-pair-trial.md#rc13-repeat-with-remote-sender-labels)
+along with the message ID and body after receipt recovery.
 The [database harness](../../../scripts/test_database_cipher.py) can also
 check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dbenc]
 

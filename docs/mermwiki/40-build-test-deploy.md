@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: b9900068d79ddc5ed35c15e3a1bcfa5a7c1f064c
+last_checked_commit: 902617f771577072b323486ba5847b7fd843ac2d
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -128,7 +128,9 @@ checks a lost receipt after a durable commit. Keep both the route and
 settlement path in the results. For [direct upgrade evidence](../federation/protected-pair-trial.md#require-a-direct-upgrade),
 require a fresh DM after stopping the relay with both Tor proxies disabled.
 This passed between two Linux hosts after the trial added a check for
-bidirectional traffic on the approved direct connection.
+bidirectional traffic on the approved direct connection. The
+[rc13 trial](../federation/protected-pair-trial.md#rc13-repeat-with-remote-sender-labels)
+also checked the remote sender alias on all five paths.
 The [private Iroh
 relay test](../federation/protected-dm.md#isolated-checks) exercises the
 pinned transport with full-size frames and the exact DM/2 wire fixture.
