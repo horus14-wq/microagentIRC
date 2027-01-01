@@ -1,11 +1,11 @@
 # Linux performance of conversation identity and private delivery in rc13
 
-In the default Linux build, a protected private message took a median
-5.20 ms to send and 4.83 ms to read. With the same managed identity
-and ordinary delivery the medians were 3.03 and 2.94 ms. The extra
-cost of protection showed up mainly on hooks that delivered messages.
-The median rose from 7.81 to 12.81 ms. The two key services used
-516 and 1,360 KiB of private memory after protected delivery.
+The published Linux x86-64 executable sent a protected private
+message in 7.35 ms and read it in 7.04 ms at the median. Ordinary delivery
+under the same managed identity took 4.91 and 4.57 ms. The median hook
+with a message took 14.44 ms with protection and 9.14 ms with ordinary
+delivery. The two protected key services used 424 and 668 KiB of
+private memory at the end of the test.
 
 We ran the [isolated workloads](measure-protected.md) starting 1 January 2027
 on one shared Linux x86-64 VPS. The [observations](measurements/rc13-linux.json)
@@ -22,6 +22,8 @@ single code change.
   We used the same permissions and synthetic conversations on each build.
   The compiler versions come from the ELF `.comment` sections. Linkage
   and toolchain differences also affect comparisons with the baseline.
+- **Published** used Rust 1.100.1 at `7f47058`. We checked the static Linux
+  amd64 archive from [rc13](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13).
 
 Each matrix ran three times with its own rc12 control. Each run started
 fresh homes and made 150 warm measurements per operation and profile.
@@ -32,10 +34,10 @@ run's empty-hook p99. Peer setup had to succeed before warmup. Each
 rc12 control used ordinary delivery on SQLite. All extra features
 remained opt-in.
 
-All 4,950 empty hooks stayed silent. The matching delivery checks passed
-and all 264 offline messages drained after reconnect. The driver logged
+All 6,750 empty hooks stayed silent. The matching delivery checks passed
+and all 360 offline messages drained after reconnect. The driver logged
 no timeout. Across individual runs the largest empty-hook p50 was
-8.73 ms and the largest p99 was 27.13 ms. Every run met the
+8.73 ms and the largest p99 was 37.71 ms. Every run met the
 [whole-process targets](../plan.md#11-performance-targets-each-has-a-test-or-benchmark)
 of 15 and 50 ms respectively.
 
@@ -57,6 +59,10 @@ The two hook columns include process launch and exit.
 | Full legacy on SQLCipher | 2.31/3.91/9.61 | 2.07/4.02/8.62 | 6.93/11.84/14.92 | 7.58/11.62/16.01 | 16.63 |
 | Full managed on SQLCipher | 3.50/6.08/7.60 | 2.99/5.63/8.01 | 7.65/12.14/16.57 | 8.57/13.65/19.20 | 19.32 |
 | Full protected on SQLCipher | 5.20/8.07/12.61 | 4.61/7.86/9.94 | 7.74/11.44/14.70 | 13.04/19.15/27.33 | 14.98 |
+| rc12 control for Published | 3.46/5.67/15.93 | 2.90/4.82/6.54 | 6.89/11.43/18.67 | 7.83/12.51/18.78 | 37.71 |
+| Published legacy on SQLite | 2.92/5.05/10.03 | 2.94/4.68/9.03 | 6.18/8.84/16.01 | 7.14/10.97/16.64 | 25.54 |
+| Published managed on SQLite | 4.91/7.85/15.19 | 4.57/7.37/14.75 | 7.66/11.65/15.23 | 9.14/14.54/19.63 | 26.99 |
+| Published protected on SQLite | 7.35/12.32/16.25 | 7.04/11.22/15.01 | 7.58/11.58/23.94 | 14.44/22.21/26.23 | 32.24 |
 
 ## Startup and eight queued messages
 
@@ -76,6 +82,10 @@ Startup excludes conversion and pinning. Rejoin includes identity recovery.
 | Full legacy on SQLCipher | 10.87 | 53.82 | 17.75 | 20.72 | 2.50 | 24 |
 | Full managed on SQLCipher | 11.43 | 80.88 | 24.30 | 29.30 | 2.11 | 24 |
 | Full protected on SQLCipher | 10.68 | 73.37 | 22.27 | 37.50 | 58.63 | 24 |
+| rc12 control for Published | 14.10 | 77.21 | 25.38 | 20.97 | 2.38 | 24 |
+| Published legacy on SQLite | 14.67 | 60.02 | 25.45 | 24.51 | 3.24 | 24 |
+| Published managed on SQLite | 13.00 | 100.78 | 38.37 | 31.81 | 6.67 | 24 |
+| Published protected on SQLite | 12.70 | 112.97 | 32.26 | 51.16 | 85.10 | 24 |
 
 ## CPU, memory and file growth
 
@@ -96,6 +106,10 @@ pages. File sizes change with checkpoint timing and page reuse.
 | Full legacy on SQLCipher | 1240/8072/17788 | n/a | n/a | 24.0 | 3971.1 |
 | Full managed on SQLCipher | 1150/5868/19044 | 60/880/11644 | 110/876/11404 | 124.0 | 3858.5 |
 | Full protected on SQLCipher | 1630/5284/18336 | 270/912/11888 | 680/1268/11444 | 220.0 | 3810.2 |
+| rc12 control for Published | 1850/2512/7780 | n/a | n/a | 168.0 | 3641.2 |
+| Published legacy on SQLite | 1710/4544/9928 | n/a | n/a | 184.0 | 3584.9 |
+| Published managed on SQLite | 1760/3520/10120 | 90/404/5724 | 200/404/5724 | 280.0 | 3484.3 |
+| Published protected on SQLite | 2170/3468/10324 | 370/424/6064 | 1070/668/6308 | 368.0 | 3428.0 |
 
 ## Catalogue size
 
@@ -122,5 +136,28 @@ The HTTP columns include the loopback round trip.
 | rc12 | 11,227,232 | 6.27/17.59 | 0.86/4.74 | 1.76/7.13 | 7,852 |
 | Default | 13,916,816 | 7.64/17.83 | 0.35/2.79 | 0.78/4.49 | 14,392 |
 | Full | 18,652,776 | 6.71/11.74 | 0.63/2.11 | 1.20/3.13 | 17,884 |
+| Published | 13,971,552 | 5.63/11.94 | 0.83/2.51 | 1.89/6.09 | 10,100 |
 
 All these daemon snapshots stayed below 20 MB. Idle RSS excludes key services and connected coding clients.
+
+## Handler time on the Linux worker
+
+The serial, optimized all-feature suite included the [offline handler
+probes](measure-protected.md#handler-checks). Each empty path used 10,000
+calls. The separate HTTP client test launched 500 requests to a local
+stub that returned 204. The send test exercised 2,000 file-backed public
+room messages. Times are microseconds. Only the last three columns are
+percentiles. The rest are means.
+
+| Revision | Hook by PID | Hook by seat | Chat lookup | HTTP client | Send p50 | Send p95 | Send p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `492d14a` | 6.505 | 8.810 | 8.036 | 461.347 | 460.611 | 2005.632 | 43871.130 |
+| `60afcba` | 4.796 | 4.142 | 1.135 | 330.387 | 435.311 | 842.823 | 4945.534 |
+
+The independent `idle_hook_runs_no_sql_after_learning_a_session` test
+passed. The first run found an invalid Windows path in an unrelated
+Antigravity installer fixture. The second used the corrected fixture.
+The empty handler budget was 100 µs. The room send budget was 2,000 µs
+at p50. Both runs met those targets. The median target leaves tail latency
+unconstrained. The highest room send p99 across the two runs was
+43.87 ms. The warm table above covers end-to-end protected operations.
