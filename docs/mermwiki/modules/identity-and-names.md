@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 92f5f8319b984f4df9937e9ac6c66625d01df56c
+last_checked_commit: b9900068d79ddc5ed35c15e3a1bcfa5a7c1f064c
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -38,6 +38,9 @@ Automatic selection checks the dedicated CLI process, start time and account.
 An ambiguous child or shared process cannot select an independent mailbox.
 The [CLI trial](../../native-conversation-checks.md#real-linux-cli-fixture)
 uses two native sessions, an independent fork and an isolated model endpoint.
+A [dedicated Grok process](../../native-conversation-checks.md#grok-automatic-recovery)
+passed the same recovery checks in restricted print mode. The start hook
+stays silent. Delivery follows a verified tool event.[^native]
 The [Prime Agent trial](../../native-conversation-checks.md#prime-agent-with-dedicated-kernels)
 recovered protected mail on resume using a separate profile per kernel.
 Both [Pi clients](../../dedicated-plugin-profiles.md#protected-pi-resume-and-fork)

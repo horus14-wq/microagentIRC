@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 508ce87314ae4a30f8d20107838bd1600ee0aa2d
+last_checked_commit: b9900068d79ddc5ed35c15e3a1bcfa5a7c1f064c
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -209,8 +209,8 @@ and checks that the other binary recovers the message from the SQLite write-ahea
 once. The connected-shim case keeps two stdio pipes open across replacement,
 adds one new shim after upgrade and rechecks messages and subscriptions on
 the way back. Each client reclaims its seat with `irc_name`.[^recovery]
-The two installers also take turns refreshing the same
-profile before removal. Keep the evidence directory private because it includes test
+Use `parity.py check --go-reference` to run both plugin suites and
+let the installers take turns refreshing the same profile before removal. Keep the evidence directory private because it includes test
 credentials.[^mixed][^profiles][^recovery]
 For rc11 and rc13 the comparator adds twelve defaults, an empty lock, six
 empty tables and four indexes to the expected Go transcript. After the
