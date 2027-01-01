@@ -464,10 +464,29 @@ fn go_is_print(c: char) -> bool {
     crate::core::printable(c.encode_utf8(&mut buf))
 }
 
+/// Run Antigravity with a private server and a session-only allowlist.
+/// Headless mode cannot prompt for MCP access. The diagnostic only needs
+/// the roster, while the opt-in delivery test needs three different tools.
+fn agy_command(prompt: &str, tools: &[&str]) -> Vec<String> {
+    let allow: Vec<_> = tools
+        .iter()
+        .map(|tool| format!("mcp(mairc/{tool})"))
+        .collect();
+    vec![
+        "agy".into(),
+        "--no-server".into(),
+        "--settings".into(),
+        serde_json::json!({"permissions": {"allow": allow}}).to_string(),
+        "-p".into(),
+        prompt.into(),
+    ]
+}
+
 /// liveCommand returns the argument list that runs a CLI once, headless, with
 /// the prompt in its place. None for a CLI with no recorded command.
 pub(crate) fn live_command(cli: &str, prompt: &str) -> Option<Vec<String>> {
     let v: Vec<String> = match cli {
+        "agy" => agy_command(prompt, &["irc_who"]),
         "claude" => vec![
             "claude".into(),
             "-p".into(),
@@ -1212,7 +1231,7 @@ mod tests {
         let claude = live_command("claude", p).unwrap();
         assert_eq!(claude[0], "claude");
         assert!(claude.contains(&"-p".to_string()));
-        assert_eq!(live_command("agy", p), None);
+        assert!(live_command("agy", p).is_some());
         assert_eq!(live_command("gemini", p), None);
         assert!(live_command("codex", p).is_some());
         assert!(live_command("opencode", p).is_some());
@@ -1591,7 +1610,7 @@ mod live_vectors {
         let tmp = tempfile::tempdir().unwrap();
         let clis = vec![
             fake(tmp.path(), "claude", true, true, false),
-            fake(tmp.path(), "agy", true, false, false),
+            fake(tmp.path(), "gemini", true, false, false),
         ];
         let mut p = healthy();
         p.live = Some(Arc::new(|cli| {
@@ -1612,7 +1631,7 @@ mod live_vectors {
         assert!(out.contains("everything checked is healthy"), "{out}");
         assert!(
             out.contains(
-                "live agy: not checked — mairc doctor has no headless command recorded for it"
+                "live gemini: not checked — mairc doctor has no headless command recorded for it"
             ),
             "{out}"
         );
@@ -1626,6 +1645,17 @@ mod live_vectors {
     fn live_command_per_cli() {
         let prompt = "Call the mairc tool irc_who once.";
         let want: &[(&str, &[&str])] = &[
+            (
+                "agy",
+                &[
+                    "agy",
+                    "--no-server",
+                    "--settings",
+                    r#"{"permissions":{"allow":["mcp(mairc/irc_who)"]}}"#,
+                    "-p",
+                    prompt,
+                ],
+            ),
             (
                 "claude",
                 &[
@@ -1674,7 +1704,7 @@ mod live_vectors {
                 "{cli}"
             );
         }
-        for cli in ["agy", "unknown"] {
+        for cli in ["gemini", "unknown"] {
             assert!(live_command(cli, prompt).is_none(), "{cli} guessed");
         }
     }

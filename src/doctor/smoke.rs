@@ -1,6 +1,6 @@
 //! Opt-in paid smoke test of the user's installed clients against their running daemon.
 
-use super::{goos_name, live_command};
+use super::{agy_command, goos_name, live_command};
 use crate::{config, install};
 use reqwest::{Client, redirect};
 use serde_json::{Value, json};
@@ -26,6 +26,13 @@ fn prompt(name: &str, peer: &str, message: &str) -> String {
     format!(
         "Use only the mairc MCP tools, each once, in this order: irc_name with name {name:?}; irc_send with to {peer:?} and text {message:?}; irc_read. Then stop. Do not read or edit any file."
     )
+}
+
+fn smoke_command(cli: &str, prompt: &str) -> Option<Vec<String>> {
+    match cli {
+        "agy" => Some(agy_command(prompt, &["irc_name", "irc_send", "irc_read"])),
+        _ => live_command(cli, prompt),
+    }
 }
 
 struct Peer {
@@ -98,6 +105,24 @@ fn smoke_settings_leave_the_coordinators_seat_and_session_behind() {
     assert!(check.ends_with("Do not read or edit any file."));
 }
 
+#[test]
+fn antigravity_smoke_allows_only_the_three_delivery_tools() {
+    let check = prompt("smoke-agy-123", "smoke-peer-123", "smoke agy 123");
+    assert_eq!(
+        smoke_command("agy", &check).unwrap(),
+        [
+            "agy",
+            "--no-server",
+            "--settings",
+            r#"{"permissions":{"allow":["mcp(mairc/irc_name)","mcp(mairc/irc_send)","mcp(mairc/irc_read)"]}}"#,
+            "-p",
+            &check,
+        ]
+    );
+    assert_eq!(smoke_command("pi", &check), live_command("pi", &check));
+    assert_eq!(smoke_command("unknown", &check), None);
+}
+
 #[tokio::test]
 #[ignore = "runs logged-in CLIs and spends tokens, requires MAIRC_SMOKE=1"]
 async fn installed_clients() {
@@ -139,7 +164,7 @@ async fn installed_clients() {
         }
         let name = format!("smoke-{cli}-{nonce}");
         let msg = format!("smoke {cli} {nonce}");
-        let Some(args) = live_command(&cli, &prompt(&name, &peer_name, &msg)) else {
+        let Some(args) = smoke_command(&cli, &prompt(&name, &peer_name, &msg)) else {
             println!("SKIPPED {cli}: no recorded headless command");
             continue;
         };
