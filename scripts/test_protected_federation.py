@@ -198,7 +198,50 @@ async def _no_plaintext(*hubs):
                 assert first not in path.read_bytes(), "payload reached a hub file"
 
 
-async def scenario(root, mairc, maircd, net, mode):
+async def _ordinary_pair(a, b, legacy_a, legacy_b):
+    # Ordinary traffic shares the pair without ever using the protected mailbox.
+    first_client = await a.agent("legacy-left", legacy_a)
+    second_client = await b.agent("legacy-right", legacy_b)
+    result = await asyncio.to_thread(first_client.ok, "irc_send",
+                                     {"to": f"{legacy_b}@east", "text": "v1 synthetic coexistence"})
+    assert result.startswith("queued ")
+    legacy_id = result.removeprefix("queued ")
+    receipt = await wait_for(
+        lambda: asyncio.to_thread(first_client.ok, "irc_dm_status", {"id": legacy_id}),
+        lambda state: state != "queued", "ordinary DM/1 receipt",
+    )
+    assert receipt == "accepted", "ordinary DM/1 was not accepted"
+    await wait_for(lambda: asyncio.to_thread(second_client.ok, "irc_read"),
+                   lambda lines: "v1 synthetic coexistence" in lines, "ordinary DM/1")
+
+
+async def _dm1_peer(a, b, spoke, alice, proxy, dm1_net):
+    """Swap only the peer transport and prove version refusal stays scoped to DM/2."""
+    await spoke.stop()
+    await b.stop()
+    b.net = dm1_net
+    await b.start()
+    proxy.seen.clear()
+    response = await _send(alice, "Bob@east", MARKER)
+    assert response["outcome"] == "queued"
+    message_id = response["federationMessageId"]
+    state = await wait_for(
+        lambda: asyncio.to_thread(alice.ok, "irc_dm_status", {"id": message_id}),
+        lambda value: value != "queued", "version rejection from DM/1-only peer",
+    )
+    assert state == "rejected", "DM/1-only peer did not refuse DM/2"
+    assert _host("b") in proxy.seen, "the attempt never reached the old network process"
+    assert _rows(a, "SELECT state,envelope FROM fed_protected_outbox_v2 WHERE id=?",
+                 (message_id,)) == [("rejected", None)]
+    assert not _rows(a, "SELECT 1 FROM federation_outbox")
+    assert not _rows(b, "SELECT 1 FROM federation_inbox_receipt")
+    # A rejected first message may leave the lazy protected mailbox uncreated.
+    if _rows(b, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='protected_mail_v1'"):
+        assert not _rows(b, "SELECT 1 FROM protected_mail_v1")
+    await _no_plaintext(a, b)
+
+
+async def scenario(root, mairc, maircd, net, mode, dm1_net=None):
     """Test paired retries and same-hub spoke delivery using fresh keys and Noise pins."""
     proxy = _Proxy()
     proxy_server = await asyncio.start_server(proxy.forward, "127.0.0.1", 0)
@@ -214,7 +257,8 @@ async def scenario(root, mairc, maircd, net, mode):
     a_credentials = _vault(root / "a-keys")
     b_credentials = _vault(root / "b-keys")
     c_credentials = _vault(root / "c-keys")
-    a.net, lost, release = drop_first_reply_wrapper(root, net)
+    if dm1_net is None:
+        a.net, lost, release = drop_first_reply_wrapper(root, net)
     relay = None
     try:
         async with proxy_server:
@@ -259,6 +303,11 @@ async def scenario(root, mairc, maircd, net, mode):
             await a.admin("protected_pair", alias="east", conversation=remote, recipients=[])
             await b.admin("protected_pair", alias="west", conversation=local,
                           recipients=[bob_info[2]])
+            if dm1_net is not None:
+                await _dm1_peer(a, b, spoke, alice, proxy, dm1_net)
+                await _ordinary_pair(a, b, legacy_a, legacy_b)
+                await _no_plaintext(a, b)
+                return
             proxy.seen.clear()
             response = await _send(alice, "Bob@east", MARKER)
             assert response["outcome"] == "queued"
@@ -319,20 +368,7 @@ async def scenario(root, mairc, maircd, net, mode):
             await b.admin("revoke_machine", peer=peer)
             assert not await _send(bob, "Carol", "revoked-machine refusal")
 
-            # Ordinary traffic shares the pair without ever using the protected mailbox.
-            first_client = await a.agent("legacy-left", legacy_a)
-            second_client = await b.agent("legacy-right", legacy_b)
-            result = await asyncio.to_thread(first_client.ok, "irc_send",
-                                             {"to": f"{legacy_b}@east", "text": "v1 synthetic coexistence"})
-            assert result.startswith("queued ")
-            legacy_id = result.removeprefix("queued ")
-            receipt = await wait_for(
-                lambda: asyncio.to_thread(first_client.ok, "irc_dm_status", {"id": legacy_id}),
-                lambda state: state != "queued", "ordinary DM/1 receipt",
-            )
-            assert receipt == "accepted", "ordinary DM/1 was not accepted"
-            await wait_for(lambda: asyncio.to_thread(second_client.ok, "irc_read"),
-                           lambda lines: "v1 synthetic coexistence" in lines, "ordinary DM/1")
+            await _ordinary_pair(a, b, legacy_a, legacy_b)
     finally:
         for client in http.stdio_clients:
             await asyncio.to_thread(client.close)
@@ -353,17 +389,24 @@ def main():
     for name in ("mairc", "maircd", "mairc-net"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--transport", choices=("tor", "direct", "circuit", "circuit-dcutr", "iroh-direct"), default="tor")
+    parser.add_argument("--dm1-peer-net", help="substitute an rc12 DM/1-only network child after pairing")
     args = parser.parse_args()
+    if args.dm1_peer_net and args.transport != "tor":
+        parser.error("--dm1-peer-net uses the loopback Tor stand-in")
     if os.name != "posix":
         raise SystemExit("fixture requires Unix operator sockets")
     with tempfile.TemporaryDirectory(prefix="mairc-pdm-") as temp:
         asyncio.run(asyncio.wait_for(
             scenario(Path(temp).resolve(), check_binary(args.mairc, "--mairc"),
                      check_binary(args.maircd, "--maircd"), check_binary(args.mairc_net, "--mairc-net"),
-                     args.transport),
+                     args.transport, check_binary(args.dm1_peer_net, "--dm1-peer-net")
+                     if args.dm1_peer_net else None),
             160,
         ))
-    print(f"protected federation passed over {args.transport} with an enrolled spoke client")
+    if args.dm1_peer_net:
+        print("DM/1-only peer rejected DM/2, then accepted ordinary mail")
+    else:
+        print(f"protected federation passed over {args.transport} with an enrolled spoke client")
 
 
 if __name__ == "__main__":

@@ -127,6 +127,51 @@ binaries, and native macOS or Windows require separate coverage. See the
 [loopback protected federation checks](protected-dm.md#isolated-checks) for
 the existing process and protocol fixtures.
 
+## Linux trials on 1 January 2027
+
+Two isolated Linux x86_64 hosts on separate networks ran the same
+all-feature release build at `6e67518`, with the controller and endpoints
+from `cb279de`. The optional listeners were on a private network between
+the hosts. Each row used fresh identities and two separate Tor 0.4.9.11
+profiles. Bootstrap time measures readiness of this test pair. It excludes
+delivery and varies with the Tor network.
+
+| Initial route for lost receipt | Bootstrap seconds | Restart and retry via Tor | DM/1 |
+| --- | ---: | --- | --- |
+| Tor | 135.074 | Accepted on attempt 2 | Passed |
+| Direct TCP | 35.603 | Accepted on attempt 2 | Passed |
+| Circuit Relay | 13.432 | Accepted on attempt 2 | Passed |
+| Circuit Relay with DCUtR enabled | 14.444 | Accepted on attempt 2 | Passed |
+| Iroh direct | 11.392 | Accepted on attempt 2 | Passed |
+
+Every run refused missing and mismatched alias pins before going online.
+Both directions first delivered a protected PM over Tor to an offline
+recipient. In each lost-receipt case the same ID, digest and pending
+envelope survived a restart of both hubs. The recipient acknowledged one
+delivery and the stored envelope cleared. The scans found no private test
+marker in either hub's database, WAL, shared-memory sidecar, daemon log or
+ordinary message rows. After shutdown, both session directories were gone and
+neither host had a trial executable running. These checks cover the
+sampled artifacts. They do not establish absence of all plaintext in memory
+or recovery from arbitrary hardware faults.
+
+The DCUtR row covers operation with upgrades enabled. It does not establish
+which leg carried each packet. The Iroh row used private UDP. The private
+relay has its own Rust fixture. A separate Linux loopback run with the rc12
+network child on the receiving hub rejected DM/2 and delivered the following
+DM/1 message. Separate [HTTPS and SSH checks](protected-remote-clients.md)
+each delivered two protected messages over loopback. Those checks used a
+disposable HTTPS endpoint and an ephemeral SSH server.
+
+| Executable | SHA-256 on each host |
+| --- | --- |
+| `mairc` | `1807511d623db65cd2f43604e249014464dd7d62c472a7cf6bab1be6b53f522f` |
+| `maircd` | `45a3981b66eccf10252a6e03b1ce3859857f4b78ab07b85c28fa4ef8d52d9e4a` |
+| `mairc-net` | `2ef585f762c4c7cde2db8fb5053acd7d16dd8e659ef8050809ffb00bee39eebd` |
+| `tor` | `ee7992cac60c6efd82cb93ba8146f20ceca6e9b506153208cb3b0ab5bda0fbae` |
+
+## Controller tests
+
 The following command runs only the local controller, SQLite, and private-pipe
 fixtures. It requires no staging, SSH connection, Tor service or build.
 

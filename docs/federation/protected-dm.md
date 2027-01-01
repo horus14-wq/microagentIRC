@@ -169,6 +169,16 @@ test checks that two peers actually negotiate an upgrade attempt. The
 exchanges DM/1 and DM/2 frames through an isolated Iroh relay with no direct
 addressing.
 
-These fixtures exercise Unix operator sockets, loopback transport and native
-Linux client profiles. HTTPS, SSH forwarding, a full Tor network and native
-macOS and Windows Stage 5 process runs need separate validation.
+For a [mixed-version check](../../scripts/test_protected_federation.py),
+repeat the `--transport tor` command with
+`--dm1-peer-net "$RC12/mairc-net"`. Point `RC12` at the extracted release.
+After both hubs have approved protected traffic the harness restarts the
+receiving hub with only the old network executable. DM/2 must settle as
+rejected with no envelope, legacy fallback or inbox entry. DM/1 must still
+be accepted over the same pair. The two daemons remain at the candidate
+version, so an old daemon never opens a new home.
+
+See the [two-host results](protected-pair-trial.md#linux-trials-on-1-january-2027)
+for the separate Tor and optional path trials. The [remote client
+fixture](protected-remote-clients.md) covers HTTPS and SSH forwarding.
+Native macOS and Windows Stage 5 path checks require separate validation.
