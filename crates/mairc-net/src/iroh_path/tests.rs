@@ -354,10 +354,31 @@ async fn private_official_v3_relay_carries_a_pinned_dm_without_peer_udp() {
         assert!(ep.addr().ip_addrs().next().is_none());
         assert!(ep.address_lookup().unwrap().is_empty());
     }
-    for (protected, version) in [
-        (false, "/mairc/federation/dm/1"),
-        (true, "/mairc/federation/dm/2"),
+    // Exercise both full frames and the independent hub wire fixture. The
+    // vectors include the four-byte prefix that dm::write adds on the wire.
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../testdata/vectors/federation/protected-dm-v2.json"
+    ))
+    .unwrap();
+    let payload = |wire: &str| {
+        let bytes = hex::decode(wire).unwrap();
+        assert_eq!(bytes[..4], ((bytes.len() - 4) as u32).to_be_bytes());
+        bytes[4..].to_vec()
+    };
+    let request_v2 = payload(vectors["requests"]["30000"].as_str().unwrap());
+    let receipt_v2 = payload(vectors["receipts"]["accepted"].as_str().unwrap());
+    let full_request = [0xab; dm::MAX];
+    let full_receipt = [0xcd; dm::MAX];
+    for (protected, request, receipt) in [
+        (false, &full_request[..], &full_receipt[..]),
+        (true, &full_request[..], &full_receipt[..]),
+        (true, &request_v2[..], &receipt_v2[..]),
     ] {
+        let version = if protected {
+            vectors["protocol"].as_str().unwrap()
+        } else {
+            "/mairc/federation/dm/1"
+        };
         let addr = EndpointAddr::new(b.id()).with_relay_url(url.clone());
         let (reply, opened) = oneshot::channel();
         let (tx, mut rx) = mpsc::channel(1);
@@ -378,12 +399,12 @@ async fn private_official_v3_relay_carries_a_pinned_dm_without_peer_udp() {
             let answer = stream
                 .exchange(|protocol, mut s| async move {
                     assert_eq!(protocol, version);
-                    dm::write(&mut s, &[0xab; 8192]).await?;
+                    dm::write(&mut s, request).await?;
                     dm::read(&mut s).await
                 })
                 .await
                 .unwrap();
-            assert_eq!(answer, vec![0xcd; 8192]);
+            assert_eq!(answer, receipt);
         };
         let server = async {
             let socket = rx.recv().await.unwrap().socket;
@@ -392,8 +413,8 @@ async fn private_official_v3_relay_carries_a_pinned_dm_without_peer_udp() {
                 .unwrap();
             dm::transaction(conn, Role::Accept, |protocol, mut s| async move {
                 assert_eq!(protocol, version);
-                assert_eq!(dm::read(&mut s).await?, vec![0xab; 8192]);
-                dm::write(&mut s, &[0xcd; 8192]).await
+                assert_eq!(dm::read(&mut s).await?, request);
+                dm::write(&mut s, receipt).await
             })
             .await
             .unwrap();

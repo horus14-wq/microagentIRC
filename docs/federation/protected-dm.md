@@ -166,8 +166,12 @@ pending retry and requires the original message to settle over the pinned SOCKS
 path. The DCUtR case enables direct upgrades. The separate mairc-net DCUtR
 test checks that two peers actually negotiate an upgrade attempt. The
 `private_official_v3_relay_carries_a_pinned_dm_without_peer_udp` Rust test
-exchanges DM/1 and DM/2 frames through an isolated Iroh relay with no direct
-addressing.
+exchanges maximum-size DM/1 and DM/2 frames through an isolated Iroh relay
+with no direct addressing. A third exchange checks the [DM/2 request and
+accepted receipt](../../testdata/vectors/federation/protected-dm-v2.json)
+byte for byte. This checks transport fidelity. The receiver in this test
+compares and returns fixture bytes. The separate paired process checks
+exercise hub persistence, receipt issuance and client decryption.
 
 For a [mixed-version check](../../scripts/test_protected_federation.py),
 repeat the `--transport tor` command with
