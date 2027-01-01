@@ -308,7 +308,15 @@ $start.RedirectStandardOutput = $true
 $child = [System.Diagnostics.Process]::Start($start)
 try {
     $outTask = $child.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput())
-    [Console]::OpenStandardInput().CopyTo($child.StandardInput.BaseStream)
+    # Windows backs the child's input with a buffered FileStream. The
+    # StreamWriter's AutoFlush does not apply when copying raw bytes.
+    $source = [Console]::OpenStandardInput()
+    $sink = $child.StandardInput.BaseStream
+    $buffer = [byte[]]::new(4096)
+    while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $sink.Write($buffer, 0, $count)
+        $sink.Flush()
+    }
     $child.StandardInput.Close()
     $outTask.GetAwaiter().GetResult()
     $child.WaitForExit()
