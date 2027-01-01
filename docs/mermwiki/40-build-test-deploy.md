@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 983395a877118df95d17154a8e0ffb8329fdcdd7
+last_checked_commit: 36b1ddff08299fd08f13ae82efe984712075da6e
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -117,7 +117,9 @@ the intended network before using those figures for planning.[^directory][^direc
 
 The [optional discovery binary](../federation/nostr.md) has its own
 feature and executable. Its local tests use disposable TLS relays and
-a private SOCKS endpoint. Keep its credential outside the chat home.
+a private SOCKS endpoint. The [Linux isolation check](../federation/nostr.md#linux-isolation-check)
+exercised both roles under an account denied access to the synthetic hub.
+Keep the listing credential outside the chat home.[^nostr]
 Check all providers with [the notices collector](../../scripts/collect_notices.py)
 before distributing any executable.[^cargo][^ci]
 

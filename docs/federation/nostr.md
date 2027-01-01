@@ -233,6 +233,29 @@ offline inspection and suppression after seeding the signed withdrawal.
 The reader verifies signatures on display. This exercise does not establish
 network delivery or merge order. Keep the Rust relay tests as a separate gate.
 
+## Linux isolation check
+
+On 1 January 2027, the x86_64 build at `6e67518` ran the CLI smoke in a
+loopback-only namespace under a second unprivileged UID, with no supplementary
+groups. The test set the hub and key paths to a synthetic directory owned by
+the first UID. Direct reads of the synthetic database, token, vault and
+directory state all failed for the second UID. The helper completed all
+24 invocations. File and connection tracing showed the following.
+
+- Neither role opened a private hub path. Each store checked for conflicting
+  files such as `mairc.db` and `vault.v1` in its own directory. Those metadata
+  checks returned `ENOENT`. The four synthetic hub files were unchanged.
+- All seven TCP connection attempts targeted the configured non-listening
+  loopback proxy. Offline commands, unapproved browsing and a mismatched
+  publication approval made no connection attempts.
+- Separate daemon, v1 directory and v2 directory process checks with the
+  helper on `PATH` made only loopback IP connections and never executed it.
+
+The OS account boundary enforced the first check. The helper does not
+isolate programs sharing one unrestricted account. The successful
+publisher-to-reader relay exchange is covered by the independent Rust
+fixture above. No public listing or public network was used in these tests.
+
 ## Optional archive trial
 
 Use the same revision for the staged discovery helper and the reviewed
