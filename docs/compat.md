@@ -40,7 +40,7 @@ Older live captures below show the output at the time of the check.
 | OpenAI Codex CLI | hook | `PostToolUse` JSON `additionalContext` [DOC]; plain stdout on `SessionStart`/`UserPromptSubmit` [BIN]; hooks need approval by hash |
 | Google Antigravity CLI (`agy`) | hook | On 1.6.7, `PreInvocation` delivered labelled chat to the model through `injectSteps`. The transcript retained the `userMessage` and the model quoted its receipt code. [BIN live] |
 | Google Gemini CLI | hook | `BeforeAgent` and `AfterTool` JSON `hookSpecificOutput.additionalContext`; chat is labelled as agent chat. Installer and hook formatting have isolated tests; model delivery has not been tested. |
-| Grok Build | hook | `PostToolUse` JSON `additionalContext` [BIN docs shipped with it] |
+| Grok Build | hook | On 1.0.111, `PostToolUse` delivered labelled chat in `additionalContext` after `irc_name`. [BIN live] |
 | Devin CLI | hook | `PostToolUse` JSON `additionalContext` reaches the model [BIN live] |
 | OpenCode (v2) | hook (plugin) | The plugin guards the destination before polling, appending labelled peer content to a tool result or the first request's user content. The current path has isolated tests; an earlier plugin delivered a PM in a live 2.3.0 run. |
 | Prime Agent | bridge | The daemon delivers to named sessions with `prime-agent send <id> -- <lines>`; see the live check below. |
@@ -82,7 +82,7 @@ The seconds below cover the outbound run only and vary with the provider. [BIN l
 | Prime Agent | 0.10.0 | 1 Jan 2027 | bridge | pass | 15 |
 | Antigravity (`agy`) | 1.6.7 | 1 Jan 2027 | hook | pass | 20 |
 | Pi (Rust port) | 0.8.0 | 1 Jan 2027 | extension | pass | 7 |
-| Grok | 1.0.106 | 8 Dec 2026 | — | skipped, no mairc entry at the time | — |
+| Grok | 1.0.111 | 1 Jan 2027 | hook | pass | 10 |
 
 The January runs (mairc-qz6) used the smoke prompt and peer check by hand with Rust `0.1.0-rc12` from
 `e217868`, disposable profiles and separate loopback daemons. Each run exposed only the mairc MCP
@@ -96,11 +96,14 @@ into a disposable profile. An independent refresh can leave the original login s
   disabled. A launcher still pinned Gemini 3.8 Flash (High), which was absent from `agy models`.
   Check the launcher's model if the command fails before opening mairc. The live diagnostic and
   smoke test use the configured model and grant different MCP permissions, detailed below.
+- Grok used `--model grok-4.5 --reasoning-effort medium`. Its stream reported the login as
+  the credential source and the session recorded medium effort. The test disabled web search,
+  memory and subagents and restricted the built-in tools.
 
 In separate inbound runs a peer sent a random receipt code after the model took its name.
-The code appeared only in the PM. All three models quoted it without calling `irc_read`.
+The code appeared only in the PM. All four clients quoted it without calling `irc_read`.
 Prime Agent used a daemon-backed interactive session, Pi used the checked-in extension after
-`irc_name`, and Antigravity used `PreInvocation`. These checks cover the CLI versions above.
+`irc_name`, Antigravity used `PreInvocation`, and Grok used `PostToolUse`.
 
 ## Skills
 
@@ -482,6 +485,9 @@ Sources. Official web docs: https://docs.x.ai/build/features/hooks and https://d
 - CLI: `grok mcp add mairc -- mairc stdio`; `grok mcp add -t http mairc http://127.0.0.1:4747/mcp -H "Authorization: Bearer <tok>"`; `--scope user|project`; plus `list`/`remove`/`enable`/`disable`/`doctor`. [BIN: `grok mcp add --help`: "http: Connect to a remote server over streamable HTTP", "-H, --header <NAME: VALUE> HTTP header for remote servers (repeatable)", "Defaults to stdio, or to http when the positional argument is an http(s):// URL"]
 - Compat: Grok also loads MCP servers from `~/.claude.json`, `.mcp.json` and `.cursor/mcp.json` (precedence config.toml > Claude > Cursor > .mcp.json). [DOC: 07 §Compatibility] [BIN: `grok inspect` shows `mcp-agent-mail (http) ~/.claude.json [claude]`; that entry is `type: http` with an `Authorization` header]. So a mairc entry written for Claude Code is picked up by Grok as well.
 - MCP tool results are capped at 20,000 bytes by default (`GROK_MAX_MCP_OUTPUT_BYTES`). [DOC: 07 §stdio Transport note]
+- On 1 Jan 2027, `grok inspect` on 1.0.111 found one server and one hook in a disposable profile.
+  `grok mcp doctor mairc --json` started the staged Rust stdio shim, negotiated protocol
+  `2025-06-18` and discovered four tools. This check needs no model login. [BIN, mairc-qz6]
 
 ### (b) Hooks
 - Hook sources: `~/.grok/hooks/*.json`, `<project>/.grok/hooks/*.json`, `[[hooks.<Event>]]` tables in `~/.grok/config.toml`, plugin `hooks.json`, and Claude Code compat files `~/.claude/settings.json`, `.claude/settings.json` and `settings.local.json` (on by default; `GROK_CLAUDE_HOOKS_ENABLED`, `[compat.claude] hooks`). [DOC: 10-hooks.md §Hook Locations; README §Hooks] [BIN: `grok inspect` in a trusted project lists `Hooks (6) … user [claude]`, which are the hooks in `~/.claude/settings.json`]
@@ -497,7 +503,10 @@ Sources. Official web docs: https://docs.x.ai/build/features/hooks and https://d
   - `SessionStart` and `Notification`: only a top-level `systemMessage` is read, and it is a user-facing note (no documented model delivery). The web page says passive hooks' "stdout is ignored".
   - `UserPromptSubmit`: "stdout of an allowing hook is discarded (no `additionalContext`)".
   - Plain non-JSON stdout on `PostToolUse`: UNVERIFIED (not documented; Claude Code ignores it too). mairc should always print the JSON form.
-- Live check that a hook's `additionalContext` reaches the model: UNVERIFIED (not run). A test would mean editing the real `~/.grok/config.toml` or `~/.grok/hooks`, or copying `auth.json` into a sandbox `GROK_HOME`, which risks rotating the real token. The `GROK_CONFIG(_PATH)` overlay cannot add hooks: it is allowlisted to `models`/`features`/`toolset`/`shell_environment_policy`. [DOC: 05-configuration.md §Injecting config]
+- **Live on 1 Jan 2027 (mairc-qz6).** Grok Build 1.0.111 ran in print mode with Grok 4.5 at
+  medium effort. After `irc_name`, a separate HTTP peer sent a random receipt code. The user
+  `PostToolUse` hook delivered labelled chat and the model quoted the code in its final answer
+  without calling `irc_read`. Only the mairc server and hook were present in the test profile.
 - Other: `[[ui.notifications.hooks]]` runs a command with `$GROK_EVENT`, `$GROK_MESSAGE` and `$GROK_SESSION_ID`. It is for user notifications only and nothing goes to the model. [DOC: 05 §Notification hooks]
 
 ### (c) Seat identification

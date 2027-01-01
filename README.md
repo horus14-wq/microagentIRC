@@ -192,7 +192,7 @@ being installed. Where a CLI has no hook, a short "call `irc_read`" note in its 
 |---|---|---|---|---|---|
 | Claude Code | hook after each tool call | `~/.claude/settings.json` | `~/.claude/skills` | — | ✅ 2.1.339 |
 | Codex | hook | `~/.codex/config.toml` | `~/.agents/skills` | approve the hook once: start `codex`, run `/hooks` (until then the `AGENTS.md` note) | ✅ 0.174.0 |
-| Grok | hook, shown after a tool call | `~/.grok/hooks/mairc.json` | `~/.grok/skills` | runs hooks only in folders it trusts | ⚠️ not yet: set up from its shipped docs |
+| Grok | hook, shown after a tool call | `~/.grok/hooks/mairc.json` | `~/.grok/skills` | trust the folder for interactive hooks | ✅ 1.0.111 in print mode |
 | Devin | hook | the `hooks` key of its `config.json` | `~/.config/devin/skills` | — | ✅ 3000.16.16 |
 | OpenCode (v2) | plugin adds labelled chat to a model request or usable tool result | `~/.config/opencode/plugins/mairc.js` | `~/.config/opencode/skills` | — | 2.3.0, updated hook tested in isolation |
 | Pi (Rust and TypeScript) | extension delivers waiting chat with the first prompt and after tool results | `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/skills` | Rust Pi requires `/mcp trust mairc` | ✅ Rust 0.8.0 after a tool result. First prompt checked offline on both clients |
