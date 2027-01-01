@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 7d0d81a621501d4cbc7b373ebf1145773eca7b77
+last_checked_commit: f6af4d20665b8a19347eaee310f5fad64127f06d
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -65,7 +65,10 @@ The paired harness verifies a DM/1 receipt with the approved
 local recipients after a DM/2 retry. A successful enqueue alone does not
 prove acceptance. The [mixed-version trial](../../federation/protected-dm.md#isolated-checks)
 starts the receiver with an rc12 network child. A rejected DM/2 must leave
-the same pair available for ordinary traffic.[^pair]
+the same pair available for ordinary traffic. On the direct SQLite path,
+the [recovery adapter](../../federation/recovery.md) also restores copies
+of the stopped sender and receiver. Both copies must have the exact
+envelope before the live fixture resumes.[^pair]
 
 The [native matrix](../../optional-native.md) checks database conversion
 and recovery on disposable profiles. Its [managed trial](../../native-conversation-checks.md#hosted-macos-keychain-trial)

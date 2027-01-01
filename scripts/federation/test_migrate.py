@@ -95,12 +95,70 @@ class Migration(unittest.TestCase):
         with self._db() as db:
             hub_id = db.execute("SELECT hub_id FROM federation_hub").fetchone()[0]
             self.assertEqual(db.execute("SELECT hub_id FROM federation_migration").fetchall(), [(hub_id,)])
+            self.assertFalse(any(name.startswith(("conversation_", "protected_", "fed_protected_"))
+                                 for _, name in migrate._schema_objects(db)))
         migrate.rollback(self.profile, self.snapshot)
         restored = self.root / "restored"
         migrate.rollback(self.profile, self.snapshot, restored)
         self.assertEqual(migrate._inventory(restored), original)
         self.assertEqual(self._work(restored), work)
         self.assertTrue(completed.exists())
+
+    def test_retains_managed_ownership_and_pending_mail(self):
+        """Carry a protected queue through migration and refuse a stale rollback after an ack."""
+        agent, hub, public = "a" * 32, "b" * 32, "c" * 64
+        with self._db() as db:
+            db.executescript((migrate.SQL / "identity-v1.sql").read_text())
+            db.executescript((migrate.SQL / "protected-v1.sql").read_text())
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("INSERT INTO conversation_hub_v1 VALUES(1,?)", (hub,))
+            db.execute("INSERT INTO conversation_v1 VALUES(?,?,'host',1,0,'synthetic-seat',0)", (agent, public))
+            db.execute("UPDATE conversation_identity_v1 SET id=? WHERE name='Owl'", (agent,))
+            db.execute("INSERT INTO protected_mail_v1(src_hub,sender,id,recipient,digest,envelope,accepted_ms,expires)"
+                       " VALUES(?, 'fixture', 'one', ?, 'digest', ?, 10, 1000)", (hub, agent, b"opaque"))
+            db.commit()
+        migrate.backup(self.profile, self.snapshot)
+        self._migrate()
+        migrate.verify(self.profile, self.snapshot, self.net, run=self._identity)
+        destination = self.root / "copy"
+        migrate.rollback(self.profile, self.snapshot, destination)
+        for path in (self.profile, destination):
+            with self._db(path) as db:
+                self.assertEqual(db.execute("SELECT owner FROM conversation_mail_v1").fetchall(), [(agent,)])
+                self.assertEqual(db.execute("SELECT recipient,envelope FROM protected_mail_v1").fetchall(),
+                                 [(agent, b"opaque")])
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "managed conversation"):
+                    db.execute("UPDATE agent SET seat=NULL WHERE name='Owl'")
+        with self._db() as db:
+            db.execute("UPDATE protected_mail_v1 SET state='delivered',envelope=NULL")
+            db.commit()
+        with self.assertRaisesRegex(migrate.MigrationError, "reconciliation"):
+            migrate.rollback(self.profile, self.snapshot, self.root / "stale")
+
+    def test_rejects_mail_schema_without_its_parent(self):
+        """An empty queue can pass the row checks even when its owner table is absent."""
+        with self._db() as db:
+            db.executescript((migrate.SQL / "protected-v1.sql").read_text())
+        with self.assertRaisesRegex(migrate.MigrationError, "unsupported hub schema"):
+            migrate.backup(self.profile, self.snapshot)
+        self.assertFalse(self.snapshot.exists())
+
+    def test_rejects_incomplete_owner_schema_and_database_switch(self):
+        """Never certify an incomplete conversion or a profile missing an ownership trigger."""
+        for suffix in (".switch", ".cipher"):
+            marker = self.profile / (migrate.DB + suffix)
+            marker.touch(mode=0o600)
+            with self.assertRaisesRegex(migrate.MigrationError, "database maintenance"):
+                migrate.backup(self.profile, self.snapshot)
+            self.assertFalse(self.snapshot.exists())
+            marker.unlink()
+        with self._db() as db:
+            db.executescript((migrate.SQL / "identity-v1.sql").read_text())
+            db.execute("DROP TRIGGER conversation_hold")
+            db.commit()
+        with self.assertRaisesRegex(migrate.MigrationError, "unsupported hub schema"):
+            migrate.backup(self.profile, self.snapshot)
+        self.assertFalse(self.snapshot.exists())
 
     def test_restart_reuses_key_and_stable_hub_id_at_each_commit_boundary(self):
         """Interrupt identity file creation, SQLite writes and marker publication in order."""

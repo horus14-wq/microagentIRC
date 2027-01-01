@@ -196,6 +196,12 @@ byte for byte. This checks transport fidelity. The receiver in this test
 compares and returns fixture bytes. The separate paired process checks
 exercise hub persistence, receipt issuance and client decryption.
 
+The ordinary SQLite tests also run the [offline profile adapter](recovery.md).
+The Tor fixture restores an independent copy of the stopped sender before
+retry. The direct fixture does this on both hubs. It compares the queued
+outbox and pending inbox with the exact original envelope, checks foreign
+keys and scans the copies for the test marker. Only the original hubs resume.
+
 For SQLCipher builds, repeat the direct path with
 [`--convert-pending`](../database-encryption.md#verification-scope) to
 convert and recover both databases between first commit and retry.

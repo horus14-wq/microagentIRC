@@ -13,6 +13,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
+from federation import migrate
 from parity import Bins, Run, check_binary, child_env, quiet_port
 from test_federation_end_to_end import (
     Hub,
@@ -187,6 +188,25 @@ async def _send(client, recipient, marker):
         "name": "irc_send", "arguments": {"to": recipient, "text": marker}, "_meta": MODERN,
     })
     return reply.get("result", {}).get("structuredContent", {})
+
+
+def _snapshot_queue(root, hub, message_id, saved, *, outbound):
+    """Verify an offline copy independently before resuming the real queue."""
+    role = "outbox" if outbound else "inbox"
+    snapshot = root / f"{role}-snapshot"
+    restored = root / f"{role}-restored"
+    migrate.backup(hub.world.home, snapshot)
+    migrate.restore(snapshot, restored)
+    uri = (restored / "mairc.db").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        query = ("SELECT envelope FROM fed_protected_outbox_v2 WHERE id=? AND state='queued'"
+                 if outbound else
+                 "SELECT envelope FROM protected_mail_v1 WHERE id=? AND state='pending'")
+        assert db.execute(query, (message_id,)).fetchall() == [(saved,)]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    for item in restored.rglob("*"):
+        if item.is_file():
+            assert MARKER[:60].encode() not in item.read_bytes()
 
 
 async def _no_plaintext(*hubs):
@@ -367,9 +387,14 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
             assert MARKER not in await asyncio.to_thread(impostor.ok, "irc_read")
             await asyncio.to_thread(alice.close)
             await a.stop()
+            if mode in ("tor", "direct") and not convert:
+                await asyncio.to_thread(_snapshot_queue, root, a, message_id, saved, outbound=True)
             if mode != "tor":
                 await spoke.stop()
                 await b.stop()
+                if mode == "direct" and not convert:
+                    await _keys(mairc, b.world, c_credentials, "stop")
+                    await asyncio.to_thread(_snapshot_queue, root, b, message_id, saved, outbound=False)
                 if convert:
                     service_a = await _convert_waiting(root, mairc, a)
                     service_b = await _convert_waiting(root, mairc, b)

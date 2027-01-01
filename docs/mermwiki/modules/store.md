@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 2336685ed8be146b4cb84c46d2d065679ad40631
+last_checked_commit: f6af4d20665b8a19347eaee310f5fad64127f06d
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -37,7 +37,10 @@ verifies the complete schema, sequence counters and typed rows before
 switching files. The size estimate reads an integer page size on plaintext
 SQLite and parses decimal text on a keyed SQLCipher session. Preview a
 rotation on an encrypted database to exercise the latter path. Use [the recovery guide](../../database-encryption.md)
-if a conversion was interrupted. Unix tests check recovery from returned
+if a conversion was interrupted. The [federation migration adapter](../../federation/recovery.md)
+accepts complete optional schemas on plaintext databases. It refuses
+SQLCipher key records and unresolved switch markers.
+Unix tests check recovery from returned
 errors and abrupt process exit at seven conversion boundaries for each
 of enable, rotate and restore.[^store-test][^dbenc]
 

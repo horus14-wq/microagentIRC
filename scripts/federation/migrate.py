@@ -45,6 +45,13 @@ EXTENSIONS = (
     "federation-grants.sql", "federation-bindings.sql", "federation-delivery.sql",
     "federation-migration.sql",
 )
+# Only the daemon owns these migrations. A snapshot can contain any installed
+# set. Running these assets on a legacy profile would create identities during
+# an unrelated federation operation.
+PRESERVED_SCHEMAS = (
+    "identity-v1.sql", "protected-v1.sql", "protected-workflow-v1.sql",
+    "fed-protected-v2.sql", "fed-protected-mail-v2.sql",
+)
 HUB_ID = re.compile(r"[0-9a-f]{32}")
 PEER_ID = re.compile(r"[1-9A-HJ-NP-Za-km-z]{1,128}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -249,6 +256,22 @@ def _schema(db):
         for filename in EXTENSIONS:
             reference.executescript((SQL / filename).read_text(encoding="utf-8"))
         supported = _schema_objects(reference)
+        for filename in PRESERVED_SCHEMAS:
+            reference.executescript((SQL / filename).read_text(encoding="utf-8"))
+            updated = _schema_objects(reference)
+            group = updated.keys() - supported.keys()
+            # In particular, accepting conversation rows without the ownership
+            # triggers would make a subsequent legacy reopen unsafe.
+            supported = updated
+            if group.isdisjoint(actual):
+                continue
+            for key in group:
+                if actual.get(key) != supported[key]:
+                    raise MigrationError("unsupported hub schema")
+                if key[0] == "table":
+                    parents = reference.execute('SELECT "table" FROM pragma_foreign_key_list(?)', (key[1],))
+                    if any(("table", parent) not in actual for parent, in parents):
+                        raise MigrationError("unsupported hub schema")
         extras = BASE_OBJECTS | COORD_OBJECTS | {("table", name) for name in COORD_TABLES}
         if set(actual) - (set(supported) | extras):
             raise MigrationError("unsupported hub schema")
@@ -284,6 +307,8 @@ def _integrity(db):
 
 @contextmanager
 def _database_copy(profile):
+    if any(os.path.lexists(profile / (DB + suffix)) for suffix in (".switch", ".cipher")):
+        raise MigrationError("finish database maintenance with a compatible mairc build")
     # SQLite may recover or recreate a sidecar on open. Do that on a private copy.
     with tempfile.TemporaryDirectory(prefix="mairc-recovery-db-") as temp:
         root = Path(temp)

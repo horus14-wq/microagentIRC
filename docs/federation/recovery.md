@@ -4,6 +4,23 @@ Rehearse these steps on disposable profiles with staged binaries before changing
 
 ## Prerequisites and snapshot
 
+Use this adapter only on a stopped hub with a plaintext SQLite database.
+For a home with `mairc.db.cipher` or `mairc.db.switch`, use the
+[database recovery procedure](../database-encryption.md). Never remove a
+key record or switch marker to make a snapshot command proceed. Convert
+a plaintext hub only after you have rehearsed federation migration. A
+full profile snapshot taken before conversion still contains plaintext.
+
+A plaintext database can carry [protected PMs](../protected-mail.md).
+The snapshot verifier checks the complete installed schema for conversation
+ownership, encrypted queues, workflow grants and paired DM/2, including
+their triggers, indexes and referenced tables. Federation migration preserves
+those objects and leaves absent client features for the daemon to initialize.
+It never registers a conversation or approves a peer. Preserve client
+credentials separately and stop any co-located key service with an active
+socket inside the profile before taking the snapshot. Restoring a hub
+does not recover a client's private key.
+
 Run the profile command as the account that owns and runs the daemon. Stop the hub and any process that can write to the profile. Confirm the process has exited and its `daemon.pid` is absent. Keep the daemon stopped until the command finishes. Supply absolute, canonical, disjoint paths. The tool does not look up an installed profile or start a daemon.
 
 The command checks for `daemon.pid` and holds a profile writer lock shared with current daemons. On Linux and macOS, the daemon takes this lock before opening its log or database. On Windows, the command uses `daemon.lock` when it exists. Older binaries and a Windows daemon starting a home without `daemon.lock` require the stopped-daemon check above. Restore and rollback coordinate publication at the new destination and refuse an existing destination.
@@ -26,7 +43,7 @@ python3 scripts/federation/migrate.py verify --profile "$profile" --snapshot "$s
   --net-executable "$mairc_net"
 ```
 
-The command uses the networking executable's offline `init` and `peer` operations and verifies the private identity under `federation-net/`. The first migration commits all supported federation tables, the hub ID and network identity check together in SQLite. The inbox schema includes both the per-pair and aggregate hub rate limits. Verification also recognizes earlier prepared profiles missing additive tables. Retrying verification leaves those profiles unchanged. An enabled daemon applies missing additions on startup.
+The command uses the networking executable's offline `init` and `peer` operations and verifies the private identity under `federation-net/`. The first migration commits the base federation tables, the hub ID and network identity check together in SQLite. The inbox schema includes both the per-pair and aggregate hub rate limits. Verification also recognizes earlier prepared profiles missing additive tables. Retrying verification leaves those profiles unchanged. An enabled daemon applies missing additions on startup.
 
 The completion marker is published after that commit. Keep the original snapshot and pass `"$profile/federation-net"` to the staged daemon's `--net-profile` flag. A platform without private identity support fails closed during migration.
 
