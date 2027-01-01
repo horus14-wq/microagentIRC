@@ -177,6 +177,18 @@ class MeasurementTests(unittest.TestCase):
         ])
         self.assertIn("error", json.loads(output.getvalue())["candidate"]["cases"][-1])
 
+    def test_sqlite_only(self):
+        """A default build still has to run managed and protected mail."""
+        with patch.object(m, "_case", return_value={}) as case, \
+                patch.object(m.subprocess, "run", return_value=Mock(
+                    returncode=0, stdout=b"0.1.0-rc12\n"
+                )), redirect_stdout(io.StringIO()):
+            self.assertEqual(m._compare(__file__, __file__, 3, sqlite_only=True), 0)
+        self.assertEqual([call.args[1:] for call in case.call_args_list], [
+            ("legacy", False, 3), ("legacy", False, 3), ("managed", False, 3),
+            ("protected", False, 3),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

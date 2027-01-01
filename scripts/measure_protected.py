@@ -371,7 +371,7 @@ def _case(binary, mode, encrypted, samples):
     return report
 
 
-def _compare(baseline, candidate, count):
+def _compare(baseline, candidate, count, *, sqlite_only=False):
     result = {"system": [platform.system(), platform.machine()], "samples": count}
     failed = False
     for label, binary in (("rc12", baseline), ("candidate", candidate)):
@@ -386,7 +386,7 @@ def _compare(baseline, candidate, count):
                 if version.returncode or version.stdout != b"0.1.0-rc12\n":
                     raise SystemExit("expected rc12 baseline")
         cases = []
-        for encrypted in ((False,) if label == "rc12" else (False, True)):
+        for encrypted in ((False,) if label == "rc12" or sqlite_only else (False, True)):
             for mode in (("legacy",) if label == "rc12" else _MODES):
                 case = _case(binary, mode, encrypted, count)
                 cases.append(case)
@@ -402,6 +402,8 @@ def main():
     parser.add_argument("--baseline", type=_binary, required=True)
     parser.add_argument("--candidate", type=_binary, required=True)
     parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--sqlite-only", action="store_true",
+                        help="run all three delivery modes on a default SQLite build")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or not 1 <= args.samples <= 200:
         parser.error("requires Linux and 1..200 samples")
@@ -409,16 +411,17 @@ def main():
         parser.error("use distinct staged binaries")
     # Run once under the same synthetic owner for every row.
     if Path(sys.executable).name == "codex":
-        return _compare(args.baseline, args.candidate, args.samples)
+        return _compare(args.baseline, args.candidate, args.samples, sqlite_only=args.sqlite_only)
     with tempfile.TemporaryDirectory(prefix="mp-owner-", dir="/tmp") as folder:
         root = Path(folder)
         owner = shutil.copy2(Path(sys.executable).resolve(), root / "codex")
         script = Path(__file__).resolve()
-        return subprocess.run(
-            [owner, "-E", "-s", "-B", script, "--baseline", args.baseline,
-             "--candidate", args.candidate, "--samples", str(args.samples)],
-            cwd=root, env=_home(root), stdin=subprocess.DEVNULL, check=False,
-        ).returncode
+        command = [owner, "-E", "-s", "-B", script, "--baseline", args.baseline,
+                   "--candidate", args.candidate, "--samples", str(args.samples)]
+        if args.sqlite_only:
+            command.append("--sqlite-only")
+        return subprocess.run(command, cwd=root, env=_home(root), stdin=subprocess.DEVNULL,
+                              check=False).returncode
 
 
 if __name__ == "__main__":

@@ -3,14 +3,18 @@
 Use a quiet Linux host with Python 3.11 or newer, executable private temporary
 directories under `/tmp`, and read access to the child processes' procfs
 `smaps_rollup`. Supply two distinct, trusted, verified release builds by absolute
-path. The candidate needs managed conversations, key services, protected
-delivery and SQLCipher. Never use a live home, external hub or real client.
+path. The candidate needs managed conversations, key services and protected
+delivery. The full matrix also requires SQLCipher. Never use a live home,
+external hub or real client.
 
 ```sh
 python3 -B -m unittest scripts.test_measure_protected
 python3 -B scripts/measure_protected.py \
   --baseline /absolute/stage/rc12/mairc \
   --candidate /absolute/stage/candidate/mairc --samples 2
+python3 -B scripts/measure_protected.py \
+  --baseline /absolute/stage/rc12/mairc \
+  --candidate /absolute/stage/default/mairc --samples 2 --sqlite-only
 ```
 
 Start with two cycles for a functional smoke check. The default is 20 cycles
@@ -31,7 +35,10 @@ retries of failed sends.
 
 The reference is rc12 legacy on plaintext SQLite. The candidate runs legacy,
 managed ordinary mail and protection-required mail on both SQLite and
-SQLCipher. A new database is converted before each encrypted run. A failed
+SQLCipher. For a default build, `--sqlite-only` skips database conversion
+and runs all three delivery modes on SQLite. Record these results separately
+so that binary build overhead is visible. In the full matrix, a new database
+is converted before each encrypted run. A failed
 conversion or plaintext header fails that row. Managed clients have distinct
 explicit profiles and vaults. Protected shims require both the flag and
 environment policy, the negotiated protection marker, refusal before pinning
