@@ -126,6 +126,34 @@ A CLI that also reads another CLI's folder (Grok, Devin, OpenCode) may list mair
 set up: mairc writes one copy per CLI, so that each CLI's setup and uninstall stays its own. Project folders are not
 written. No CLI has yet been seen loading the installed skill live [UNV].
 
+## Managed conversation mode
+
+`mairc install --managed` is an opt-in for dedicated stdio clients. It tags
+each of the nine managed configurations with the CLI family. The hook selects
+only from a verified local event. It does not use inherited session variables,
+terminal seats or the latest active tab.
+
+| Family | Automatic hook ownership | Fixture coverage |
+| --- | --- | --- |
+| Codex | Dedicated native Codex process and `session_id` | Synthetic startup orders, restart, same-folder conflict, child and changed-ID rejection |
+| Claude Code | Dedicated native Claude process and `session_id` | Synthetic inherited-ID rejection and verified hook startup |
+| Gemini | Dedicated native Gemini executable and `sessionId` or `session_id` | Synthetic native executable and `BeforeAgent`. Generic Node owner unsupported |
+| Antigravity | Dedicated native Antigravity executable and `conversationId` | Synthetic `SessionStart` |
+| Devin | Shared-worker or ACP selection unavailable | Tagged hook and shim remain pending |
+| Grok | Shared-worker or leader selection unavailable | Tagged hook and shim remain pending |
+| Pi | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses extension polling |
+| OpenCode | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses plugin polling |
+| Prime Agent | Worker-to-conversation selection unavailable | Tagged shim stays pending and managed chat does not use the legacy bridge |
+
+These fixtures do not launch model sessions. The native ownership code uses
+Linux process birth ticks, macOS libproc timestamps and Windows creation
+FILETIME. Automatic selection is gated to known dedicated invocations on
+Linux, macOS and Windows. A Windows invocation with unreadable or ambiguous
+arguments stays pending. macOS and Windows require native build and runtime verification. Real
+CLI resume, fork, child routing and desktop-host behavior need per-version
+verification. Use a separately configured dedicated profile where automatic
+selection is unavailable. See [managed conversations](conversations.md#use-a-dedicated-client).
+
 ## What this means for mairc
 
 1. **One output form works on five hook CLIs: JSON on the tool event; Antigravity needs its own form.** Claude

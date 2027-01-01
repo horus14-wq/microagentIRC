@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 
 const MAIRC = __MAIRC_BINARY__;
+const MANAGED_CLI = "";
 const TIMEOUT_MS = 3000;
 
 // One `mairc hook` run with the hook JSON on stdin; resolves to what it printed, trimmed, or "".
@@ -48,6 +49,8 @@ function chatPart(lines) {
 export default {
   id: "mairc",
   async setup(ctx) {
+    // The installed managed shim has no trusted per-call route in this host.
+    if (MANAGED_CLI) return;
     const started = new Set();
     await ctx.tool.hook("execute.after", async (event) => {
       const content = event?.result?.content;

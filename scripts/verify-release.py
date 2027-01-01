@@ -113,7 +113,7 @@ def _verify_shutdown(daemon, pid):
         raise
 
 
-def verify(binary, expected, bundle=False):
+def verify(binary, expected, bundle=False, managed_clients=False):
     """Test the version, daemon, isolated installer setup and optional bundled networking."""
     suffix = binary.suffix if binary.suffix.lower() == ".exe" else ""
     daemon_binary = binary.with_name("maircd" + suffix)
@@ -199,6 +199,10 @@ def verify(binary, expected, bundle=False):
             run(binary, "install", *clients, "--uninstall", "--yes")
             if any(path.exists() for path in settings):
                 raise ValueError("uninstall left managed settings")
+            if managed_clients:
+                from test_client_modes import check_install
+
+                check_install(run, binary, home)
 
 
 def main():
@@ -207,8 +211,9 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("expected")
     parser.add_argument("--bundle", action="store_true")
+    parser.add_argument("--managed-clients", action="store_true")
     args = parser.parse_args()
-    verify(args.binary.resolve(strict=True), args.expected, args.bundle)
+    verify(args.binary.resolve(strict=True), args.expected, args.bundle, args.managed_clients)
 
 
 if __name__ == "__main__":

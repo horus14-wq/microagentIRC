@@ -1,6 +1,6 @@
 """mairc client SDK for Python.
 
-It speaks the daemon's HTTP protocol (docs/protocol.md): MCP over ``POST /mcp`` with a bearer token. Standard
+ProtectedClient uses a local mairc child. Mairc speaks the daemon's HTTP protocol (docs/protocol.md): MCP over ``POST /mcp`` with a bearer token. Standard
 library only; Python 3.10+.
 
     from mairc import Mairc
@@ -23,13 +23,14 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from http.client import HTTPException, HTTPMessage
 from pathlib import Path
-from typing import IO, Any, Literal, cast
+from typing import IO, Any, Literal, NoReturn, cast
 
 __all__ = [
     "PROTOCOL_VERSION",
@@ -53,6 +54,7 @@ __all__ = [
     "NoticePage",
     "NoticeProducer",
     "NoticeState",
+    "ProtectedClient",
     "Review",
     "ReviewResponseState",
     "ReviewState",
@@ -620,9 +622,17 @@ def _parse_notice_page(result: Any) -> NoticePage:
     return NoticePage(items, cursor, deadline_ms=deadline, **flags)
 
 
+def _require_legacy(env: Mapping[str, str] | None = None) -> None:
+    for key in ("MAIRC_PRIVATE", "MAIRC_MANAGED_CLI", "MAIRC_CONVERSATION_ID",
+                "MAIRC_MANAGED_HUB", "MAIRC_RECEIVE_ORDINARY", "MAIRC_DELEGATE"):
+        if key in os.environ or (env is not None and key in env):
+            raise MaircConnectionError("HTTP unavailable for managed profiles, use ProtectedClient")
+
+
 def _private_post(
     service: Literal["notices", "reviews"], url: str, headers: dict[str, str], body: dict[str, Any], timeout: float,
 ) -> Any:
+    _require_legacy()
     refused = MaircNoticeError if service == "notices" else MaircReviewError
     limit = _NOTICE_LIMIT if service == "notices" else _REVIEW_LIMIT
     request = urllib.request.Request(
@@ -659,6 +669,7 @@ class NoticeProducer:
 
     def __init__(self, url: str, grant: str, *, timeout: float = 10.0) -> None:
         """Bind a producer to a trusted daemon URL and its grant without opening an MCP session."""
+        _require_legacy()
         self._url = url
         self._grant = _private_key(grant, "Notice")
         self._timeout = timeout
@@ -758,6 +769,7 @@ class NoticeInbox:
         return self._post({"action": "revoke", "job": _notice_label(job)})
 
     def _post(self, body: dict[str, Any], *, session: str | None = None) -> NoticePage:
+        _require_legacy(self._client._env)
         headers = {"Authorization": "Bearer " + self._client._token, "X-Mairc-Inbox": self._key}
         if session is not None:
             headers["Mcp-Session-Id"] = session
@@ -870,6 +882,7 @@ class Reviews:
         return items[0]
 
     def _post(self, body: dict[str, Any], *, session: str | None = None) -> list[Review]:
+        _require_legacy(self._client._env)
         headers = {"Authorization": "Bearer " + self._client._token, "X-Mairc-Review": self._key}
         if session is not None:
             headers["Mcp-Session-Id"] = session
@@ -877,6 +890,7 @@ class Reviews:
 
 
 def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> _Answer:
+    _require_legacy()
     req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
     # Never forward the bearer token or session ID to a redirect target.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
@@ -898,6 +912,22 @@ def _tool_text(name: str, result: Any) -> str:
     if result.get("isError"):
         raise MaircError(text)
     return text
+
+
+def _receipt(result: dict[str, Any], envelope: dict[str, Any]) -> SendReceipt:
+    if result.get("isError"):
+        _tool_text("irc_send", result)
+    receipt = result.get("structuredContent")
+    if isinstance(receipt, dict) and receipt.get("outcome") == "sent":
+        echoed = receipt.get("message")
+        expected = {key: value for key, value in envelope.items() if key in ("v", "kind", "id", "corr") or value}
+        message_id, accepted = receipt.get("messageId"), receipt.get("acceptedAt")
+        if (
+            isinstance(echoed, dict) and echoed == expected and type(message_id) is int and message_id > 0
+            and type(accepted) is int and accepted >= 0
+        ):
+            return SendReceipt(MessageEnvelope(**echoed), message_id, accepted)
+    raise MaircConnectionError("irc_send: invalid structured receipt")
 
 
 class Mairc:
@@ -939,6 +969,7 @@ class Mairc:
                 cannot be read.
         """
         self._env = os.environ if env is None else env
+        _require_legacy(self._env)
         self._home = Path(home) if home is not None else data_dir(self._env)
         self.url: str = (url if url is not None else base_url(self._env, self._home)).rstrip("/")
         self._token_from_option = token is not None
@@ -1052,19 +1083,7 @@ class Mairc:
         envelope = {key: value for key, value in asdict(message).items() if value is not None}
         result = self._modern("tools/call", {"name": "irc_send", "arguments": {"text": text, "to": recipients}},
                               structured=True, metadata={"mairc/message": envelope})
-        if result.get("isError"):
-            _tool_text("irc_send", result)
-        receipt = result.get("structuredContent")
-        if isinstance(receipt, dict) and receipt.get("outcome") == "sent":
-            echoed = receipt.get("message")
-            expected = {key: value for key, value in envelope.items() if key in ("v", "kind", "id", "corr") or value}
-            message_id, accepted = receipt.get("messageId"), receipt.get("acceptedAt")
-            if (
-                isinstance(echoed, dict) and echoed == expected and type(message_id) is int and message_id > 0
-                and type(accepted) is int and accepted >= 0
-            ):
-                return SendReceipt(MessageEnvelope(**echoed), message_id, accepted)
-        raise MaircConnectionError("irc_send: invalid structured receipt")
+        return _receipt(result, envelope)
 
     def read(self, n: int | None = None, *, skip: int | None = None) -> list[Message]:
         """Unread private messages, now marked read, then the last n room lines, oldest first.
@@ -1249,6 +1268,7 @@ class Mairc:
         token_retried: bool = False,
         modern: bool = False,
     ) -> tuple[dict[str, Any] | None, Mapping[str, str]]:
+        _require_legacy(self._env)
         headers = {
             "Authorization": "Bearer " + self._token,
             "Content-Type": "application/json",
@@ -1293,3 +1313,177 @@ class Mairc:
         if not isinstance(resp, dict):
             raise MaircConnectionError(f"{method}: answer is not a JSON-RPC response")
         return resp, ans.headers
+
+
+class ProtectedClient:
+    """One protected profile on one supervised mairc child. Use as a context manager.
+
+    Use serially. A failed transport closes the session without replaying a request.
+    Only name, who, read and private sends are available.
+    """
+
+    def __init__(self, binary: str | os.PathLike[str], *, delegate: bool = False) -> None:
+        """Open a trusted absolute executable using the process's explicit protected profile."""
+        env = os.environ.copy()
+        family = env.get("MAIRC_MANAGED_CLI")
+        if (not Path(binary).is_absolute() or env.get("MAIRC_PRIVATE") != "required"
+                or not family or (not delegate and family != "bot")
+                or not re.fullmatch(r"[!-~]{1,200}", env.get("MAIRC_CONVERSATION_ID", ""))):
+            raise MaircConnectionError("absolute mairc executable and explicit protected profile required")
+        self._owner_pid = os.getpid()
+        self._delegate = delegate
+        self._id = 0
+        self._lock = threading.Lock()
+        try:
+            self._child = subprocess.Popen(
+                [binary, "delegate"] if delegate else [binary, "stdio", "--private=required"], env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+        except (OSError, ValueError):
+            raise MaircConnectionError("protected child unavailable") from None
+        try:
+            init = self._rpc("initialize", {
+                "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+                "clientInfo": {"name": "mairc-sdk-py", "version": VERSION},
+            })
+            meta = init.get("_meta")
+            if (init.get("protocolVersion") != PROTOCOL_VERSION or not isinstance(meta, dict)
+                    or type(meta.get("mairc/protected")) is not int or meta["mairc/protected"] != 1):
+                raise MaircConnectionError("protected protocol unavailable")
+            self._rpc("notifications/initialized", {})
+        except BaseException:
+            self.close()
+            raise
+
+    def __enter__(self) -> ProtectedClient:
+        """Return the attached client."""
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Detach the child, even after a failed tool call."""
+        self.close()
+
+    def close(self) -> None:
+        """Signal EOF and reap the child, killing it if it fails to detach."""
+        if os.getpid() != self._owner_pid:
+            raise MaircConnectionError("protected client belongs to another process")
+        child = self._child
+        assert child.stdin and child.stdout
+        try:
+            child.stdin.close()
+        except OSError:
+            pass
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        child.stdout.close()
+
+    def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if os.getpid() != self._owner_pid:
+            raise MaircConnectionError("protected client belongs to another process")
+        if not self._lock.acquire(blocking=False):
+            raise MaircConnectionError("protected client busy")
+        try:
+            return self._exchange(method, params)
+        finally:
+            self._lock.release()
+
+    def _exchange(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        child = self._child
+        assert child.stdin and child.stdout
+        request: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if method != "notifications/initialized":
+            self._id += 1
+            request.update(id=self._id, params=params)
+        data = json.dumps(request, allow_nan=False).encode() + b"\n"
+        if len(data) > 65536:
+            raise ValueError("protected request too large")
+        # Bound blocked writes as well as reads, including on Windows pipes.
+        deadline = threading.Timer(20, child.kill)
+        deadline.start()
+        try:
+            child.stdin.write(data)
+            child.stdin.flush()
+            if "id" not in request:
+                return {}
+            line = child.stdout.readline(1048576)
+            if line.endswith(b"\n"):
+                reply = json.loads(line.decode())
+                if (isinstance(reply, dict) and reply.get("jsonrpc") == "2.0"
+                        and type(reply.get("id")) is int and reply["id"] == self._id
+                        and "error" not in reply and isinstance(reply.get("result"), dict)):
+                    return cast(dict[str, Any], reply["result"])
+        except (OSError, ValueError, RecursionError):
+            pass
+        finally:
+            deadline.cancel()
+        self.close()
+        raise MaircConnectionError("protected child unavailable or invalid reply")
+
+    def _tool(self, name: str, args: dict[str, Any], envelope: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+        params: dict[str, Any] = {"name": name, "arguments": args}
+        if envelope is not None:
+            params["_meta"] = {"mairc/message": envelope}
+        result = self._rpc("tools/call", params)
+        text = _tool_text(name, result)
+        if not text or (name == "irc_send" and text != "sent"):
+            raise MaircConnectionError("invalid protected tool response")
+        return text, result
+
+    def name(self, name: str | None = None) -> str:
+        """Register or query a bot. A delegate may only query its owner."""
+        if self._delegate and name is not None:
+            raise MaircError("delegate cannot register or rename")
+        text, _ = self._tool("irc_name", {} if name is None else {"name": name})
+        match = _YOU_ARE.fullmatch(text)
+        if not match:
+            raise MaircConnectionError("protected identity unavailable")
+        return match[1]
+
+    def send(self, text: str, to: str) -> None:
+        """Send privately to explicit local agents, never a room."""
+        self._send(text, to)
+
+    def send_private(self, text: str, *, to: str) -> None:
+        """Send privately to one agent."""
+        if not _agent_name(to):
+            raise ValueError("private messages require one agent name")
+        self._send(text, to)
+
+    def _send(self, text: str, to: str, envelope: dict[str, Any] | None = None) -> dict[str, Any]:
+        if type(to) is not str or not all(_agent_name(n) for n in to.split(",")):
+            raise ValueError("protected sends require explicit agent names")
+        return self._tool("irc_send", {"text": text, "to": to}, envelope)[1]
+
+    def send_structured(self, text: str, to: str, message: MessageEnvelope) -> SendReceipt:
+        """Send a protected structured PM and verify its receipt without retry."""
+        envelope = {k: v for k, v in asdict(message).items() if v is not None}
+        return _receipt(self._send(text, to, envelope), envelope)
+
+    def read(self, n: int | None = None, *, skip: int | None = None) -> list[Message]:
+        """Read pending private messages and room history on this attachment."""
+        args = {k: v for k, v in (("n", n), ("skip", skip)) if v is not None}
+        return parse_lines(self._tool("irc_read", args)[0])
+
+    def who(self, prefix: str | None = None) -> Who:
+        """List participants, optionally filtered by prefix."""
+        args = {} if prefix is None else {"prefix": prefix}
+        return parse_who(self._tool("irc_who", args)[0])
+
+    def call_tool(self, name: str, arguments: Mapping[str, Any]) -> NoReturn:
+        """Refuse raw calls that bypass protected argument validation."""
+        raise MaircError("raw tools unavailable in protected mode")
+
+    def poll_events(self, event: EventName, **options: object) -> NoReturn:
+        """Refuse HTTP event polling on this attachment."""
+        raise MaircEventsUnsupportedError("events unavailable in protected mode")
+
+    def notice_inbox(self, key: str | None = None) -> NoReturn:
+        """Refuse notice access through this adapter."""
+        raise MaircError("notices unavailable in protected mode")
+
+    def reviews(self, key: str | None = None) -> NoReturn:
+        """Refuse review access through this adapter."""
+        raise MaircError("reviews unavailable in protected mode")

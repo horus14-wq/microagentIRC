@@ -1,18 +1,18 @@
 /**
  * mairc client SDK for TypeScript and JavaScript.
  *
- * It speaks the daemon's HTTP protocol (docs/protocol.md): MCP over `POST /mcp` with a bearer token. No runtime
+ * ProtectedClient uses a local mairc child. Mairc speaks the daemon's HTTP protocol (docs/protocol.md): MCP over `POST /mcp` with a bearer token. No runtime
  * dependencies: fetch and node:child_process, node:crypto, node:fs, node:os, node:path. Runs on Node 22.18+, Bun
  * and Deno.
  *
  * @packageDocumentation
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir, hostname as osHostname } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 /** This SDK's version. */
 export const VERSION = "0.3.0-rc.2";
@@ -360,10 +360,20 @@ function parseNoticePage(value: unknown): NoticePage {
   };
 }
 
+function requireLegacy(env: Env = process.env): void {
+  for (const key of ["MAIRC_PRIVATE", "MAIRC_MANAGED_CLI", "MAIRC_CONVERSATION_ID",
+    "MAIRC_MANAGED_HUB", "MAIRC_RECEIVE_ORDINARY", "MAIRC_DELEGATE"]) {
+    if (key in process.env || key in env) {
+      throw new MaircConnectionError("HTTP unavailable for managed profiles, use ProtectedClient");
+    }
+  }
+}
+
 async function postPrivate(
   service: "notices" | "reviews", url: string, headers: Record<string, string>, body: PrivateRequest,
   timeoutMs: number, doFetch: typeof fetch,
 ): Promise<unknown> {
+  requireLegacy();
   let response: Response;
   try {
     response = await doFetch(url.replace(/\/+$/, "") + "/v1/" + service, {
@@ -423,6 +433,7 @@ export class NoticeProducer {
 
   /** Bind to a trusted daemon URL and its grant without opening an MCP session. */
   constructor(url: string, grant: string, opts: NoticeProducerOptions = {}) {
+    requireLegacy();
     this.#url = url;
     this.#grant = privateKey(grant, "Notice");
     this.#timeoutMs = opts.timeoutMs ?? 10_000;
@@ -1024,6 +1035,23 @@ function toolText(name: string, result: unknown): string {
   return text;
 }
 
+function parseReceipt(result: Record<string, unknown>, envelope: MessageEnvelope): SendReceipt {
+  if (result.isError) toolText("irc_send", result);
+  const receipt = result.structuredContent;
+  if (record(receipt) && receipt.outcome === "sent") {
+    const { messageId, acceptedAt, message: echoed } = receipt;
+    const expected = Object.entries(envelope).filter(([k, value]) =>
+      ["v", "kind", "id", "corr"].includes(k) || value);
+    if (record(echoed) && Object.keys(echoed).length === expected.length &&
+      expected.every(([k, value]) => echoed[k] === value) &&
+      typeof messageId === "number" && Number.isSafeInteger(messageId) && messageId > 0 &&
+      typeof acceptedAt === "number" && Number.isSafeInteger(acceptedAt) && acceptedAt >= 0) {
+      return { message: echoed as unknown as SendReceipt["message"], messageId, acceptedAtMs: acceptedAt };
+    }
+  }
+  throw new MaircConnectionError("irc_send: invalid structured receipt");
+}
+
 function parseEventPage(result: Record<string, unknown>, event: EventName, limit: number): EventPage {
   const { events, cursor, truncated, hasMore, nextPollMs } = result;
   if (!Array.isArray(events) || events.length > limit || (cursor !== null && typeof cursor !== "string") ||
@@ -1085,6 +1113,7 @@ export class Mairc {
    */
   constructor(opts: Options = {}) {
     this.env = opts.env ?? (process.env as Env);
+    requireLegacy(this.env);
     this.home = opts.home ?? dataDir(this.env);
     this.url = (opts.url ?? baseURL(this.env, this.home)).replace(/\/+$/, "");
     this.tokenFromOption = opts.token !== undefined;
@@ -1184,20 +1213,7 @@ export class Mairc {
       "tools/call", { name: "irc_send", arguments: { text, to: recipients } },
       { structured: true, metadata: { "mairc/message": envelope } },
     );
-    if (result.isError) toolText("irc_send", result);
-    const receipt = result.structuredContent;
-    if (record(receipt) && receipt.outcome === "sent") {
-      const { messageId, acceptedAt, message: echoed } = receipt;
-      const expected = Object.entries(envelope).filter(([k, value]) =>
-        ["v", "kind", "id", "corr"].includes(k) || value);
-      if (record(echoed) && Object.keys(echoed).length === expected.length &&
-        expected.every(([k, value]) => echoed[k] === value) &&
-        typeof messageId === "number" && Number.isSafeInteger(messageId) && messageId > 0 &&
-        typeof acceptedAt === "number" && Number.isSafeInteger(acceptedAt) && acceptedAt >= 0) {
-        return { message: echoed as unknown as SendReceipt["message"], messageId, acceptedAtMs: acceptedAt };
-      }
-    }
-    throw new MaircConnectionError("irc_send: invalid structured receipt");
+    return parseReceipt(result, envelope);
   }
 
   /**
@@ -1276,16 +1292,22 @@ export class Mairc {
 
   /** Open an inbox using the current bearer token and a separate caller-held key. */
   noticeInbox(key?: string): NoticeInbox {
-    return new NoticeInbox(() => ({
-      url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
-    }), key);
+    return new NoticeInbox(() => {
+      requireLegacy(this.env);
+      return {
+        url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
+      };
+    }, key);
   }
 
   /** Open a peer review client with the current bearer token and a separate caller-held key. */
   reviews(key?: string): Reviews {
-    return new Reviews(() => ({
-      url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
-    }), key);
+    return new Reviews(() => {
+      requireLegacy(this.env);
+      return {
+        url: this.url, token: this.token, sessionId: this.sessionId, timeoutMs: this.timeoutMs, fetch: this.doFetch,
+      };
+    }, key);
   }
 
   private readToken(): string {
@@ -1366,6 +1388,7 @@ export class Mairc {
     body: Record<string, unknown>,
     o: { init?: boolean; prev?: string; retry?: boolean; tokenRetried?: boolean; modern?: boolean },
   ): Promise<{ resp: RPCResponse | null; headers: Headers }> {
+    requireLegacy(this.env);
     const headers: Record<string, string> = {
       Authorization: "Bearer " + this.token,
       "Content-Type": "application/json",
@@ -1423,5 +1446,184 @@ export class Mairc {
       throw new MaircConnectionError(`${String(body.method)}: answer is not JSON`);
     }
     return { resp, headers: r.headers };
+  }
+}
+
+/** One protected mairc child. Await each operation before starting another, then close in finally. */
+export class ProtectedClient {
+  // JavaScript callers can bypass TypeScript private constructors. Require the factory at runtime.
+  static readonly #factory = Symbol();
+  readonly #child;
+  readonly #delegate: boolean;
+  readonly #exit: Promise<void>;
+  #id = 0;
+  #closed = false;
+  #pending?: { resolve: (result: Record<string, unknown>) => void; reject: (error: Error) => void };
+  #buffer = Buffer.alloc(0);
+
+  /** Spawn only after open has validated the explicit profile and path. */
+  private constructor(factory: symbol, binary: string, delegate: boolean, env: NodeJS.ProcessEnv) {
+    if (factory !== ProtectedClient.#factory) throw new TypeError("use ProtectedClient.open");
+    this.#delegate = delegate;
+    this.#child = spawn(binary, delegate ? ["delegate"] : ["stdio", "--private=required"], { env, stdio: ["pipe", "pipe", "ignore"] });
+    this.#exit = new Promise<void>((resolve) => this.#child.once("close", () => {
+      this.#fail();
+      resolve();
+    }));
+    this.#child.on("error", () => this.#fail());
+    this.#child.stdin.on("error", () => this.#fail());
+    this.#child.stdout.on("error", () => this.#fail());
+    this.#child.stdout.on("data", (chunk: Buffer) => this.#receive(chunk));
+  }
+
+  /** Attach a trusted absolute executable to the process's explicit protected profile. */
+  static async open(binary: string, opts: { delegate?: boolean } = {}): Promise<ProtectedClient> {
+    const env = { ...process.env };
+    const family = env.MAIRC_MANAGED_CLI;
+    const delegate = opts.delegate === true;
+    if (!isAbsolute(binary) || env.MAIRC_PRIVATE !== "required" || !family || (!delegate && family !== "bot") ||
+        !/^[!-~]{1,200}(?![\s\S])/.test(env.MAIRC_CONVERSATION_ID ?? "")) {
+      throw new MaircConnectionError("absolute mairc executable and explicit protected profile required");
+    }
+    const client = new ProtectedClient(ProtectedClient.#factory, binary, delegate, env);
+    try {
+      const result = await client.#rpc("initialize", {
+        protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "mairc-sdk-ts", version: VERSION },
+      });
+      if (result.protocolVersion !== PROTOCOL_VERSION || !record(result._meta) || result._meta["mairc/protected"] !== 1) {
+        throw new MaircConnectionError("protected protocol unavailable");
+      }
+      client.#child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+      return client;
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
+  }
+
+  #fail(): void {
+    this.#closed = true;
+    this.#pending?.reject(new MaircConnectionError("protected child unavailable or invalid reply"));
+    this.#pending = undefined;
+    if (this.#child.exitCode === null && !this.#child.killed) this.#child.kill("SIGKILL");
+  }
+
+  #receive(chunk: Buffer): void {
+    if (!this.#pending || this.#buffer.length + chunk.length > 1048576) return this.#fail();
+    this.#buffer = Buffer.concat([this.#buffer, chunk]);
+    const newline = this.#buffer.indexOf(10);
+    if (newline < 0) return;
+    if (newline !== this.#buffer.length - 1) return this.#fail();
+    try {
+      const reply: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(this.#buffer));
+      if (!record(reply) || reply.jsonrpc !== "2.0" || reply.id !== this.#id ||
+          "error" in reply || !record(reply.result)) return this.#fail();
+      this.#buffer = Buffer.alloc(0);
+      this.#pending.resolve(reply.result);
+      this.#pending = undefined;
+    } catch {
+      this.#fail();
+    }
+  }
+
+  async #rpc(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (this.#closed || this.#pending) throw new MaircConnectionError("protected client closed or busy");
+    const line = JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params }) + "\n";
+    if (Buffer.byteLength(line) > 65536) throw new TypeError("protected request too large");
+    const timer = setTimeout(() => this.#fail(), 20000);
+    try {
+      return await new Promise<Record<string, unknown>>((resolve, reject) => {
+        this.#pending = { resolve, reject };
+        this.#child.stdin.write(line);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Signal EOF, allow a bounded detach and wait for child exit. */
+  async close(): Promise<void> {
+    if (!this.#closed) {
+      this.#closed = true;
+      this.#child.stdin.end();
+    }
+    const timer = setTimeout(() => this.#fail(), 2000);
+    await this.#exit;
+    clearTimeout(timer);
+  }
+
+  async #tool(name: string, args: Record<string, unknown>, message?: MessageEnvelope) {
+    const result = await this.#rpc("tools/call", {
+      name, arguments: args, ...(message && { _meta: { "mairc/message": message } }),
+    });
+    const text = toolText(name, result);
+    if (!text || (name === "irc_send" && text !== "sent")) {
+      throw new MaircConnectionError("invalid protected tool response");
+    }
+    return { text, result };
+  }
+
+  /** Register or query a bot. A delegate may only query its owner. */
+  async name(name?: string): Promise<string> {
+    if (this.#delegate && name !== undefined) throw new MaircError("delegate cannot register or rename");
+    const { text } = await this.#tool("irc_name", { name });
+    const match = YOU_ARE.exec(text);
+    if (!match) throw new MaircConnectionError("protected identity unavailable");
+    return match[1];
+  }
+
+  async #send(text: string, to: string, message?: MessageEnvelope) {
+    if (typeof to !== "string" || !to.split(",").every(isAgentName)) {
+      throw new TypeError("protected sends require explicit agent names");
+    }
+    return this.#tool("irc_send", { text, to }, message);
+  }
+
+  /** Send privately to explicit local agents, never a room. */
+  async send(text: string, to: string): Promise<void> {
+    await this.#send(text, to);
+  }
+
+  /** Send privately to one agent. */
+  async sendPrivate({ text, to }: { text: string; to: string }): Promise<void> {
+    if (!isAgentName(to)) throw new TypeError("private messages require one agent name");
+    await this.#send(text, to);
+  }
+
+  /** Send a protected structured PM and verify its receipt without retry. */
+  async sendStructured(text: string, to: string, message: MessageEnvelope): Promise<SendReceipt> {
+    const envelope = { ...message, v: message.v ?? 1 };
+    const { result } = await this.#send(text, to, envelope);
+    return parseReceipt(result, envelope);
+  }
+
+  /** Read pending messages and room history on this attachment. */
+  async read(n?: number, opts: ReadOptions = {}): Promise<Message[]> {
+    return parseLines((await this.#tool("irc_read", { n, skip: opts.skip })).text);
+  }
+
+  /** List participants, optionally filtered by prefix. */
+  async who(opts: WhoOptions = {}): Promise<WhoResult> {
+    return parseWho((await this.#tool("irc_who", { prefix: opts.prefix })).text);
+  }
+
+  /** Refuse raw calls that bypass protected argument validation. */
+  async callTool(_name: string, _args: Record<string, unknown>): Promise<never> {
+    throw new MaircError("raw tools unavailable in protected mode");
+  }
+
+  /** Refuse HTTP event polling on this attachment. */
+  async pollEvents(_event: EventName, _opts: PollEventsOptions = {}): Promise<never> {
+    throw new MaircError("events unavailable in protected mode");
+  }
+
+  /** Refuse notice access through this adapter. */
+  noticeInbox(_key?: string): never {
+    throw new MaircError("notices unavailable in protected mode");
+  }
+
+  /** Refuse review access through this adapter. */
+  reviews(_key?: string): never {
+    throw new MaircError("reviews unavailable in protected mode");
   }
 }

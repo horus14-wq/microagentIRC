@@ -97,13 +97,29 @@ impl Target {
         Ok(())
     }
 
-    /// apply runs the file's format writer and sets out. The returned problem
-    /// is a one-line refusal; nothing may be written then.
-    pub(crate) fn apply(&mut self, binary: &str, uninstall: bool) -> (bool, String) {
+    /// Whether this installed entry already opted into managed identity.
+    pub(super) fn has_managed(&self) -> bool {
+        self.root
+            .as_ref()
+            .is_some_and(|root| json::has_managed(root, &self.spec))
+            || self
+                .spec
+                .block
+                .as_ref()
+                .is_some_and(|block| super::managed::has_block(&self.raw, block))
+    }
+
+    /// Apply the file writer and retain a managed tag when requested.
+    pub(super) fn apply_mode(
+        &mut self,
+        binary: &str,
+        uninstall: bool,
+        family: Option<&str>,
+    ) -> (bool, String) {
         match self.spec.format {
             super::Format::Json => {
                 let root = self.root.as_mut().expect("json target has a root");
-                let (edited, ok) = json::apply_json(root, &self.spec, binary, uninstall);
+                let (edited, ok) = json::apply_json(root, &self.spec, binary, uninstall, family);
                 if !ok {
                     return (
                         false,
@@ -120,7 +136,21 @@ impl Target {
                         format!("cannot parse {}: unknown format block", self.path),
                     );
                 };
-                let (out, edited, problem) = block::apply_block(&self.raw, b, binary, uninstall);
+                let tagged;
+                let spec = if let Some(family) = family {
+                    let body = super::managed::block(b, binary, family);
+                    tagged = super::BlockSpec {
+                        begin: b.begin.clone(),
+                        end: b.end.clone(),
+                        conflicts: b.conflicts.clone(),
+                        plugin: b.plugin,
+                        body: Box::new(move |_| body.clone()),
+                    };
+                    &tagged
+                } else {
+                    b
+                };
+                let (out, edited, problem) = block::apply_block(&self.raw, spec, binary, uninstall);
                 if !problem.is_empty() {
                     return (false, format!("{} {}", self.path, problem));
                 }
@@ -432,7 +462,7 @@ mod tests {
         let cfg = home.join("client/profile/settings.json");
         let mut t = new_target(json_spec(&cfg), &backups);
         t.load().unwrap();
-        assert!(t.apply("/bin/mairc", false).0);
+        assert!(t.apply_mode("/bin/mairc", false, None).0);
         t.store(true).unwrap();
         let receipt = backup_file(&backups, &cfg.to_string_lossy()) + CREATED_SUFFIX;
         for file in [cfg.as_path(), Path::new(&receipt)] {
@@ -452,7 +482,7 @@ mod tests {
         let mut t = new_target(json_spec(&cfg), &backups);
         t.load().unwrap();
         assert!(!t.existed);
-        let (edited, problem) = t.apply("/bin/mairc", false);
+        let (edited, problem) = t.apply_mode("/bin/mairc", false, None);
         assert!(problem.is_empty() && edited);
         t.store(true).unwrap();
         let text = std::fs::read_to_string(&cfg).unwrap();
@@ -482,7 +512,7 @@ mod tests {
         let mut t = new_target(json_spec(&cfg), &backups);
         t.load().unwrap();
         assert!(t.existed);
-        let (edited, _) = t.apply("/bin/mairc", false);
+        let (edited, _) = t.apply_mode("/bin/mairc", false, None);
         assert!(edited);
         t.store(true).unwrap();
         // backup holds the original bytes
@@ -491,13 +521,13 @@ mod tests {
         // second install does not overwrite the backup
         let mut t2 = new_target(json_spec(&cfg), &backups);
         t2.load().unwrap();
-        t2.apply("/bin/mairc", false);
+        t2.apply_mode("/bin/mairc", false, None);
         t2.store(true).unwrap();
         assert_eq!(std::fs::read(&bpath).unwrap(), original);
         // uninstall restores
         let mut t3 = new_target(json_spec(&cfg), &backups);
         t3.load().unwrap();
-        let (e3, p3) = t3.apply("/bin/mairc", true);
+        let (e3, p3) = t3.apply_mode("/bin/mairc", true, None);
         assert!(p3.is_empty() && e3);
         t3.store(false).unwrap();
         assert_eq!(std::fs::read(&cfg).unwrap(), original);
@@ -514,13 +544,13 @@ mod tests {
         // install creates it
         let mut t = new_target(json_spec(&cfg), &backups);
         t.load().unwrap();
-        t.apply("/bin/mairc", false);
+        t.apply_mode("/bin/mairc", false, None);
         t.store(true).unwrap();
         assert!(cfg.exists());
         // uninstall marks it a stub and removes file + made dirs
         let mut t2 = new_target(json_spec(&cfg), &backups);
         t2.load().unwrap();
-        let (e2, _) = t2.apply("/bin/mairc", true);
+        let (e2, _) = t2.apply_mode("/bin/mairc", true, None);
         assert!(e2);
         assert!(t2.empty());
         t2.remove = true;
@@ -571,7 +601,7 @@ mod tests {
         t.load().unwrap();
         assert!(t.existed);
         assert_eq!(t.dest, real.canonicalize().unwrap().to_string_lossy());
-        t.apply("/bin/mairc", false);
+        t.apply_mode("/bin/mairc", false, None);
         t.store(true).unwrap();
         // link still a link; real file has the entry
         assert!(link.symlink_metadata().unwrap().file_type().is_symlink());

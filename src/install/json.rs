@@ -1,7 +1,7 @@
 //! Edit managed JSON entries while preserving neighboring fields, key order and numeric spelling.
 
 use super::ordered::{self, Kind, Node};
-use super::{EntrySpec, FileSpec, HookSpec};
+use super::{EntrySpec, FileSpec, HookSpec, managed};
 
 /// Container walks keyPath from root. With create, missing objects are added;
 /// it returns (None, false) when a key on the path holds a non-object, and
@@ -41,10 +41,19 @@ pub(crate) fn apply_json(
     f: &FileSpec,
     binary: &str,
     uninstall: bool,
+    family: Option<&str>,
 ) -> (bool, bool) {
     let mut edited = false;
     if let Some(e) = &f.server {
-        let (e2, ok) = apply_entry(root, e, binary, uninstall);
+        let mut want = (e.value)(binary);
+        if let Some(family) = family {
+            if f.named_hook {
+                managed::named_hooks(&mut want, family);
+            } else {
+                managed::server(&mut want, family);
+            }
+        }
+        let (e2, ok) = apply_entry(root, e, want, uninstall);
         if !ok {
             return (false, false);
         }
@@ -57,7 +66,11 @@ pub(crate) fn apply_json(
         let e = if uninstall {
             remove_hooks(root, h)
         } else {
-            let (e, ok) = add_hooks(root, h, binary);
+            let mut want = (h.handler)(binary);
+            if let Some(family) = family {
+                managed::hook(&mut want, family);
+            }
+            let (e, ok) = add_hooks(root, h, &want);
             if !ok {
                 return (false, false);
             }
@@ -68,10 +81,41 @@ pub(crate) fn apply_json(
     (edited, true)
 }
 
+/// Inspect only mairc's own server and hook entries for an existing opt-in.
+pub(super) fn has_managed(root: &Node, file: &FileSpec) -> bool {
+    let at = |path: &[String]| path.iter().try_fold(root, |node, key| node.get(key));
+    if let Some(spec) = &file.server
+        && let Some(entry) = at(&spec.key_path).and_then(|node| node.get(&spec.name))
+        && if file.named_hook {
+            managed::has_named_hooks(entry)
+        } else {
+            managed::has_server(entry)
+        }
+    {
+        return true;
+    }
+    file.hooks.as_ref().is_some_and(|spec| {
+        at(&spec.key_path).is_some_and(|hooks| {
+            spec.events.iter().any(|event| {
+                hooks.get(event).is_some_and(|groups| {
+                    groups.items.iter().any(|group| {
+                        group.get("hooks").is_some_and(|handlers| {
+                            handlers
+                                .items
+                                .iter()
+                                .any(|handler| (spec.ours)(handler) && managed::has_hook(handler))
+                        })
+                    })
+                })
+            })
+        })
+    })
+}
+
 /// applyEntry adds or updates the named entry in place (keeping any other key
 /// the user added to it, such as env), or removes it and the containers on
 /// its path that only it filled.
-fn apply_entry(root: &mut Node, e: &EntrySpec, binary: &str, uninstall: bool) -> (bool, bool) {
+fn apply_entry(root: &mut Node, e: &EntrySpec, want: Node, uninstall: bool) -> (bool, bool) {
     if uninstall {
         let (parent, _) = container(root, &e.key_path, false);
         let Some(parent) = parent else {
@@ -90,7 +134,6 @@ fn apply_entry(root: &mut Node, e: &EntrySpec, binary: &str, uninstall: bool) ->
     let Some(parent) = parent else {
         return (false, false);
     };
-    let want = (e.value)(binary);
     let idx = parent.keys.iter().position(|k| *k == e.name);
     let i = match idx {
         Some(i) if parent.items[i].kind == Kind::Object => i,
@@ -168,7 +211,7 @@ fn prune_empty(root: &mut Node, key_path: &[String]) {
 
 /// addHooks adds mairc's handler to each event (a new group), or updates an
 /// existing mairc handler in place.
-fn add_hooks(root: &mut Node, h: &HookSpec, binary: &str) -> (bool, bool) {
+fn add_hooks(root: &mut Node, h: &HookSpec, want: &Node) -> (bool, bool) {
     let (hooks, ok) = container(root, &h.key_path, true);
     if !ok {
         return (false, false);
@@ -176,7 +219,6 @@ fn add_hooks(root: &mut Node, h: &HookSpec, binary: &str) -> (bool, bool) {
     let Some(hooks) = hooks else {
         return (false, false);
     };
-    let want = (h.handler)(binary);
     let mut edited = false;
     for &event in h.events {
         let (groups, ok) = hooks.child(event, Kind::Array);
@@ -193,8 +235,8 @@ fn add_hooks(root: &mut Node, h: &HookSpec, binary: &str) -> (bool, bool) {
                     continue;
                 }
                 found = true;
-                if !handler.equal(&want) {
-                    let mut nh = (h.handler)(binary);
+                if !handler.equal(want) {
+                    let mut nh = want.clone();
                     nh.at = handler.at.clone();
                     *handler = nh;
                     edited = true;
@@ -204,7 +246,7 @@ fn add_hooks(root: &mut Node, h: &HookSpec, binary: &str) -> (bool, bool) {
         if !found {
             groups.items.push(ordered::object(&[(
                 "hooks",
-                ordered::array(vec![(h.handler)(binary)]),
+                ordered::array(vec![want.clone()]),
             )]));
             edited = true;
         }
@@ -275,6 +317,10 @@ mod tests {
     use super::super::ordered::{self, Kind};
     use super::super::{EntrySpec, FileSpec, Format, HookSpec};
     use super::*;
+
+    fn apply_json(root: &mut Node, file: &FileSpec, binary: &str, uninstall: bool) -> (bool, bool) {
+        super::apply_json(root, file, binary, uninstall, None)
+    }
 
     fn server_spec() -> FileSpec {
         FileSpec {

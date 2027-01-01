@@ -2,6 +2,7 @@
 // load this extension. A hook consumes messages, so run it only when the current
 // request can carry the result. An empty or failed hook adds nothing.
 const MAIRC = __MAIRC_BINARY__;
+const MANAGED_CLI = "";
 const TIMEOUT_MS = 3000;
 
 function sessionOf(ctx) {
@@ -37,6 +38,8 @@ function labelChat(lines) {
 }
 
 export default function (pi) {
+  // The installed managed shim has no trusted per-call route in this host.
+  if (MANAGED_CLI) return;
   let firstPrompt = true;
   pi.on("session_start", () => {
     firstPrompt = true;

@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub(crate) mod block;
 pub(crate) mod clis;
 pub(crate) mod json;
+mod managed;
 pub(crate) mod ordered;
 pub(crate) mod spoke;
 pub(crate) mod status;
@@ -103,6 +104,8 @@ pub(crate) struct Options {
     pub print: bool,
     /// --uninstall: remove what install added.
     pub uninstall: bool,
+    /// --managed: tag installed MCP and hook commands for managed identity.
+    pub managed: bool,
     /// The CLIs to set up (--only); empty means every supported CLI detected
     /// on this machine.
     pub only: Vec<String>,
@@ -182,7 +185,7 @@ pub(crate) fn is_gemini_hook(handler: &Node) -> bool {
         .get("command")
         .map(|n| n.string_value())
         .unwrap_or_default();
-    ok && command.ends_with(" hook --client gemini") && is_our_hook(handler)
+    ok && legacy_hook_command(&command).ends_with(" hook --client gemini") && is_our_hook(handler)
 }
 
 /// Run installs, uninstalls or prints. It returns the process exit code
@@ -199,7 +202,7 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
         return 2;
     }
     if o.print {
-        print_snippets(out, &o.binary);
+        print_snippets(out, &o.binary, o.managed);
         return 0;
     }
     let (selected, skipped, msg) = select_clis(o);
@@ -240,7 +243,7 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
                 .collect(),
             changed: Vec::new(),
         };
-        let problem = run.prepare(&o.binary, o.uninstall);
+        let problem = run.prepare(&o.binary, o.uninstall, o.managed);
         if !problem.is_empty() {
             let _ = writeln!(out, "{}: skipped, {}", run.name, problem);
             failed.push(run);
@@ -315,7 +318,7 @@ pub(crate) struct CliRun {
 impl CliRun {
     /// prepare loads and edits every file of the CLI in memory. The return is
     /// the one-line reason the CLI is skipped, "" when it is ready.
-    pub(crate) fn prepare(&mut self, binary: &str, uninstall: bool) -> String {
+    pub(crate) fn prepare(&mut self, binary: &str, uninstall: bool, managed: bool) -> String {
         for f in &mut self.files {
             if let Err(e) = f.load() {
                 return match e {
@@ -326,8 +329,10 @@ impl CliRun {
                 };
             }
         }
+        let family = (!uninstall && (managed || self.files.iter().any(Target::has_managed)))
+            .then_some(self.name.as_str());
         for i in 0..self.files.len() {
-            let (mut edited, problem) = self.files[i].apply(binary, uninstall);
+            let (mut edited, problem) = self.files[i].apply_mode(binary, uninstall, family);
             if !problem.is_empty() {
                 return problem;
             }
@@ -523,6 +528,9 @@ fn split_lines(b: &[u8]) -> Vec<String> {
 }
 
 fn usage(o: &Options, scope: &str) -> String {
+    if o.managed && o.uninstall {
+        return "usage: --managed and --uninstall cannot be combined".to_string();
+    }
     if o.print && o.uninstall {
         return "usage: --print and --uninstall cannot be combined".to_string();
     }
@@ -632,6 +640,7 @@ pub(crate) fn is_our_hook(h: &Node) -> bool {
         let (first, _) = args.items[0].string_value();
         return mairc_binary(&command) && first == "hook";
     }
+    let command = legacy_hook_command(&command);
     for suffix in [" hook --client claude", " hook --client gemini"] {
         if let Some(quoted) = command.strip_suffix(suffix) {
             let qb = quoted.as_bytes();
@@ -646,27 +655,33 @@ pub(crate) fn is_our_hook(h: &Node) -> bool {
     fields.len() >= 2 && mairc_binary(fields[0]) && fields[1] == "hook"
 }
 
+fn legacy_hook_command(command: &str) -> &str {
+    if let Some((base, family)) = command.rsplit_once(" --managed-cli=")
+        && clis::clis().iter().any(|cli| cli.name == family)
+    {
+        return base;
+    }
+    command
+}
+
 /// printSnippets writes the Claude Code snippets and the generic lines for
 /// other agent CLIs; it changes no file.
-fn print_snippets(out: &mut dyn Write, binary: &str) {
-    let mcp = object(&[(
-        "mcpServers",
-        object(&[(
-            "mairc",
-            object(&[
-                ("command", str_node(binary)),
-                ("args", array(vec![str_node("stdio")])),
-            ]),
-        )]),
-    )]);
+fn print_snippets(out: &mut dyn Write, binary: &str, managed: bool) {
+    let mut server = object(&[
+        ("command", str_node(binary)),
+        ("args", array(vec![str_node("stdio")])),
+    ]);
+    let mut handler = hook_handler(binary);
+    if managed {
+        managed::server(&mut server, "claude");
+        managed::hook(&mut handler, "claude");
+    }
+    let mcp = object(&[("mcpServers", object(&[("mairc", server)]))]);
     let mut hooks = Node::new(Kind::Object);
     for &event in HOOK_EVENTS {
         hooks.set(
             event,
-            array(vec![object(&[(
-                "hooks",
-                array(vec![hook_handler(binary)]),
-            )])]),
+            array(vec![object(&[("hooks", array(vec![handler.clone()]))])]),
         );
     }
     let settings = object(&[("hooks", hooks)]);
@@ -681,10 +696,15 @@ fn print_snippets(out: &mut dyn Write, binary: &str) {
     );
     let _ = out.write_all(&settings.bytes());
     let _ = writeln!(out, "Other agent CLIs:");
-    let _ = writeln!(out, "MCP (stdio): {binary} stdio");
+    let family = if managed {
+        " --managed-cli=<family>"
+    } else {
+        ""
+    };
+    let _ = writeln!(out, "MCP (stdio): {binary} stdio{family}");
     let _ = writeln!(
         out,
-        "Hook (any event, zero output when nothing is new): {binary} hook --client plain"
+        "Hook (any event, zero output when nothing is new): {binary} hook --client plain{family}"
     );
 }
 
@@ -887,6 +907,7 @@ pub fn run(args: &[String]) -> i32 {
         ("yes", true),
         ("print", true),
         ("uninstall", true),
+        ("managed", true),
     ];
     let mut vals: Vec<Option<String>> = vec![None; specs.len()];
     let mut i = 0;
@@ -1048,6 +1069,7 @@ pub fn run(args: &[String]) -> i32 {
         project: cwd.clone(),
         print: print_only,
         uninstall,
+        managed: flag(8),
         only: only_list.clone(),
         dry_run,
         confirm,
