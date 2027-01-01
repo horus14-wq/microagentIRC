@@ -150,9 +150,16 @@ fn convert(path: &Path, format: Format, action: &str, hook: &mut Hook<'_>) -> Re
     let pages: i64 = db
         .pragma_query_one(None, "page_count")
         .map_err(|_| INVALID)?;
-    let size: i64 = db
-        .pragma_query_one(None, "page_size")
-        .map_err(|_| INVALID)?;
+    let size: i64 = if encrypted {
+        // SQLCipher overrides page_size on keyed connections and returns decimal text.
+        let size: String = db
+            .pragma_query_one(None, "page_size")
+            .map_err(|_| INVALID)?;
+        size.parse().map_err(|_| INVALID)?
+    } else {
+        db.pragma_query_one(None, "page_size")
+            .map_err(|_| INVALID)?
+    };
     let bytes = u64::try_from(pages)
         .map_err(|_| INVALID)?
         .checked_mul(u64::try_from(size).map_err(|_| INVALID)?)

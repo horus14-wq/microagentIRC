@@ -109,6 +109,8 @@ def _exercise(binary, plain, root):
         _inspect(root)
         _run(binary, env, "rotate", ok=False)
     previous = record.read_bytes()
+    assert _run(binary, env, "preview").endswith("next key version 2")
+    assert record.read_bytes() == previous
     assert "key version 2" in _run(binary, env, "rotate")
     current = record.read_bytes()
     record.write_bytes(previous)

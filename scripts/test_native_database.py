@@ -106,6 +106,11 @@ def _exercise(binary, root, plain=None):
             pass
         else:
             raise AssertionError("ordinary SQLite read encrypted storage")
+    # The newly switched database is closed with every page in the main file.
+    needed = 4 * path.stat().st_size + 16 * 1024 * 1024
+    assert _run(binary, env, "preview").endswith(
+        f"estimated free space required {needed} bytes, next key version 2"
+    )
     assert "key version 2" in _run(binary, env, "rotate")
     service = credentials / "mairc-database"
     saved = service.read_bytes()
