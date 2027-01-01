@@ -100,9 +100,28 @@ remain outside database encryption. Protect these separately.
 Run `scripts/test_database_cipher.py` with Python 3, the staged SQLCipher
 binary and optionally `--plain` followed by a staged ordinary candidate.
 It uses only disposable Linux homes and loopback listeners and covers WAL,
-message delivery and recovery in greater depth. The [optional native
-matrix](optional-native.md) runs Python 3 on each target with explicit
-absolute paths.
+message delivery and recovery in greater depth.
+
+To exercise an outstanding paired receipt, use the SQLCipher-enabled
+client and daemon with a matching network child on isolated Linux.
+
+```sh
+python3 scripts/test_protected_federation.py --transport direct --convert-pending \
+  --mairc /stage/mairc --maircd /stage/maircd --mairc-net /stage/mairc-net
+```
+
+The receiver commits a protected PM and the fixture withholds the receipt.
+Both daemons stop before conversion. Each database receives independent
+credentials and goes through enable, rotation, loss of the routine
+credential and recovery of the current data. The daemons restart without
+the recovery credentials. The original sender must obtain acceptance on
+retry and the renamed recipient must recover exactly one message. The
+test scans live files, sidecars and all six managed snapshots for
+test markers. Also run the [ordinary storage check](federation/protected-dm.md#isolated-checks)
+to inspect individual row counts and the retry digest with SQLite.
+
+For the [optional native matrix](optional-native.md), run Python 3 on
+each target with explicit absolute paths.
 
 ```text
 python scripts/test_native_database.py --binary /absolute/path/to/sqlcipher-mairc --plain /absolute/path/to/ordinary-mairc

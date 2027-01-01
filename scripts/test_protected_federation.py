@@ -241,7 +241,41 @@ async def _dm1_peer(a, b, spoke, alice, proxy, dm1_net):
     await _no_plaintext(a, b)
 
 
-async def scenario(root, mairc, maircd, net, mode, dm1_net=None):
+async def _convert_waiting(root, mairc, hub):
+    """Change database providers with an unacknowledged paired message still on disk."""
+    credentials = root / ("database-" + hub.name)
+    credentials.mkdir(mode=0o700)
+    for name in ("mairc-database", "mairc-database-recovery"):
+        _private_file(credentials / name, secrets.token_bytes(32))
+    env = _env(hub.world, str(credentials))
+    for version, action in enumerate(("enable", "rotate", "restore"), 1):
+        if action == "restore":
+            (credentials / "mairc-database").write_bytes(secrets.token_bytes(32))
+        code, out = await command(mairc, ["database", action], env, hub.world.work)
+        assert code == 0 and f"key version {version}".encode() in out, f"{hub.name} {action}"
+    code, out = await command(mairc, ["database", "status"], env, hub.world.work)
+    assert code == 0 and b"SQLCipher" in out
+    # Keep the recovery credential offline while the daemon is running.
+    (credentials / "mairc-database-recovery").rename(root / ("offline-" + hub.name))
+    return credentials
+
+
+def _check_cipher(hub, saved):
+    """Check live and backup files for exposed envelope, protected and ordinary text."""
+    home = hub.world.home
+    snapshots = list(home.glob("database-backup-*/mairc.db"))
+    assert len(snapshots) == 3
+    for path in [home / "mairc.db", *snapshots]:
+        data = path.read_bytes()
+        assert data and not data.startswith(b"SQLite format 3")
+    for path in home.rglob("mairc.db*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert saved[:128] not in data and MARKER[:60].encode() not in data
+            assert b"v1 synthetic coexistence" not in data
+
+
+async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=False):
     """Test paired retries and same-hub spoke delivery using fresh keys and Noise pins."""
     proxy = _Proxy()
     proxy_server = await asyncio.start_server(proxy.forward, "127.0.0.1", 0)
@@ -260,6 +294,7 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None):
     if dm1_net is None:
         a.net, lost, release = drop_first_reply_wrapper(root, net)
     relay = None
+    service_a = service_b = None
     try:
         async with proxy_server:
             a.peer, b.peer = await asyncio.gather(_pin(net, a), _pin(net, b))
@@ -331,28 +366,35 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None):
             if mode != "tor":
                 await spoke.stop()
                 await b.stop()
+                if convert:
+                    service_a = await _convert_waiting(root, mairc, a)
+                    service_b = await _convert_waiting(root, mairc, b)
                 b.paths = None
-                await b.start()
+                await b.start(database_credentials=service_b)
                 await spoke.start()
                 bob = await _client(spoke.world, "Quartz", b_credentials, profile="fixture-bob")
                 spoke.clients.append(bob)
             release.touch(mode=0o600)
             proxy.seen.clear()
-            await a.start()
+            await a.start(database_credentials=service_a)
             alice = await _client(http, "Alice", a_credentials, pin)
             await wait_for(lambda: status(alice), lambda current: current == "accepted", "bound receipt")
             assert _host("b") in proxy.seen
-            [(after, attempts, envelope)] = _rows(a, """
-                SELECT digest,attempts,envelope FROM fed_protected_outbox_v2 WHERE id=?
-            """, (message_id,))
-            assert after == digest and attempts >= 2 and envelope is None
-            assert _rows(b, "SELECT count(*) FROM protected_mail_v1 WHERE id=?", (message_id,)) == [(1,)]
+            # Only the ordinary scenario can inspect DB rows with stock SQLite.
+            # Both scenarios must settle the original ID and drain exactly one PM.
+            if not convert:
+                [(after, attempts, envelope)] = _rows(a, """
+                    SELECT digest,attempts,envelope FROM fed_protected_outbox_v2 WHERE id=?
+                """, (message_id,))
+                assert after == digest and attempts >= 2 and envelope is None
+                assert _rows(b, "SELECT count(*) FROM protected_mail_v1 WHERE id=?", (message_id,)) == [(1,)]
             lines = await asyncio.to_thread(bob.ok, "irc_read")
             assert lines.count(MARKER) == 1
             assert MARKER not in await asyncio.to_thread(bob.ok, "irc_read")
-            assert _rows(b, "SELECT state,envelope FROM protected_mail_v1 WHERE id=?", (message_id,)) == [
-                ("delivered", None)
-            ]
+            if not convert:
+                assert _rows(b, "SELECT state,envelope FROM protected_mail_v1 WHERE id=?", (message_id,)) == [
+                    ("delivered", None)
+                ]
             await _no_plaintext(a, b)
 
             # Send a same-hub envelope to the renamed recipient over the enrolled spoke.
@@ -369,6 +411,9 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None):
             assert not await _send(bob, "Carol", "revoked-machine refusal")
 
             await _ordinary_pair(a, b, legacy_a, legacy_b)
+            if convert:
+                for hub in a, b:
+                    _check_cipher(hub, saved)
     finally:
         for client in http.stdio_clients:
             await asyncio.to_thread(client.close)
@@ -390,7 +435,11 @@ def main():
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--transport", choices=("tor", "direct", "circuit", "circuit-dcutr", "iroh-direct"), default="tor")
     parser.add_argument("--dm1-peer-net", help="substitute an rc12 DM/1-only network child after pairing")
+    parser.add_argument("--convert-pending", action="store_true",
+                        help="enable and recover SQLCipher on both hubs during the direct-path cut")
     args = parser.parse_args()
+    if args.convert_pending and args.transport != "direct":
+        parser.error("--convert-pending requires --transport direct")
     if args.dm1_peer_net and args.transport != "tor":
         parser.error("--dm1-peer-net uses the loopback Tor stand-in")
     if os.name != "posix":
@@ -400,10 +449,12 @@ def main():
             scenario(Path(temp).resolve(), check_binary(args.mairc, "--mairc"),
                      check_binary(args.maircd, "--maircd"), check_binary(args.mairc_net, "--mairc-net"),
                      args.transport, check_binary(args.dm1_peer_net, "--dm1-peer-net")
-                     if args.dm1_peer_net else None),
+                     if args.dm1_peer_net else None, convert=args.convert_pending),
             160,
         ))
-    if args.dm1_peer_net:
+    if args.convert_pending:
+        print("paired DM recovered after both hubs converted, rotated and restored pending database state")
+    elif args.dm1_peer_net:
         print("DM/1-only peer rejected DM/2, then accepted ordinary mail")
     else:
         print(f"protected federation passed over {args.transport} with an enrolled spoke client")

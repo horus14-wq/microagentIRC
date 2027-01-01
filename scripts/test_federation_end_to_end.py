@@ -48,8 +48,11 @@ class Hub:
         self.hub = None
         self.peer = None
 
-    async def start(self):
+    async def start(self, *, database_credentials=None):
         """Start the opt-in daemon, then wait for its private administrative socket."""
+        env = child_env(self.world.home, self.world.work)
+        if database_credentials is not None:
+            env["CREDENTIALS_DIRECTORY"] = str(database_credentials)
         self.process = await asyncio.create_subprocess_exec(
             self.maircd,
             "--admin-socket",
@@ -66,7 +69,7 @@ class Hub:
             self.proxy,
             *(["--net-paths", str(self.paths)] if self.paths else []),
             cwd=self.world.work,
-            env=child_env(self.world.home, self.world.work),
+            env=env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,

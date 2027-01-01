@@ -148,10 +148,12 @@ jobs:
           stage="$GITHUB_WORKSPACE/target/debug"
           cargo build --locked --bin mairc
           cp "$stage/mairc" "$RUNNER_TEMP/ordinary-mairc"
-          cargo build --locked --all-features --bin mairc --bin mairc-discovery
+          cargo build --locked --workspace --all-features --bins
           python3 scripts/test_database_cipher.py "$stage/mairc" --plain "$RUNNER_TEMP/ordinary-mairc"
           python3 scripts/test_protected.py "$stage/mairc" --encrypted
           python3 src/bin/discovery/process.py "$stage/mairc-discovery"
+          python3 scripts/test_protected_federation.py --transport direct --convert-pending \
+            --mairc "$stage/mairc" --maircd "$stage/maircd" --mairc-net "$stage/mairc-net"
 
   notices:
     name: Check dependencies and collect notices

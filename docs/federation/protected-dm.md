@@ -176,6 +176,11 @@ byte for byte. This checks transport fidelity. The receiver in this test
 compares and returns fixture bytes. The separate paired process checks
 exercise hub persistence, receipt issuance and client decryption.
 
+For SQLCipher builds, repeat the direct path with
+[`--convert-pending`](../database-encryption.md#verification-scope) to
+convert and recover both databases between first commit and retry.
+Use the ordinary run for direct SQLite inspection of the receipt rows.
+
 For a [mixed-version check](../../scripts/test_protected_federation.py),
 repeat the `--transport tor` command with
 `--dm1-peer-net "$RC12/mairc-net"`. Point `RC12` at the extracted release.
