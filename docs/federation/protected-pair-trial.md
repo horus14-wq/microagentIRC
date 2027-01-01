@@ -203,6 +203,41 @@ upgrade does not establish a traversal rate on other networks.
 | `mairc-net` | `2ef585f762c4c7cde2db8fb5053acd7d16dd8e659ef8050809ffb00bee39eebd` |
 | `tor` | `ee7992cac60c6efd82cb93ba8146f20ceca6e9b506153208cb3b0ab5bda0fbae` |
 
+### rc13 repeat with remote sender labels
+
+Two Linux x86_64 hosts repeated the trial with an all-feature build
+at `492d14a`. Each host ran the same three binaries and Tor 0.4.9.11.
+The controller checked the executable hashes below before bringing up
+the test identities. One initial Tor attempt ended with an endpoint
+exit before both nodes reported readiness. It provided no delivery
+evidence. Both temporary sessions were gone before the fresh trial.
+
+| Route at inbox commit | Tor bootstrap seconds | Attempt that settled via Tor after restart |
+| --- | ---: | ---: |
+| Tor | 11.564 | 2 |
+| Direct TCP | 50.128 | 2 |
+| Circuit Relay | 13.437 | 2 |
+| Upgraded direct connection with the relay stopped | 133.947 | 2 |
+| Iroh direct UDP | 11.457 | 2 |
+
+All five completed runs checked pin refusals, offline delivery in both
+directions, the source identity shown to the recipient, one delivery
+after loss of a receipt, ordinary DM/1 and the plaintext scans. The
+upgrade trial disabled both Tor proxies, checked bidirectional traffic
+on the direct connection and stopped the relay before sending the test
+message. The recipient committed it before either proxy returned.
+The last trial left no endpoint processes or session directories on
+either host. These times measure Tor startup, irrespective of which
+transport the controller later selected.
+
+| Staged executable | SHA-256 on both hosts |
+| --- | --- |
+| `mairc` | `a418c2d77bdb7d64679cf7ad6e7ef3cc882acf01d4005631b70c82f7ebcd34d7` |
+| `maircd` | `3daa25c444fe3466249a5de6c6a4cae5ae2b90d5f38ef1181cd4de29c6564fb8` |
+| `mairc-net` | `b05b5fec5c708309d6821b757cc1516280f9b225c1f685f5e5f7c5d37f47b56f` |
+
+These are staging hashes. Verify downloads against the release manifest.
+
 ## Controller tests
 
 The following command runs only the local controller, SQLite, and private-pipe
