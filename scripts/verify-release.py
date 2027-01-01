@@ -156,10 +156,15 @@ def verify(binary, expected, bundle=False):
                 verify_windows_spoke(binary)
                 verify_windows_federation(binary)
 
-        clients = ["--only", "codex,gemini"]
+        clients = ["--only", "codex,gemini,agy"]
+        settings = (
+            home / ".codex/config.toml",
+            home / ".gemini/settings.json",
+            home / ".gemini/config/mcp_config.json",
+            home / ".gemini/config/hooks.json",
+        )
         run(binary, "install", *clients, "--dry-run", "--yes")
-        config = home / ".codex/config.toml"
-        if config.exists():
+        if any(path.exists() for path in settings):
             raise ValueError("preview modified client settings")
         command = [daemon_binary] if bundle else [binary, "daemon"]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
@@ -180,17 +185,19 @@ def verify(binary, expected, bundle=False):
             if _discovered_version(port, hub) != expected:
                 raise ValueError("MCP discovery version differs from tag")
             run(binary, "install", *clients, "--yes")
+            # A fresh Antigravity seat emits a join hint at SessionStart.
+            # Doctor must probe the quiet PreInvocation handler instead.
             run(binary, "doctor", *clients)
             skill = (binary.parent / "skills/mairc/SKILL.md").read_bytes()
-            for directory in (".agents", ".gemini"):
+            for directory in (".agents", ".gemini", ".gemini/config"):
                 if (home / directory / "skills/mairc/SKILL.md").read_bytes() != skill:
                     raise ValueError("embedded skill differs from archived skill")
-            before = config.read_bytes()
+            before = [path.read_bytes() for path in settings]
             run(binary, "install", *clients, "--yes")
-            if config.read_bytes() != before:
+            if [path.read_bytes() for path in settings] != before:
                 raise ValueError("repeat installation changed client settings")
             run(binary, "install", *clients, "--uninstall", "--yes")
-            if config.exists() or (home / ".gemini/settings.json").exists():
+            if any(path.exists() for path in settings):
                 raise ValueError("uninstall left managed settings")
 
 

@@ -121,7 +121,7 @@ fn status_of(c: &CliSpec, scope: &str, o: &Options) -> Status {
                 continue;
             }
             let entry = walk_keys(&root, &e.key_path).and_then(|n| n.get(&e.name));
-            if let Some(command) = named_hook_command(entry) {
+            if let Some(command) = agy_hook_command(entry) {
                 s.hook_present = true;
                 s.hook_command = command;
             }
@@ -249,32 +249,25 @@ pub(crate) fn server_command(entry: Option<&Node>) -> Option<String> {
     None
 }
 
-/// namedHookCommand returns the command of the first handler in a named hook
-/// entry (Antigravity: an object whose event keys hold bare handler lists),
-/// in the order the events are written.
-fn named_hook_command(entry: Option<&Node>) -> Option<String> {
+/// Select Antigravity's delivery hook for the doctor's idle-output check.
+/// SessionStart intentionally prints a join hint on a fresh seat. The installer
+/// writes it first, but the order of event keys has no bearing on delivery.
+fn agy_hook_command(entry: Option<&Node>) -> Option<String> {
     let entry = entry?;
-    if entry.kind != Kind::Object {
+    if entry.get("enabled").is_some_and(|n| n.raw != b"true") {
         return None;
     }
-    for handlers in &entry.items {
-        if handlers.kind != Kind::Array {
-            continue;
-        }
-        for handler in &handlers.items {
-            if handler.kind != Kind::Object {
-                continue;
-            }
-            let (command, ok) = handler
-                .get("command")
-                .map(|n| n.string_value())
-                .unwrap_or_default();
-            if ok {
-                return Some(command);
-            }
-        }
+    let handlers = entry.get("PreInvocation")?;
+    if handlers.kind != Kind::Array {
+        return None;
     }
-    None
+    handlers.items.iter().find_map(|handler| {
+        if handler.get("type")?.string_value().0 != "command" {
+            return None;
+        }
+        let (command, ok) = handler.get("command")?.string_value();
+        (ok && !command.trim().is_empty()).then_some(command)
+    })
 }
 
 /// hookCommandIn returns the command of the first handler under any of the
@@ -418,6 +411,43 @@ mod tests {
         assert!(s.hook_present);
         assert_eq!(s.hook_command, "/bin/mairc hook --client claude");
         assert!(s.configured());
+    }
+
+    #[test]
+    fn antigravity_idle_probe_uses_pre_invocation_in_either_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".gemini/config");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut opts = opts(tmp.path());
+        opts.only = vec!["agy".into()];
+        let installed = crate::install::agy_hooks("/bin/mairc");
+        let mut reversed = installed.clone();
+        reversed.keys.reverse();
+        reversed.items.reverse();
+        for entry in [installed, reversed] {
+            let hooks = ordered::object(&[("mairc", entry)]);
+            std::fs::write(dir.join("hooks.json"), hooks.bytes()).unwrap();
+            let status = &statuses(&opts)[0];
+            assert!(status.hook_present);
+            assert_eq!(
+                status.hook_command,
+                "/bin/mairc hook --client agy --event PreInvocation"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_idle_probe_needs_an_enabled_delivery_command() {
+        for entry in [
+            r#"{"SessionStart":[{"type":"command","command":"start"}]}"#,
+            r#"{"enabled":false,"PreInvocation":[{"type":"command","command":"disabled"}]}"#,
+            r#"{"PreInvocation":{"type":"command","command":"wrong shape"}}"#,
+            r#"{"PreInvocation":[null,{"type":"other","command":"skip"}]}"#,
+            r#"{"PreInvocation":[{"type":"command","command":" "},{"type":"command","command":42}]}"#,
+        ] {
+            let node = ordered::parse(entry.as_bytes()).unwrap();
+            assert_eq!(agy_hook_command(Some(&node)), None, "{entry}");
+        }
     }
 
     #[test]
