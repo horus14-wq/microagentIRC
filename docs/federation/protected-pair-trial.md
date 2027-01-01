@@ -183,6 +183,19 @@ DM/1 message. Separate [HTTPS and SSH checks](protected-remote-clients.md)
 each delivered two protected messages over loopback. Those checks used a
 disposable HTTPS endpoint and an ephemeral SSH server.
 
+A separate [direct upgrade check](#require-a-direct-upgrade) at `6e67518`
+used the controller and endpoints from `f0e9a28`. A preliminary attempt
+stopped the relay after one circuit receipt. The next message timed out
+before B confirmed storage. That receipt alone gave no evidence of a
+usable upgrade. The revised check used an extra message to confirm traffic
+on the selected TCP endpoints. With both proxies disabled it then reaped
+the relay and delivered a fresh protected message over the remaining
+connection. B stored the expected envelope and the fixture withheld A's
+receipt. The same message settled over Tor on attempt two after restart.
+The recipient read it once. DM/1, marker scans and cleanup passed.
+Tor bootstrap took 11.467 seconds. This single successful private-network
+upgrade does not establish a traversal rate on other networks.
+
 | Executable | SHA-256 on each host |
 | --- | --- |
 | `mairc` | `1807511d623db65cd2f43604e249014464dd7d62c472a7cf6bab1be6b53f522f` |
