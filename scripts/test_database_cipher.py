@@ -23,7 +23,7 @@ _AFTER = "fixture-message-2349-after-conversion"
 
 def _run(binary, env, action, *, ok=True):
     result = subprocess.run(
-        [binary, "database", action], cwd=env["MAIRC_HOME"], env=env, timeout=30,
+        [binary, "database", action], cwd=env["MAIRC_HOME"], env=env, timeout=30, check=False,
         stdin=subprocess.DEVNULL, capture_output=True, text=True,
     )
     if (result.returncode == 0) != ok:

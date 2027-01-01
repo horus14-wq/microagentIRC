@@ -2,11 +2,11 @@
 """Freeze legacy seat behaviour on disposable rc12 profiles before opting into conversation identity."""
 
 import argparse
-from contextlib import ExitStack
 import json
-from pathlib import Path
 import shutil
 import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 
 from parity import Bins, Run, expect
 
