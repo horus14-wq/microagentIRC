@@ -249,6 +249,26 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
             failed.push(run);
             continue;
         }
+        // A valid tagged configuration can still have no safe automatic route.
+        // Explain that distinction before confirmation, including in previews.
+        if o.managed {
+            match c.name {
+                "devin" | "grok" | "opencode" | "pi" | "prime-agent" => {
+                    let _ = writeln!(
+                        out,
+                        "{}: managed chat stays pending here. Use a dedicated stdio profile or keep legacy mode.",
+                        c.name
+                    );
+                }
+                "gemini" => {
+                    let _ = writeln!(
+                        out,
+                        "gemini: automatic managed chat requires a dedicated native executable. Interpreter launches stay pending."
+                    );
+                }
+                _ => (),
+            }
+        }
         ready.push(run);
     }
     // (run index, file index) pairs of every changed file, in run order.

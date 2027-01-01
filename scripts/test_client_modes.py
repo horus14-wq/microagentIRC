@@ -41,7 +41,13 @@ def check_install(run, binary, home):
             node = node[key]
         return node["args"] if "args" in node else node["command"][1:]
 
-    run(binary, "install", *clients, "--managed", "--dry-run", "--yes")
+    preview = run(binary, "install", *clients, "--managed", "--dry-run", "--yes")
+    for family in ("devin", "grok", "opencode", "pi", "prime-agent"):
+        warning = f"{family}: managed chat stays pending here. Use a dedicated stdio profile or keep legacy mode."
+        if preview.splitlines().count(warning) != 1:
+            raise ValueError(f"missing dedicated profile notice for {family}")
+    if "gemini: automatic managed chat requires a dedicated native executable." not in preview:
+        raise ValueError("missing Gemini interpreter notice")
     if snapshot():
         raise ValueError("managed preview modified client settings")
     run(binary, "install", *clients, "--yes")

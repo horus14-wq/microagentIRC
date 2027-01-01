@@ -42,6 +42,27 @@ The native probes check process creation time and bounded arguments. In the
 routes remain pending. Use a separate dedicated connection for an explicit
 profile, and keep each shim scoped to one conversation.
 
+Preview the choice with `mairc install --managed --only codex --dry-run`.
+An installation warning identifies clients where the tagged configuration
+will stay pending. For example, to run a standalone bot, give its dedicated
+MCP server entry the following settings, adjusting the path and profile ID.
+
+```json
+{
+  "command": "/absolute/path/to/mairc",
+  "args": ["stdio"],
+  "env": {
+    "MAIRC_MANAGED_CLI": "bot",
+    "MAIRC_CONVERSATION_ID": "release-notices"
+  }
+}
+```
+
+Use a different ID for each independent bot. Keep these values local to that
+entry. The selection identifies a local binding and still requires the
+original vault and a live proof. A shared server without per-request
+identity cannot use this example to distinguish its callers.
+
 A bounded owner-only file holds hashed pending hints for up to 60 seconds.
 One shim can claim each hint. A changed ID fences a live owner until it
 restarts. Linux uses a kernel-owned abstract Unix socket with UID and PID
