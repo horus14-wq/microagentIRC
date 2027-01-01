@@ -130,7 +130,7 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) fn tick(&mut self, network: &Network) -> Result<(), &'static str> {
+    pub(super) fn tick(&mut self, network: &Network, now: Instant) -> Result<(), &'static str> {
         let Some(retry) = &self.retry else {
             return Ok(());
         };
@@ -139,7 +139,7 @@ impl Writer {
             self.repairs = Jobs::new();
             return Ok(());
         }
-        if self.repairs.is_empty() && Instant::now() >= retry.due {
+        if self.repairs.is_empty() && now >= retry.due {
             let floor = retry.floor.clone();
             let batch = network.batch(
                 retry.missing.clone(),

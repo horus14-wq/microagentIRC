@@ -267,3 +267,194 @@ async fn real_noise_rpc_enforces_scope_membership_publisher_and_exact_reply() {
         }
     }
 }
+
+fn test_peer(config: &Value, own: u8, profile: &Path, clock: &Arc<Clock>) -> Network {
+    crate::identity::init(profile).unwrap();
+    let roster = Rc::new(roster(config, own));
+    Network {
+        store: Rc::new(RefCell::new(Store::new(
+            Replay::open(profile, &roster).unwrap(),
+        ))),
+        roster,
+        key: Rc::new(key(own)),
+        clock: clock.clone(),
+    }
+}
+
+async fn accept_one(listener: &TcpListener) -> TcpStream {
+    tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("expected a dial to a designated replica")
+        .unwrap()
+        .0
+}
+
+async fn listening_roster(size: usize, replicas: usize) -> (Value, Vec<TcpListener>) {
+    let mut config = configuration(&fixture(), replicas, replicas);
+    let members = config["members"].as_array_mut().unwrap();
+    members.truncate(size);
+    let mut listeners = Vec::new();
+    for member in members {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        member["address"] = json!(listener.local_addr().unwrap().to_string());
+        listeners.push(listener);
+    }
+    (config, listeners)
+}
+
+#[tokio::test]
+async fn lost_authenticated_put_reply_retries_only_uncertain_replica() {
+    let (config, listeners) = listening_roster(4, 2).await;
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let clock = Arc::new(Clock(Mutex::new((now_ms().unwrap(), Instant::now()))));
+    let origin = test_peer(&config, 1, &base.join("origin"), &clock);
+    let subject = &origin.roster.local;
+    let targets = origin.roster.replicas(subject);
+    let known_id = u8::from_str_radix(&targets[0], 16).unwrap();
+    let uncertain_id = u8::from_str_radix(&targets[1], 16).unwrap();
+    let known = test_peer(&config, known_id, &base.join("known"), &clock);
+    let uncertain_profile = base.join("uncertain");
+    let uncertain = test_peer(&config, uncertain_id, &uncertain_profile, &clock);
+    let known_listener = &listeners[usize::from(known_id - 1)];
+    let uncertain_listener = &listeners[usize::from(uncertain_id - 1)];
+
+    let mut writer = Writer::default();
+    writer.start(&origin, 1, endpoint("a"), 60).unwrap();
+    let drop_reply = async {
+        rpc::serve_with_reply(
+            accept_one(uncertain_listener).await,
+            uncertain.key.clone(),
+            uncertain.roster.clone(),
+            uncertain.store.clone(),
+            clock.clone(),
+            |reply| {
+                assert!(matches!(reply, Reply::Stored { .. }));
+                None
+            },
+        )
+        .await;
+    };
+    let serve_known = async { known.accept(accept_one(known_listener).await).await };
+    let (publication, (), ()) =
+        tokio::join!(writer.jobs.select_next_some(), serve_known, drop_reply);
+    let (record, (floor, replies)) = &publication;
+    assert!(replies[1].1.is_err());
+    let expected = serde_json::to_vec(record).unwrap();
+    let floor = floor.clone();
+    let (output, mut receipts) = mpsc::channel(2);
+    writer.complete(&origin, publication, &output).unwrap();
+    let receipt = receipts.try_recv().unwrap();
+    assert_eq!(receipt["id"], 1);
+    assert_eq!(receipt["status"], "unconfirmed");
+    assert_eq!(receipt["targets"], json!(targets));
+    assert_eq!(receipt["acked"], 1);
+    assert_eq!(receipt["acked_hubs"], json!([targets[0]]));
+
+    // Read through a fresh pinned GET before any retry, and check the durable floor.
+    let get = Request::Get {
+        hub_id: subject.clone(),
+        peer_id: origin.key.public().to_peer_id(),
+    };
+    let read_back = || async {
+        let call = rpc::call(
+            &origin.roster.members[&targets[1]],
+            &origin.key,
+            &origin.roster.scope,
+            get.clone(),
+            &clock,
+        );
+        let serve = async { uncertain.accept(accept_one(uncertain_listener).await).await };
+        let (reply, ()) = tokio::join!(call, serve);
+        let Reply::Read { record: Some(copy) } = reply.unwrap() else {
+            panic!("expected the admitted live copy");
+        };
+        assert_eq!(serde_json::to_vec(&copy).unwrap(), expected);
+    };
+    read_back().await;
+    let checkpoint = uncertain_profile.join(format!("directory-v2-{}.json", origin.roster.group));
+    let before = std::fs::read(&checkpoint).unwrap();
+    let state: Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(state["floors"].as_object().unwrap().len(), 1);
+    assert_eq!(state["floors"][subject.as_str()], json!(floor));
+
+    writer
+        .tick(&origin, Instant::now() + Duration::from_secs(1))
+        .unwrap();
+    let serve_uncertain = async { uncertain.accept(accept_one(uncertain_listener).await).await };
+    let (repair, ()) = tokio::join!(writer.repairs.select_next_some(), serve_uncertain);
+    assert_eq!(repair.1.len(), 1);
+    assert_eq!(repair.1[0].0, targets[1]);
+    assert!(matches!(&repair.1[0].1, Ok(Reply::Stored { floor: got }) if *got == floor));
+    writer.repaired(repair);
+    writer
+        .tick(&origin, Instant::now() + Duration::from_secs(30))
+        .unwrap();
+    assert!(writer.repairs.is_empty());
+    assert!(receipts.try_recv().is_err());
+    read_back().await;
+    assert_eq!(std::fs::read(checkpoint).unwrap(), before);
+    for listener in &listeners {
+        assert!(
+            listener.accept().now_or_never().is_none(),
+            "unexpected extra dial"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancelling_the_last_waiter_aborts_the_read_before_an_empty_retry() {
+    let (config, listeners) = listening_roster(2, 1).await;
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let clock = Arc::new(Clock(Mutex::new((now_ms().unwrap(), Instant::now()))));
+    let origin = test_peer(&config, 1, &base.join("origin"), &clock);
+    let replica = test_peer(&config, 2, &base.join("replica"), &clock);
+    let pin = origin.key.public().to_peer_id();
+    let subject = &origin.roster.local;
+    let listener = &listeners[1];
+    let mut readers = Readers::default();
+    readers
+        .start(&origin, 1, subject.clone(), pin, ReadKind::Lookup)
+        .unwrap();
+    let stalled = tokio::select! {
+        socket = accept_one(listener) => socket,
+        _ = readers.jobs.select_next_some() => panic!("read ended before cancellation"),
+    };
+    readers.cancel(1).unwrap();
+    // The peer has not sent a response. The next poll must drop the batch on cancellation.
+    assert!(matches!(
+        readers.jobs.next().now_or_never(),
+        Some(Some(None))
+    ));
+    drop(stalled);
+
+    readers
+        .start(&origin, 2, subject.clone(), pin, ReadKind::Lookup)
+        .unwrap();
+    let serve = async { replica.accept(accept_one(listener).await).await };
+    let (finished, ()) = tokio::join!(readers.jobs.select_next_some(), serve);
+    let (output, mut receipts) = mpsc::channel(2);
+    readers.complete(&origin, finished, &output).unwrap();
+    let result = receipts.try_recv().unwrap();
+    assert_eq!(result["id"], 2);
+    assert_eq!(result["status"], "missing");
+    assert_eq!(result["coverage"], "complete");
+    assert_eq!(result["responses"], 1);
+    assert!(result.get("contact").is_none());
+    assert!(
+        origin
+            .store
+            .borrow()
+            .live(subject, clock.now().unwrap())
+            .is_none()
+    );
+    assert!(
+        replica
+            .store
+            .borrow()
+            .live(subject, clock.now().unwrap())
+            .is_none()
+    );
+    assert!(receipts.try_recv().is_err());
+}

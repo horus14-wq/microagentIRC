@@ -234,20 +234,26 @@ async def _stall(member):
     address, port = member["address"].rsplit(":", 1)
     accepted = asyncio.Queue()
     clients = []
+    closing = False
 
-    def accept(_reader, writer):
+    def accept(reader, writer):
+        if closing:
+            writer.close()
+            return
         clients.append(writer)
-        accepted.put_nowait(None)
+        accepted.put_nowait((reader, writer))
 
     listener = await asyncio.start_server(accept, address, int(port))
     try:
         yield accepted
     finally:
+        closing = True
         listener.close()
-        await listener.wait_closed()
+        # Newer asyncio servers wait for accepted transports as well as the listener.
         for writer in clients:
             writer.close()
         await asyncio.gather(*(writer.wait_closed() for writer in clients), return_exceptions=True)
+        await listener.wait_closed()
 
 
 async def _replication(binary, root, members, config, targets, outside):
@@ -256,7 +262,10 @@ async def _replication(binary, root, members, config, targets, outside):
     async with AsyncExitStack() as replicas:
         for target in online:
             await replicas.enter_async_context(start_node(binary, root, target, config))
-        async with start_node(binary, root, subject["hub_id"], config) as origin:
+        async with (
+            _stall(_member(members, outside)) as off_set,
+            start_node(binary, root, subject["hub_id"], config) as origin,
+        ):
             publish = await origin.request(_publish(1))
             _expect(publish, "published", targets)
             if publish["acked"] != 3 or publish["acked_hubs"] != online:
@@ -283,8 +292,13 @@ async def _replication(binary, root, members, config, targets, outside):
             if repaired["digest"] != publish["digest"] or repaired["acked"] != 5:
                 raise AssertionError("explicit repair changed the accepted publication")
             await _wait_for_copies(origin, subject, publish, targets)
+        if not off_set.empty():
+            raise AssertionError("publication or repair dialed the non-replica reader")
 
-        async with start_node(binary, root, outside, config) as reader:
+        async with (
+            _stall(subject) as publisher_dials,
+            start_node(binary, root, outside, config) as reader,
+        ):
             fresh = await reader.request(_lookup(subject, 1))
             _expect(fresh, "found", targets)
             if fresh["digest"] != publish["digest"] or fresh["coverage"] != "complete":
@@ -294,6 +308,8 @@ async def _replication(binary, root, members, config, targets, outside):
             _expect(cached, "cached_only", targets)
             if cached["contact"] != fresh["contact"] or cached["coverage"] != "partial":
                 raise AssertionError("offline result lost its cache provenance")
+        if not publisher_dials.empty():
+            raise AssertionError("lookup fell back to the publisher's endpoint")
 
     async with start_node(binary, root, targets[0], config) as replica:
         empty = await replica.request(_lookup(subject, 1))
@@ -316,7 +332,8 @@ async def _concurrency(binary, root, members, config, targets, outside):
             await asyncio.wait_for(accepted.get(), _TIMEOUT)
             await reader.send(_lookup(subject, 11))
             await reader.send({"op": "cancel", "id": 12, "target": 10})
-            _expect(await reader.receive(), "cancelled")
+            if await reader.receive() != {"id": 10, "status": "cancelled"}:
+                raise AssertionError("coalesced cancellation lost the waiter ID")
             acknowledged = await reader.receive()
             if acknowledged != {"id": 12, "status": "cancelled", "target": 10}:
                 raise AssertionError("cancel targeted the wrong waiter")
@@ -324,6 +341,27 @@ async def _concurrency(binary, root, members, config, targets, outside):
             _expect(read, "insufficient", targets)
             if read["id"] != 11 or not accepted.empty():
                 raise AssertionError("duplicate lookup used another connection")
+
+            await reader.send(_lookup(subject, 13))
+            socket_reader, _ = await asyncio.wait_for(accepted.get(), _TIMEOUT)
+            await reader.send({"op": "cancel", "id": 14, "target": 13})
+            if await reader.receive() != {"id": 13, "status": "cancelled"}:
+                raise AssertionError("last waiter did not receive its cancellation")
+            if await reader.receive() != {"id": 14, "status": "cancelled", "target": 13}:
+                raise AssertionError("last waiter cancellation was not acknowledged")
+            # The stalled peer never writes. EOF means the cancelled batch dropped its socket.
+            await asyncio.wait_for(socket_reader.read(), _TIMEOUT)
+
+            await reader.send(_lookup(subject, 15))
+            _, socket_writer = await asyncio.wait_for(accepted.get(), _TIMEOUT)
+            socket_writer.close()
+            await socket_writer.wait_closed()
+            retried = await reader.receive()
+            _expect(retried, "insufficient", targets)
+            if retried["id"] != 15 or retried["responses"] != 0 or "contact" in retried:
+                raise AssertionError("retry after cancellation turned a partial miss into a copy")
+            if not accepted.empty():
+                raise AssertionError("retry made more than one connection to a designated replica")
 
         async with start_node(binary, root, subject["hub_id"], config) as origin:
             await origin.send(_publish(20, lifetime=1))
@@ -370,14 +408,17 @@ async def _exercise(binary, root):
     outside = next(
         member["hub_id"] for member in members[1:] if member["hub_id"] not in targets
     )
-    sentinel = next(
-        member for member in members[1:] if member["hub_id"] not in [*targets, outside]
-    )
-    async with _stall(sentinel) as unexpected:
+    active = {*targets, outside}
+    async with AsyncExitStack() as sentinels:
+        unexpected = {
+            member["hub_id"]: await sentinels.enter_async_context(_stall(member))
+            for member in members[1:] if member["hub_id"] not in active
+        }
         await _replication(binary, root, members, config, targets, outside)
         await _concurrency(binary, root, members, config, targets, outside)
-        if not unexpected.empty():
-            raise AssertionError("private directory dialed outside its replica set")
+        dialed = [hub_id for hub_id, connections in unexpected.items() if not connections.empty()]
+        if dialed:
+            raise AssertionError(f"private directory dialed outside its replica set: {dialed}")
     await _rotation(binary, root, members, config, outside)
 
 

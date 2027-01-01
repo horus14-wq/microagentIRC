@@ -372,7 +372,7 @@ async fn run_loop(
                 }
                 _ = sweep.tick() => {
                     network.store.borrow_mut().sweep(network.clock.now()?);
-                    write.tick(&network)?;
+                    write.tick(&network, Instant::now())?;
                 }
                 _ = &mut *writer => return Err("output failed"),
             }

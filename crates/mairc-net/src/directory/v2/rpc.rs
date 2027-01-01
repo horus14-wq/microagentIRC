@@ -99,6 +99,18 @@ pub(super) async fn serve(
     store: Rc<RefCell<Store>>,
     clock: Arc<Clock>,
 ) {
+    serve_with_reply(socket, key, roster, store, clock, Some).await;
+}
+
+/// Serve a pinned request and let the transport test drop the post-admission reply.
+pub(super) async fn serve_with_reply(
+    socket: TcpStream,
+    key: Rc<Keypair>,
+    roster: Rc<Roster>,
+    store: Rc<RefCell<Store>>,
+    clock: Arc<Clock>,
+    reply_to_send: impl FnOnce(Reply) -> Option<Reply>,
+) {
     let _ = timeout(DEADLINE, async {
         let socket = transport::tcp(socket)?;
         let (peer, mut connection) =
@@ -117,7 +129,12 @@ pub(super) async fn serve(
                 Err(INVALID) => Reply::Refused,
                 Err(error) => return Err(error),
             };
-            send(&mut stream, &roster.scope, reply).await
+            send(
+                &mut stream,
+                &roster.scope,
+                reply_to_send(reply).ok_or(UNAVAILABLE)?,
+            )
+            .await
         })
         .await?;
         connection.close().await.map_err(|_| UNAVAILABLE)
