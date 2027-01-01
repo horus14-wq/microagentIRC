@@ -201,8 +201,8 @@ scope. To roll back to v1, use a fresh group ID and a roster of at most 16.
 Supply a configuration JSON line of up to 65,536 bytes including LF. The
 separate command limit is 2,048 bytes including LF. Both reject positional
 objects, unknown fields and duplicate fields. This example uses one replica
-in a minimal trial. The provisional larger-roster trial uses five replicas
-and three confirmations.
+in a minimal trial. For the tested sizes of 17, 32, 64 and 128 members,
+start with five replicas and three confirmations.
 
 ```json
 {"version":2,"group":"<fresh 32 lowercase hex digits>","replicas":1,"confirmations":1,"members":[{"hub_id":"<local hub ID>","peer_id":"<local Ed25519 Peer ID>","address":"127.0.0.1:15451"},{"hub_id":"<other hub ID>","peer_id":"<other Ed25519 Peer ID>","address":"127.0.0.1:15452"}]}
@@ -214,7 +214,8 @@ and the replica count. Hub IDs, Peer IDs and endpoints must each be unique.
 Use numeric loopback, RFC 1918 IPv4 or IPv6 unique-local addresses, with a
 nonzero port and no IPv6 scope identifier. Firewall the listeners to the
 approved network and synchronize clocks. These are configuration bounds.
-Published capacity and default policy depend on the separate capacity trial.
+Check the [Linux measurements and limits](directory-capacity-results.md)
+before using v2 on a larger network. The trial requires explicit settings.
 
 ### Commands and receipts
 

@@ -189,16 +189,18 @@ creation, collect bytes in a separate, already isolated test environment.
 
 ## Evidence and rollback
 
-One disposable rc12 three-member run with readback target two completed
-in about 66 seconds. Both rounds confirmed and validated 3 of 3
-publications and returned 4 of 4 fresh hot reads. A restarted reader
-found the expected contact with the publisher offline. This was a
-harness smoke check. The two-member rc12 boundary also validated both
-publications and returned an offline miss when the only replica lost
-its body on restart. Candidate v2, the staged control, the large
-matrix and namespace byte measurements require independent run
-evidence. The finite trials do not select a default or supported
-maximum. Five replicas and three confirmations remain provisional.
+The [Linux results](directory-capacity-results.md) cover the v1 boundary,
+a matched v2 comparison up to 128 members, replication and confirmation
+sweeps, and recovery after partitions and roster changes. They include
+redacted per-run data and binary hashes. At 128 members, five replicas
+with three confirmations delivered 66.25 verified writes per second in
+the measured workload. Full replication delivered 3.02. Validate the
+chosen policy on the intended network before expanding a trial.
+
+A separate three-member rc12 smoke check took about 66 seconds at readback
+target two. Both rounds confirmed and validated three publications and
+returned four fresh hot reads. A restarted reader found the contact with
+the publisher offline.
 
 To roll back a trial, stop the old directory processes, withdraw access
 for removed members, and agree on a new group ID and roster. For groups

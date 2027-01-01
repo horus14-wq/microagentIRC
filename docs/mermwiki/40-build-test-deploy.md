@@ -4,8 +4,8 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 88d30ce08fa55ff67b723f7fcb03fe72ba0f2352
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md
+last_checked_commit: 983395a877118df95d17154a8e0ffb8329fdcdd7
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: identity-plan, resource: ../../mairc-identity-encryption-plan.md, title: "Identity and encryption implementation index" }
@@ -22,6 +22,7 @@ sources:
   - { id: cutover, resource: ../federation/cutover.md, title: "Staged canary" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: paths, resource: ../federation/optional-paths.md, title: "Optional paired transports" }
+  - { id: directory-results, resource: ../federation/directory-capacity-results.md, title: "Linux directory capacity trials" }
   - { id: directory, resource: ../federation/private-directory.md, title: "Private contact directory" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
@@ -110,7 +111,9 @@ with a staged network binary. Verify its independent placement vector,
 partial coverage, repair, expiry and membership changes. Keep v1 small-group
 results separate from v2 readback counts. Include members holding no copies
 when reporting [load by member](../federation/directory-capacity.md#interpret-the-report).
-A test roster size alone does not establish the supported capacity.[^directory]
+The [Linux results](../federation/directory-capacity-results.md) show verified
+publication rates, hot-read freshness and repair on loopback. Repeat the trial on
+the intended network before using those figures for planning.[^directory][^directory-results]
 
 The [optional discovery binary](../federation/nostr.md) has its own
 feature and executable. Its local tests use disposable TLS relays and
@@ -334,6 +337,7 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^net]: [Transport proof dependencies](../federation/dependencies.md)
 [^proof]: [Isolated Tor proof](../federation/transport-proof.md)
 [^paths]: [Optional paired transports](../federation/optional-paths.md)
+[^directory-results]: [Linux directory capacity trials](../federation/directory-capacity-results.md)
 [^directory]: [Private contact directory](../federation/private-directory.md)
 [^mixed]: [Comparison](../../scripts/check-migration)
 [^parity]: [Comparison harness](../../scripts/parity.py)

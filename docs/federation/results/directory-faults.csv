@@ -1,0 +1,15 @@
+series,sequence,build,mode,members,replicas,confirmations,readback_target,requested_rounds,reads_per_round,deadline_seconds,complete,total_s,rx_bytes,peak_connections,peak_sum_rss_bytes,directory_cpu_s,pass_all,before,outside_dials,sentinels,tcp_slow,receipt,read_after_lost,previous_during_partition,target_s,all_s,before_repair,repaired,revision_unchanged,old_reader,removed,local_empty,old_remote,error
+boundedSweep1,6,candidate,v2,17,5,3,3,,,900.0,True,10.4392,203578,5,63447040,0.21,True,5,0,11,True,unknown,fresh,True,0.0344,0.0344,4,5,True,insufficient,refused,,,
+boundedSweep1,12,candidate,v2,32,5,3,3,,,900.0,True,10.4615,207278,5,63434752,0.18,True,5,0,26,True,unknown,fresh,True,0.0268,0.0268,4,5,True,insufficient,refused,,,
+boundedSweep1,18,candidate,v2,64,5,3,3,,,900.0,True,10.7709,209560,5,73187328,0.45,True,5,0,58,True,unknown,fresh,True,0.0631,0.0631,4,5,True,insufficient,refused,,,
+boundedSweep1,24,candidate,v2,128,5,3,3,,,900.0,True,11.0448,203976,5,68608000,0.31,True,5,0,122,True,unknown,fresh,True,0.0345,0.0345,4,5,True,insufficient,refused,,,
+matched17,5,candidate,v2,17,5,3,3,,,900.0,True,10.3705,209696,4,67018752,0.3,True,5,0,11,True,unknown,fresh,True,0.0236,0.0236,4,5,True,insufficient,refused,,,
+matched17,6,control,v2-full-control,17,16,3,3,,,,False,,,,,,,,,,,,,,,,,,,,,,,harness counted empty local observation as remote
+recheck17,1,control,v2-full-control,17,16,3,3,,,900.0,True,10.9986,670188,16,171700224,0.53,True,16,,0,True,unknown,fresh,True,0.0767,0.0767,15,16,True,insufficient,refused,1,0,
+recheck17,2,candidate,v2,17,5,3,3,,,900.0,True,10.3377,203264,5,62386176,0.2,True,5,0,11,True,unknown,fresh,True,0.0215,0.0215,4,5,True,insufficient,refused,0,0,
+matched32,5,candidate,v2,32,5,3,3,,,900.0,True,10.3886,203452,4,73007104,0.16,True,5,0,26,True,unknown,fresh,True,0.036,0.036,4,5,True,insufficient,refused,0,0,
+matched32,6,control,v2-full-control,32,31,3,3,,,900.0,True,11.5591,1319878,31,328163328,1.11,True,31,,0,True,unknown,fresh,True,0.1263,0.1263,30,31,True,insufficient,refused,1,0,
+matched64,5,candidate,v2,64,5,3,3,,,900.0,True,10.4076,209510,5,75399168,0.22,True,5,0,58,True,unknown,fresh,True,0.0201,0.0201,4,5,True,insufficient,refused,0,0,
+matched64,6,control,v2-full-control,64,63,3,3,,,900.0,True,12.9171,2724554,63,670158848,2.63,True,63,,0,True,unknown,fresh,True,0.1598,0.1598,62,63,True,insufficient,refused,1,0,
+matched128,5,candidate,v2,128,5,3,3,,,900.0,True,10.6583,203514,5,78471168,0.28,True,5,0,122,True,unknown,fresh,True,0.0245,0.0245,4,5,True,insufficient,refused,0,0,
+matched128,6,control,v2-full-control,128,127,3,3,,,900.0,True,17.8062,5615556,127,1491038208,7.25,True,127,,0,True,unknown,fresh,True,0.3715,0.3715,126,127,True,insufficient,refused,1,0,
