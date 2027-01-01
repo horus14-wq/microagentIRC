@@ -262,11 +262,11 @@ pub(crate) fn serve(route: Route, key: Arc<Credential>, hub: String) -> Option<J
         ticket: hex::encode(rand::random::<[u8; 32]>()),
     };
     Some(tokio::spawn(async move {
-        while let Some(mut stream) = listener.accept().await {
+        while let Some(stream) = listener.accept().await {
             if !process::live(parent) {
                 break;
             }
-            let Some(pid) = platform::client_pid(&stream) else {
+            let Some(pid) = platform::client_pid(stream) else {
                 continue;
             };
             let Some(client) = process::process(pid) else {
@@ -279,7 +279,7 @@ pub(crate) fn serve(route: Route, key: Arc<Credential>, hub: String) -> Option<J
             {
                 continue;
             }
-            let _ = timeout(LIMIT, owner.handle(&mut stream)).await;
+            let _ = timeout(LIMIT, owner.handle(stream)).await;
         }
     }))
 }

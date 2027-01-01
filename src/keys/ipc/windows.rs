@@ -3,10 +3,8 @@
 //! Verify the server token on connect and the client token after each frame.
 //! Identification-level impersonation never crosses an asynchronous boundary.
 
-#[path = "../../spoke/pipe_name.rs"]
-mod pipe_name;
-
 use super::{Fault, Path, Result};
+use crate::spoke::pipe_name;
 use crate::windows_store::{User, open_directory};
 use std::{
     fs::File,

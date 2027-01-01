@@ -5,7 +5,7 @@ use std::{io, path::Path, time::Duration};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 #[cfg(windows)]
-mod pipe_name;
+pub(crate) mod pipe_name;
 #[cfg(windows)]
 pub(crate) mod windows;
 

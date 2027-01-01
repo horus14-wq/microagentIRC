@@ -154,6 +154,7 @@ pub(super) fn client_pid(stream: &UnixStream) -> Option<u32> {
 
 pub(super) struct Listener {
     socket: UnixListener,
+    active: Option<UnixStream>,
     #[cfg(target_os = "macos")]
     path: PathBuf,
     #[cfg(target_os = "macos")]
@@ -210,6 +211,7 @@ impl Listener {
         let lease = claim_socket(&path)?;
         let listener = Self {
             socket: UnixListener::bind(&path).ok()?,
+            active: None,
             #[cfg(target_os = "macos")]
             path,
             #[cfg(target_os = "macos")]
@@ -223,8 +225,12 @@ impl Listener {
         Some(listener)
     }
 
-    pub(super) async fn accept(&mut self) -> Option<UnixStream> {
-        Some(self.socket.accept().await.ok()?.0)
+    /// Lend a single connection until the next accept, just like a Windows pipe.
+    pub(super) async fn accept(&mut self) -> Option<&mut UnixStream> {
+        // The previous client must see EOF before we wait for a new one.
+        self.active = None;
+        let (stream, _) = self.socket.accept().await.ok()?;
+        Some(self.active.insert(stream))
     }
 }
 
@@ -298,9 +304,23 @@ mod tests {
         fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let endpoint = "a".repeat(64);
         let mut listener = Listener::bind(temp.path(), &endpoint).unwrap();
-        let client = connect(temp.path(), &endpoint).await.unwrap();
+        let mut client = connect(temp.path(), &endpoint).await.unwrap();
         let server = listener.accept().await.unwrap();
         assert_eq!(server_pid(&client), Some(std::process::id()));
-        assert_eq!(client_pid(&server), Some(std::process::id()));
+        assert_eq!(client_pid(server), Some(std::process::id()));
+
+        // A client can wait for the first connection to close before retrying.
+        let (next_server, next_client) = tokio::join!(listener.accept(), async {
+            let mut byte = [0u8];
+            let read = tokio::io::AsyncReadExt::read(&mut client, &mut byte);
+            let count = tokio::time::timeout(std::time::Duration::from_secs(5), read)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(count, 0);
+            connect(temp.path(), &endpoint).await.unwrap()
+        });
+        assert_eq!(server_pid(&next_client), Some(std::process::id()));
+        assert_eq!(client_pid(next_server.unwrap()), Some(std::process::id()));
     }
 }

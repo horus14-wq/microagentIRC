@@ -9,7 +9,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 /// Identify one home by its volume and file ID, independent of path spelling.
 ///
 /// The caller must validate the directory's ownership and keep its handle alive.
-pub(super) fn for_home(home: BorrowedHandle<'_>) -> io::Result<String> {
+pub(crate) fn for_home(home: BorrowedHandle<'_>) -> io::Result<String> {
     let mut id = FILE_ID_INFO::default();
     // SAFETY: The directory handle stays open and the buffer is a FILE_ID_INFO.
     if unsafe {

@@ -270,9 +270,9 @@ impl Instance {
         let mut listener = platform::Listener::bind(&self.home, &self.endpoint(&binding))?;
         Some(tokio::spawn(async move {
             let hints = hints::Remote::new(&route, &credential);
-            while let Some(mut stream) = listener.accept().await {
+            while let Some(stream) = listener.accept().await {
                 let _ = tokio::time::timeout(IO_LIMIT, async {
-                    let pid = platform::client_pid(&stream)?;
+                    let pid = platform::client_pid(stream)?;
                     if !self.peer(pid) {
                         return None;
                     }
