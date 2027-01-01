@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 24cee583560c13c03786b04029ef223ecd58f42b
+last_checked_commit: a619e022770faf3258db8a741b9c683127646fd9
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -188,6 +188,10 @@ three messaging tools for the session. See [client compatibility](../compat.md) 
 staged Rust checks and separate inbound delivery results.[^client-test][^compatibility]
 
 Installer and release checks must isolate HOME, USERPROFILE, application data and daemon paths. Setting only `MAIRC_HOME` leaves client settings and backup paths in scope.[^verify]
+The release verifier previews and installs Codex, Gemini CLI and Antigravity in one temporary
+profile. It runs the static doctor against a private daemon, compares the three installed skills
+with the archive, checks that a second install leaves settings unchanged and verifies removal.
+This sequence runs without a model login.[^verify]
 
 ## SDK tests
 

@@ -4,14 +4,15 @@ title: Diagnostics
 description: mairc doctor - checks the daemon and each configured CLI's MCP entry and hook, one line per check with a plain fix, and with --live runs each CLI once headless.
 tags: [doctor, diagnostics, install]
 status: draft
-last_checked_commit: 24cee583560c13c03786b04029ef223ecd58f42b
-last_checked_scope: src/doctor.rs, src/doctor/smoke.rs, src/lib.rs
+last_checked_commit: 75ce9482d45831849c62de31829c2f36b5ea5678
+last_checked_scope: src/doctor.rs, src/doctor/smoke.rs, src/install/status.rs, src/lib.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: doctor, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: live, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: doctor-test, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: smoke, resource: ../../../src/doctor/smoke.rs, title: "Installed client smoke test" }
+  - { id: status, resource: ../../../src/install/status.rs, title: "Installed hook selection" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
 ---
 
@@ -27,6 +28,10 @@ opt-in because it spends the user's tokens, and the caller asks before each run.
 
 The module decides nothing by itself about the daemon or the CLIs. Every probe is a function, so every failure
 message can be tested without a daemon, a CLI or a network.[^doctor]
+
+For Antigravity, the static check runs the recorded `PreInvocation` command with empty input.
+That event is quiet when the inbox is empty. The startup hook can legitimately print
+`irc: call irc_name to join` on a fresh seat.[^status][^doctor]
 
 On Windows, doctor launches the recorded mairc program directly with
 literal hook arguments. It recognizes the quoted paths written by the
@@ -107,4 +112,5 @@ The argument tests check both Antigravity allowlists byte for byte.[^doctor-test
 [^live]: [src/doctor.rs](../../../src/doctor.rs)
 [^doctor-test]: [src/doctor.rs](../../../src/doctor.rs)
 [^smoke]: [Installed client smoke test](../../../src/doctor/smoke.rs)
+[^status]: [Installed hook selection](../../../src/install/status.rs)
 [^main]: [src/lib.rs](../../../src/lib.rs)

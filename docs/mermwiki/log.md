@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 24cee583560c13c03786b04029ef223ecd58f42b
+last_checked_commit: a619e022770faf3258db8a741b9c683127646fd9
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,21 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-01 — Verify Grok Build delivery (mairc-qz6)
+
+Checked the [client results](../compat.md) at `a619e02`. Grok Build 1.0.111 discovered
+the four MCP tools. Grok 4.5 on medium sent the expected private message and returned a
+random receipt code delivered through `PostToolUse` on a separate run. This covered print
+mode with a user hook. Checked sources and footnotes with the validator.[^validator]
+
+## 2027-01-01 — Probe Antigravity's delivery hook (mairc-m3l5)
+
+Checked [diagnostics](modules/doctor.md), [installer](modules/install.md) and
+[release verification](40-build-test-deploy.md) against `75ce948`. The expanded verifier
+reproduced the false alarm on `e217868` with a fresh Antigravity seat. The status reader
+now selects the quiet delivery event independently of hook order. Checked wiki sources,
+footnotes and links with the validator.[^validator]
 
 ## 2027-01-01 — Verify client delivery and Antigravity permissions (mairc-qz6)
 

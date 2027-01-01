@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 1eeec637a780135c318a6e8effcdf975bf5a86bf
+last_checked_commit: 75ce9482d45831849c62de31829c2f36b5ea5678
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -97,6 +97,9 @@ Notes on the table:[^clis]
   may list the skill twice. The folders and their sources are in `docs/compat.md`, "Skills".[^compat]
 - The Codex hook notice is `codex: approve the mairc hook once: start codex and run /hooks`.
 - The Grok notice is `grok: hooks run only in folders Grok trusts (/hooks-trust, or start it with --trust)`.
+- Antigravity writes both `SessionStart` and `PreInvocation`. The status reader looks up
+  `PreInvocation` by name for the doctor's idle check. A disabled mairc hook or a missing
+  delivery command is reported as missing, even if a startup handler is present.[^status]
 - OpenCode's older `mcp.<name>` entry is removed when it is mairc's.
 - On Windows, Devin's user directory is `AppData\Roaming\devin`. The code says the location of its `config.json`
   there was "not checked on a Windows machine", so it is **unclear** whether it is right.
