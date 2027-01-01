@@ -545,6 +545,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("hub.db");
         let mut db = Connection::open(&path).unwrap();
+        // Use the hub's journal mode for all twelve independent connections.
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
         migrate_fixture(&db);
         pairs::initialize(&mut db, "LocalHub").unwrap();
         add_agent(&db, "Alice");
@@ -555,7 +557,9 @@ mod tests {
                 .map(|_| {
                     scope.spawn(|| {
                         let mut db = Connection::open(&path).unwrap();
-                        db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+                        // Test the admission decision after SQLite grants the write lock.
+                        // All eleven competing writers can run before this worker resumes.
+                        db.busy_timeout(std::time::Duration::from_secs(60)).unwrap();
                         barrier.wait();
                         match enqueue(&mut db, NOW, &peer, "Alice", "Bob", "hi", 0) {
                             Ok(_) => 1,
