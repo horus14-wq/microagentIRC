@@ -238,6 +238,48 @@ transport the controller later selected.
 
 These are staging hashes. Verify downloads against the release manifest.
 
+### Published rc13 on two Linux hosts
+
+On 1 January 2027 the two hosts ran the three Linux amd64 binaries
+extracted from [v0.1.0-rc13](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+at `7f47058`. The archive SHA-256 matched the published manifest.
+Each executable had the same SHA-256 on both hosts. All five runs used
+fresh disposable profiles and the Tor version above.
+
+| Route at inbox commit | Tor bootstrap seconds | Attempt that settled via Tor after restart |
+| --- | ---: | ---: |
+| Tor | 136.598 | 2 |
+| Direct TCP | 11.551 | 2 |
+| Circuit Relay | 11.784 | 2 |
+| DCUtR after stopping the relay | 18.258 | 2 |
+| Iroh direct UDP | 12.630 | 2 |
+
+In every run both peers rejected missing and mismatched pins while
+offline. Both directions then delivered to a detached recipient. The
+controller withheld the first receipt after the recipient committed
+the protected message. It checked the sender label, the original
+message ID and a single delivery after retry. Ordinary DM/1 delivery
+and the hub file and row scans passed. The DCUtR trial established
+bidirectional traffic on the approved direct addresses and stopped the
+relay before sending the protected message with both Tor proxies disabled.
+After the final run both hosts had no remaining trial processes or profiles.
+These results cover these two networks and these five routes.
+
+| Published executable | SHA-256 on both hosts |
+| --- | --- |
+| `mairc` | `d7c6912471d601827f9f843e8859dd6b789f742f7be0e5a89a5e23497e6ad8d2` |
+| `maircd` | `3b3cf0fb394eab94e378c5f223a6070c05c663085d886fe62fa68d26abbbc420` |
+| `mairc-net` | `4452d0b926b4829aef717d175e5b47caa0e94ce9441aa37b9c74cf50a47bda21` |
+
+A separate loopback experiment used the published client and daemon
+with a **test-only** network executable. It trusted a fresh certificate
+for an isolated Iroh V3 relay and disabled direct paths. The recipient
+committed the message through the relay. With the first receipt withheld
+and the relay shut down, retry after restart settled over a local SOCKS
+fixture. The reader saw the protected message once and ordinary DM/1
+still worked. The published network executable has no test relay or
+test certificate. This experiment does not verify a public relay.
+
 ## Controller tests
 
 The following command runs only the local controller, SQLite, and private-pipe
