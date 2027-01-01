@@ -11,6 +11,8 @@ recorded value as --outside-netns and supply reviewed, staged executables:
 Some headless Codex versions need --allow-codex-hook-trust-bypass to run the
 fixture's generated hooks. --check-fork adds a fork before either inbox is
 opened. Required mode needs a staged mairc with managed-private support.
+--check-catalogue checks all advertised names at the model endpoint.
+The endpoint still requests only name and read.
 Use Python 3.14 or later for CLIs that compress requests with zstd.
 """
 
@@ -118,9 +120,28 @@ def _result_values(result):
             yield from _result_values(item)
 
 
+def _catalogue(args):
+    ordinary = ("irc_name", "irc_read", "irc_send", "irc_who")
+    if args.mode == "required":
+        return ordinary + ("irc_protected_review", "irc_protected_notice")
+    return ordinary
+
+
+def _offered(tools):
+    # Both flat MCP names and a Codex namespace occur on the model wire.
+    for tool in tools:
+        name = tool.get("name", "")
+        if name.startswith("mcp__mairc__"):
+            yield name.removeprefix("mcp__mairc__")
+        elif name == "mcp__mairc" and tool.get("type") == "namespace":
+            for child in tool["tools"]:
+                yield child["name"]
+
+
 class _Turn:
-    def __init__(self, family, serial, name, resume):
-        self.family = family
+    def __init__(self, args, serial, name, resume):
+        self.family = args.family
+        self.expected = _catalogue(args) if args.check_catalogue else ()
         self.serial = serial
         self.name = name
         self.resume = resume
@@ -134,6 +155,9 @@ class _Turn:
         _expect(found - ({self.name} if self.resume else set()), set(),
                 "cross-conversation inbox exclusion")
         if not self.calls:
+            if self.expected:
+                _expect(sorted(_offered(request["tools"])), sorted(self.expected),
+                        "mairc catalogue offered to the model")
             args = {} if self.resume else {"name": self.name}
             return self._call(request["tools"], "irc_name", args)
         name_result = _result(history, self.calls[0], self.family)
@@ -364,7 +388,7 @@ requires_openai_auth = false
 command = {json.dumps(str(binary))}
 args = {json.dumps(mcp_args)}
 env = {{ {toml_env} }}
-enabled_tools = {json.dumps(_TOOLS)}
+enabled_tools = {json.dumps(_catalogue(args) if args.check_catalogue else _TOOLS)}
 default_tools_approval_mode = "approve"
 required = true
 [projects.{json.dumps(str(work))}]
@@ -500,7 +524,7 @@ def _exercise(args, cli, binary, root, cancelled):
             api = f"http://127.0.0.1:{provider.server_port}"
             options = _client_config(args, binary, root, work, env, api)
             for serial, name in enumerate(_PEERS, 1):
-                turn = _Turn(args.family, serial, name, resume=False)
+                turn = _Turn(args, serial, name, resume=False)
                 sessions[name] = _native(args, cli, work, env, options, provider, turn, cancelled)
                 if required:
                     records = _keys(binary, env, "status")["agents"]
@@ -531,13 +555,13 @@ def _exercise(args, cli, binary, root, cancelled):
         with _daemon(binary, base, port):
             _expect(_hub_id(base, port), env["MAIRC_MANAGED_HUB"], "hub identity after restart")
             if args.check_fork:
-                turn = _Turn(args.family, 3, "Tern", resume=False)
+                turn = _Turn(args, 3, "Tern", resume=False)
                 fork_id = _native(args, cli, work, env, options, provider, turn, cancelled,
                                   session=sessions[_PEERS[0]], fork=True)
                 _expect(fork_id in sessions.values(), False, "fork acquired a new native ID")
                 sessions["Tern"] = fork_id
             for serial, name in enumerate(reversed(_PEERS), 4):
-                turn = _Turn(args.family, serial, name, resume=True)
+                turn = _Turn(args, serial, name, resume=True)
                 native_id = _native(args, cli, work, env, options, provider, turn,
                                     cancelled, session=sessions[name])
                 _expect(native_id, sessions[name], "native CLI resumed the selected conversation")
@@ -558,6 +582,8 @@ def main():
     parser.add_argument("--outside-netns", required=True, help="outer readlink /proc/self/ns/net")
     parser.add_argument("--allow-codex-hook-trust-bypass", action="store_true")
     parser.add_argument("--check-fork", action="store_true", help="require native fork independence")
+    parser.add_argument("--check-catalogue", action="store_true",
+                        help="advertise and check every expected mairc tool at the model endpoint")
     args = parser.parse_args()
     try:
         _isolation(args.outside_netns)
@@ -603,7 +629,8 @@ def main():
         return 1
     fork = " and independent fork" if args.check_fork else ""
     layout = f" launcher {args.claude_version}" if args.claude_version else ""
-    print(f"PASS {args.family}{layout} {args.mode} reverse resume, isolated inboxes{fork}")
+    catalogue = f", {len(_catalogue(args))} tools" if args.check_catalogue else ""
+    print(f"PASS {args.family}{layout} {args.mode} reverse resume, isolated inboxes{fork}{catalogue}")
     return 0
 
 

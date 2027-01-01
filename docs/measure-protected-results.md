@@ -115,14 +115,49 @@ pages. File sizes change with checkpoint timing and page reuse.
 
 The 1,200-byte target holds only for ordinary calls on the older protocol.
 The current protocol already exceeded it in rc12. Protected calls add
-two tools. Issue `mairc-6xao` tracks the byte budget. Compact UTF-8
-`tools/list` results exclude the JSON-RPC wrapper. Results were identical
+two tools. The measurements for `mairc-6xao` count compact UTF-8
+`tools/list` results without the JSON-RPC wrapper. Results were identical
 across all measured builds and storage modes for each applicable row.
 
 | Mode | Tools | 2025-06-18 bytes | 2026-07-28 bytes |
 | --- | --- | --- | --- |
 | Legacy and managed | 4 | 990 | 3,429 |
 | Protected | 6 | 2,806 | 5,245 |
+
+### Where the bytes go
+
+Run `python3 -B scripts/test_protected_workflows.py /absolute/stage/mairc`
+on Linux. The [fixture](../scripts/test_protected_workflows.py) uses a
+fresh home and a loopback hub. It prints the four counts above, checks
+the ordinary result against the checked-in vector and compares both
+protocols across all ten CLI family tags (including both Prime spellings)
+and the explicit bot profile. It checks ordinary and required mode for
+each profile, including the original four tool definitions, the protection
+marker, both workflow action lists and both untrusted-content warnings.
+These are stdio assertions. [Native checks](native-conversation-checks.md#tool-discovery-on-rc13)
+also examine what reaches selected hosts.
+
+To reproduce the breakdown, serialize each result with
+`json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")`.
+Compare lengths after removing one group of fields from a copy. Include the
+field names, quotes and separating commas. Leave the actual reply intact.
+
+| Increment over the four ordinary legacy tools | Added bytes |
+| --- | ---: |
+| Modern output schemas on the four tools | 2,045 |
+| Modern annotations on the four tools | 331 |
+| Modern result type and private cache metadata | 63 |
+| Protected review and notice, including both input schemas | 1,816 |
+
+**Recommendation.** Retain the 1,200-byte target and guard each current
+miss against further growth. The modern result would still be 1,384 bytes
+after deleting all four output schemas. Removing both protected descriptions,
+including their warnings, would save 622 bytes and still leave a 2,184-byte
+legacy result. Both changes would cost clients information. Keep the exact
+definitions and single complete list. A host can filter or search the list
+locally. Any future change to wire discovery needs an explicit compatibility
+decision, updated vectors and a check that clients can still find both
+protected tools. These wire bytes do not measure tokens in model context.
 
 ## Ordinary loopback and idle memory
 

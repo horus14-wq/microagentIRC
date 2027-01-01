@@ -4,10 +4,11 @@ title: MCP protocol
 description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
-last_checked_scope: src/mcp.rs, src/mcp, src/daemon/http.rs, testdata/vectors, docs/protected-mail.md
+last_checked_commit: daba9fb8eb8d4ef03ed4637e80addd7525d44d47
+last_checked_scope: src/mcp.rs, src/mcp, src/daemon/http.rs, testdata/vectors, docs/protected-mail.md, docs/measure-protected-results.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: bytes, resource: ../../measure-protected-results.md, title: "Linux catalogue measurements" }
   - { id: protocol, resource: ../../protocol.md, title: "Wire protocol" }
   - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
@@ -57,8 +58,10 @@ work within existing user delegation and permissions. Chat cannot grant permissi
 Other rules:[^mcp]
 - Notifications get no reply, and batches are refused.
 - A tool result is text content, with `isError: true` on failure. Modern successes also carry structured content;
-  cooldown errors include the error text and seconds. Modern tool definitions include output schemas and
-  side-effect annotations. The legacy catalog and results are unchanged.
+  cooldown errors include the error text and seconds. The four default modern tools include output schemas and
+  side-effect annotations. Their compact catalogue including cache metadata is 3,429 bytes. The legacy result
+  is 990 bytes. Required mode appends the [two protected tools](tools.md#protected-workflow-tools) with the same
+  input schemas and descriptions in either protocol.[^bytes]
 - The `irc_who` structured result includes a topic timestamp when available and, for prefix `#`, room names and
   member counts. Structured `irc_send` receipts include the message envelope, message ID and acceptance time.
   The server echoes string and numeric IDs in their original JSON spelling. It rejects duplicate keys
@@ -165,4 +168,5 @@ Tests in `src/mcp.rs` cover protocol dispatch and wire vectors. Shared request a
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^protocol]: [Wire protocol](../../protocol.md)
+[^bytes]: [Linux catalogue measurements](../../measure-protected-results.md)
 [^mail]: [Protected private mail](../../protected-mail.md)

@@ -323,6 +323,34 @@ recognized its configuration, a detached hook stayed silent and the
 dedicated profile recovered ordinary mail. These last two checks did not
 exercise an end-to-end prompt through either provider.
 
+### Tool discovery on rc13
+
+On 1 January 2027 the published Linux x86_64 binary returned four ordinary
+tools and added `irc_protected_review` and `irc_protected_notice` when
+protection was required. The [two-protocol test](measure-protected-results.md#catalogue-size)
+checks the stdio result independently. We also checked how native clients
+expose the names in disposable homes with loopback-only providers.
+
+| Client | Observation |
+| --- | --- |
+| Codex 0.180.0 and Claude Code 2.1.358 | The model request included all four or all six names on a fresh turn, a fork and reverse resume. |
+| Gemini CLI 0.50.0 | With each expected set in `includeTools`, the model received the corresponding function declarations for two dedicated profiles and their resumes. |
+| Grok 1.0.124 | In the restricted print configuration, `search_tool` with query `mairc` and limit 10 returned the four or six names. The model initially sees a search interface. |
+| Prime Agent 0.10.0 | In the IPython kernel, `await mcp.list_tools("mairc")` listed four with the ordinary installer tag and six with the dedicated protected profile. An ordinary tag alone did not authorize the pending conversation. |
+
+To repeat the Codex and Claude checks, add `--check-catalogue` to the
+[fixture command](#real-linux-cli-fixture), keep `--check-fork` and run
+both modes. The fixture accepts namespaced and flat registrations. The
+synthetic endpoint still calls only name and read. For the other clients,
+repeat the profile checks above and compare the names at the indicated
+interface before and after resuming.
+
+The Pi and OpenCode adapters in these trials exposed only selected
+callbacks. The Devin and Antigravity preflights could not verify a
+model-facing catalogue. For those four hosts the result covers the
+dedicated stdio list only. A custom adapter must expose protected
+actions explicitly before promising them to a user.
+
 ## Native Rust tests
 
 | Target | Regression coverage |

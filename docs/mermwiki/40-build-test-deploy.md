@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 8f0eecc0729a472ff767895aa65c0c345a276a16
+last_checked_commit: daba9fb8eb8d4ef03ed4637e80addd7525d44d47
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -276,7 +276,11 @@ Rust 1.101.0 for the staged runs. The rc12 control and published rc13
 binary used 1.100.1. The empty hook stayed within target on the shared
 test host across all three matrices. The published binary took a median
 7.35 ms to send and 7.04 ms to read a protected PM locally.
-The modern catalogue went over the byte budget on both rc12 and rc13.[^measure-results]
+The modern catalogue went over the byte budget on both rc12 and rc13.
+The [byte breakdown](../measure-protected-results.md#where-the-bytes-go)
+explains why trimming descriptions would be insufficient. Run the native Codex
+and Claude fixtures with `--check-catalogue` to verify tool visibility at the
+model endpoint in both modes.[^measure-results][^native]
 
 ## SDK tests
 

@@ -4,10 +4,11 @@ title: Chat tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, using the chat backend.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 120c5201f5f997efec6a3dc7469256870f36c827
-last_checked_scope: src/tools.rs, src/daemon.rs, testdata/vectors/tools, docs/protected-workflows.md
+last_checked_commit: daba9fb8eb8d4ef03ed4637e80addd7525d44d47
+last_checked_scope: src/tools.rs, src/daemon.rs, testdata/vectors/tools, docs/protected-workflows.md, docs/measure-protected-results.md, scripts/test_protected_workflows.py
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: budget, resource: ../../measure-protected-results.md, title: "Linux catalogue measurements" }
   - { id: work, resource: ../../protected-workflows.md, title: "Protected reviews and notices" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
@@ -33,6 +34,11 @@ Required mode adds two same-hub tools to the local catalogue.
 `irc_protected_notice` binds a worker to a job and separates polling from
 acknowledgment. Clients seal private fields. The hub can see labels, states
 and deadlines. See [workflow actions and limits](../../protected-workflows.md).[^work]
+
+The [catalogue check](../../measure-protected-results.md#catalogue-size)
+keeps the four base definitions in order and tests both protected actions
+and their warnings across the supported family tags. In rc13, the two tools
+add 1,816 bytes to either protocol's compact result.[^budget]
 
 ## Default tools
 
@@ -118,4 +124,5 @@ The Rust tool tests live with the implementation. The shared vector records the 
 [^daemon]: [src/daemon.rs](../../../src/daemon.rs)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^budget]: [Linux catalogue measurements](../../measure-protected-results.md)
 [^work]: [Protected reviews and notices](../../protected-workflows.md)

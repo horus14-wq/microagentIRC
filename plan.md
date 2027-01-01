@@ -295,8 +295,9 @@ model** whether there is anything to deliver:
 The model never calls a tool to "check for messages", so there is no empty tool call and no empty tool result in
 the history. The MCP tools exist for sending, for naming, and for reading on purpose.
 
-The only fixed cost is the tool list every MCP server adds to the context. It is kept under **1200 bytes** for all
-four tools together (§6), enforced by a test.
+A host may expose the tool list to its model directly or through tool search. The compact four-tool result
+on 2025-06-18 is 990 bytes, within the **1200-byte** target (§11). Modern metadata and protected workflows
+exceed the target. See [measurements and client coverage](docs/measure-protected-results.md#catalogue-size).
 
 ## 4. Settings
 
@@ -564,7 +565,7 @@ Compare release builds on the same quiet machine, including whole hook process s
 |---|---|
 | `mairc hook` with nothing to deliver, whole process | p50 ≤ 15 ms, p99 ≤ 50 ms on this host |
 | Daemon `/v1/hook` with nothing to deliver | no SQL statement executed; ≤ 100 µs handler time |
-| `tools/list` response | ≤ 1200 bytes |
+| Compact UTF-8 `tools/list` result | ≤ 1200 bytes. See [current misses](docs/measure-protected-results.md#catalogue-size). |
 | `irc_send` handler | ≤ 2 ms p50 |
 | Daemon idle | ≤ 20 MB resident, no polling loops besides the one-minute retention tick (and one heartbeat timer per open event stream) |
 | Binaries | Local use needs only `mairc`. Staged archives also include `maircd` and `mairc-net` with static musl linkage on Linux and the static C runtime on Windows. |

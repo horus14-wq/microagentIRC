@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 1881ff71508afdf720021a2c6ea5e744dcd1fb40
+last_checked_commit: daba9fb8eb8d4ef03ed4637e80addd7525d44d47
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -43,7 +43,9 @@ This works even if the installer's probe still has the old executable open.[^plu
 Use the [native checklist](../../native-conversation-checks.md) to separate
 platform credential and process tests from parser fixtures. On Linux the
 native Claude trial can stage a versioned image and a matching launcher
-inside its disposable home with `--claude-version`. The [SDK suite](../../../scripts/test_protected_sdks.py)
+inside its disposable home with `--claude-version`. Use `--check-catalogue`
+on the Codex and Claude native fixtures to check the four ordinary or six
+protected names in the synthetic model request. The [SDK suite](../../../scripts/test_protected_sdks.py)
 uses a staged Linux binary. Repeat it with `--installed` from a fresh consumer
 directory to exercise delivery using the Python wheel and compiled npm package.
 Test [single-hub remote access](../../federation/protected-remote-clients.md)
