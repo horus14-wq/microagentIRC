@@ -4,10 +4,11 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
-last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py
+last_checked_commit: e65abf706d5cc1a7af47a9499b9049a00bd800d6
+last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: matrix, resource: ../../optional-native.md, title: "Optional native checks" }
   - { id: psdk, resource: ../../../scripts/test_protected_sdks.py, title: "SDK process tests" }
   - { id: native, resource: ../../native-conversation-checks.md, title: "Native checks" }
   - { id: dbenc, resource: ../../database-encryption.md, title: "Database recovery" }
@@ -46,6 +47,11 @@ separately from [paired delivery](../../federation/protected-pair-trial.md).
 The [database harness](../../../scripts/test_database_cipher.py) can also
 check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dbenc]
 
+The [native matrix](../../optional-native.md) checks database conversion
+and recovery on disposable profiles. Its discovery trial verifies a signed
+cache in a second profile, malformed record rejection and offline withdrawal.
+Successful relay delivery has a separate loopback TLS fixture.[^matrix]
+
 ## Tests
 
 Rust tests live beside the implementation, with daemon HTTP tests under `src/daemon/http/tests`. Shared protocol and installer vectors remain in `testdata/vectors`. `scripts/check_wiki.py` verifies wiki sources, footnotes and relative links.[^http][^vectors][^wiki]
@@ -67,5 +73,6 @@ CI runs workspace and process checks. The [build guide](../40-build-test-deploy.
 [^py]: [Python integration tests](../../../sdk/python/tests/test_e2e.py)
 [^pair]: [Protected paired delivery](../../federation/protected-dm.md)
 [^dbenc]: [Database recovery](../../database-encryption.md)
+[^matrix]: [Optional native checks](../../optional-native.md)
 [^native]: [Native checks](../../native-conversation-checks.md)
 [^psdk]: [SDK process tests](../../../scripts/test_protected_sdks.py)
