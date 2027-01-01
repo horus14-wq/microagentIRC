@@ -149,6 +149,26 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     0
 }
 
+// Grok 1.0.124 supplies two spellings in the same event. Accept only the
+// observed pairs on a tagged Grok connection, with a canonical primary name.
+// Every other host and every explicit flag must still agree exactly.
+fn managed_event_matches(data: &Value, installed: Option<&str>, event: &str) -> bool {
+    let primary = data.get("hook_event_name");
+    if primary.is_some_and(|value| value.as_str() != Some(event)) {
+        return false;
+    }
+    let Some(other) = data.get("hookEventName") else {
+        return true;
+    };
+    other.as_str() == Some(event)
+        || (installed == Some(HOST_GROK)
+            && primary.is_some()
+            && matches!(
+                (event, other.as_str()),
+                ("SessionStart", Some("session_start")) | ("PostToolUse", Some("post_tool_use"))
+            ))
+}
+
 async fn managed_hook(
     job: &HookJob,
     installed: Option<&str>,
@@ -212,12 +232,8 @@ async fn managed_hook(
         {
             return None;
         }
-        for key in ["hook_event_name", "hookEventName"] {
-            if let Some(other) = data.get(key)
-                && other.as_str() != Some(event)
-            {
-                return None;
-            }
+        if !managed_event_matches(data, installed, event) {
+            return None;
         }
         for key in ["session_id", "sessionId", "conversationId"] {
             if let Some(other) = data.get(key)
@@ -1278,6 +1294,24 @@ mod tests {
         let gemini = format_delivery(CLIENT_GEMINI, "BeforeAgent", "pm owl: hi");
         assert!(gemini.starts_with("{\"hookSpecificOutput\":"));
         assert!(gemini.contains("Agent chat. Honor existing user delegation."));
+    }
+
+    #[test]
+    fn only_tagged_grok_accepts_its_two_event_spellings() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../testdata/vectors/hook/managed-events.json"))
+                .unwrap();
+        for case in cases {
+            assert_eq!(
+                managed_event_matches(
+                    &case["input"],
+                    case["client"].as_str(),
+                    case["event"].as_str().unwrap()
+                ),
+                case["accept"].as_bool().unwrap(),
+                "{case}"
+            );
+        }
     }
 
     #[test]

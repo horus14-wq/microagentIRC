@@ -1,0 +1,13 @@
+[
+  {"client":"grok","event":"SessionStart","input":{"hook_event_name":"SessionStart","hookEventName":"session_start"},"accept":true},
+  {"client":"grok","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","hookEventName":"post_tool_use"},"accept":true},
+  {"client":"grok","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","hookEventName":"PostToolUse"},"accept":true},
+  {"client":"grok","event":"SessionStart","input":{"hook_event_name":"SessionStart","hookEventName":"post_tool_use"},"accept":false},
+  {"client":"grok","event":"SessionStart","input":{"hook_event_name":"PostToolUse","hookEventName":"session_start"},"accept":false},
+  {"client":"grok","event":"SessionStart","input":{"hookEventName":"session_start"},"accept":false},
+  {"client":"grok","event":"SessionStart","input":{"hook_event_name":"SessionStart","hookEventName":null},"accept":false},
+  {"client":"grok","event":"PreToolUse","input":{"hook_event_name":"PreToolUse","hookEventName":"pre_tool_use"},"accept":false},
+  {"client":"claude","event":"PostToolUse","input":{"hook_event_name":"PostToolUse","hookEventName":"post_tool_use"},"accept":false},
+  {"client":"gemini","event":"BeforeAgent","input":{"hookEventName":"BeforeAgent"},"accept":true},
+  {"client":null,"event":"SessionStart","input":{"hook_event_name":"SessionStart","hookEventName":"session_start"},"accept":false}
+]

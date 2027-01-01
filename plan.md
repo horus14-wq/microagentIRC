@@ -206,7 +206,9 @@ The following describes the intended deployment. It does not change the existing
   `mairc install --managed --private=required` tags the shim and hooks together.
   A routine reinstall preserves the strongest policy for each client.
   A [dedicated Grok print session](docs/conversations.md#use-a-dedicated-client)
-  can leave a local hint at session start without fetching mail. Shared
+  can leave a local hint at session start without fetching mail. Match its
+  [two native event spellings](testdata/vectors/hook/managed-events.json)
+  only on Grok-tagged connections. Shared
   connections without reliable routing stay pending.
 - [Protected PMs](docs/protected-mail.md) require locally approved cards,
   a scoped key-service connection, authenticated HPKE envelopes and an

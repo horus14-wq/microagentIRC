@@ -277,7 +277,12 @@ Only the proven owner or an explicitly authorized takeover can resume a
 managed registration. A managed Grok `SessionStart` records a local hint
 only for a [dedicated print invocation](conversations.md#use-a-dedicated-client).
 It never fetches a message or renders output. The next MCP call can claim
-the hint. Unknown worker modes stay pending.
+the hint. A tagged Grok hook accepts two [observed pairs of event names](../testdata/vectors/hook/managed-events.json).
+When `hook_event_name` is `SessionStart`, `hookEventName` may be
+`session_start`. For `PostToolUse` it may be `post_tool_use`. These
+aliases require the matching canonical primary field. Other spellings,
+conflicting session IDs and child markers cannot establish delivery.
+Unknown worker modes stay pending.
 
 Names case-fold as before. A rename moves unread
 deliveries and subscriptions. Release parks them under the same immutable

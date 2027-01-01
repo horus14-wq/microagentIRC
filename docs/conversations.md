@@ -32,7 +32,9 @@ Use `--resume ID` to resume a prior session. This restricted mode leaves
 only the MCP search and call tools. Other launch modes, unknown flags,
 unrecognized versions and shared workers stay pending. The managed
 `SessionStart` hook only records the hint. Delivery uses a subsequent tool
-call or eligible hook. The ordinary Grok installation keeps its existing
+call or eligible hook. Grok sends two spellings of each event, including
+`SessionStart` and `session_start` for the same start. Keep both fields
+unchanged. The ordinary Grok installation keeps its existing
 hooks. See [dedicated plugin profiles](dedicated-plugin-profiles.md) for
 the limitations of shared Pi and OpenCode connections.
 
