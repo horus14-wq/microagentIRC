@@ -145,12 +145,17 @@ terminal seats or the latest active tab.
 | OpenCode | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses plugin polling |
 | Prime Agent | Worker-to-conversation selection unavailable | Tagged shim stays pending and managed chat does not use the legacy bridge |
 
-These fixtures do not launch model sessions. The native ownership code uses
+The [native Linux CLI trial](native-conversation-checks.md#real-linux-cli-fixture)
+verified reverse resume, independent forks and inbox isolation for Codex
+0.180.0 and Claude Code 2.1.358 using a synthetic local model. Separate
+checks cover [Devin configuration and recovery](conversations.md#devin-dedicated-stdio-profiles)
+and [Pi and OpenCode profiles](dedicated-plugin-profiles.md).
+The native ownership code uses
 Linux process birth ticks, macOS libproc timestamps and Windows creation
 FILETIME. Automatic selection is gated to known dedicated invocations on
 Linux, macOS and Windows. A Windows invocation with unreadable or ambiguous
-arguments stays pending. macOS and Windows require native build and runtime verification. Real
-CLI resume, fork, child routing and desktop-host behavior need per-version
+arguments stays pending. macOS and Windows require native build and runtime verification.
+Child routing and desktop-host behavior need per-version
 verification. Use a separately configured dedicated profile where automatic
 selection is unavailable. See [managed conversations](conversations.md#use-a-dedicated-client).
 

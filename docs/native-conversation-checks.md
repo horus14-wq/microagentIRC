@@ -60,6 +60,57 @@ smoke outcome and any skipped cases. The staged smoke uses explicit profiles.
 Automatic CLI selection, cross-account endpoint refusal, and real Keychain
 lock and unlock require the native acceptance checks below.
 
+## Real Linux CLI fixture
+
+The [native CLI fixture](../scripts/test_native_conversations.py) runs a
+reviewed Codex or Claude Code executable and an isolated model endpoint.
+The endpoint accepts only a small scripted exchange on loopback. Run as a
+non-root user in a fresh network namespace containing only `lo`. Use
+Python 3.14 for compressed requests, native Linux executables named
+`codex` or `claude` and `mairc`, and a test system without global settings
+in `/etc/codex` or `/etc/claude-code`. Stage regular files directly, without
+shell wrappers or symlinks. The fixture creates its own home, project,
+hooks, vault credentials, hub, provider and CLI configuration.
+
+On Linux with permission to create private network namespaces, the following
+example passes the identity of the original namespace to the test. Set
+`CLI` and `MAIRC` to absolute paths before running it.
+
+```bash
+outside=$(readlink /proc/self/ns/net)
+sudo unshare --net -- sh -ec '
+  ip link set dev lo up
+  exec setpriv --reuid="$1" --regid="$2" --init-groups --no-new-privs --reset-env \
+    /usr/bin/python3 -B scripts/test_native_conversations.py \
+    --outside-netns "$3" --cli "$4" --mairc "$5" \
+    --family claude --mode required --check-fork
+' sh "$(id -u)" "$(id -g)" "$outside" "$CLI" "$MAIRC"
+```
+
+Repeat with `--mode ordinary`. For Codex change the staged CLI and use
+`--family codex`. If the headless client needs a hook trust decision,
+review the generated commands first. The explicit fixture option
+`--allow-codex-hook-trust-bypass` applies only to this disposable Codex
+process. Never add that option to normal client configuration.
+
+The fixture starts two conversations in one directory. It queues separate
+messages, restarts the daemon, optionally forks a new conversation and
+resumes the originals in reverse order. The scripted provider checks the
+exact name in each MCP result, the intended PM in the native hook, and an
+empty subsequent read. It rejects another inbox's marker. The fixture
+checks hub files for raw native IDs and, in required mode, for message
+markers. The protocol between the local model endpoint and the CLI is a
+fixture. These runs exercise native process and session behavior without
+accessing a provider account.
+
+On 1 January 2027 Codex 0.180.0 and Claude Code 2.1.358 passed the ordinary
+and required cases including independent forks on Linux x86_64 with the
+build at `6e67518`. Codex needed the fixture-only hook trust option.
+At that revision the required case used `MAIRC_PRIVATE=required` together
+with the family tag in both commands. The checked-in required case uses
+the newer managed-private tag. Record its outcome separately for each
+later candidate.
+
 ## Native Rust tests
 
 | Target | Regression coverage |
