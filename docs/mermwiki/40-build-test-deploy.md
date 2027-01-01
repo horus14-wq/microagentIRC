@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: f0e9a28041ba41ed36b15b1eb5c40878be1e8c14
+last_checked_commit: 768fea89d3301d6756d82a1538700daa059cce97
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -281,7 +281,9 @@ from the three-executable archives.[^ci][^nostr]
 
 The manual [optional native workflow](../optional-native.md) checks each of
 the six release targets on a matching runner. It measures executable sizes
-and exercises database conversion and removal of a separate discovery bundle.
+and exercises vault recovery, database conversion and removal of a separate
+discovery bundle. Its [Keychain trial](../native-conversation-checks.md#hosted-macos-keychain-trial)
+is restricted to disposable hosted Mac runners.[^native]
 It keeps the trial files local to the job. Publication never depends on this
 workflow. Record unavailable checks as unverified.[^matrix]
 

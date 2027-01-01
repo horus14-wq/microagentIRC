@@ -233,7 +233,18 @@ def _enrol(binary, left, right, left_id, right_id):
     _keys(binary, right, "trust", right_id, aster["fingerprint"], data=aster)
 
 
-def _exercise(binary, env, port, left, right, wrapping):
+@contextlib.contextmanager
+def _missing_file(wrapping):
+    hidden = wrapping.with_suffix(".held")
+    wrapping.rename(hidden)
+    try:
+        yield
+        _expect(wrapping.exists(), False, "missing wrapping material was not replaced")
+    finally:
+        hidden.replace(wrapping)
+
+
+def _exercise(binary, env, port, left, right, outage):
     with _daemon(binary, env, port):
         hub_id = _hub_id(env, port)
         left["MAIRC_MANAGED_HUB"] = right["MAIRC_MANAGED_HUB"] = hub_id
@@ -274,9 +285,7 @@ def _exercise(binary, env, port, left, right, wrapping):
                 _expect(aster("name"), "you are Aster", "Aster resumed after restart")
                 _expect(_identity(binary, left), left_id, "Aster registration after restart")
             _offline(binary, left)
-            hidden = wrapping.with_suffix(".held")
-            wrapping.rename(hidden)
-            try:
+            with outage:
                 result = _command(binary, left, "keyd")
                 _expect((result.returncode, result.stderr), (1, "key vault locked or unavailable\n"),
                         "existing vault requires its wrapping material")
@@ -284,9 +293,6 @@ def _exercise(binary, env, port, left, right, wrapping):
                 _expect(aster("send", to="Birch", text="must-not-send"), _PROOF_UNAVAILABLE,
                         "attached sender fails closed during outage")
                 _offline(binary, left)
-                _expect(wrapping.exists(), False, "missing wrapping material was not replaced")
-            finally:
-                hidden.replace(wrapping)
 
         with _keyd(binary, left), _shim(binary, left) as aster, _shim(binary, right) as birch:
             _expect(aster("name"), "you are Aster", "fresh attachment after key service recovery")
@@ -329,7 +335,7 @@ def main():
         }), encoding="utf-8")
         left, wrapping = _profile(env, root, "a", "one")
         right, _ = _profile(env, root, "b", "two")
-        _exercise(binary, env, port, left, right, wrapping)
+        _exercise(binary, env, port, left, right, _missing_file(wrapping))
     provider = "Windows DPAPI" if os.name == "nt" else "service credential"
     print(f"PASS {sys.platform} ({provider}): profile ownership, restarts, and offline mail recovery")
 

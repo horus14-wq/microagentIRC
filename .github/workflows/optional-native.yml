@@ -171,6 +171,22 @@ jobs:
           smoke=(--binary "$STAGE/sqlcipher/mairc$EXE" --plain "$STAGE/plain/mairc$EXE")
           if [[ "$PLATFORM" == windows ]]; then smoke+=(--disposable-windows-runner); fi
           python scripts/test_native_database.py "${smoke[@]}"
+      - name: Check native vault outage and queued mail recovery
+        if: ${{ !cancelled() && steps.base.outcome == 'success' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 5
+        run: |
+          binary="$STAGE/plain/mairc$EXE"
+          case "$PLATFORM" in
+            darwin)
+              python scripts/test_macos_keychain.py "$binary" --disposable-github-mac
+              ;;
+            windows)
+              python scripts/test_native_managed.py "$binary" --windows-disposable-profile --temp-parent "$TEMP"
+              ;;
+            linux)
+              python scripts/test_native_managed.py "$binary"
+              ;;
+          esac
       - name: Collect notices and smoke the separate discovery archive
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |

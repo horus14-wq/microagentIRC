@@ -21,6 +21,11 @@ Windows. SQLCipher uses the locked bundled sources and vendored OpenSSL. Windows
 needs a Windows Perl executable for that build and a fixed local NTFS profile
 temp directory whose ACLs satisfy the native credential check.
 
+- **Managed conversations.** Each default executable must recover a queued
+  protected PM once after a key service outage. Linux uses service credentials,
+  Windows uses DPAPI and macOS uses two disposable user Keychains. The
+  [Keychain trial](native-conversation-checks.md#hosted-macos-keychain-trial)
+  temporarily selects a fresh default on the job VM. Run it only there.
 - **Database.** The [native smoke](../scripts/test_native_database.py) uses an
   isolated hub, loopback listener and disposable credentials to check plaintext
   compatibility, conversion, encrypted reopen, wrong-key refusal, rotation,
@@ -39,6 +44,6 @@ temp directory whose ACLs satisfy the native credential check.
 Record the commit, target, build and smoke outcomes, and all three byte counts.
 Report an unavailable, cancelled or failed job as unverified for any checks that
 did not pass. Missing runner tools or unsafe Windows profile ancestry can stop a
-job. The matrix covers a database migration smoke and offline discovery packaging
-trial. Broader recovery, interoperability and rollout evidence comes from the
+job. The matrix covers native vault recovery, database migration and offline
+discovery packaging. Broader recovery, interoperability and rollout evidence comes from the
 [implementation plan](../mairc-identity-encryption-plan.md) and the existing suites.

@@ -60,6 +60,29 @@ smoke outcome and any skipped cases. The staged smoke uses explicit profiles.
 Automatic CLI selection, cross-account endpoint refusal, and real Keychain
 lock and unlock require the native acceptance checks below.
 
+### Hosted macOS Keychain trial
+
+The [optional native workflow](optional-native.md) runs the
+[Keychain trial](../scripts/test_macos_keychain.py) on disposable
+GitHub-hosted macOS VMs. Use the manual workflow for this trial. Avoid
+running it in a personal login session. It changes the user domain's
+[default Keychain](https://developer.apple.com/documentation/security/seckeychainsetdomaindefault%28_%3A_%3A%29)
+temporarily and requires a readable initial default and search list.
+
+The script creates two file-based Keychains with temporary passwords kept
+in process memory. It selects one, starts two managed profiles, queues
+protected mail and restarts the hub. With a message waiting, the test
+locks the Keychain and requires the offline client to refuse key service
+startup, reads and sends within the normal deadlines. Unlocking must recover
+the original identity and the exact PM once. Pointing the existing vault at
+the second, empty Keychain must fail without creating a new item.
+
+Cleanup restores the previous default and search list and deletes only the
+two test Keychains. The [fixture checks](../scripts/test_keychain_fixture.py)
+simulate refusal and cleanup after an interrupted assertion. They cannot
+verify the macOS APIs. Record that outcome separately for each Mac runner.
+A killed job relies on destruction of the disposable VM.
+
 ### Linux account separation
 
 A separate Linux x86_64 trial at `6e67518` used an empty disposable vault,

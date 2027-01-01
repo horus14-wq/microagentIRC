@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: d6cabbaa3d7da002f4c44c9d40eef67b2091c5c4
+last_checked_commit: 768fea89d3301d6756d82a1538700daa059cce97
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -62,7 +62,9 @@ starts the receiver with an rc12 network child. A rejected DM/2 must leave
 the same pair available for ordinary traffic.[^pair]
 
 The [native matrix](../../optional-native.md) checks database conversion
-and recovery on disposable profiles. Its discovery trial verifies a signed
+and recovery on disposable profiles. Its [managed trial](../../native-conversation-checks.md#hosted-macos-keychain-trial)
+uses service credentials, Windows DPAPI or temporary macOS Keychains.[^native]
+Its discovery trial verifies a signed
 cache in a second profile, malformed record rejection and offline withdrawal.
 Successful relay delivery has a separate loopback TLS fixture.[^matrix]
 
