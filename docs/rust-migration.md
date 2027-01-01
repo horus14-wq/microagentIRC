@@ -179,6 +179,26 @@ its manifest digest and every listed file, and attaches only those files and the
 
 ## Upgrade and rollback rehearsal
 
+Before a cutover, run [the recovery checks](../scripts/test_recovery.py)
+using copies of the current executable and the proposed replacement.
+The test uses disposable profiles. It keeps old stdio clients connected
+to their parent across a daemon replacement, starts another client and
+replaces the daemon again. An `irc_name` call without a new name must
+recover the original subscription. Each PM must reach its recipient once.
+
+```sh
+python3 -B scripts/test_recovery.py --reference /stage/old/mairc \
+  --candidate /stage/new/mairc -v
+```
+
+That case exercises idle, uniquely seated stdio clients. Drain active
+writes before upgrading. Do not infer that interrupted requests, ambiguous
+seats or every CLI can reconnect transparently. A running stdio process
+still uses the executable it started with until its client reconnects.
+An old build cannot read a SQLCipher database or process protected queues.
+Use [the database recovery guide](database-encryption.md) and preserve the
+keys and a compatible reader when either feature has been enabled.
+
 1. Record the installed path, `version`, daemon `status`, configuration and
    pending work. Pause auto-starting shims and service restarts. Drain writes,
    stop the daemon gracefully and verify it has released the listener.

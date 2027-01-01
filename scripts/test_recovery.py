@@ -23,6 +23,58 @@ class Recovery(unittest.TestCase):
     reference = None
     candidate = None
 
+    def test_connected_shims_recover_after_upgrade_and_rollback(self):
+        """Keep real stdio pipes open through two clean hub replacements."""
+        if not self.reference or not self.candidate:
+            self.skipTest("specify both binaries")
+        scratch = tempfile.TemporaryDirectory(prefix="mairc-connected-")
+        self.addCleanup(scratch.cleanup)
+        original = Bins(*(self.reference,) * 4)
+        replacement = Bins(*(self.candidate,) * 4)
+        world = Run(original, "connected", scratch.name)
+        self.addCleanup(shutil.rmtree, world.dir)
+        self.addCleanup(world.stop_daemon)
+
+        def start(seat, name):
+            client = world.stdio(seat)
+            self.addCleanup(client.close)
+            client.initialize()
+            self.assertEqual(client.join({"name": name, "rooms": "#work"}), f"you are {name} in #work")
+            return client
+
+        def replace(bins, label):
+            world.stop_daemon()
+            self.assertEqual(world.events[-2]["code"], 0)
+            self.assertFalse(world.healthy())
+            world.use(bins, label)
+            world.start_daemon()
+            self.assertTrue(world.token() == bearer, "the hub token changed")
+
+        def read_once(client, line):
+            self.assertEqual(client.ok("irc_read"), line)
+            self.assertEqual(client.ok("irc_read"), "nothing new")
+
+        world.start_daemon()
+        bearer = world.token()
+        old = start("one", "Finch")
+        peer = start("two", "Lark")
+        self.assertEqual(peer.ok("irc_send", {"to": "Finch", "text": "queued"}), "sent")
+        replace(replacement, "upgrade")
+        self.assertEqual(old.join(), "you are Finch in #work")
+        self.assertEqual(peer.join(), "you are Lark in #work")
+        read_once(old, "pm Lark: queued")
+        new = start("three", "Owl")
+        self.assertEqual(old.ok("irc_send", {"to": "Owl", "text": "forward"}), "sent")
+        read_once(new, "pm Finch: forward")
+        self.assertEqual(new.ok("irc_send", {"to": "Lark", "text": "return"}), "sent")
+        replace(original, "rollback")
+        self.assertEqual(new.join(), "you are Owl in #work")
+        self.assertEqual(peer.join(), "you are Lark in #work")
+        read_once(peer, "pm Owl: return")
+        self.assertEqual(old.join(), "you are Finch in #work")
+        self.assertEqual(old.ok("irc_read"), "nothing new")
+        self.assertEqual(new.ok("irc_read"), "nothing new")
+
     def test_upgrade_and_rollback(self):
         """Make a new write on the candidate, then read it under the reference."""
         self._cycle(self.reference, self.candidate)

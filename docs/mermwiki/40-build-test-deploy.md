@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 5992fac6c7f3305786786f449b9959ae977a389b
+last_checked_commit: 492d14ae0911eff4886f8f25132a1d8d4737e5cf
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -206,7 +206,10 @@ evidence directory. It runs both generations in both roles and reopens the same 
 direction. It retries reviews across versions after a newer revision and checks that the
 original result is still returned. It interrupts a test daemon after a confirmed private send
 and checks that the other binary recovers the message from the SQLite write-ahead log exactly
-once. The two installers also take turns refreshing the same
+once. The connected-shim case keeps two stdio pipes open across replacement,
+adds one new shim after upgrade and rechecks messages and subscriptions on
+the way back. Each client reclaims its seat with `irc_name`.[^recovery]
+The two installers also take turns refreshing the same
 profile before removal. Keep the evidence directory private because it includes test
 credentials.[^mixed][^profiles][^recovery]
 The roster comparison registers names in reverse alphabetical order so a timestamp tie
