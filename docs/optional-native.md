@@ -50,3 +50,27 @@ did not pass. Missing runner tools or unsafe Windows profile ancestry can stop a
 job. The matrix covers native vault recovery, database migration and offline
 discovery packaging. Broader recovery, interoperability and rollout evidence comes from the
 [implementation plan](../mairc-identity-encryption-plan.md) and the existing suites.
+
+## rc13 results
+
+The [native workflow](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890)
+ran the tagged source at [`7f47058`](https://github.com/horus14-wq/microagentIRC/commit/7f470588c60bf918d69ad57a9fc5dc76176d873d).
+All six runners built the three executables and passed the native vault,
+SQLite conversion and offline discovery checks. The table gives uncompressed
+bytes for each build. Each target links to its log.
+
+| Target | Default `mairc` | SQLCipher `mairc` | `mairc-discovery` |
+| --- | ---: | ---: | ---: |
+| [`x86_64-unknown-linux-musl`](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890/job/164707784261) | 13,075,728 | 17,796,336 | 7,327,760 |
+| [`aarch64-unknown-linux-musl`](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890/job/164707784307) | 11,228,456 | 15,031,848 | 6,574,136 |
+| [`x86_64-apple-darwin`](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890/job/164707784233) | 11,879,056 | 15,765,864 | 6,609,648 |
+| [`aarch64-apple-darwin`](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890/job/164707783972) | 11,198,336 | 14,573,488 | 6,450,464 |
+| [`x86_64-pc-windows-msvc`](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890/job/164707784255) | 14,477,824 | 18,937,856 | 6,735,872 |
+| [`aarch64-pc-windows-msvc`](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890/job/164707784416) | 12,103,168 | 15,079,424 | 6,038,016 |
+
+The [published archives](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+use default SQLite and include the ordinary networking executables.
+The optional runs build their own copies. Enabling SQLCipher or the Nostr
+helper still requires a separate build. GitHub could not start the macOS
+ARM64 jobs for the tag. The [publication record](federation/rollout-status.md#rc13-publication)
+explains the missing ARM64 Mac archive.
