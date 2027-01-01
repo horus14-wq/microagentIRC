@@ -77,6 +77,32 @@ sets of Mac targets. It rejected an incorrect omission list or a missing
 Windows ARM64 archive, Linux amd64 archive or Python wheel in each case.
 These were untagged checks. They did not publish or change a deployment.
 
+### rc13 publication
+
+The [untagged build](https://github.com/horus14-wq/microagentIRC/actions/runs/53188374703)
+at `7f47058` verified six archives and both SDK packages. All six
+[optional native checks](../optional-native.md#rc13-results) passed on the
+same source. GitHub could not assign a runner to the ARM64 Mac test or
+packaging job during the [tag run](https://github.com/horus14-wq/microagentIRC/actions/runs/53191375981).
+The aggregate run is marked failed. [Validation](https://github.com/horus14-wq/microagentIRC/actions/runs/53191375981/job/164725113531)
+confirmed that neither job had started and [publication](https://github.com/horus14-wq/microagentIRC/actions/runs/53191375981/job/164725216019)
+succeeded.
+
+The [rc13 prerelease](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+has both Linux architectures, both Windows architectures, Intel macOS,
+the Python wheel, the npm package and `SHA256SUMS`. The ARM64 Mac archive
+is absent. We checked the downloaded files against their GitHub digests,
+the separate build checksums and the release manifest. The SHA-256 of
+the published `SHA256SUMS` is
+`5ccc26ffd81721d2c3e7835c936575fb4f809a85ccee1648b2c6011ae8319445`.
+
+All three Linux amd64 executables and the unpacked SDK contents matched
+the tested untagged copies. The published Linux archive passed the
+[paired retry trials](protected-pair-trial.md#published-rc13-on-two-linux-hosts)
+and [local workloads](../measure-protected-results.md). Those tests used
+disposable profiles. Group transport decisions still require matched
+measurements on the intended networks.
+
 ## Per-group decisions
 
 | Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |
