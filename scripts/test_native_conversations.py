@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import sqlite3
@@ -468,6 +469,17 @@ def _exercise(args, cli, binary, root, cancelled):
     hub, work, credentials = (root / name for name in ("hub", "work", "credentials"))
     for directory in (hub, work, credentials):
         directory.mkdir(mode=0o700)
+    if args.claude_version:
+        # Stage the reviewed ELF in the native layout. Never follow a launcher
+        # supplied by an installed profile or link to an existing user home.
+        image = root / ".local/share/claude/versions" / args.claude_version
+        launcher = root / ".local/bin/claude"
+        image.parent.mkdir(mode=0o700, parents=True)
+        launcher.parent.mkdir(mode=0o700)
+        shutil.copyfile(cli, image)
+        image.chmod(0o700)
+        launcher.symlink_to(Path("../share/claude/versions") / args.claude_version)
+        cli = launcher
     vault = credentials / "mairc-vault"
     vault.touch(mode=0o600, exist_ok=False)
     vault.write_bytes(secrets.token_bytes(32))
@@ -540,6 +552,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--family", choices=("codex", "claude"), required=True)
     parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--claude-version", help="stage the native Claude launcher layout for this version")
     parser.add_argument("--mairc", type=Path, required=True)
     parser.add_argument("--mode", choices=("ordinary", "required"), required=True)
     parser.add_argument("--outside-netns", required=True, help="outer readlink /proc/self/ns/net")
@@ -550,6 +563,10 @@ def main():
         _isolation(args.outside_netns)
         if args.family == "claude" and args.allow_codex_hook_trust_bypass:
             raise ValueError("the hook-trust opt-in applies only to Codex")
+        if args.claude_version is not None and (
+            args.family != "claude" or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,10}){2}", args.claude_version)
+        ):
+            raise ValueError("a three-part release number applies only to Claude")
         managed = "codex" if args.family == "codex" else "claude-code"
         if os.path.lexists(f"/etc/{managed}"):
             raise ValueError("use a disposable runner without system-wide native client settings")
@@ -585,7 +602,8 @@ def main():
         print("Native conversation fixture failed while processing local state.", file=sys.stderr)
         return 1
     fork = " and independent fork" if args.check_fork else ""
-    print(f"PASS {args.family} {args.mode} reverse resume, isolated inboxes{fork}")
+    layout = f" launcher {args.claude_version}" if args.claude_version else ""
+    print(f"PASS {args.family}{layout} {args.mode} reverse resume, isolated inboxes{fork}")
     return 0
 
 

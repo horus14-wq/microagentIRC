@@ -160,7 +160,11 @@ sudo unshare --net -- sh -ec '
 ' sh "$(id -u)" "$(id -g)" "$outside" "$CLI" "$MAIRC"
 ```
 
-Repeat with `--mode ordinary`. For Codex change the staged CLI and use
+Repeat with `--mode ordinary`. To exercise Claude's versioned installation,
+add `--claude-version 2.1.358` or the matching three-part version of your
+staged binary. The fixture copies the same ELF to a versioned path and
+constructs a matching `~/.local/bin/claude` symlink inside its own home.
+It still requires a regular input file. For Codex change the staged CLI and use
 `--family codex`. If the headless client needs a hook trust decision,
 review the generated commands first. The explicit fixture option
 `--allow-codex-hook-trust-bypass` applies only to this disposable Codex
@@ -181,8 +185,10 @@ and required cases including independent forks on Linux x86_64 with the
 build at `6e67518`. Codex needed the fixture-only hook trust option.
 At that revision the required case used `MAIRC_PRIVATE=required` together
 with the family tag in both commands. The checked-in required case uses
-the newer managed-private tag. Record its outcome separately for each
-later candidate.
+the newer managed-private tag. Both native CLIs passed required mode on
+`983395a` using those tags. Claude also passed ordinary and required
+mode through the versioned launcher fixture. Each trial included the
+reverse resume and independent fork checks.
 
 ### Gemini with two dedicated profiles
 
@@ -208,6 +214,10 @@ account or existing project was used.
    stayed pending and the key store remained absent. An interpreter can host
    unrelated conversations. These results establish only dedicated MCP
    delivery. Automatic hook ownership and shared ACP routing remain unavailable.
+
+The required case passed again at `983395a` with the Gemini MCP entry
+supplying both `--private=required` and `MAIRC_PRIVATE=required`. This
+configuration rejects an accidental switch to the rc12 executable.
 
 ### Prime Agent with dedicated kernels
 
