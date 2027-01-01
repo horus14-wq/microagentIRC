@@ -295,6 +295,31 @@ def _change_owner(binary, left, right, left_id, right_id, aster, birch):
             _expect(replay("name"), _PROOF_UNAVAILABLE, "takeover approval already spent")
 
 
+# PowerShell can return while a native command still owns the redirected
+# Windows pipes. Pump bytes both ways and wait for the actual child to exit
+# before replacing its profile or removing the staged executable.
+_POWERSHELL_STDIO = """\
+$ErrorActionPreference = 'Stop'
+$start = [System.Diagnostics.ProcessStartInfo]::new(
+    [IO.Path]::Combine([Environment]::CurrentDirectory, 'cli with spaces', 'mairc.exe'), 'stdio')
+$start.UseShellExecute = $false
+$start.RedirectStandardInput = $true
+$start.RedirectStandardOutput = $true
+$child = [System.Diagnostics.Process]::Start($start)
+try {
+    $outTask = $child.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput())
+    [Console]::OpenStandardInput().CopyTo($child.StandardInput.BaseStream)
+    $child.StandardInput.Close()
+    $outTask.GetAwaiter().GetResult()
+    $child.WaitForExit()
+    exit $child.ExitCode
+} finally {
+    if (!$child.HasExited) { $child.Kill() }
+    $child.Dispose()
+}
+"""
+
+
 def _launch_profiles(binary, left, right, powershell):
     """Recover the renamed profile under different parents without changing its identity."""
     root = Path(right["MAIRC_HOME"])
@@ -312,7 +337,7 @@ def _launch_profiles(binary, left, right, powershell):
             ("no-console", (staged, "stdio"), subprocess.CREATE_NO_WINDOW),
             ("cmd", (system / "cmd.exe", "/d", "/q", "/c", "launch.cmd"), 0),
             ("powershell", (powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                            r"& '.\cli with spaces\mairc.exe' stdio; exit $LASTEXITCODE"), 0),
+                            _POWERSHELL_STDIO), 0),
         ]
     with _shim(binary, left) as sender:
         _expect(sender("name"), "you are Aster", "sender reattached")

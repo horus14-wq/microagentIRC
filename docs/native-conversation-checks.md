@@ -53,7 +53,8 @@ sender verifies Cedar's updated public card before sending again.
 The test then copies only the staged executable to a path containing
 spaces. With `--windows-pwsh` it opens the same renamed recipient three
 times, first with `CREATE_NO_WINDOW`, then from CMD and PowerShell without
-startup scripts. Each launch must recover the name and read its own new
+startup scripts. The PowerShell test forwards the two byte streams explicitly
+and waits for the staged child to exit. Each launch must recover the name and read its own new
 message exactly once. Supply only a trusted absolute path to PowerShell
 on a disposable Windows machine. Other runs launch the copy directly.
 These pipe checks do not exercise interactive Windows Terminal tabs.
