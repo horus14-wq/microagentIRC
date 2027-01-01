@@ -60,6 +60,23 @@ smoke outcome and any skipped cases. The staged smoke uses explicit profiles.
 Automatic CLI selection, cross-account endpoint refusal, and real Keychain
 lock and unlock require the native acceptance checks below.
 
+### Linux account separation
+
+A separate Linux x86_64 trial at `6e67518` used an empty disposable vault,
+two different unprivileged UIDs, no supplementary groups and isolated network
+namespaces. The service owner initialized the vault and checked mode `0700`
+on the key directory and `0600` on both sockets. A process with the other UID
+received permission errors for both `agent.sock` and `owner.sock`.
+
+For the reverse direction the second UID created its own private,
+listening `owner.sock` in another temporary directory. The first UID ran
+`mairc keys status` with that test directory as the key home. It failed
+without opening a connection. A final status check against the original
+home still returned the empty vault. Both trials used temporary paths and
+no real agent identities. This tests the filesystem boundary and client
+refusal. Processes sharing an unrestricted account remain in one trust
+domain. Peer credential checks inside the server have separate Rust tests.
+
 ## Real Linux CLI fixture
 
 The [native CLI fixture](../scripts/test_native_conversations.py) runs a

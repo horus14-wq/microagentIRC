@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: e954b7d0922ff99b92a3f3fb946d35145ab0138f
+last_checked_commit: d6cabbaa3d7da002f4c44c9d40eef67b2091c5c4
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -49,7 +49,9 @@ check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dben
 
 The [protected process test](../../../scripts/test_protected.py) starts two
 first-use commands together, holds 128 client connections open and checks
-that the operator can still revoke an identity. It breaks an attached
+that the operator can still revoke an identity. A [Linux account check](../../native-conversation-checks.md#linux-account-separation)
+exercises both directions of key service refusal across UIDs. The delivery
+test breaks an attached
 reader’s output pipe and checks that a later read recovers the leased mail.
 The SQLCipher run replaces the database service credential and restores the
 active database while two offline recipients have protected mail waiting.
