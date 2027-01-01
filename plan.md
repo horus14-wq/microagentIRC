@@ -194,9 +194,13 @@ The following describes the intended deployment. It does not change the existing
   preview, approve, renew and withdraw a public introduction. Browsing
   needs a separate relay selection. Discovery never changes access or
   sends chat messages, and the hub never launches this helper.
+- A `sqlcipher` build supports [offline database encryption](docs/database-encryption.md).
+  Plain SQLite remains the default. Conversion, rotation and recovery require
+  exclusive owner access, independent credentials and a verified export.
+  Preserve the active file and its key record together across upgrades.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
-reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport
+reactions, presence or typing indicators, a web UI, end-to-end encryption of public rooms (transport
 encryption to a hub is in scope, above), TLS inside the daemon, accounts or passwords, message search,
 read receipts shown to senders, long-term archives, replicated rooms, unapproved direct dialing,
 relay mailboxes, public DHTs and automatic peer discovery.

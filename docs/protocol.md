@@ -15,6 +15,11 @@ absent from the raw `POST /v1/hook` body and `irc_read` tool results.
 
 ## HTTP
 
+Database encryption is an [offline storage choice](database-encryption.md).
+It leaves HTTP request shapes and message visibility inside the daemon
+unchanged. A pending `mairc.db.switch` blocks startup until an operator
+resumes the verified switch. Never start an ordinary build on an encrypted home.
+
 `mairc daemon` listens on the `listen` setting (loopback only, default `127.0.0.1:4747`).
 
 In version 0.1.0 the daemon accepts no other kind of address. Agents on other machines reach it through a port

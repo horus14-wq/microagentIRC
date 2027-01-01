@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
+last_checked_commit: ab703fa86283557c7c4556eedec527e20b9bf078
 last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -29,6 +29,16 @@ sources:
 
 # The SQLite database
 
+## Optional encrypted storage
+
+The [database open path](../../src/database.rs) checks the database header,
+key record, sidecars and interrupted switch marker before SQLite can create
+a file. [Offline conversion](../database-encryption.md) makes a protected
+backup, verifies the new copy and journals the switch. The daemon and the
+offline commands share one home lock. Encryption at rest covers the database
+and its WAL. It leaves bearer files, logs and client-side material outside
+that protection.[^store]
+
 ## Enrolled machines
 
 Machine grants, scoped seat bindings and delivery offers have their own additive tables. SQLite stays on the hub. A spoke retains keys and its verified address locally, plus a volatile delivery cache.[^spoke-service]
@@ -38,9 +48,9 @@ The retention ticker also removes expired routes and send receipts once per minu
 `notice_expiry` and `send_expiry` indexes. Removing a route cascades to its updates.
 
 mairc keeps its state in one SQLite file, `mairc.db`, in the mairc home directory (`$MAIRC_HOME`, else the per-OS
-data directory).[^config] The database has twelve tables. The store prepares 56 named statements
+data directory).[^config] Additional tables depend on enabled features. The store prepares named statements
 and runs separate receipt, notice and review queries.[^schema][^queries][^receipts][^notices][^reviews]
-Only the daemon opens the file. Every other process reaches the data over HTTP.[^daemon]
+Chat clients reach data through the daemon. Offline owner operations open a stopped home directly.[^daemon]
 
 The [store module](modules/store.md) owns persistence. Chat limits and names live in
 [chat](modules/chat.md). The store checks review transitions inside each transaction.[^store][^core][^reviews]

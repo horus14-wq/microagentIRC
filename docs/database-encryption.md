@@ -1,0 +1,105 @@
+# Encrypting a stopped hub
+
+The ordinary build creates plaintext SQLite databases. The optional Cargo feature
+`sqlcipher` selects the pinned rusqlite bundled SQLCipher and vendored OpenSSL
+build. This is an opt-in, local owner operation. It is independent of conversation
+keys and message encryption. Use a compatible SQLCipher build on every restart
+after enabling it. An ordinary build refuses an encrypted home.
+
+Build a matching pair with `cargo build --release --locked --features sqlcipher
+--bin mairc --bin maircd`. Follow the [shared VPS build rules](rust-migration.md#rust-workflow-on-the-shared-vps)
+on a shared worker. An encrypted hub also requires compatible maintenance
+commands. The feature does not switch ordinary installations automatically.
+
+## Provisioning
+
+Stop the daemon and every other process accessing the hub database. Select
+the intended private `MAIRC_HOME` and check its ownership. On Unix use a directory
+owned by the service user with mode 0700. Keep the home on one local volume
+with durable rename and sync semantics.
+
+Provision two independent OS-protected credentials, each exactly 32 random
+bytes from a cryptographic generator. Give the service an absolute
+`CREDENTIALS_DIRECTORY` pointing to the OS credential mount. The directory path
+is the only environment setting for credentials. Never put key bytes in shell
+commands, variables, config, logs, tickets or chat. Do not use hex, base64,
+a password, a newline or a bearer token. On Unix the credential reader requires
+private single-link files owned by the service user. On Windows use the protected
+service directory accepted by the platform credential reader.
+
+* `mairc-database` is the routine service credential.
+* `mairc-database-recovery` is a separate recovery credential. Keep it offline
+  under separate access control and mount it alongside the first credential only
+  for conversion, rotation, recovery and export. Preserve it independently
+  of the home and its backups.
+
+The database key is random per export or conversion. The adjacent
+`mairc.db.cipher` record contains the format, key generation and two
+XChaCha20-Poly1305 wraps with independent random nonces and authenticated
+roles and versions. Keep this record with the matching file. Losing both
+credentials, or all copies of the matching record, can make the data permanently
+unreadable. Credential file permissions alone cannot verify entropy.
+
+## Offline commands
+
+Run the following in the service account. Each command takes the daemon home
+lock. Initialize a new hub normally and stop it before the first conversion.
+The commands refuse a missing database.
+
+| Command | Effect |
+| --- | --- |
+| `mairc database status` | Check the real SQLite header, state and hub schema. Report plaintext or the active SQLCipher version, provider and key generation. |
+| `mairc database preview` | Validate the source, check codec availability and estimate space. No conversion. SQLite may recover a journal or checkpoint on close. |
+| `mairc database enable` | Convert an existing plaintext hub. Keep a separately encrypted, verified snapshot. |
+| `mairc database rotate` | Read with the current service credential and replace the database key. Keep both credentials available. |
+| `mairc database restore` | Read the **current** database with the recovery credential and encrypt it again using a new random database key and both mounted credentials. Use this after replacing a lost service credential. |
+| `mairc database export` | Create an independently keyed, verified encrypted snapshot of the current database. Leave the active database in place. |
+| `mairc database resume` | Complete a recorded interrupted switch with the intended new service credential. |
+
+The conservative space estimate is four times logical database size plus
+16 MiB. Quotas and concurrent storage use can still cause write failures.
+Temporary SQLite data stays in memory. Keep sufficient memory for sorting
+large tables during verification. Conversion checkpoints the WAL, exports with
+`sqlcipher_export`, restores header settings and the exact AUTOINCREMENT
+sequence table, then reopens the result independently. Checks cover page
+authentication, integrity, foreign keys, schema objects and all typed rows
+including deliveries, cursors, reviews and federation state. The daemon retains
+its WAL, busy timeout, foreign key and durability settings.
+
+## Recovery and retention
+
+Before a switch the command creates a private `database-backup-*` directory
+inside the home. Successful snapshots contain `mairc.db` and
+`mairc.db.cipher`. These are database snapshots only. Back up configuration,
+identity and federation state separately under the appropriate protections.
+For a drill copy the matching pair from a completed export to a fresh private
+home, isolate all listeners and credentials, and run `database restore` and
+`database status` there. Verify pending work before retiring any previous
+copy under the owner's retention policy.
+
+If interrupted before publication of `mairc.db.switch`, the original is still
+authoritative. Check status and retry. Keep incomplete staging directories
+separate from verified exports. With a switch record present, keep all files
+together and use `database resume`. The record identifies the staged file,
+source and destination checksums and target key wraps. Publication replaces
+the database atomically, then the key record. Unix syncs directories and Windows
+uses write-through replacement. Startup stays blocked until the installed
+database independently reopens and validates. Unexpected side files or
+checksums stop recovery. Preserve the stopped home for inspection. Never
+delete a WAL, journal, switch record or key record to bypass a refusal.
+
+After writes, an earlier snapshot can discard accepted work. Use a compatible
+reader on the current data or a verified fresh export. Reconcile any independent
+queues and receipts before considering a stale snapshot. There is no automatic
+fallback to plaintext and no plaintext export. Earlier plaintext snapshots,
+filesystem history, logs, config, tokens, process memory and crash dumps
+remain outside database encryption. Protect these separately.
+
+## Verification scope
+
+Run `scripts/test_database_cipher.py` with Python 3, the staged SQLCipher
+binary and optionally `--plain` followed by a staged ordinary candidate.
+It uses only disposable Linux homes and loopback listeners. The feature-gated
+Rust database tests inject failures across enable, rotate and restore.
+All six native targets, provider and license review, binary size, power-loss
+testing and encrypted-DM combinations require separate release evidence.

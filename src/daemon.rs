@@ -1,7 +1,7 @@
 //! The local daemon owns SQLite, token state, session bindings and HTTP lifetimes.
 mod auth;
 mod http;
-mod ownership;
+pub(crate) mod ownership;
 mod sessions;
 mod socket;
 mod streams;

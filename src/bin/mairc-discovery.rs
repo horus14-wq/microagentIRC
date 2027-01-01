@@ -1,5 +1,7 @@
 //! Optional, operator-only public listing helper. No daemon or pairing interface.
 
+#[path = "../credentials.rs"]
+mod credentials;
 #[path = "discovery/listing.rs"]
 mod listing;
 #[path = "discovery/relay.rs"]
@@ -105,37 +107,9 @@ fn load<T: DeserializeOwned>(path: &str) -> Result<T> {
 
 /// This executable has no reason to open the daemon token, agent vault or hub database.
 fn service_key() -> Result<Credential> {
-    const NAME: &str = "mairc-listing";
-    const MISSING: &str = "private mairc-listing credential unavailable";
-    let path = std::env::var_os("CREDENTIALS_DIRECTORY")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or(MISSING)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        let input = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path.join(NAME))
-            .map_err(|_| MISSING)?;
-        let info = input.metadata().map_err(|_| MISSING)?;
-        // SAFETY: geteuid has no preconditions.
-        if !info.is_file()
-            || info.uid() != unsafe { libc::geteuid() }
-            || info.nlink() != 1
-            || info.mode() & 0o077 != 0
-        {
-            return Err(MISSING);
-        }
-        Credential::read(input)
-    }
-    #[cfg(windows)]
-    {
-        let key =
-            zeroize::Zeroizing::new(windows_store::read(&path, NAME, 32).map_err(|_| MISSING)?);
-        Credential::read(key.as_slice())
-    }
+    let key = credentials::service("mairc-listing")
+        .map_err(|_| "private mairc-listing credential unavailable")?;
+    Credential::read(key.as_slice())
 }
 
 fn credential(service: bool) -> Result<Credential> {

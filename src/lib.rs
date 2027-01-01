@@ -8,7 +8,10 @@ mod cli;
 mod config;
 mod coord;
 mod core;
+#[cfg(feature = "sqlcipher")]
+mod credentials;
 mod daemon;
+mod database;
 mod doctor;
 mod federation;
 mod hook;
@@ -72,6 +75,9 @@ pub fn run(args: &[String]) -> i32 {
     if command == "version" {
         println!("{VERSION}");
         return 0;
+    }
+    if command == "database" {
+        return database::command(flags);
     }
     // Installer probes and ordinary doctor checks use the blocking HTTP client.
     if command == "install" {

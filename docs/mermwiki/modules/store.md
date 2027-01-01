@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
+last_checked_commit: ab703fa86283557c7c4556eedec527e20b9bf078
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -25,6 +25,15 @@ sources:
 ---
 
 # SQLite store
+
+## Database open and conversion
+
+The [format gate](../../../src/database.rs) runs before normal WAL configuration.
+The optional codec supplies the data key before it reads the schema. A
+missing or inconsistent key record fails closed. The [offline migration](../../../src/database/migration.rs)
+verifies the complete schema, sequence counters and typed rows before
+switching files. Use [the recovery guide](../../database-encryption.md)
+if a conversion was interrupted.[^store-test]
 
 ## Legacy seat recovery
 

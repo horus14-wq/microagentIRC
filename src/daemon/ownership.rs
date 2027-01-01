@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 /// Holds the writer lock and the file used to record operator socket ownership.
-pub(super) struct Home {
+pub(crate) struct Home {
     pub(super) record: File,
     #[cfg(unix)]
     _directory: File,
@@ -14,7 +14,7 @@ pub(super) struct Home {
 /// Acquire a process lock for one daemon home. The persistent file is never unlinked.
 ///
 /// An occupied lock is distinct from unsafe storage or an operating system error.
-pub(super) fn acquire(home: &Path) -> io::Result<Option<Home>> {
+pub(crate) fn acquire(home: &Path) -> io::Result<Option<Home>> {
     #[cfg(unix)]
     let directory = {
         let home = std::fs::canonicalize(home)?;

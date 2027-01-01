@@ -68,7 +68,8 @@ fn cached<'a>(db: &'a Connection, name: &str) -> Result<rusqlite::CachedStatemen
     db.prepare_cached(statement(name)?).map_err(sql_error)
 }
 
-fn ensure_private(path: &Path) -> Result<(), String> {
+/// Restrict SQLite files and create a new plaintext file when needed.
+pub(crate) fn ensure_private(path: &Path) -> Result<(), String> {
     let mut open = std::fs::OpenOptions::new();
     open.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -113,8 +114,7 @@ fn configure_file_database(db: &Connection) -> Result<(), String> {
 fn open_connection(path: &Path) -> Result<Connection, String> {
     // Keep relative names beginning with "file:" literal even when SQLite accepts URIs.
     let path = std::path::absolute(path).map_err(|e| format!("open database: {e}"))?;
-    ensure_private(&path)?;
-    let db = Connection::open(path).map_err(|e| format!("open database: {e}"))?;
+    let db = crate::database::open(&path)?;
     configure_file_database(&db)?;
     Ok(db)
 }
