@@ -1,0 +1,123 @@
+# Linux performance of conversation identity and private delivery in rc13
+
+In the default Linux build, a protected private message took a median
+5.20 ms to send and 4.83 ms to read. With the same managed identity
+and ordinary delivery the medians were 3.03 and 2.94 ms. The extra
+cost of protection showed up mainly on hooks that delivered messages.
+The median rose from 7.81 to 12.81 ms. The two key services used
+516 and 1,360 KiB of private memory after protected delivery.
+
+We ran the [isolated workloads](measure-protected.md) starting 1 January 2027
+on one shared Linux x86-64 VPS. The [observations](measurements/rc13-linux.json)
+include the SHA-256 of each executable and every per-run summary. The
+loads and filesystem caches changed between runs. Use these numbers to
+budget for this host. A small timing difference cannot be assigned to a
+single code change.
+
+- **rc12** was the statically linked release-profile baseline from `fec7012`.
+- **Default** and **Full** used the same Rust sources at `492d14a`,
+  built with Rust 1.100.1 in release mode on Linux with glibc. Only Full
+  enabled the optional SQLCipher and public discovery build features.
+  We used the same permissions and synthetic conversations on each build.
+
+Each matrix ran three times with its own rc12 control. Each run started
+fresh homes and made 150 warm measurements per operation and profile.
+The tables show the median of three run results for each cell, including
+each percentile separately. A median of three tail estimates does not
+describe the slowest run. The last column of the warm table gives that
+run's empty-hook p99. Peer setup had to succeed before warmup. Each
+rc12 control used ordinary delivery on SQLite. All extra features
+remained opt-in.
+
+All 4,950 empty hooks stayed silent. The matching delivery checks passed
+and all 264 offline messages drained after reconnect. The driver logged
+no timeout. Across individual runs the largest empty-hook p50 was
+8.73 ms and the largest p99 was 27.13 ms. Every run met the
+[whole-process targets](../plan.md#11-performance-targets-each-has-a-test-or-benchmark)
+of 15 and 50 ms respectively.
+
+## Warm calls and whole hook processes
+
+Each triplet is p50/p95/p99. Send and read include the stdio client.
+The two hook columns include process launch and exit.
+
+| Profile | Send ms | Read ms | Empty hook ms | Delivering hook ms | Worst empty p99 ms |
+| --- | --- | --- | --- | --- | --- |
+| rc12 control for Default | 2.64/4.08/5.29 | 2.19/3.90/6.55 | 5.82/9.22/13.00 | 6.43/10.39/13.76 | 14.18 |
+| Default legacy on SQLite | 2.27/3.94/7.91 | 1.95/3.49/7.67 | 6.35/10.13/12.49 | 6.71/11.96/20.45 | 15.45 |
+| Default managed on SQLite | 3.03/5.38/6.07 | 2.94/4.89/10.30 | 7.00/12.29/16.70 | 7.81/11.83/15.65 | 17.79 |
+| Default protected on SQLite | 5.20/8.46/12.97 | 4.83/7.60/9.35 | 7.51/10.95/18.12 | 12.81/18.59/26.11 | 20.62 |
+| rc12 control for Full | 2.41/3.97/10.27 | 1.98/3.49/4.93 | 5.33/8.21/13.49 | 5.92/8.05/9.56 | 15.44 |
+| Full legacy on SQLite | 1.83/3.37/5.75 | 1.66/3.03/4.41 | 6.61/9.40/16.27 | 6.99/9.63/15.89 | 16.41 |
+| Full managed on SQLite | 2.78/4.40/5.24 | 2.55/4.13/10.83 | 7.07/10.01/13.32 | 7.90/12.23/19.37 | 16.71 |
+| Full protected on SQLite | 4.93/8.69/13.74 | 4.33/6.60/10.64 | 7.59/10.79/17.10 | 11.98/18.39/21.57 | 27.13 |
+| Full legacy on SQLCipher | 2.31/3.91/9.61 | 2.07/4.02/8.62 | 6.93/11.84/14.92 | 7.58/11.62/16.01 | 16.63 |
+| Full managed on SQLCipher | 3.50/6.08/7.60 | 2.99/5.63/8.01 | 7.65/12.14/16.57 | 8.57/13.65/19.20 | 19.32 |
+| Full protected on SQLCipher | 5.20/8.07/12.61 | 4.61/7.86/9.94 | 7.74/11.44/14.70 | 13.04/19.15/27.33 | 14.98 |
+
+## Startup and eight queued messages
+
+The timing cells show medians. The last column sums the three drains.
+Startup excludes conversion and pinning. Rejoin includes identity recovery.
+
+| Profile | Daemon ready ms | Both joined ms | Rejoin ms | Queue ms | Drain ms | Recovered |
+| --- | --- | --- | --- | --- | --- | --- |
+| rc12 control for Default | 10.72 | 62.69 | 25.52 | 24.73 | 2.18 | 24 |
+| Default legacy on SQLite | 13.88 | 49.73 | 18.70 | 19.26 | 2.74 | 24 |
+| Default managed on SQLite | 10.60 | 74.28 | 26.55 | 23.36 | 4.44 | 24 |
+| Default protected on SQLite | 9.04 | 70.60 | 23.05 | 44.70 | 60.05 | 24 |
+| rc12 control for Full | 10.44 | 54.99 | 18.78 | 17.63 | 1.88 | 24 |
+| Full legacy on SQLite | 11.64 | 45.31 | 16.83 | 13.44 | 1.59 | 24 |
+| Full managed on SQLite | 11.97 | 68.34 | 22.28 | 19.77 | 2.45 | 24 |
+| Full protected on SQLite | 13.08 | 72.81 | 25.21 | 39.42 | 57.26 | 24 |
+| Full legacy on SQLCipher | 10.87 | 53.82 | 17.75 | 20.72 | 2.50 | 24 |
+| Full managed on SQLCipher | 11.43 | 80.88 | 24.30 | 29.30 | 2.11 | 24 |
+| Full protected on SQLCipher | 10.68 | 73.37 | 22.27 | 37.50 | 58.63 | 24 |
+
+## CPU, memory and file growth
+
+Each process cell gives CPU time during the run in ms, then final
+private memory and total RSS in KiB. Summing RSS double counts shared
+pages. File sizes change with checkpoint timing and page reuse.
+
+| Profile | Hub | Sender key service | Reader key service | DB Δ KiB | WAL Δ KiB |
+| --- | --- | --- | --- | --- | --- |
+| rc12 control for Default | 1370/2188/7780 | n/a | n/a | 168.0 | 3641.2 |
+| Default legacy on SQLite | 1190/5056/15188 | n/a | n/a | 184.0 | 3584.9 |
+| Default managed on SQLite | 1020/2684/14716 | 60/760/9232 | 130/488/10940 | 280.0 | 3484.3 |
+| Default protected on SQLite | 1540/3392/14572 | 280/516/9304 | 680/1360/10796 | 364.0 | 3411.9 |
+| rc12 control for Full | 1210/2236/7780 | n/a | n/a | 168.0 | 3641.2 |
+| Full legacy on SQLite | 970/7788/18796 | n/a | n/a | 184.0 | 3584.9 |
+| Full managed on SQLite | 890/5780/18916 | 50/876/11508 | 100/888/11340 | 280.0 | 3484.3 |
+| Full protected on SQLite | 1420/5256/19204 | 260/912/11828 | 660/1264/11468 | 368.0 | 3423.9 |
+| Full legacy on SQLCipher | 1240/8072/17788 | n/a | n/a | 24.0 | 3971.1 |
+| Full managed on SQLCipher | 1150/5868/19044 | 60/880/11644 | 110/876/11404 | 124.0 | 3858.5 |
+| Full protected on SQLCipher | 1630/5284/18336 | 270/912/11888 | 680/1268/11444 | 220.0 | 3810.2 |
+
+## Catalogue size
+
+The 1,200-byte target holds only for ordinary calls on the older protocol.
+The current protocol already exceeded it in rc12. Protected calls add
+two tools. Issue `mairc-6xao` tracks the byte budget. Compact UTF-8
+`tools/list` results exclude the JSON-RPC wrapper. Results were identical
+across all measured builds and storage modes for each applicable row.
+
+| Mode | Tools | 2025-06-18 bytes | 2026-07-28 bytes |
+| --- | --- | --- | --- |
+| Legacy and managed | 4 | 990 | 3,429 |
+| Protected | 6 | 2,806 | 5,245 |
+
+## Ordinary loopback and idle memory
+
+The [separate test](../scripts/measure.py) launched 500 empty hook
+processes, timed 2,000 HTTP calls of each kind, retained 1,000 messages
+and measured daemon RSS after a minute idle. Times are p50/p99 in ms.
+The HTTP columns include the loopback round trip.
+
+| Build | Bytes on disk | Empty hook | HTTP hook | HTTP send | Idle RSS KiB |
+| --- | --- | --- | --- | --- | --- |
+| rc12 | 11,227,232 | 6.27/17.59 | 0.86/4.74 | 1.76/7.13 | 7,852 |
+| Default | 13,916,816 | 7.64/17.83 | 0.35/2.79 | 0.78/4.49 | 14,392 |
+| Full | 18,652,776 | 6.71/11.74 | 0.63/2.11 | 1.20/3.13 | 17,884 |
+
+All these daemon snapshots stayed below 20 MB. Idle RSS excludes key services and connected coding clients.

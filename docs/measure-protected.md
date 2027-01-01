@@ -1,5 +1,9 @@
 # Measure staged conversation and private delivery builds
 
+The [rc13 Linux results](measure-protected-results.md) include measurements
+for both build configurations, the rc12 controls and the observed catalogue
+size miss. Reproduce them on your own machine before sizing a rollout.
+
 Use a quiet Linux host with Python 3.11 or newer, executable private temporary
 directories under `/tmp`, and read access to the child processes' procfs
 `smaps_rollup`. Supply two distinct, trusted, verified release builds by absolute

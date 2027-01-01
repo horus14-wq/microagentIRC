@@ -1,0 +1,3479 @@
+{
+  "loopback": {
+    "rc12": {
+      "version": "0.1.0-rc12",
+      "binary_bytes": 11227232,
+      "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "load_start": [
+        11.3310546875,
+        11.0322265625,
+        13.24560546875
+      ],
+      "catalogue_bytes": 990,
+      "hook_process": {
+        "p50_ms": 6.2734,
+        "p99_ms": 17.5877,
+        "runs": 500
+      },
+      "version_process": {
+        "p50_ms": 2.1482,
+        "p99_ms": 10.994,
+        "runs": 500
+      },
+      "hook_http": {
+        "p50_ms": 0.86,
+        "p99_ms": 4.7354,
+        "runs": 2000
+      },
+      "send_http": {
+        "p50_ms": 1.7586,
+        "p99_ms": 7.1251,
+        "runs": 2000
+      },
+      "rss_kib_immediate": 7884,
+      "rss_kib_idle_60s": 7852,
+      "retained": 1000,
+      "load_end": [
+        10.58203125,
+        11.00732421875,
+        13.08203125
+      ]
+    },
+    "plain": {
+      "version": "0.1.0-rc13",
+      "binary_bytes": 13916816,
+      "sha256": "616cae06631325a02d3a551a7ac0ec769f52c3e83ffc3edd3e9fec2f6412c5d2",
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "load_start": [
+        5.880859375,
+        5.05517578125,
+        4.98876953125
+      ],
+      "catalogue_bytes": 990,
+      "hook_process": {
+        "p50_ms": 7.6395,
+        "p99_ms": 17.8325,
+        "runs": 500
+      },
+      "version_process": {
+        "p50_ms": 5.4257,
+        "p99_ms": 14.9598,
+        "runs": 500
+      },
+      "hook_http": {
+        "p50_ms": 0.3479,
+        "p99_ms": 2.7946,
+        "runs": 2000
+      },
+      "send_http": {
+        "p50_ms": 0.7803,
+        "p99_ms": 4.493,
+        "runs": 2000
+      },
+      "rss_kib_immediate": 14392,
+      "rss_kib_idle_60s": 14392,
+      "retained": 1000,
+      "load_end": [
+        5.1767578125,
+        5.19775390625,
+        5.05517578125
+      ]
+    },
+    "candidate": {
+      "version": "0.1.0-rc13",
+      "binary_bytes": 18652776,
+      "sha256": "a418c2d77bdb7d64679cf7ad6e7ef3cc882acf01d4005631b70c82f7ebcd34d7",
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "load_start": [
+        4.94775390625,
+        6.37109375,
+        6.93408203125
+      ],
+      "catalogue_bytes": 990,
+      "hook_process": {
+        "p50_ms": 6.7126,
+        "p99_ms": 11.745,
+        "runs": 500
+      },
+      "version_process": {
+        "p50_ms": 4.0164,
+        "p99_ms": 10.0645,
+        "runs": 500
+      },
+      "hook_http": {
+        "p50_ms": 0.6274,
+        "p99_ms": 2.1118,
+        "runs": 2000
+      },
+      "send_http": {
+        "p50_ms": 1.1961,
+        "p99_ms": 3.1258,
+        "runs": 2000
+      },
+      "rss_kib_immediate": 17820,
+      "rss_kib_idle_60s": 17884,
+      "retained": 1000,
+      "load_end": [
+        2.9677734375,
+        5.5302734375,
+        6.6025390625
+      ]
+    }
+  },
+  "default": [
+    {
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "samples": 150,
+      "rc12": {
+        "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.722409,
+            "cold_pair_ms": 62.691968,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.0396,
+                "p95_ms": 5.2197,
+                "p99_ms": 8.1273
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.4181,
+                "p95_ms": 4.6182,
+                "p99_ms": 6.5535
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.1954,
+                "p95_ms": 10.8559,
+                "p99_ms": 14.1756
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.865,
+                "p95_ms": 10.3938,
+                "p99_ms": 13.9429
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 25.05645,
+              "drain_ms": 5.749325
+            },
+            "reconnect_ms": 28.561631,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 7748,
+                  "private_kib": 2156
+                },
+                "after": {
+                  "cpu_ticks": 157,
+                  "rss_kib": 7784,
+                  "private_kib": 2192
+                },
+                "cpu_ms": 1550.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 412032
+              },
+              "after": {
+                "db": 176128,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 172032,
+                "wal": 3728600
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      },
+      "candidate": {
+        "sha256": "616cae06631325a02d3a551a7ac0ec769f52c3e83ffc3edd3e9fec2f6412c5d2",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 14.661591,
+            "cold_pair_ms": 62.263247,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.7188,
+                "p95_ms": 5.06,
+                "p99_ms": 7.9217
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.5724,
+                "p95_ms": 5.3678,
+                "p99_ms": 7.6668
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.7573,
+                "p95_ms": 13.7814,
+                "p99_ms": 15.4488
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 8.0902,
+                "p95_ms": 13.525,
+                "p99_ms": 20.4513
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 27.060976,
+              "drain_ms": 1.223037
+            },
+            "reconnect_ms": 15.315844,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 13856,
+                  "private_kib": 2504
+                },
+                "after": {
+                  "cpu_ticks": 151,
+                  "rss_kib": 14148,
+                  "private_kib": 5056
+                },
+                "cpu_ms": 1490.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 457352
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 188416,
+                "wal": 3670920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 7.954316,
+            "cold_pair_ms": 66.057067,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.071,
+                "p95_ms": 5.3804,
+                "p99_ms": 11.532
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 3.1683,
+                "p95_ms": 5.4015,
+                "p99_ms": 8.6303
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.5228,
+                "p95_ms": 12.6584,
+                "p99_ms": 16.6976
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 8.5312,
+                "p95_ms": 13.5305,
+                "p99_ms": 18.4634
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 41.818648,
+              "drain_ms": 5.354448
+            },
+            "reconnect_ms": 27.415577,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 14368,
+                  "private_kib": 2468
+                },
+                "after": {
+                  "cpu_ticks": 111,
+                  "rss_kib": 14640,
+                  "private_kib": 2648
+                },
+                "cpu_ms": 1090.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 9096,
+                  "private_kib": 756
+                },
+                "after": {
+                  "cpu_ticks": 6,
+                  "rss_kib": 9096,
+                  "private_kib": 792
+                },
+                "cpu_ms": 60.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10940,
+                  "private_kib": 488
+                },
+                "after": {
+                  "cpu_ticks": 13,
+                  "rss_kib": 10940,
+                  "private_kib": 488
+                },
+                "cpu_ms": 130.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 585072
+              },
+              "after": {
+                "db": 290816,
+                "wal": 4152992
+              },
+              "growth": {
+                "db": 286720,
+                "wal": 3567920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 8.694329,
+            "cold_pair_ms": 70.599676,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.2046,
+                "p95_ms": 8.427,
+                "p99_ms": 12.0088
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.6463,
+                "p95_ms": 7.1613,
+                "p99_ms": 9.2425
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.5078,
+                "p95_ms": 10.3528,
+                "p99_ms": 18.1195
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 11.9052,
+                "p95_ms": 17.0282,
+                "p99_ms": 27.5727
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 44.700413,
+              "drain_ms": 54.664103
+            },
+            "reconnect_ms": 23.049008,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 3,
+                  "rss_kib": 14332,
+                  "private_kib": 2428
+                },
+                "after": {
+                  "cpu_ticks": 157,
+                  "rss_kib": 14712,
+                  "private_kib": 3392
+                },
+                "cpu_ms": 1540.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 9252,
+                  "private_kib": 504
+                },
+                "after": {
+                  "cpu_ticks": 28,
+                  "rss_kib": 9264,
+                  "private_kib": 516
+                },
+                "cpu_ms": 280.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11336,
+                  "private_kib": 1540
+                },
+                "after": {
+                  "cpu_ticks": 68,
+                  "rss_kib": 11688,
+                  "private_kib": 1892
+                },
+                "cpu_ms": 680.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 638632
+              },
+              "after": {
+                "db": 376832,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 372736,
+                "wal": 3489640
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      }
+    },
+    {
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "samples": 150,
+      "rc12": {
+        "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.341016,
+            "cold_pair_ms": 61.691758,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.5723,
+                "p95_ms": 4.0829,
+                "p99_ms": 5.2864
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.0788,
+                "p95_ms": 3.6423,
+                "p99_ms": 4.6841
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 5.406,
+                "p95_ms": 8.1841,
+                "p99_ms": 13.001
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.3745,
+                "p95_ms": 11.1713,
+                "p99_ms": 13.764
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 19.352439,
+              "drain_ms": 2.181257
+            },
+            "reconnect_ms": 21.214368,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 7740,
+                  "private_kib": 2148
+                },
+                "after": {
+                  "cpu_ticks": 135,
+                  "rss_kib": 7776,
+                  "private_kib": 2184
+                },
+                "cpu_ms": 1330.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 412032
+              },
+              "after": {
+                "db": 176128,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 172032,
+                "wal": 3728600
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      },
+      "candidate": {
+        "sha256": "616cae06631325a02d3a551a7ac0ec769f52c3e83ffc3edd3e9fec2f6412c5d2",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 13.884839,
+            "cold_pair_ms": 49.727306,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.0748,
+                "p95_ms": 3.3981,
+                "p99_ms": 7.9056
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.8439,
+                "p95_ms": 3.4937,
+                "p99_ms": 7.9558
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.0207,
+                "p95_ms": 8.1816,
+                "p99_ms": 9.5747
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.4317,
+                "p95_ms": 8.4987,
+                "p99_ms": 10.3192
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 17.630921,
+              "drain_ms": 2.735012
+            },
+            "reconnect_ms": 18.701823,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 15052,
+                  "private_kib": 3428
+                },
+                "after": {
+                  "cpu_ticks": 107,
+                  "rss_kib": 15280,
+                  "private_kib": 5544
+                },
+                "cpu_ms": 1060.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 457352
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 188416,
+                "wal": 3670920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 11.169315,
+            "cold_pair_ms": 74.284563,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.0039,
+                "p95_ms": 5.38,
+                "p99_ms": 6.0671
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.7802,
+                "p95_ms": 4.8105,
+                "p99_ms": 14.7974
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.9769,
+                "p95_ms": 12.2928,
+                "p99_ms": 17.7913
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.8056,
+                "p95_ms": 11.8304,
+                "p99_ms": 15.6513
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 21.428729,
+              "drain_ms": 1.801968
+            },
+            "reconnect_ms": 18.185166,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 15240,
+                  "private_kib": 2516
+                },
+                "after": {
+                  "cpu_ticks": 104,
+                  "rss_kib": 15464,
+                  "private_kib": 3704
+                },
+                "cpu_ms": 1020.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 9232,
+                  "private_kib": 488
+                },
+                "after": {
+                  "cpu_ticks": 5,
+                  "rss_kib": 9232,
+                  "private_kib": 488
+                },
+                "cpu_ms": 50.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 9148,
+                  "private_kib": 488
+                },
+                "after": {
+                  "cpu_ticks": 11,
+                  "rss_kib": 9148,
+                  "private_kib": 488
+                },
+                "cpu_ms": 110.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 585072
+              },
+              "after": {
+                "db": 290816,
+                "wal": 4152992
+              },
+              "growth": {
+                "db": 286720,
+                "wal": 3567920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.503911,
+            "cold_pair_ms": 65.777213,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.6188,
+                "p95_ms": 9.4898,
+                "p99_ms": 12.9651
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.9716,
+                "p95_ms": 8.4328,
+                "p99_ms": 9.3473
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.6608,
+                "p95_ms": 11.7702,
+                "p99_ms": 16.8344
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 13.2271,
+                "p95_ms": 20.2086,
+                "p99_ms": 26.1133
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 41.55361,
+              "drain_ms": 60.048316
+            },
+            "reconnect_ms": 19.000521,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 14056,
+                  "private_kib": 3364
+                },
+                "after": {
+                  "cpu_ticks": 171,
+                  "rss_kib": 14460,
+                  "private_kib": 3852
+                },
+                "cpu_ms": 1690.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10188,
+                  "private_kib": 508
+                },
+                "after": {
+                  "cpu_ticks": 31,
+                  "rss_kib": 10200,
+                  "private_kib": 520
+                },
+                "cpu_ms": 310.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10436,
+                  "private_kib": 516
+                },
+                "after": {
+                  "cpu_ticks": 75,
+                  "rss_kib": 10788,
+                  "private_kib": 868
+                },
+                "cpu_ms": 750.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 638632
+              },
+              "after": {
+                "db": 380928,
+                "wal": 4165352
+              },
+              "growth": {
+                "db": 376832,
+                "wal": 3526720
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      }
+    },
+    {
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "samples": 150,
+      "rc12": {
+        "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 18.283641,
+            "cold_pair_ms": 64.259346,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.6405,
+                "p95_ms": 4.0699,
+                "p99_ms": 5.0925
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.1905,
+                "p95_ms": 3.9037,
+                "p99_ms": 9.9108
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 5.8234,
+                "p95_ms": 9.224,
+                "p99_ms": 11.714
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.4296,
+                "p95_ms": 9.3828,
+                "p99_ms": 11.6573
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 24.733606,
+              "drain_ms": 2.154156
+            },
+            "reconnect_ms": 25.518783,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 7744,
+                  "private_kib": 2152
+                },
+                "after": {
+                  "cpu_ticks": 139,
+                  "rss_kib": 7780,
+                  "private_kib": 2188
+                },
+                "cpu_ms": 1370.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 412032
+              },
+              "after": {
+                "db": 176128,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 172032,
+                "wal": 3728600
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      },
+      "candidate": {
+        "sha256": "616cae06631325a02d3a551a7ac0ec769f52c3e83ffc3edd3e9fec2f6412c5d2",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 9.935159,
+            "cold_pair_ms": 42.500772,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.2666,
+                "p95_ms": 3.9427,
+                "p99_ms": 5.6052
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.9544,
+                "p95_ms": 3.3033,
+                "p99_ms": 4.8547
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.3533,
+                "p95_ms": 10.1308,
+                "p99_ms": 12.4938
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.7149,
+                "p95_ms": 11.961,
+                "p99_ms": 34.4759
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 19.264815,
+              "drain_ms": 3.84208
+            },
+            "reconnect_ms": 24.809848,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 14964,
+                  "private_kib": 2404
+                },
+                "after": {
+                  "cpu_ticks": 121,
+                  "rss_kib": 15188,
+                  "private_kib": 3856
+                },
+                "cpu_ms": 1190.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 457352
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 188416,
+                "wal": 3670920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.595392,
+            "cold_pair_ms": 91.042422,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.0262,
+                "p95_ms": 4.8498,
+                "p99_ms": 5.4272
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.9383,
+                "p95_ms": 4.8906,
+                "p99_ms": 10.2968
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.0035,
+                "p95_ms": 10.5072,
+                "p99_ms": 13.1966
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.6727,
+                "p95_ms": 11.5125,
+                "p99_ms": 14.3519
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 23.361021,
+              "drain_ms": 4.440479
+            },
+            "reconnect_ms": 26.550331,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 14416,
+                  "private_kib": 2480
+                },
+                "after": {
+                  "cpu_ticks": 102,
+                  "rss_kib": 14716,
+                  "private_kib": 2684
+                },
+                "cpu_ms": 1000.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 9284,
+                  "private_kib": 480
+                },
+                "after": {
+                  "cpu_ticks": 6,
+                  "rss_kib": 9284,
+                  "private_kib": 760
+                },
+                "cpu_ms": 60.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11172,
+                  "private_kib": 484
+                },
+                "after": {
+                  "cpu_ticks": 13,
+                  "rss_kib": 11172,
+                  "private_kib": 484
+                },
+                "cpu_ms": 130.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 585072
+              },
+              "after": {
+                "db": 290816,
+                "wal": 4152992
+              },
+              "growth": {
+                "db": 286720,
+                "wal": 3567920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 9.041778,
+            "cold_pair_ms": 73.616995,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.1823,
+                "p95_ms": 8.4637,
+                "p99_ms": 13.0877
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.8262,
+                "p95_ms": 7.5986,
+                "p99_ms": 14.8249
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.4988,
+                "p95_ms": 10.9464,
+                "p99_ms": 20.625
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 12.8101,
+                "p95_ms": 18.5926,
+                "p99_ms": 24.6195
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 49.453505,
+              "drain_ms": 62.891409
+            },
+            "reconnect_ms": 26.072317,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 14200,
+                  "private_kib": 2984
+                },
+                "after": {
+                  "cpu_ticks": 148,
+                  "rss_kib": 14572,
+                  "private_kib": 3380
+                },
+                "cpu_ms": 1460.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 9292,
+                  "private_kib": 504
+                },
+                "after": {
+                  "cpu_ticks": 27,
+                  "rss_kib": 9304,
+                  "private_kib": 516
+                },
+                "cpu_ms": 270.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10448,
+                  "private_kib": 960
+                },
+                "after": {
+                  "cpu_ticks": 68,
+                  "rss_kib": 10796,
+                  "private_kib": 1360
+                },
+                "cpu_ms": 680.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 638632
+              },
+              "after": {
+                "db": 376832,
+                "wal": 4132392
+              },
+              "growth": {
+                "db": 372736,
+                "wal": 3493760
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      }
+    }
+  ],
+  "full": [
+    {
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "samples": 150,
+      "rc12": {
+        "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.209082,
+            "cold_pair_ms": 54.985095,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.4123,
+                "p95_ms": 3.9712,
+                "p99_ms": 10.2682
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.9791,
+                "p95_ms": 3.177,
+                "p99_ms": 4.9878
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 5.164,
+                "p95_ms": 8.2068,
+                "p99_ms": 15.44
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 5.6768,
+                "p95_ms": 7.9065,
+                "p99_ms": 9.4313
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 19.230343,
+              "drain_ms": 1.880232
+            },
+            "reconnect_ms": 18.782707,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 7740,
+                  "private_kib": 2196
+                },
+                "after": {
+                  "cpu_ticks": 123,
+                  "rss_kib": 7776,
+                  "private_kib": 2232
+                },
+                "cpu_ms": 1210.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 412032
+              },
+              "after": {
+                "db": 176128,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 172032,
+                "wal": 3728600
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      },
+      "candidate": {
+        "sha256": "a418c2d77bdb7d64679cf7ad6e7ef3cc882acf01d4005631b70c82f7ebcd34d7",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 11.952188,
+            "cold_pair_ms": 43.665959,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 1.7986,
+                "p95_ms": 2.8035,
+                "p99_ms": 9.5244
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.6561,
+                "p95_ms": 2.6232,
+                "p99_ms": 3.9593
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.2326,
+                "p95_ms": 8.0779,
+                "p99_ms": 16.2656
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.7591,
+                "p95_ms": 8.8166,
+                "p99_ms": 15.8949
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 12.211361,
+              "drain_ms": 2.086056
+            },
+            "reconnect_ms": 16.831062,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 18488,
+                  "private_kib": 4696
+                },
+                "after": {
+                  "cpu_ticks": 97,
+                  "rss_kib": 18660,
+                  "private_kib": 7788
+                },
+                "cpu_ms": 960.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 457352
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 188416,
+                "wal": 3670920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 9.983459,
+            "cold_pair_ms": 59.401414,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.7817,
+                "p95_ms": 4.4027,
+                "p99_ms": 4.6602
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.4458,
+                "p95_ms": 4.1281,
+                "p99_ms": 10.8252
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.0662,
+                "p95_ms": 10.2231,
+                "p99_ms": 16.715
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.8878,
+                "p95_ms": 12.66,
+                "p99_ms": 21.0972
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 24.282691,
+              "drain_ms": 2.374876
+            },
+            "reconnect_ms": 25.616152,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 17764,
+                  "private_kib": 3776
+                },
+                "after": {
+                  "cpu_ticks": 91,
+                  "rss_kib": 17932,
+                  "private_kib": 3984
+                },
+                "cpu_ms": 890.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11684,
+                  "private_kib": 904
+                },
+                "after": {
+                  "cpu_ticks": 5,
+                  "rss_kib": 11684,
+                  "private_kib": 908
+                },
+                "cpu_ms": 50.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11516,
+                  "private_kib": 888
+                },
+                "after": {
+                  "cpu_ticks": 10,
+                  "rss_kib": 11516,
+                  "private_kib": 888
+                },
+                "cpu_ms": 100.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 585072
+              },
+              "after": {
+                "db": 290816,
+                "wal": 4152992
+              },
+              "growth": {
+                "db": 286720,
+                "wal": 3567920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 13.076958,
+            "cold_pair_ms": 73.138596,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 4.7273,
+                "p95_ms": 8.6909,
+                "p99_ms": 12.0046
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.1479,
+                "p95_ms": 6.6032,
+                "p99_ms": 10.7529
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.5944,
+                "p95_ms": 10.5627,
+                "p99_ms": 13.8888
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 11.7649,
+                "p95_ms": 18.7428,
+                "p99_ms": 24.6981
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 38.793719,
+              "drain_ms": 57.260146
+            },
+            "reconnect_ms": 21.839577,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 18688,
+                  "private_kib": 4784
+                },
+                "after": {
+                  "cpu_ticks": 141,
+                  "rss_kib": 19072,
+                  "private_kib": 5232
+                },
+                "cpu_ms": 1390.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11816,
+                  "private_kib": 896
+                },
+                "after": {
+                  "cpu_ticks": 24,
+                  "rss_kib": 11828,
+                  "private_kib": 908
+                },
+                "cpu_ms": 240.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11112,
+                  "private_kib": 908
+                },
+                "after": {
+                  "cpu_ticks": 64,
+                  "rss_kib": 11468,
+                  "private_kib": 1264
+                },
+                "cpu_ms": 640.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 638632
+              },
+              "after": {
+                "db": 380928,
+                "wal": 4132392
+              },
+              "growth": {
+                "db": 376832,
+                "wal": 3493760
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "legacy",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 11.408161,
+            "cold_pair_ms": 63.381289,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.307,
+                "p95_ms": 4.1805,
+                "p99_ms": 10.584
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.0719,
+                "p95_ms": 4.022,
+                "p99_ms": 8.6237
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.9065,
+                "p95_ms": 11.8445,
+                "p99_ms": 14.919
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.5792,
+                "p95_ms": 11.6198,
+                "p99_ms": 17.6461
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 24.948355,
+              "drain_ms": 2.49986
+            },
+            "reconnect_ms": 21.440593,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 17648,
+                  "private_kib": 3824
+                },
+                "after": {
+                  "cpu_ticks": 131,
+                  "rss_kib": 17788,
+                  "private_kib": 4764
+                },
+                "cpu_ms": 1290.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 65952
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4132392
+              },
+              "growth": {
+                "db": 24576,
+                "wal": 4066440
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 11.425033,
+            "cold_pair_ms": 94.608113,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.9594,
+                "p95_ms": 6.2944,
+                "p99_ms": 17.8064
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 3.4904,
+                "p95_ms": 5.6332,
+                "p99_ms": 7.2158
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 8.7261,
+                "p95_ms": 12.3919,
+                "p99_ms": 16.5699
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 9.7438,
+                "p95_ms": 14.4398,
+                "p99_ms": 17.7511
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 37.645333,
+              "drain_ms": 3.800799
+            },
+            "reconnect_ms": 26.224289,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 3,
+                  "rss_kib": 19008,
+                  "private_kib": 6696
+                },
+                "after": {
+                  "cpu_ticks": 139,
+                  "rss_kib": 19184,
+                  "private_kib": 7048
+                },
+                "cpu_ms": 1360.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11644,
+                  "private_kib": 880
+                },
+                "after": {
+                  "cpu_ticks": 7,
+                  "rss_kib": 11644,
+                  "private_kib": 880
+                },
+                "cpu_ms": 70.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11572,
+                  "private_kib": 876
+                },
+                "after": {
+                  "cpu_ticks": 15,
+                  "rss_kib": 11572,
+                  "private_kib": 876
+                },
+                "cpu_ms": 150.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 197792
+              },
+              "after": {
+                "db": 294912,
+                "wal": 4148872
+              },
+              "growth": {
+                "db": 126976,
+                "wal": 3951080
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.675471,
+            "cold_pair_ms": 72.75508,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.6781,
+                "p95_ms": 10.4718,
+                "p99_ms": 12.6061
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.9387,
+                "p95_ms": 8.1598,
+                "p99_ms": 9.8406
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.9276,
+                "p95_ms": 11.5773,
+                "p99_ms": 14.9805
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 13.3263,
+                "p95_ms": 22.3547,
+                "p99_ms": 27.3262
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 86.172777,
+              "drain_ms": 89.130893
+            },
+            "reconnect_ms": 27.356223,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 17952,
+                  "private_kib": 3544
+                },
+                "after": {
+                  "cpu_ticks": 179,
+                  "rss_kib": 18336,
+                  "private_kib": 6928
+                },
+                "cpu_ms": 1770.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11088,
+                  "private_kib": 896
+                },
+                "after": {
+                  "cpu_ticks": 31,
+                  "rss_kib": 11100,
+                  "private_kib": 908
+                },
+                "cpu_ms": 310.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11076,
+                  "private_kib": 908
+                },
+                "after": {
+                  "cpu_ticks": 71,
+                  "rss_kib": 11428,
+                  "private_kib": 1260
+                },
+                "cpu_ms": 710.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 238992
+              },
+              "after": {
+                "db": 393216,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 225280,
+                "wal": 3901640
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      }
+    },
+    {
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "samples": 150,
+      "rc12": {
+        "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.438128,
+            "cold_pair_ms": 63.607823,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.6303,
+                "p95_ms": 4.0162,
+                "p99_ms": 10.5069
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.1538,
+                "p95_ms": 3.822,
+                "p99_ms": 4.9304
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 5.6603,
+                "p95_ms": 9.0407,
+                "p99_ms": 13.4924
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.2158,
+                "p95_ms": 8.8713,
+                "p99_ms": 10.1513
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 17.625536,
+              "drain_ms": 1.165928
+            },
+            "reconnect_ms": 18.074544,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 7748,
+                  "private_kib": 2204
+                },
+                "after": {
+                  "cpu_ticks": 137,
+                  "rss_kib": 7784,
+                  "private_kib": 2240
+                },
+                "cpu_ms": 1350.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 412032
+              },
+              "after": {
+                "db": 176128,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 172032,
+                "wal": 3728600
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      },
+      "candidate": {
+        "sha256": "a418c2d77bdb7d64679cf7ad6e7ef3cc882acf01d4005631b70c82f7ebcd34d7",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.155532,
+            "cold_pair_ms": 60.646193,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.1348,
+                "p95_ms": 3.3993,
+                "p99_ms": 5.3351
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.9324,
+                "p95_ms": 3.4128,
+                "p99_ms": 4.4079
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.8007,
+                "p95_ms": 10.689,
+                "p99_ms": 16.4148
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.3671,
+                "p95_ms": 10.5345,
+                "p99_ms": 17.3763
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 16.41278,
+              "drain_ms": 1.585722
+            },
+            "reconnect_ms": 13.744256,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 18580,
+                  "private_kib": 7428
+                },
+                "after": {
+                  "cpu_ticks": 115,
+                  "rss_kib": 18796,
+                  "private_kib": 7772
+                },
+                "cpu_ms": 1140.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 457352
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 188416,
+                "wal": 3670920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 11.970331,
+            "cold_pair_ms": 75.734086,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.7923,
+                "p95_ms": 4.8866,
+                "p99_ms": 6.8183
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.5743,
+                "p95_ms": 4.311,
+                "p99_ms": 12.0796
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.0452,
+                "p95_ms": 10.0137,
+                "p99_ms": 13.3207
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.8954,
+                "p95_ms": 12.2309,
+                "p99_ms": 19.3735
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 17.849153,
+              "drain_ms": 2.76793
+            },
+            "reconnect_ms": 22.280382,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 18736,
+                  "private_kib": 5476
+                },
+                "after": {
+                  "cpu_ticks": 96,
+                  "rss_kib": 18976,
+                  "private_kib": 5780
+                },
+                "cpu_ms": 940.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10892,
+                  "private_kib": 876
+                },
+                "after": {
+                  "cpu_ticks": 5,
+                  "rss_kib": 10892,
+                  "private_kib": 876
+                },
+                "cpu_ms": 50.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11340,
+                  "private_kib": 1784
+                },
+                "after": {
+                  "cpu_ticks": 11,
+                  "rss_kib": 11340,
+                  "private_kib": 1824
+                },
+                "cpu_ms": 110.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 585072
+              },
+              "after": {
+                "db": 290816,
+                "wal": 4152992
+              },
+              "growth": {
+                "db": 286720,
+                "wal": 3567920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 12.374246,
+            "cold_pair_ms": 72.807991,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 4.9253,
+                "p95_ms": 8.2376,
+                "p99_ms": 13.7385
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.3308,
+                "p95_ms": 6.3466,
+                "p99_ms": 8.7966
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.4133,
+                "p95_ms": 10.7858,
+                "p99_ms": 17.0999
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 11.9824,
+                "p95_ms": 18.2535,
+                "p99_ms": 19.4124
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 39.422735,
+              "drain_ms": 49.775626
+            },
+            "reconnect_ms": 26.771993,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 18828,
+                  "private_kib": 4372
+                },
+                "after": {
+                  "cpu_ticks": 144,
+                  "rss_kib": 19228,
+                  "private_kib": 5256
+                },
+                "cpu_ms": 1420.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10968,
+                  "private_kib": 900
+                },
+                "after": {
+                  "cpu_ticks": 26,
+                  "rss_kib": 10980,
+                  "private_kib": 912
+                },
+                "cpu_ms": 260.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11752,
+                  "private_kib": 904
+                },
+                "after": {
+                  "cpu_ticks": 66,
+                  "rss_kib": 12112,
+                  "private_kib": 1264
+                },
+                "cpu_ms": 660.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 638632
+              },
+              "after": {
+                "db": 380928,
+                "wal": 4144752
+              },
+              "growth": {
+                "db": 376832,
+                "wal": 3506120
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "legacy",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 7.78879,
+            "cold_pair_ms": 40.85982,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.2086,
+                "p95_ms": 3.4632,
+                "p99_ms": 9.6085
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.9779,
+                "p95_ms": 3.614,
+                "p99_ms": 9.095
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.9313,
+                "p95_ms": 9.4943,
+                "p99_ms": 16.6331
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.4083,
+                "p95_ms": 10.6403,
+                "p99_ms": 16.0072
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 20.722963,
+              "drain_ms": 2.457671
+            },
+            "reconnect_ms": 17.428497,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 17508,
+                  "private_kib": 4004
+                },
+                "after": {
+                  "cpu_ticks": 125,
+                  "rss_kib": 17652,
+                  "private_kib": 8076
+                },
+                "cpu_ms": 1240.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 65952
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4132392
+              },
+              "growth": {
+                "db": 24576,
+                "wal": 4066440
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.887127,
+            "cold_pair_ms": 75.953928,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.1113,
+                "p95_ms": 5.1908,
+                "p99_ms": 6.8338
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.7537,
+                "p95_ms": 4.7231,
+                "p99_ms": 9.0949
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.2355,
+                "p95_ms": 12.1411,
+                "p99_ms": 19.3208
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 8.1792,
+                "p95_ms": 11.8286,
+                "p99_ms": 20.4088
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 29.302981,
+              "drain_ms": 1.935515
+            },
+            "reconnect_ms": 19.405872,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 18864,
+                  "private_kib": 5596
+                },
+                "after": {
+                  "cpu_ticks": 107,
+                  "rss_kib": 19044,
+                  "private_kib": 5868
+                },
+                "cpu_ms": 1050.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11644,
+                  "private_kib": 1776
+                },
+                "after": {
+                  "cpu_ticks": 5,
+                  "rss_kib": 11644,
+                  "private_kib": 1888
+                },
+                "cpu_ms": 50.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 10904,
+                  "private_kib": 876
+                },
+                "after": {
+                  "cpu_ticks": 9,
+                  "rss_kib": 10904,
+                  "private_kib": 876
+                },
+                "cpu_ms": 90.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 197792
+              },
+              "after": {
+                "db": 294912,
+                "wal": 4148872
+              },
+              "growth": {
+                "db": 126976,
+                "wal": 3951080
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.496007,
+            "cold_pair_ms": 84.854527,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.1958,
+                "p95_ms": 7.7322,
+                "p99_ms": 10.3461
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.6106,
+                "p95_ms": 7.8576,
+                "p99_ms": 9.9399
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.6312,
+                "p95_ms": 11.442,
+                "p99_ms": 14.6988
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 12.5707,
+                "p95_ms": 19.1523,
+                "p99_ms": 35.7814
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 35.358003,
+              "drain_ms": 58.22544
+            },
+            "reconnect_ms": 22.266727,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 3,
+                  "rss_kib": 18864,
+                  "private_kib": 4884
+                },
+                "after": {
+                  "cpu_ticks": 165,
+                  "rss_kib": 19184,
+                  "private_kib": 5284
+                },
+                "cpu_ms": 1620.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11876,
+                  "private_kib": 900
+                },
+                "after": {
+                  "cpu_ticks": 27,
+                  "rss_kib": 11888,
+                  "private_kib": 912
+                },
+                "cpu_ms": 270.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 11088,
+                  "private_kib": 912
+                },
+                "after": {
+                  "cpu_ticks": 69,
+                  "rss_kib": 11444,
+                  "private_kib": 1268
+                },
+                "cpu_ms": 680.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 238992
+              },
+              "after": {
+                "db": 393216,
+                "wal": 4148872
+              },
+              "growth": {
+                "db": 225280,
+                "wal": 3909880
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      }
+    },
+    {
+      "system": [
+        "Linux",
+        "x86_64"
+      ],
+      "samples": 150,
+      "rc12": {
+        "sha256": "440ced2fd9d65da8b4e6cd72507af86c78fdb06dae61b352d6b6224eff6a80bb",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 12.453855,
+            "cold_pair_ms": 54.223305,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.3638,
+                "p95_ms": 3.6868,
+                "p99_ms": 4.971
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.9664,
+                "p95_ms": 3.4923,
+                "p99_ms": 4.0443
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 5.3261,
+                "p95_ms": 7.3488,
+                "p99_ms": 8.5672
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 5.924,
+                "p95_ms": 8.0452,
+                "p99_ms": 9.5568
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 12.455638,
+              "drain_ms": 1.944241
+            },
+            "reconnect_ms": 19.300085,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 7744,
+                  "private_kib": 2200
+                },
+                "after": {
+                  "cpu_ticks": 120,
+                  "rss_kib": 7780,
+                  "private_kib": 2236
+                },
+                "cpu_ms": 1190.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 412032
+              },
+              "after": {
+                "db": 176128,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 172032,
+                "wal": 3728600
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      },
+      "candidate": {
+        "sha256": "a418c2d77bdb7d64679cf7ad6e7ef3cc882acf01d4005631b70c82f7ebcd34d7",
+        "cases": [
+          {
+            "mode": "legacy",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 11.644983,
+            "cold_pair_ms": 45.310064,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 1.8271,
+                "p95_ms": 3.3673,
+                "p99_ms": 5.7533
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 1.6403,
+                "p95_ms": 3.0265,
+                "p99_ms": 4.5283
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 6.614,
+                "p95_ms": 9.4023,
+                "p99_ms": 12.3144
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 6.9886,
+                "p95_ms": 9.627,
+                "p99_ms": 12.4939
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 13.444556,
+              "drain_ms": 1.380269
+            },
+            "reconnect_ms": 16.932611,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 1,
+                  "rss_kib": 18728,
+                  "private_kib": 7296
+                },
+                "after": {
+                  "cpu_ticks": 98,
+                  "rss_kib": 18892,
+                  "private_kib": 7812
+                },
+                "cpu_ms": 970.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 457352
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4128272
+              },
+              "growth": {
+                "db": 188416,
+                "wal": 3670920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 12.412377,
+            "cold_pair_ms": 68.338814,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.6713,
+                "p95_ms": 3.7365,
+                "p99_ms": 5.2409
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.5518,
+                "p95_ms": 3.9641,
+                "p99_ms": 5.8469
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.1574,
+                "p95_ms": 9.502,
+                "p99_ms": 12.6512
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 7.9865,
+                "p95_ms": 10.5908,
+                "p99_ms": 13.5369
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 19.767629,
+              "drain_ms": 2.449416
+            },
+            "reconnect_ms": 19.651762,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 18740,
+                  "private_kib": 5604
+                },
+                "after": {
+                  "cpu_ticks": 89,
+                  "rss_kib": 18916,
+                  "private_kib": 5932
+                },
+                "cpu_ms": 870.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11508,
+                  "private_kib": 876
+                },
+                "after": {
+                  "cpu_ticks": 4,
+                  "rss_kib": 11508,
+                  "private_kib": 876
+                },
+                "cpu_ms": 40.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11340,
+                  "private_kib": 876
+                },
+                "after": {
+                  "cpu_ticks": 9,
+                  "rss_kib": 11340,
+                  "private_kib": 880
+                },
+                "cpu_ms": 90.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 585072
+              },
+              "after": {
+                "db": 290816,
+                "wal": 4152992
+              },
+              "growth": {
+                "db": 286720,
+                "wal": 3567920
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": false,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 13.135269,
+            "cold_pair_ms": 72.439025,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.4928,
+                "p95_ms": 9.0347,
+                "p99_ms": 13.8931
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.6014,
+                "p95_ms": 8.1893,
+                "p99_ms": 10.6372
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 8.1587,
+                "p95_ms": 12.3685,
+                "p99_ms": 27.1333
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 13.1877,
+                "p95_ms": 18.39,
+                "p99_ms": 21.5713
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 48.708653,
+              "drain_ms": 78.509905
+            },
+            "reconnect_ms": 25.207401,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 18808,
+                  "private_kib": 5380
+                },
+                "after": {
+                  "cpu_ticks": 163,
+                  "rss_kib": 19204,
+                  "private_kib": 5736
+                },
+                "cpu_ms": 1610.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11996,
+                  "private_kib": 1840
+                },
+                "after": {
+                  "cpu_ticks": 29,
+                  "rss_kib": 12008,
+                  "private_kib": 1860
+                },
+                "cpu_ms": 290.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11072,
+                  "private_kib": 912
+                },
+                "after": {
+                  "cpu_ticks": 69,
+                  "rss_kib": 11432,
+                  "private_kib": 1272
+                },
+                "cpu_ms": 690.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 4096,
+                "wal": 638632
+              },
+              "after": {
+                "db": 380928,
+                "wal": 4161232
+              },
+              "growth": {
+                "db": 376832,
+                "wal": 3522600
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "legacy",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.865908,
+            "cold_pair_ms": 53.820383,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 2.3388,
+                "p95_ms": 3.9096,
+                "p99_ms": 7.3789
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.2095,
+                "p95_ms": 5.1223,
+                "p99_ms": 7.3356
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.4158,
+                "p95_ms": 12.0197,
+                "p99_ms": 14.2174
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 8.1443,
+                "p95_ms": 12.499,
+                "p99_ms": 14.3133
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 18.763012,
+              "drain_ms": 2.721524
+            },
+            "reconnect_ms": 17.749527,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 17708,
+                  "private_kib": 4032
+                },
+                "after": {
+                  "cpu_ticks": 120,
+                  "rss_kib": 17860,
+                  "private_kib": 8072
+                },
+                "cpu_ms": 1180.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 65952
+              },
+              "after": {
+                "db": 192512,
+                "wal": 4132392
+              },
+              "growth": {
+                "db": 24576,
+                "wal": 4066440
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "managed",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 12.317781,
+            "cold_pair_ms": 80.879933,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 4,
+                "bytes": 990,
+                "target_met": true
+              },
+              "2026-07-28": {
+                "tools": 4,
+                "bytes": 3429,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 3.5041,
+                "p95_ms": 6.0838,
+                "p99_ms": 7.603
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 2.993,
+                "p95_ms": 5.9257,
+                "p99_ms": 8.0094
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.6545,
+                "p95_ms": 11.1937,
+                "p99_ms": 15.4397
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 8.5674,
+                "p95_ms": 13.6509,
+                "p99_ms": 19.1971
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 29.02347,
+              "drain_ms": 2.112416
+            },
+            "reconnect_ms": 24.29674,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 17752,
+                  "private_kib": 3804
+                },
+                "after": {
+                  "cpu_ticks": 117,
+                  "rss_kib": 17924,
+                  "private_kib": 4104
+                },
+                "cpu_ms": 1150.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11444,
+                  "private_kib": 876
+                },
+                "after": {
+                  "cpu_ticks": 6,
+                  "rss_kib": 11444,
+                  "private_kib": 876
+                },
+                "cpu_ms": 60.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11404,
+                  "private_kib": 956
+                },
+                "after": {
+                  "cpu_ticks": 11,
+                  "rss_kib": 11404,
+                  "private_kib": 956
+                },
+                "cpu_ms": 110.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 197792
+              },
+              "after": {
+                "db": 294912,
+                "wal": 4148872
+              },
+              "growth": {
+                "db": 126976,
+                "wal": 3951080
+              }
+            },
+            "empty_hook_target_met": true
+          },
+          {
+            "mode": "protected",
+            "encrypted": true,
+            "timeouts": 0,
+            "phase": "complete",
+            "daemon_ready_ms": 10.83963,
+            "cold_pair_ms": 73.370906,
+            "catalogues": {
+              "2025-06-18": {
+                "tools": 6,
+                "bytes": 2806,
+                "target_met": false
+              },
+              "2026-07-28": {
+                "tools": 6,
+                "bytes": 5245,
+                "target_met": false
+              }
+            },
+            "warm": {
+              "send": {
+                "n": 150,
+                "p50_ms": 5.1853,
+                "p95_ms": 8.067,
+                "p99_ms": 14.1612
+              },
+              "read": {
+                "n": 150,
+                "p50_ms": 4.4953,
+                "p95_ms": 6.8474,
+                "p99_ms": 10.942
+              },
+              "empty_hook": {
+                "n": 150,
+                "p50_ms": 7.7444,
+                "p95_ms": 10.105,
+                "p99_ms": 11.1382
+              },
+              "delivered_hook": {
+                "n": 150,
+                "p50_ms": 13.0442,
+                "p95_ms": 17.9678,
+                "p99_ms": 23.6522
+              }
+            },
+            "silent_hooks_verified": 150,
+            "queue": {
+              "accepted": 8,
+              "drained": 8,
+              "enqueue_ms": 37.496498,
+              "drain_ms": 58.634076
+            },
+            "reconnect_ms": 21.009909,
+            "services": {
+              "daemon": {
+                "before": {
+                  "cpu_ticks": 2,
+                  "rss_kib": 17820,
+                  "private_kib": 3584
+                },
+                "after": {
+                  "cpu_ticks": 165,
+                  "rss_kib": 18228,
+                  "private_kib": 4008
+                },
+                "cpu_ms": 1630.0
+              },
+              "keyd_sender": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11912,
+                  "private_kib": 904
+                },
+                "after": {
+                  "cpu_ticks": 26,
+                  "rss_kib": 11924,
+                  "private_kib": 916
+                },
+                "cpu_ms": 260.0
+              },
+              "keyd_reader": {
+                "before": {
+                  "cpu_ticks": 0,
+                  "rss_kib": 11168,
+                  "private_kib": 2348
+                },
+                "after": {
+                  "cpu_ticks": 68,
+                  "rss_kib": 11524,
+                  "private_kib": 2724
+                },
+                "cpu_ms": 680.0
+              }
+            },
+            "storage_bytes": {
+              "before": {
+                "db": 167936,
+                "wal": 238992
+              },
+              "after": {
+                "db": 389120,
+                "wal": 4140632
+              },
+              "growth": {
+                "db": 221184,
+                "wal": 3901640
+              }
+            },
+            "empty_hook_target_met": true
+          }
+        ]
+      }
+    }
+  ]
+}
