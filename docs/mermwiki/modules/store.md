@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: f6af4d20665b8a19347eaee310f5fad64127f06d
+last_checked_commit: be8ac41084a695883ddd3f87c9db1b9012b56c5b
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -31,7 +31,9 @@ sources:
 ## Database open and conversion
 
 The [format gate](../../../src/database.rs) runs before normal WAL configuration.
-The optional codec supplies the data key before it reads the schema. A
+The macOS opener checks the expected system mapping for `/var` and `/tmp`
+when they are links. SQLite still rejects a linked subdirectory inside a
+profile. The optional codec supplies the data key before it reads the schema. A
 missing or inconsistent key record fails closed. The [offline migration](../../../src/database/migration.rs)
 verifies the complete schema, sequence counters and typed rows before
 switching files. The size estimate reads an integer page size on plaintext

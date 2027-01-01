@@ -4,7 +4,7 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: 70e63f11c65ec5653b92b952beb9d79d34594d31
+last_checked_commit: be8ac41084a695883ddd3f87c9db1b9012b56c5b
 last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md, docs/conversations.md, docs/protected-workflows.md, assets/sql/identity-v1.sql, assets/sql/protected-v1.sql, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -51,7 +51,9 @@ Protected workflows instead store sealed fields in coordination records.[^pmsql]
 
 The [database open path](../../src/database.rs) checks the database header,
 key record, sidecars and interrupted switch marker before SQLite can create
-a file. [Offline conversion](../database-encryption.md) makes a protected
+a file. On macOS the opener resolves only the expected `/tmp` and `/var`
+root aliases before asking SQLite to reject links in the remaining path.
+[Offline conversion](../database-encryption.md) makes a protected
 backup, verifies the new copy and journals the switch. The daemon and the
 offline commands share one home lock. Encryption at rest covers the database
 and its WAL. It leaves bearer files, logs and client-side material outside
