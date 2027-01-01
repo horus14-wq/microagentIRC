@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 8e01413485eaad09e6c527fc597afb9f5dde0252
+last_checked_commit: b32905f184cbf5ba4970aea2bae426219c4df421
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs, src/conversation/local/unix.rs, src/conversation/local/windows.rs, src/keys/ipc/windows.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -48,8 +48,11 @@ The [Prime Agent trial](../../native-conversation-checks.md#prime-agent-with-ded
 recovered protected mail on resume using a separate profile per kernel.
 Both [Pi clients](../../dedicated-plugin-profiles.md#protected-pi-resume-and-fork)
 rejected a mismatched profile and recovered two inboxes in reverse order.
-In the OpenCode fixture the adapter could discard an already acknowledged
-read after cancellation. Keep shared automatic selection disabled.[^plugins]
+The [OpenCode cancellation trial](../../dedicated-plugin-profiles.md#what-counts-as-acceptance)
+showed why a session ID alone is insufficient. An adapter can discard an
+already acknowledged result. Reopening the profile cannot restore it.
+Keep shared automatic selection disabled until the host can confirm
+delivery to the correct conversation.[^plugins]
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
 
 On both Unix and Windows a hook listener serves one connection at a time.

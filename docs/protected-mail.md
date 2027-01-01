@@ -141,8 +141,10 @@ schedule. After resolving a pin issue, ask the sender to send again.
 
 The client acknowledges successful output to its own pipe. An adapter
 can still discard that result if its caller has changed or cancelled.
-The [OpenCode trial](dedicated-plugin-profiles.md#refuse-stale-results)
-reproduced this case. Keep automatic delivery off for shared sessions.
+The [OpenCode and process tests](dedicated-plugin-profiles.md#what-counts-as-acceptance)
+reproduced this case. If the hub already confirmed delivery, reopening
+the original profile recovers its name with no copy of that PM. Ask the
+sender to send again. Keep automatic delivery off for shared sessions.
 
 The [delivery check](../scripts/test_protected.py) closes the output pipe
 of an attached reader and checks for a live lease over the original envelope.

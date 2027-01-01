@@ -4,10 +4,11 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: daba9fb8eb8d4ef03ed4637e80addd7525d44d47
-last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
+last_checked_commit: b32905f184cbf5ba4970aea2bae426219c4df421
+last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: acceptance, resource: ../../dedicated-plugin-profiles.md, title: "Plugin delivery tests" }
   - { id: matrix, resource: ../../optional-native.md, title: "Optional native checks" }
   - { id: psdk, resource: ../../../scripts/test_protected_sdks.py, title: "SDK process tests" }
   - { id: native, resource: ../../native-conversation-checks.md, title: "Native checks" }
@@ -62,8 +63,12 @@ The [protected process test](../../../scripts/test_protected.py) starts two
 first-use commands together, holds 128 client connections open and checks
 that the operator can still revoke an identity. A [Linux account check](../../native-conversation-checks.md#linux-account-separation)
 exercises both directions of key service refusal across UIDs. The delivery
-test breaks an attached
-reader’s output pipe and checks that a later read recovers the leased mail.
+test breaks an attached reader’s output pipe and checks that a later read recovers
+the leased mail. The [plugin delivery tests](../../dedicated-plugin-profiles.md#what-counts-as-acceptance)
+also exercise process death on either side of hub acknowledgement. The
+HTTP lease test checks a switch away and back and rejects a duplicate
+acknowledgement. Host cancellation after confirmation leaves no copy to
+recover.[^acceptance]
 The SQLCipher run replaces the database service credential and restores the
 active database while two offline recipients have protected mail waiting.
 The [paired conversion trial](../../database-encryption.md#verification-scope)
@@ -106,5 +111,6 @@ CI runs workspace and process checks. The [build guide](../40-build-test-deploy.
 [^pair]: [Protected paired delivery](../../federation/protected-dm.md)
 [^dbenc]: [Database recovery](../../database-encryption.md)
 [^matrix]: [Optional native checks](../../optional-native.md)
+[^acceptance]: [Plugin delivery tests](../../dedicated-plugin-profiles.md)
 [^native]: [Native checks](../../native-conversation-checks.md)
 [^psdk]: [SDK process tests](../../../scripts/test_protected_sdks.py)

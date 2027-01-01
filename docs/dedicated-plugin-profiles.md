@@ -107,5 +107,71 @@ OpenCode. This hid the result for both ordinary and protected PMs.
 Reopening the same profile recovered the name with an empty inbox.
 A successful write to a hook or stdio pipe cannot establish that the
 intended conversation accepted the result.
-Keep automatic delivery disabled until the route and acknowledgement
-boundary are verified. See [managed conversations](conversations.md).
+Keep shared automatic delivery disabled. Use a [verified dedicated
+profile](conversations.md) and request mail explicitly.
+
+## What counts as acceptance
+
+In rc13 the protected stdio client writes and flushes the response, then
+confirms decryption locally and sends the lease acknowledgement to the
+hub. The hook also checks output and flush before confirming. A successful
+pipe write can happen before the adapter even checks its caller again.
+The [delivery rules](protected-mail.md#delivery-and-trust-changes) allow
+another offer if that process fails before confirmation.
+
+On Linux x86_64 we repeated the following with the published rc13 binary
+on 1 January 2027. The model was a local fixture. It received test verdicts
+only. No real provider, account or shared hub participated.
+
+| Test | Observed result |
+| --- | --- |
+| OpenCode 2.3.0 control | The selected profile read the expected protected PM. The model got a success verdict. A different session opened no child. |
+| Same control with late cancellation | After the dedicated child returned the read and exited, the test adapter injected an aborted signal before returning to the host. The model got a refusal. Reopening the original profile recovered the name with an empty inbox in both trials. |
+| TypeScript Pi 1.5.2 and Rust Pi 0.8.0 | Both refused mismatched profiles and read the correct PM once on reverse resume. A separate JavaScript fixture invalidated pending results on switch, switch back, cancellation and shutdown. The native Pi trials did not exercise a mid-call switch. |
+| Process death before output | The original agent recovered the offer after the lease expired. A different agent saw no message before or after expiry. |
+| Process death after hub confirmation | The original agent and the other agent both saw empty inboxes after restart. No read can requeue a confirmed message. Ask the sender for another copy. |
+
+For the process test, fill the isolated child's empty stdout pipe to its
+Linux pipe capacity after naming it. Request a read and wait for the lease
+in the disposable SQLite database. Kill the test child and verify the pipe
+still contains just the filler. Check the other agent and reconnect the
+owner. Neither should receive that held offer yet. Use the [stopped test
+database procedure](protected-mail.md#delivery-and-trust-changes) to
+advance only the lease deadline. Check the other agent first, then read as
+the original owner. Wait for the delivered row before killing the second
+test child and restarting the hub. Never edit a live database.
+
+The [HTTP regression test](../src/daemon/http/tests/conversation/protected.rs)
+`protected_receipt_cannot_follow_a_session_switch_or_settle_twice`
+checks a detached session, a different agent and a fresh connection for
+the same agent. None can settle the old receipt. After 15 seconds on the
+test clock, the original agent gets the same envelope under a fresh lease.
+The hub accepts its acknowledgement once and refuses a duplicate.
+
+## Requirements for a future shared adapter
+
+**Decision for rc13.** The observed Pi session identifiers and OpenCode
+session and cancellation signals can rule out stale work. Neither fixture
+could attest that a specific conversation durably accepted the result.
+Keep both integrations pending for shared automatic reads. A second
+session check still leaves a gap between that check and host delivery.
+
+A future opt-in, versioned path would need all of the following. This is
+a design evaluation. There is no reserve or confirm tool in rc13.
+
+1. Authorize the local profile independently of model arguments. Bind one
+   offer to a verified recipient, a live connection, the message and a
+   fresh local session generation. Keep native IDs and receipt authority
+   outside the model and the shared hub's public metadata.
+2. Require the host to check that generation and durably append to the
+   intended conversation in a single operation. Reject an ambiguous child,
+   a switch in either direction, shutdown or cancellation before append.
+   Never redirect the result to the active tab.
+3. Only that trusted adapter could use the single-use receipt after an
+   accepted append. If confirmation is lost, the host needs a durable way
+   to recognize an already accepted message on retry. A receipt from an
+   expired or detached connection must never settle a later offer.
+4. On failure before append, abandon the offer. Let only the original
+   verified owner retry after the lease and before message expiry. A
+   missing host acceptance signal must leave automatic delivery disabled.
+   Preserve the existing direct read contract and refuse plaintext fallback.
