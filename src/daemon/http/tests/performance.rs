@@ -43,6 +43,46 @@ async fn measure_empty_hook_paths() {
     }
 }
 
+#[tokio::test]
+#[ignore = "offline timing probe, use an optimized test build"]
+async fn measure_room_send_handler() {
+    let mut f = fixture();
+    let id = f.attach(HUB, "sender");
+    assert_eq!(
+        f.tool(HUB, &id, "irc_name", json!({"name":"fox"})).await,
+        "you are fox"
+    );
+    // Match the public messages and integer percentile ranks in scripts/measure.py.
+    // Time synchronous dispatch including storage and encoding, excluding the socket
+    // and the test client's request construction and reply parsing.
+    let mut samples = Vec::with_capacity(2_000);
+    for i in 0..2_000 {
+        let request = input(
+            "/mcp",
+            HUB,
+            json!({
+                "jsonrpc":"2.0", "id":i + 3, "method":"tools/call",
+                "params":{"name":"irc_send", "arguments":{
+                    "text":format!("a typical line of chat, about fifty characters long {i}")
+                }}
+            }),
+        )
+        .with("mcp-session-id", &id);
+        let start = Instant::now();
+        let response = f.send(request, 200);
+        samples.push(start.elapsed().as_nanos());
+        let reply: Value = serde_json::from_str(&text(response).await).unwrap();
+        assert_eq!(reply["result"]["content"][0]["text"], "sent");
+    }
+    samples.sort_unstable();
+    for p in [50, 95, 99] {
+        println!(
+            "room send handler p{p}: {} ns",
+            samples[samples.len() * p / 100]
+        );
+    }
+}
+
 #[test]
 #[ignore = "offline timing probe, use an optimized test build"]
 fn measure_file_backed_store() {

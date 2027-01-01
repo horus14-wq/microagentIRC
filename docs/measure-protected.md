@@ -72,3 +72,24 @@ Timing misses remain visible in JSON without failing functional checks.
 These timings cannot establish handler-only latency, idle memory after a
 minute, SQL statement counts or zero CPU polling. Keep the separate checks
 in [the performance plan](../plan.md#11-performance-targets-each-has-a-test-or-benchmark).
+
+## Handler checks
+
+Use a clean commit on the shared worker for the [offline timing probes](../src/daemon/http/tests/performance.rs).
+Run the probes serially and record the machine, build profile and revision.
+
+```sh
+scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- \
+  test --locked --release --lib daemon::http::tests::performance:: -- \
+  --ignored --nocapture --test-threads=1
+```
+
+The idle probes average 10,000 operations for each path. The session test
+`idle_hook_runs_no_sql_after_learning_a_session` checks SQLite activity in
+the regular suite. The send probe times 2,000 synchronous public room sends
+on a file-backed fixture with the cooldown disabled. It reports p50, p95
+and p99 in nanoseconds, excluding HTTP transport and request preparation.
+It verifies every reply after stopping the timer. The hook and send probes
+measure the ordinary local handlers. Report protected end-to-end results
+separately. Use [the loopback workload](../scripts/measure.py) on each
+staged binary to check HTTP costs and resident memory after a minute idle.

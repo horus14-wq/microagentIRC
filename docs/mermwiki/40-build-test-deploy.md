@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: b7797854f501a9f5f7732c8de41724c702391284
+last_checked_commit: 3bb3669d21aa9bf5af568995b3f6152e6fc9b319
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -249,7 +249,7 @@ protected message waiting. For [matched Linux
 measurements](../measure-protected.md), verify distinct baseline and candidate
 hashes and use a SQLCipher-capable candidate. Test the default binary in a
 separate run with `--sqlite-only`. Inspect separate catalogue sizes
-for each protocol and delivery mode. A smoke run cannot establish tail latency.[^verify][^native][^measure-p]
+for each protocol and delivery mode. Use [handler probes](../measure-protected.md#handler-checks) to isolate server costs from whole-process timings.[^verify][^native][^measure-p]
 
 ## SDK tests
 
