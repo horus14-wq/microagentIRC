@@ -1663,15 +1663,19 @@ mod tests {
         ] {
             let mut options = base_opts(tmp.path());
             options.goos = platform.into();
+            if platform == "windows" {
+                options.binary = r"C:\bin\mairc.exe".into();
+            }
             options.only = vec!["agy".into()];
             options.dry_run = true;
             options.managed = managed;
             options.private = private.map(str::to_owned);
             let (code, output) = run_opts(&mut options);
-            assert_eq!(code, 0, "{output}");
+            assert_eq!(code, 0, "{platform}: {output}");
             assert_eq!(
                 output.lines().filter(|line| *line == notice).count(),
-                notices
+                notices,
+                "{platform}: {output}"
             );
             assert!(tmp.path().read_dir().unwrap().next().is_none());
         }
