@@ -142,7 +142,7 @@ terminal seats or the latest active tab.
 | Devin | Shared-worker or ACP selection unavailable | Tagged hook and shim remain pending |
 | Grok | Linux x86_64 1.0.124 dedicated print process with restricted tools | Verified launcher and invocation checks, observation-only start hook. Shared workers and other launches stay pending |
 | Pi | Shared-session selection unavailable | [Rust 0.8.0 and TypeScript 1.5.2](dedicated-plugin-profiles.md#protected-pi-resume-and-fork) recovered protected mail in dedicated profiles. Tagged shim stays pending and installer suppresses extension polling |
-| OpenCode | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses plugin polling |
+| OpenCode | Shared-session selection unavailable | [2.3.0 dedicated trial](dedicated-plugin-profiles.md#protected-opencode-trial) exercised protected PMs and late cancellation. Tagged shim stays pending and installer suppresses plugin polling |
 | Prime Agent | Worker-to-conversation selection unavailable | [Linux 0.10.0](native-conversation-checks.md#prime-agent-with-dedicated-kernels) verified dedicated profiles with saved-session resume and a fork. Tagged shim stays pending. Managed chat bypasses the legacy bridge |
 
 The [native Linux CLI trial](native-conversation-checks.md#real-linux-cli-fixture)

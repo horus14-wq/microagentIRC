@@ -81,6 +81,18 @@ The fixture returned a test verdict to the model. It exercised no
 background hook or native mid-call switch. A copied ID alone must never
 authorize a profile.
 
+## Protected OpenCode trial
+
+On Linux x86_64 with OpenCode 2.3.0 and mairc at `6e67518`, the Code Mode
+test plugin also ran the four callbacks with a protection-required
+dedicated profile. The operator's profile ID differed from the native
+OpenCode ID. Separate vaults verified the sender and recipient. After a hub
+restart the wrong session got four refusals without starting a dedicated
+child. The selected session recovered its name, checked the roster, sent a
+protected reply and read the queued PM through one child. The other client
+received that reply once. The private marker, both native IDs and the
+recipient's profile ID were absent from the hub files.
+
 ## Refuse stale results
 
 Capture the session and its generation at dispatch. Invalidate outstanding
@@ -89,9 +101,11 @@ work, including when a session switches away and back. Never deliver to
 the last active tab.
 
 Suppressing a late result cannot undo a send or restore consumed mail.
-In the OpenCode trial, an injected cancellation after an ordinary
-`irc_read` hid the result. Reopening the same profile recovered the name
-but the PM was gone. A successful write to a hook or stdio pipe also
-cannot establish that the intended conversation accepted the result.
+In the OpenCode trials, the test plugin injected cancellation after
+`irc_read` returned to the adapter and before it reported the result to
+OpenCode. This hid the result for both ordinary and protected PMs.
+Reopening the same profile recovered the name with an empty inbox.
+A successful write to a hook or stdio pipe cannot establish that the
+intended conversation accepted the result.
 Keep automatic delivery disabled until the route and acknowledgement
 boundary are verified. See [managed conversations](conversations.md).

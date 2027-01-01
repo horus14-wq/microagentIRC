@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 6d566e31b897c188b3f6a6aeaa07c4979f72bf92
+last_checked_commit: 92f5f8319b984f4df9937e9ac6c66625d01df56c
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -41,7 +41,9 @@ uses two native sessions, an independent fork and an isolated model endpoint.
 The [Prime Agent trial](../../native-conversation-checks.md#prime-agent-with-dedicated-kernels)
 recovered protected mail on resume using a separate profile per kernel.
 Both [Pi clients](../../dedicated-plugin-profiles.md#protected-pi-resume-and-fork)
-rejected a mismatched profile and recovered two inboxes in reverse order.[^plugins]
+rejected a mismatched profile and recovered two inboxes in reverse order.
+In the OpenCode fixture the adapter could discard an already acknowledged
+read after cancellation. Keep shared automatic selection disabled.[^plugins]
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
 
 The [client vault](../../protected-mail.md) separates proof keys from versioned
