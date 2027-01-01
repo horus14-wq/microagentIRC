@@ -14,11 +14,14 @@ loads and filesystem caches changed between runs. Use these numbers to
 budget for this host. A small timing difference cannot be assigned to a
 single code change.
 
-- **rc12** was the statically linked release-profile baseline from `fec7012`.
+- **rc12** was the statically linked Rust 1.100.1 baseline from
+  [CI run 53094626753](https://github.com/horus14-wq/microagentIRC/actions/runs/53094626753) at `fec7012`.
 - **Default** and **Full** used the same Rust sources at `492d14a`,
-  built with Rust 1.100.1 in release mode on Linux with glibc. Only Full
+  built with Rust 1.101.0 in release mode on Linux with glibc. Only Full
   enabled the optional SQLCipher and public discovery build features.
   We used the same permissions and synthetic conversations on each build.
+  The compiler versions come from the ELF `.comment` sections. Linkage
+  and toolchain differences also affect comparisons with the baseline.
 
 Each matrix ran three times with its own rc12 control. Each run started
 fresh homes and made 150 warm measurements per operation and profile.

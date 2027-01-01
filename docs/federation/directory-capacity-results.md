@@ -197,14 +197,15 @@ No working endpoints, operator credentials or contact records are published.
 
 | Network executable | Source | SHA-256 |
 | --- | --- | --- |
-| rc12 | Released Linux amd64 archive at `fec7012` | `931727afc176f5d499d63ad5e09a92f5123605b6301344f7cd88c72c3ed1319e` |
+| rc12 | Linux amd64 [CI archive](https://github.com/horus14-wq/microagentIRC/actions/runs/53094626753) at `fec7012` | `931727afc176f5d499d63ad5e09a92f5123605b6301344f7cd88c72c3ed1319e` |
 | Candidate | `6e67518` | `2ef585f762c4c7cde2db8fb5053acd7d16dd8e659ef8050809ffb00bee39eebd` |
 | Full control | Same source, [one constant changed](directory-capacity.md#test-only-full-fanout-control) | `e63bd00fb620eef0c6e86d29aff5252c57118fc4a1d07be9f5ef3dcd993a394f` |
 
-Both v2 binaries used Rust 1.100.1, the same lockfile, release profile,
+Both v2 binaries used Rust 1.101.0, the same lockfile, release profile,
 GNU Linux target and all features. Only the disposable control increased
-`MAX_REPLICAS` from 7 to 127. The released rc12 binary uses musl. The
-control must stay outside installation and release bundles.
+`MAX_REPLICAS` from 7 to 127. The rc12 CI binary used Rust 1.100.1
+and musl. The ELF `.comment` section identifies each compiler. Keep the
+control outside installation and release bundles.
 
 To stop a trial, withdraw network access for removed members, stop the
 directory processes and retain the verified pairs. For at most 16 consenting
