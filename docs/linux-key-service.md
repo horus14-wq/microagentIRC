@@ -72,6 +72,12 @@ The unit starts with your user manager.
 An idle hook cannot unlock the vault and a shell-launched keyd lacks the
 unit credential.
 
+The [Linux recovery trial](native-conversation-checks.md#linux-systemd-credential-delivery)
+tested the service manager's credential delivery with temporary test
+inputs. Before using this configuration for real work, verify that your
+host can decrypt the encrypted credential on restart. Keep independent
+recovery material offline.
+
 ## Enroll Codex once
 
 ```bash

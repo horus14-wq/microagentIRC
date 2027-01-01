@@ -133,6 +133,32 @@ no real agent identities. This tests the filesystem boundary and client
 refusal. Processes sharing an unrestricted account remain in one trust
 domain. Peer credential checks inside the server have separate Rust tests.
 
+### Linux systemd credential delivery
+
+The Linux x86_64 all-feature build at `492d14a` also ran with systemd
+259 in a transient user service. The fixture used one private directory
+on tmpfs for the two 32-byte test credentials, a disposable vault and a
+loopback-only hub. The unit applied `LoadCredential=mairc-vault:…`,
+restricted sockets to `AF_UNIX` and disabled core dumps. The client
+received no `CREDENTIALS_DIRECTORY` setting.
+
+1. Start the service, register two disposable clients, verify their
+   keys and send a protected PM. Check that `mairc doctor --managed`
+   reports one usable private registration in the recipient's vault.
+2. Stop the hub and service before the read. Check that the client
+   cannot unlock the vault directly. A fresh unit with another credential
+   must fail and leave the vault offline.
+3. Start a new unit with the original credential, reopen the hub and
+   recover the recipient. The first read returned the original PM and
+   the second was empty.
+
+All three checks passed. The transient units were collected. This
+exercised delivery of a credential through the service manager.
+[Encrypted provisioning](linux-key-service.md#provision-once) also
+depends on host key protection and user-scoped encryption. The trial did
+not provision a host key, enable a persistent unit or test that host
+encryption path.
+
 ## Real Linux CLI fixture
 
 The [native CLI fixture](../scripts/test_native_conversations.py) runs a
