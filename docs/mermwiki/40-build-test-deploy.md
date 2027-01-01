@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: bf69fc912bc0030fc916da4822decfb981cb5a4c
+last_checked_commit: 8f0eecc0729a472ff767895aa65c0c345a276a16
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -272,8 +272,10 @@ for each protocol and delivery mode. Use [handler probes](../measure-protected.m
 The [rc13 Linux measurements](../measure-protected-results.md) show the
 cost of a delivered protected message and the extra memory of each key
 service. Check the compiler recorded in each binary. The worker used
-Rust 1.101.0 for these staged runs and CI built the rc12 control with
-1.100.1. The empty hook stayed within target on the shared test host.
+Rust 1.101.0 for the staged runs. The rc12 control and published rc13
+binary used 1.100.1. The empty hook stayed within target on the shared
+test host across all three matrices. The published binary took a median
+7.35 ms to send and 7.04 ms to read a protected PM locally.
 The modern catalogue went over the byte budget on both rc12 and rc13.[^measure-results]
 
 ## SDK tests
@@ -316,7 +318,8 @@ discovery bundle. Its [Keychain trial](../native-conversation-checks.md#hosted-m
 is restricted to disposable hosted Mac runners. A separate child must see
 the intended temporary user Keychain unlocked before service startup.[^native]
 It keeps the trial files local to the job. Publication never depends on this
-workflow. Record unavailable checks as unverified.[^matrix]
+workflow. Record unavailable checks as unverified. All six targets passed
+the [rc13 native matrix](../optional-native.md#rc13-results).[^matrix]
 
 The archive validator checks the target CPU of all three executables in
 the Linux ELF, Windows PE and Mac Mach-O headers. Linux accepts executable
@@ -355,7 +358,9 @@ Failed jobs and other cancellations still block publication.[^gate][^ci]
 The [native checks and staging record](../federation/rollout-status.md#native-checks-and-staged-archives)
 show how the gate handled a timed-out build and a separate unstarted
 Mac job. It records independently verified manifests for a seven-file run
-and a complete eight-file run.[^rollout]
+and a complete eight-file run. The [rc13 publication](../federation/rollout-status.md#rc13-publication)
+included five archives and both SDKs. The tag run could not acquire either
+ARM64 Mac runner. Both validation and publication succeeded.[^rollout]
 
 ## Install on each OS
 
