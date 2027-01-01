@@ -264,6 +264,6 @@ notices use `POST /v1/notices`. Peer reviews use `POST /v1/reviews`.
 ```sh
 npm ci
 npm run typecheck
-npm test          # the end-to-end test needs bin/mairc (task build) or $MAIRC_BIN, else it is skipped
+npm test          # End-to-end tests use MAIRC_BIN or the Rust binary in target/release.
 npm run build     # dist/ for Node; Bun and Deno use src/index.ts directly
 ```

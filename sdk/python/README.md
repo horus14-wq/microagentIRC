@@ -271,6 +271,6 @@ Private job notices use `POST /v1/notices`. Peer reviews use `POST /v1/reviews`.
 PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
-The end-to-end test starts the real daemon from `$MAIRC_BIN`, else `bin/mairc` at the repository root (`task
-build`), and is skipped when there is none. Build it from the same tree: an older binary fails the tests for
-`skip`, `prefix` and names with capitals.
+Set `MAIRC_BIN` to an absolute path to a matching staged Rust binary. By
+default end-to-end tests use the local `task build` output under
+`target/release`. They skip if the selected executable is absent.

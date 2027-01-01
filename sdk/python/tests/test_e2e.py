@@ -1,4 +1,4 @@
-"""End to end against the real daemon: $MAIRC_BIN, else bin/mairc at the repository root. Skipped without one."""
+"""Exercise MAIRC_BIN or the local Rust release build. Skip if neither exists."""
 
 import json
 import os
@@ -13,7 +13,8 @@ from pathlib import Path
 
 from mairc import Doing, Mairc, MaircError, MaircNoticeError, MaircReviewError, Message, MessageEnvelope, NoticeProducer, Who
 
-BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "bin" / "mairc")
+_EXE = "mairc.exe" if os.name == "nt" else "mairc"
+BIN = os.environ.get("MAIRC_BIN") or str(Path(__file__).resolve().parents[3] / "target" / "release" / _EXE)
 
 
 def free_port() -> int:

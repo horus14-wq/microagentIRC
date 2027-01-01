@@ -1,4 +1,4 @@
-// End to end against the real daemon: $MAIRC_BIN, else bin/mairc at the repository root. Skipped when neither exists.
+// Exercise MAIRC_BIN or the local Rust release build. Skip if neither exists.
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
@@ -12,7 +12,8 @@ import { after, before, describe, it } from "node:test";
 
 import { Mairc, MaircError, MaircNoticeError, type MessageEnvelope, NoticeProducer } from "../src/index.ts";
 
-const bin = process.env.MAIRC_BIN || resolve(import.meta.dirname, "..", "..", "..", "bin", "mairc");
+const exe = process.platform === "win32" ? "mairc.exe" : "mairc";
+const bin = process.env.MAIRC_BIN || resolve(import.meta.dirname, "..", "..", "..", "target", "release", exe);
 const skip = existsSync(bin) ? false : `no mairc binary at ${bin} (run: task build, or set MAIRC_BIN)`;
 
 function freePort(): Promise<number> {
