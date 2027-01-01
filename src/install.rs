@@ -71,8 +71,19 @@ pub(crate) struct EntrySpec {
 pub(crate) struct HookSpec {
     pub key_path: Vec<String>,
     pub events: &'static [&'static str],
+    /// Extra events that only managed entries register.
+    pub managed_events: &'static [&'static str],
     pub handler: fn(&str) -> Node,
     pub ours: fn(&Node) -> bool,
+}
+
+impl HookSpec {
+    fn selected_events(&self, managed: bool) -> impl Iterator<Item = &'static str> {
+        self.events
+            .iter()
+            .chain(self.managed_events.iter().filter(move |_| managed))
+            .copied()
+    }
 }
 
 /// A blockSpec is mairc's block in a text file.
@@ -265,13 +276,26 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
         // Explain that distinction before confirmation, including in previews.
         if o.managed {
             match c.name {
-                "devin" | "grok" | "opencode" | "pi" | "prime-agent" => {
+                "devin" | "opencode" | "pi" | "prime-agent" => {
                     let pending = if mode == Mode::PrivateRequired {
                         "managed private chat stays pending here. Use a dedicated stdio profile."
                     } else {
                         "managed chat stays pending here. Use a dedicated stdio profile or keep legacy mode."
                     };
                     let _ = writeln!(out, "{}: {pending}", c.name);
+                }
+                "grok" => {
+                    if matches!(o.goos.as_str(), "" | "linux") {
+                        let _ = writeln!(
+                            out,
+                            "grok: automatic managed chat requires Grok 1.0.124 on Linux x86_64 in print mode with --no-subagents --tools search_tool,use_tool. Other launches stay pending."
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "grok: automatic managed chat stays pending here. Use a dedicated stdio profile."
+                        );
+                    }
                 }
                 "gemini" => {
                     let _ = writeln!(
@@ -1586,6 +1610,41 @@ mod tests {
     }
 
     #[test]
+    fn grok_adds_session_start_for_managed_hooks_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut opts = base_opts(tmp.path());
+        opts.only = vec!["grok".into()];
+        let path = std::path::Path::new(&opts.home).join(".grok/hooks/mairc.json");
+
+        let (code, out) = run_opts(&mut opts);
+        assert_eq!(code, 0, "{out}");
+        let legacy = std::fs::read_to_string(&path).unwrap();
+        assert!(legacy.contains("PostToolUse"));
+        assert!(!legacy.contains("SessionStart"));
+
+        opts.managed = true;
+        let (code, out) = run_opts(&mut opts);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("--tools search_tool,use_tool"), "{out}");
+        let installed = std::fs::read_to_string(&path).unwrap();
+        assert!(installed.contains("SessionStart"));
+        assert_eq!(installed.matches("--managed-cli=grok").count(), 2);
+
+        opts.managed = false;
+        let (code, out) = run_opts(&mut opts);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
+
+        opts.uninstall = true;
+        let (code, out) = run_opts(&mut opts);
+        assert_eq!(code, 0, "{out}");
+        if let Ok(remaining) = std::fs::read_to_string(&path) {
+            assert!(!remaining.contains("SessionStart"));
+            assert!(!remaining.contains("PostToolUse"));
+        }
+    }
+
+    #[test]
     fn every_family_upgrades_to_private_and_keeps_it_on_reinstall() {
         let clients = clis::clis();
         let tags: std::collections::BTreeMap<String, [String; 2]> = serde_json::from_str(
@@ -1618,7 +1677,9 @@ mod tests {
                     } else {
                         0
                     }
-                    + f.hooks.as_ref().map_or(0, |spec| spec.events.len());
+                    + f.hooks
+                        .as_ref()
+                        .map_or(0, |spec| spec.selected_events(true).count());
                 if commands == 0 {
                     continue;
                 }

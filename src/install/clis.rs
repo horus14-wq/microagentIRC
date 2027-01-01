@@ -69,6 +69,7 @@ fn gemini() -> CliSpec {
                 hooks: Some(HookSpec {
                     key_path: vec!["hooks".to_string()],
                     events: &["BeforeAgent", "AfterTool"],
+                    managed_events: &[],
                     handler: gemini_hook_handler,
                     ours: is_gemini_hook,
                 }),
@@ -292,6 +293,7 @@ fn codex() -> CliSpec {
                     hooks: Some(HookSpec {
                         key_path: vec!["hooks".to_string()],
                         events: HOOK_EVENTS,
+                        managed_events: &[],
                         handler: hook_handler,
                         ours: is_our_hook,
                     }),
@@ -347,6 +349,7 @@ fn grok() -> CliSpec {
                     hooks: Some(HookSpec {
                         key_path: vec!["hooks".to_string()],
                         events: &["PostToolUse"],
+                        managed_events: &["SessionStart"],
                         handler: hook_handler,
                         ours: is_our_hook,
                     }),
@@ -408,6 +411,7 @@ fn devin() -> CliSpec {
                     hooks: Some(HookSpec {
                         key_path: hooks_key,
                         events: HOOK_EVENTS,
+                        managed_events: &[],
                         handler: hook_handler,
                         ours: is_our_hook,
                     }),
@@ -576,6 +580,7 @@ fn claude_code() -> CliSpec {
                     hooks: Some(HookSpec {
                         key_path: vec!["hooks".to_string()],
                         events: HOOK_EVENTS,
+                        managed_events: &[],
                         handler: hook_handler,
                         ours: is_our_hook,
                     }),

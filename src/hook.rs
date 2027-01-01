@@ -154,6 +154,8 @@ async fn managed_hook(
     installed: Option<&str>,
     required: bool,
 ) -> Option<(String, crate::conversation::local::Output)> {
+    use crate::conversation::local::{self, HookEvent};
+
     let facts = read_stdin(job.stdin.as_deref());
     if installed.is_some() && facts.session.is_empty() {
         return None;
@@ -172,6 +174,7 @@ async fn managed_hook(
             .and_then(Value::as_str)
             .unwrap_or("")
     };
+    let observe_only = installed == Some(HOST_GROK) && event == "SessionStart";
     if !matches!(
         event,
         "SessionStart"
@@ -181,7 +184,7 @@ async fn managed_hook(
             | "PreInvocation"
             | "BeforeAgent"
             | "AfterTool"
-    ) || (job.client != CLIENT_GEMINI && !host_delivers(&job.host, event))
+    ) || (!observe_only && job.client != CLIENT_GEMINI && !host_delivers(&job.host, event))
         || (job.client == CLIENT_AGY && !agy_delivers(event))
         || (job.client == CLIENT_GEMINI && event != "BeforeAgent" && event != "AfterTool")
     {
@@ -201,6 +204,8 @@ async fn managed_hook(
                 "subagentId",
                 "parent_session_id",
                 "parentSessionId",
+                "subagentType",
+                "subagent_type",
             ]
             .iter()
             .any(|key| data.get(key).is_some())
@@ -225,8 +230,14 @@ async fn managed_hook(
     if !job.session.is_empty() && job.session != *native {
         return None;
     }
-    let start = matches!(event, "SessionStart" | "BeforeAgent");
-    let body = crate::conversation::local::hook(installed, native, start, required).await?;
+    let action = if observe_only {
+        HookEvent::Observe
+    } else if matches!(event, "SessionStart" | "BeforeAgent") {
+        HookEvent::Start
+    } else {
+        HookEvent::Update
+    };
+    let body = local::hook(installed, native, action, required).await?;
     let kind = if !job.host.is_empty() && job.client != CLIENT_AGY && job.client != CLIENT_GEMINI {
         "json"
     } else {

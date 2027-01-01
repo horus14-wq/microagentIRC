@@ -76,6 +76,10 @@ pub(in crate::conversation) struct Instance {
 }
 
 fn image_name(image: &Path) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    if process::versioned_grok(image) {
+        return Some("grok".into());
+    }
     #[cfg(unix)]
     if process::versioned_claude(image) {
         return Some("claude".into());
@@ -98,10 +102,11 @@ fn owner_of(child: &Process, family: &str, explicit: bool) -> Option<Lifetime> {
         "claude" => &["claude"],
         "agy" => &["agy", "antigravity"],
         "gemini" => &["gemini"],
+        "grok" => &["grok"],
         // These integrations have shared process modes without a verified
         // per-call conversation route. An explicit profile requires a separate
         // dedicated connection, and an installed plugin cannot select it.
-        "devin" | "grok" | "pi" | "opencode" if explicit => &[family],
+        "devin" | "pi" | "opencode" if explicit => &[family],
         "prime" | "prime-agent" if explicit => &["prime-agent"],
         _ => return None,
     };
@@ -114,7 +119,10 @@ fn owner_of(child: &Process, family: &str, explicit: bool) -> Option<Lifetime> {
         }
         let name = image_name(&parent.image)?;
         if cli_images.contains(&name.as_str()) {
-            return (explicit || process::allows_automatic_owner(parent.lifetime, family))
+            // An explicit Grok profile also needs the dedicated route before
+            // its hooks may share the connection's local authority.
+            let manual = explicit && family != "grok";
+            return (manual || process::allows_automatic_owner(parent.lifetime, family))
                 .then_some(parent.lifetime);
         }
         // Hook runners can insert a command shell. Never walk through another
@@ -221,6 +229,10 @@ impl Instance {
         })?
     }
 
+    pub(super) fn observe(&self, binding: &str) -> Option<String> {
+        self.select(Event::Hook(binding))
+    }
+
     pub(super) async fn deliver(
         &self,
         binding: &str,
@@ -228,7 +240,7 @@ impl Instance {
         required: bool,
     ) -> Option<super::Output> {
         if !self.explicit {
-            self.select(Event::Hook(binding))?;
+            self.observe(binding)?;
         }
         let mut stream = platform::connect(&self.home, &self.endpoint(binding)).await?;
         if !self.peer(platform::server_pid(&stream)?) {

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tomllib
 
 
@@ -42,10 +43,18 @@ def check_install(run, binary, home):
         return node["args"] if "args" in node else node["command"][1:]
 
     preview = run(binary, "install", *clients, "--managed", "--dry-run", "--yes")
-    for family in ("devin", "grok", "opencode", "pi", "prime-agent"):
+    for family in ("devin", "opencode", "pi", "prime-agent"):
         warning = f"{family}: managed chat stays pending here. Use a dedicated stdio profile or keep legacy mode."
         if preview.splitlines().count(warning) != 1:
             raise ValueError(f"missing dedicated profile notice for {family}")
+    grok_notice = (
+        "grok: automatic managed chat requires Grok 1.0.124 on Linux x86_64 in print mode "
+        "with --no-subagents --tools search_tool,use_tool. Other launches stay pending."
+        if sys.platform == "linux" else
+        "grok: automatic managed chat stays pending here. Use a dedicated stdio profile."
+    )
+    if preview.splitlines().count(grok_notice) != 1:
+        raise ValueError("missing Grok launch restrictions")
     if "gemini: automatic managed chat requires a dedicated native executable." not in preview:
         raise ValueError("missing Gemini interpreter notice")
     if snapshot():
@@ -65,6 +74,8 @@ def check_install(run, binary, home):
     for path in hooks.values():
         if "--managed-" in (home / path).read_text(encoding="utf-8"):
             raise ValueError("legacy install tagged a hook")
+    if "SessionStart" in (home / hooks["grok"]).read_text(encoding="utf-8"):
+        raise ValueError("legacy Grok acquired a managed start hook")
 
     run(binary, "install", *clients, "--managed", "--yes")
     for family, (path, keys) in servers.items():
@@ -73,6 +84,8 @@ def check_install(run, binary, home):
     for family, path in hooks.items():
         if f"--managed-cli={family}" not in (home / path).read_text(encoding="utf-8"):
             raise ValueError(f"missing managed hook tag for {family}")
+    if "SessionStart" not in (home / hooks["grok"]).read_text(encoding="utf-8"):
+        raise ValueError("managed Grok is missing its conversation selection hook")
     for family, path in plugins.items():
         if f'const MANAGED_CLI = "{family}";' not in (home / path).read_text(encoding="utf-8"):
             raise ValueError(f"missing managed plugin guard for {family}")

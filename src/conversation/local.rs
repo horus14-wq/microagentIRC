@@ -134,11 +134,21 @@ impl Output {
     }
 }
 
+/// The action a validated local event can perform.
+pub(crate) enum HookEvent {
+    /// Record the conversation for the next MCP call without fetching mail.
+    Observe,
+    /// Fetch mail and any welcome content for a start event.
+    Start,
+    /// Fetch ordinary event delivery.
+    Update,
+}
+
 /// An idle hook speaks only to the already attached local shim.
 pub(crate) async fn hook(
     installed: Option<&str>,
     native: &str,
-    start: bool,
+    event: HookEvent,
     required: bool,
 ) -> Option<Output> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -154,11 +164,19 @@ pub(crate) async fn hook(
             hint(native)?
         };
         let instance = instance::Instance::new(&family, profile.is_some())?;
-        instance.deliver(&binding, start, required).await
+        if matches!(event, HookEvent::Observe) {
+            if profile.is_none() {
+                instance.observe(&binding)?;
+            }
+            return None;
+        }
+        instance
+            .deliver(&binding, matches!(event, HookEvent::Start), required)
+            .await
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = (installed, native, start, required);
+        let _ = (installed, native, event, required);
         None
     }
 }

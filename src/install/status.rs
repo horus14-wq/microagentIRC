@@ -274,7 +274,7 @@ fn agy_hook_command(entry: Option<&Node>) -> Option<String> {
 /// spec's events that mairc owns.
 fn hook_command_in(root: &Node, spec: &HookSpec) -> Option<String> {
     let hooks = walk_keys(root, &spec.key_path)?;
-    for &event in spec.events {
+    for event in spec.selected_events(true) {
         let Some(groups) = hooks.get(event) else {
             continue;
         };

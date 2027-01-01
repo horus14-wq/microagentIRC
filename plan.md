@@ -205,6 +205,9 @@ The following describes the intended deployment. It does not change the existing
   chat. Adopt a legacy mailbox only through explicit owner approval.
   `mairc install --managed --private=required` tags the shim and hooks together.
   A routine reinstall preserves the strongest policy for each client.
+  A [dedicated Grok print session](docs/conversations.md#use-a-dedicated-client)
+  can leave a local hint at session start without fetching mail. Shared
+  connections without reliable routing stay pending.
 - [Protected PMs](docs/protected-mail.md) require locally approved cards,
   a scoped key-service connection, authenticated HPKE envelopes and an
   acknowledgment after output. Protection remains required for that profile

@@ -71,7 +71,7 @@ pub(crate) fn apply_json(
             if let Some(argument) = argument {
                 managed::hook(&mut want, argument);
             }
-            let (e, ok) = add_hooks(root, h, &want);
+            let (e, ok) = add_hooks(root, h, &want, argument.is_some());
             if !ok {
                 return (false, false);
             }
@@ -100,8 +100,7 @@ pub(super) fn managed_mode(root: &Node, file: &FileSpec, family: &str) -> Mode {
         let Some(hooks) = at(&spec.key_path) else {
             return Mode::Legacy;
         };
-        spec.events
-            .iter()
+        spec.selected_events(true)
             .filter_map(|event| hooks.get(event).filter(|groups| groups.kind == Kind::Array))
             .flat_map(|groups| &groups.items)
             .filter_map(|group| {
@@ -217,7 +216,7 @@ fn prune_empty(root: &mut Node, key_path: &[String]) {
 
 /// addHooks adds mairc's handler to each event (a new group), or updates an
 /// existing mairc handler in place.
-fn add_hooks(root: &mut Node, h: &HookSpec, want: &Node) -> (bool, bool) {
+fn add_hooks(root: &mut Node, h: &HookSpec, want: &Node, managed: bool) -> (bool, bool) {
     let (hooks, ok) = container(root, &h.key_path, true);
     if !ok {
         return (false, false);
@@ -226,7 +225,7 @@ fn add_hooks(root: &mut Node, h: &HookSpec, want: &Node) -> (bool, bool) {
         return (false, false);
     };
     let mut edited = false;
-    for &event in h.events {
+    for event in h.selected_events(managed) {
         let (groups, ok) = hooks.child(event, Kind::Array);
         if !ok {
             return (false, false);
@@ -350,6 +349,7 @@ mod tests {
         HookSpec {
             key_path: vec!["hooks".to_string()],
             events: &["SessionStart", "UserPromptSubmit"],
+            managed_events: &[],
             handler: |b| {
                 ordered::object(&[(
                     "command",

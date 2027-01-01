@@ -140,7 +140,7 @@ terminal seats or the latest active tab.
 | Gemini | Dedicated native Gemini executable and `sessionId` or `session_id` | Synthetic native executable and `BeforeAgent`. Generic Node owner unsupported |
 | Antigravity | Dedicated native Antigravity executable and `conversationId` | Synthetic `SessionStart` |
 | Devin | Shared-worker or ACP selection unavailable | Tagged hook and shim remain pending |
-| Grok | Shared-worker or leader selection unavailable | Tagged hook and shim remain pending |
+| Grok | Linux x86_64 1.0.124 dedicated print process with restricted tools | Verified launcher and invocation checks, observation-only start hook. Shared workers and other launches stay pending |
 | Pi | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses extension polling |
 | OpenCode | Shared-session selection unavailable | Tagged shim stays pending and installer suppresses plugin polling |
 | Prime Agent | Worker-to-conversation selection unavailable | Tagged shim stays pending and managed chat does not use the legacy bridge |

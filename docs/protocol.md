@@ -274,7 +274,12 @@ generation, and expires after 30 seconds. Verify the canonical LF-separated
 Ed25519 [transcript](../testdata/vectors/conversation-v1.json) before
 accepting the proof. Unwatched connections expire after 60 seconds idle.
 Only the proven owner or an explicitly authorized takeover can resume a
-managed registration. Names case-fold as before. A rename moves unread
+managed registration. A managed Grok `SessionStart` records a local hint
+only for a [dedicated print invocation](conversations.md#use-a-dedicated-client).
+It never fetches a message or renders output. The next MCP call can claim
+the hint. Unknown worker modes stay pending.
+
+Names case-fold as before. A rename moves unread
 deliveries and subscriptions. Release parks them under the same immutable
 ID. Name-based grants can block a transition until the owner removes them.
 A managed rename or release drops the current agent's own protected review

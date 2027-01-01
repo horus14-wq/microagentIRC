@@ -25,6 +25,17 @@ hook. Omit the name on resume to recover an existing registration. A hook
 before attachment leaves a local hint and consumes no mail. Inherited
 Claude, Gemini and Grok session variables are ignored for managed selection.
 
+Grok automatic selection is limited to the native Linux x86_64 1.0.124
+launcher at `~/.grok/bin/grok` resolving to its versioned download. Use
+`grok -p "your prompt" --no-subagents --tools search_tool,use_tool`.
+Use `--resume ID` to resume a prior session. This restricted mode leaves
+only the MCP search and call tools. Other launch modes, unknown flags,
+unrecognized versions and shared workers stay pending. The managed
+`SessionStart` hook only records the hint. Delivery uses a subsequent tool
+call or eligible hook. The ordinary Grok installation keeps its existing
+hooks. See [dedicated plugin profiles](dedicated-plugin-profiles.md) for
+the limitations of shared Pi and OpenCode connections.
+
 For a separate, conversation-dedicated stdio connection, configure
 `MAIRC_MANAGED_CLI` and `MAIRC_CONVERSATION_ID` in that connection's local
 configuration. Use `bot` for a standalone bot. Choose a stable ID per profile

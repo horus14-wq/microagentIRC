@@ -207,7 +207,20 @@ pub(crate) fn allows_automatic_owner(lifetime: Lifetime, family: &str) -> bool {
         let Ok(text) = std::str::from_utf8(&raw) else {
             return false;
         };
-        let args = text.split('\0').skip(1).collect::<Vec<_>>();
+        let mut args = text.split('\0');
+        let Some(launcher) = args.next() else {
+            return false;
+        };
+        let args = args.collect::<Vec<_>>();
+        if family == "grok" {
+            let Some(owner) = process(lifetime.pid).filter(|owner| owner.lifetime == lifetime)
+            else {
+                return false;
+            };
+            if !versioned_grok(&owner.image) || !grok_launcher(launcher, &owner.image) {
+                return false;
+            }
+        }
         dedicated_arguments(family, &args) && live(lifetime)
     })
 }
@@ -284,6 +297,34 @@ fn mac_argv(pid: u32) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     zeroize::Zeroize::zeroize(&mut raw[len..]);
     raw.truncate(len);
     Some(raw)
+}
+
+/// Recognize the Grok release verified with dedicated Linux print sessions.
+#[cfg(target_os = "linux")]
+pub(crate) fn versioned_grok(image: &std::path::Path) -> bool {
+    if image.file_name().and_then(|name| name.to_str()) != Some("grok-1.0.124-linux-x86_64") {
+        return false;
+    }
+    let Some(root) = image
+        .parent()
+        .filter(|dir| dir.ends_with(".grok/downloads"))
+        .and_then(std::path::Path::parent)
+    else {
+        return false;
+    };
+    std::fs::canonicalize(root.join("bin/grok")).is_ok_and(|target| target == image)
+}
+
+#[cfg(target_os = "linux")]
+fn grok_launcher(launcher: &str, image: &std::path::Path) -> bool {
+    use std::path::Path;
+
+    let path = Path::new(launcher);
+    launcher == "grok"
+        || (path.is_absolute()
+            && (path == image
+                || (path.ends_with(".grok/bin/grok")
+                    && std::fs::canonicalize(path).is_ok_and(|target| target == image))))
 }
 
 /// Recognize a native Claude installation whose actual executable is named
@@ -381,6 +422,10 @@ fn dedicated_arguments(family: &str, args: &[&str]) -> bool {
     }) {
         return false;
     }
+    #[cfg(target_os = "linux")]
+    if family == "grok" {
+        return grok_print_arguments(args);
+    }
     let first = args.first().copied().unwrap_or("--");
     if first == "--" {
         return matches!(family, "codex" | "claude" | "agy" | "gemini");
@@ -395,6 +440,57 @@ fn dedicated_arguments(family: &str, args: &[&str]) -> bool {
         "gemini" => matches!(first, "--resume" | "--prompt" | "-r" | "-p"),
         _ => false,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn grok_print_arguments(args: &[&str]) -> bool {
+    // One prompt, one native process. The verified tool list excludes native
+    // tools that could start work for a second conversation under this owner.
+    let ["-p", prompt, rest @ ..] = args else {
+        return false;
+    };
+    if prompt.is_empty() || prompt.starts_with('-') {
+        return false;
+    }
+
+    let mut flags = rest;
+    let mut no_subagents = false;
+    let mut mcp_tools = false;
+    let mut resume = false;
+    let mut session = false;
+    let mut fork = false;
+    while let [flag, rest @ ..] = flags {
+        flags = rest;
+        match *flag {
+            "--no-subagents" if !no_subagents => no_subagents = true,
+            "--no-memory" | "--disable-web-search" => (),
+            "--fork-session" if !fork => fork = true,
+            "--tools" if !mcp_tools => {
+                let ["search_tool,use_tool", tail @ ..] = flags else {
+                    return false;
+                };
+                mcp_tools = true;
+                flags = tail;
+            }
+            "--resume" | "--session-id" | "--model" | "--output-format" | "--allow" => {
+                let [value, tail @ ..] = flags else {
+                    return false;
+                };
+                if value.is_empty() || value.starts_with('-') {
+                    return false;
+                }
+                match *flag {
+                    "--resume" if !resume && !session => resume = true,
+                    "--session-id" if !session && !resume => session = true,
+                    "--model" | "--output-format" | "--allow" => (),
+                    _ => return false,
+                }
+                flags = tail;
+            }
+            _ => return false,
+        }
+    }
+    no_subagents && mcp_tools && (!fork || resume)
 }
 
 #[cfg(windows)]
@@ -543,6 +639,57 @@ mod tests {
         std::os::unix::fs::symlink(&invalid, &launcher).unwrap();
         assert!(!versioned_claude(&invalid));
         assert!(mac_arguments(&raw).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grok_requires_verified_launcher_and_restricted_print_arguments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".grok");
+        let launcher = root.join("bin/grok");
+        let image = root.join("downloads/grok-1.0.124-linux-x86_64");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+        std::fs::write(&image, []).unwrap();
+        assert!(!versioned_grok(&image));
+        std::os::unix::fs::symlink(&image, &launcher).unwrap();
+        assert!(versioned_grok(&image));
+        assert!(grok_launcher(launcher.to_str().unwrap(), &image));
+        assert!(!grok_launcher("shim/grok", &image));
+        assert!(!versioned_grok(
+            &root.join("downloads/grok-1.0.125-linux-x86_64")
+        ));
+
+        let base = [
+            "-p",
+            "one prompt",
+            "--no-subagents",
+            "--tools",
+            "search_tool,use_tool",
+        ];
+        assert!(dedicated_arguments("grok", &base));
+        assert!(dedicated_arguments(
+            "grok",
+            &[&base[..], &["--resume", "local-id", "--fork-session"]].concat()
+        ));
+        for extra in [
+            &["acp"][..],
+            &["daemon"],
+            &["--leader"],
+            &["--leader-socket", "/tmp/shared"],
+            &["agent", "stdio"],
+            &["--tools", "search_tool,use_tool,workflow"],
+            &["--fork-session"],
+            &["--resume", "local-id", "--session-id", "other-id"],
+        ] {
+            assert!(!dedicated_arguments("grok", &[&base[..], extra].concat()));
+        }
+        assert!(!dedicated_arguments(
+            "grok",
+            &["-p", "one prompt", "--tools", "search_tool,use_tool"]
+        ));
+        assert!(!dedicated_arguments("grok", &base[..3]));
+        assert!(!dedicated_arguments("grok", &base[1..]));
     }
 
     #[test]
