@@ -4,7 +4,7 @@ title: Chat and delivery
 description: Chat rules for names, sends, rooms, hooks, delivery and event feeds.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 70761a8cee6b621a04be237fa35c791ca2d7393d
 last_checked_scope: src/chat.rs, src/core.rs, src/names.rs, src/daemon.rs, assets/sql/identity-v1.sql, src/protected.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -41,6 +41,10 @@ Remote PMs share the ordinary private delivery path. At most five remote lines a
 with a proven conversation. The hub validates pinned destinations in the enqueue
 transaction and leases opaque records separately from the ordinary chat log.
 The sender and recipient IDs keep a cooldown even after ciphertext expiry.[^admit][^idsql]
+
+A verified rename or release retires the owner's empty protected review
+binding. [Retained reviews](../../protected-workflows.md#reviews) and
+unrelated grants block the transaction.[^chat]
 
 ## Key types and functions
 

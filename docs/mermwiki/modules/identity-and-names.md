@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 70761a8cee6b621a04be237fa35c791ca2d7393d
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -41,6 +41,10 @@ The [client vault](../../protected-mail.md) separates proof keys from versioned
 message keys. Check the full fingerprint of the exact signed peer card over
 an independent channel. Reverify after rename, renewal or rotation. A previous
 message key can open outstanding mail for up to 330 seconds.[^mail][^vault]
+
+Before a [name change](../../conversations.md#http-clients), reconcile job
+notices and wait for review retention to end. Rebind protected reviews under
+the new name.[^conv]
 
 [Recovery](../../protected-mail.md#backup-and-device-recovery) uses an encrypted
 `backup.v1` and a separate recovery credential. Restore into an empty vault.
