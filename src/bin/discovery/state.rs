@@ -110,6 +110,15 @@ pub(super) struct Publication {
     pub(super) outcomes: BTreeMap<String, String>,
 }
 
+impl Publication {
+    /// Whether this exact revision got a matching positive OK from the relay.
+    pub(super) fn accepted(&self, relay: &str) -> bool {
+        self.outcomes
+            .get(relay)
+            .is_some_and(|outcome| outcome == "accepted")
+    }
+}
+
 /// One dedicated publisher per directory.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -118,9 +127,29 @@ pub(super) struct Journal {
     pub(super) current: Option<Publication>,
     /// Most recently superseded withdrawal outcomes.
     pub(super) last_withdrawal: Option<BTreeMap<String, String>>,
+    /// Latest possible active expiry per relay across superseded revisions.
+    /// A missing map indicates a journal written before this fence existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outstanding: Option<BTreeMap<String, u64>>,
 }
 
 impl Journal {
+    fn outstanding(&mut self) -> &mut BTreeMap<String, u64> {
+        self.outstanding.get_or_insert_with(|| {
+            let Some(old) = &self.current else {
+                return BTreeMap::new();
+            };
+            // Older snapshots know the current set but not which earlier
+            // revision each relay stored. Start with its maximum replay window.
+            old.grant
+                .publish_relays
+                .iter()
+                .filter(|relay| old.grant.listing.state != State::Withdrawn || !old.accepted(relay))
+                .map(|relay| (relay.clone(), old.event.created_at.saturating_add(86400)))
+                .collect()
+        })
+    }
+
     /// Separate a retry from a fresh revision, enforcing the removal barrier.
     pub(super) fn stage(&mut self, grant: &Grant, event: Wire, now: u64) -> Result<()> {
         if event.verify(now)? != grant.listing
@@ -142,22 +171,27 @@ impl Journal {
             if old.event.created_at >= grant.created_at {
                 return Err("need a newer revision");
             }
-            let removed = old
-                .grant
-                .publish_relays
-                .iter()
-                .filter(|r| !grant.publish_relays.contains(r));
-            for relay in removed {
-                if old.grant.listing.expires_at > now
-                    && (old.grant.listing.state != State::Withdrawn
-                        || old.outcomes.get(relay).map(String::as_str) != Some("accepted"))
-                {
-                    return Err("withdraw on previous relays first or wait for expiry");
-                }
+        }
+        let outstanding = self.outstanding();
+        if outstanding
+            .iter()
+            .any(|(relay, expiry)| *expiry > now && !grant.publish_relays.contains(relay))
+        {
+            return Err("withdraw on previous relays first or wait for expiry");
+        }
+        outstanding.retain(|_, expiry| *expiry > now);
+        if grant.listing.state == State::Active {
+            // Stage every approved destination before I/O. A crash or lost
+            // reply must never shorten a potentially visible listing's life.
+            for relay in &grant.publish_relays {
+                let expiry = outstanding.entry(relay.clone()).or_default();
+                *expiry = (*expiry).max(grant.listing.expires_at);
             }
-            if old.grant.listing.state == State::Withdrawn {
-                self.last_withdrawal = Some(old.outcomes.clone());
-            }
+        }
+        if let Some(old) = &self.current
+            && old.grant.listing.state == State::Withdrawn
+        {
+            self.last_withdrawal = Some(old.outcomes.clone());
         }
         let outcomes = grant
             .publish_relays
@@ -171,6 +205,7 @@ impl Journal {
         });
         Ok(())
     }
+
     /// Check the persisted fence at delivery, also after network stalls.
     pub(super) fn live(&mut self, id: &str, now: u64) -> Result<&mut Publication> {
         self.current
@@ -179,6 +214,28 @@ impl Journal {
                 p.event.id == id && p.grant.listing.expires_at > now && p.event.created_at <= now
             })
             .ok_or("expired or superseded")
+    }
+
+    /// Record a result for the current revision without undoing an accepted OK.
+    pub(super) fn record_outcome(
+        &mut self,
+        id: &str,
+        relay: &str,
+        outcome: &'static str,
+        now: u64,
+    ) -> Result<&'static str> {
+        // Initialize older snapshots before changing the evidence used to derive the fence.
+        self.outstanding();
+        let publication = self.live(id, now)?;
+        let previous = publication.outcomes.get_mut(relay).ok_or("invalid relay")?;
+        if previous == "accepted" {
+            return Ok("accepted");
+        }
+        *previous = outcome.into();
+        if outcome == "accepted" && publication.grant.listing.state == State::Withdrawn {
+            self.outstanding().remove(relay);
+        }
+        Ok(outcome)
     }
 }
 

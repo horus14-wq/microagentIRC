@@ -149,14 +149,92 @@ fn consent_retry_removal_and_revocation() {
             .is_err()
     );
     journal
-        .current
-        .as_mut()
-        .unwrap()
-        .outcomes
-        .insert(initial.publish_relays[1].clone(), "accepted".into());
+        .record_outcome(
+            &withdrawal.template().unwrap().id,
+            &initial.publish_relays[1],
+            "accepted",
+            T + 2,
+        )
+        .unwrap();
     journal
         .stage(&smaller, signed(&smaller, &key), T + 2)
         .unwrap();
+}
+
+#[test]
+fn shorter_revisions_and_partial_withdrawals_keep_the_old_relay_fence() {
+    let dir = home();
+    let key = SecretKey::generate();
+    let mut first = grant(&key, T, false);
+    let dropped = "wss://other.invalid/".to_owned();
+    first.publish_relays.push(dropped.clone());
+    let first_event = signed(&first, &key);
+    let mut withdrawal = grant(&key, T + 1, true);
+    withdrawal.publish_relays.clone_from(&first.publish_relays);
+    let withdrawal_event = signed(&withdrawal, &key);
+    let mut short = grant(&key, T + 2, false);
+    short.publish_relays.clone_from(&first.publish_relays);
+    short.listing.expires_at = T + 3;
+    let short_event = signed(&short, &key);
+    Store::open(dir.path(), true)
+        .unwrap()
+        .update(|journal: &mut Journal| {
+            journal.stage(&first, first_event.clone(), T)?;
+            journal.record_outcome(&first_event.id, &dropped, "unknown", T)?;
+            journal.stage(&withdrawal, withdrawal_event.clone(), T + 1)?;
+            journal.record_outcome(
+                &withdrawal_event.id,
+                &first.publish_relays[0],
+                "accepted",
+                T + 1,
+            )?;
+            journal.record_outcome(&withdrawal_event.id, &dropped, "refused", T + 1)?;
+            journal.stage(&short, short_event, T + 2)?;
+            assert!(
+                journal
+                    .record_outcome(&withdrawal_event.id, &dropped, "accepted", T + 2)
+                    .is_err()
+            );
+            Ok(())
+        })
+        .unwrap();
+
+    let smaller = grant(&key, T + 4, false);
+    let smaller_event = signed(&smaller, &key);
+    Store::open(dir.path(), true)
+        .unwrap()
+        .update(|journal: &mut Journal| {
+            assert_eq!(
+                journal.last_withdrawal.as_ref().unwrap()[&dropped],
+                "refused"
+            );
+            assert_eq!(
+                journal.stage(&smaller, smaller_event.clone(), T + 4),
+                Err("withdraw on previous relays first or wait for expiry")
+            );
+            journal.stage(&smaller, smaller_event, first.listing.expires_at)
+        })
+        .unwrap();
+}
+
+#[test]
+fn legacy_journal_retains_conservative_relay_deadline() {
+    let key = SecretKey::generate();
+    let mut first = grant(&key, T, false);
+    first.listing.expires_at = T + 1;
+    first.publish_relays.push("wss://other.invalid/".into());
+    let mut journal = Journal::default();
+    journal.stage(&first, signed(&first, &key), T).unwrap();
+    let mut old_snapshot = json!(journal);
+    old_snapshot.as_object_mut().unwrap().remove("outstanding");
+    let mut journal: Journal = serde_json::from_value(old_snapshot).unwrap();
+    let smaller = grant(&key, T + 2, false);
+    let smaller_event = signed(&smaller, &key);
+    assert_eq!(
+        journal.stage(&smaller, smaller_event.clone(), T + 2),
+        Err("withdraw on previous relays first or wait for expiry")
+    );
+    journal.stage(&smaller, smaller_event, T + 86400).unwrap();
 }
 
 #[test]

@@ -97,7 +97,8 @@ outside the process.
    A timeout, lost reply, unrelated ID or interrupted write can leave the
    outcome unknown. A nonzero exit may still mean some relays accepted.
 4. Retry manually with the same file, approval and credential. A retry reuses
-   the stored signed event and skips accepted writes. One attempt per remaining
+   the stored signed event and skips accepted writes. When all selected
+   relays have already accepted it, a retry stays offline. One attempt per remaining
    relay per invocation. Respect relay rate limits before retrying. To renew
    or edit, choose a strictly newer second, refresh the expiry and preview and
    approve again. No automatic renewal or implicit extension exists.
@@ -110,8 +111,12 @@ outside the process.
    revision before network access. Pending older revisions cannot be retried.
    An already transmitted write can still arrive. Retry outstanding withdrawals
    through their expiry. Removing a live relay requires a withdrawal accepted
-   there first, or waiting for expiry. The last withdrawal outcomes survive the
-   next revision. No [NIP-09](https://github.com/nostr-protocol/nips/blob/master/09.md)
+   there first, or waiting for expiry. The journal retains the longest
+   outstanding approved expiry for each relay across renewals and partial
+   withdrawals. An older journal without this history holds the relays it
+   knows for up to 24 hours. It cannot recover previously forgotten targets.
+   The last withdrawal outcomes survive the next revision.
+   No [NIP-09](https://github.com/nostr-protocol/nips/blob/master/09.md)
    deletion request is issued.
 
 The helper probes [NIP-11](https://github.com/nostr-protocol/nips/blob/master/11.md)
@@ -216,3 +221,25 @@ certificate and a test-only root on a loopback SOCKS5 listener. Run
 `python3 src/bin/discovery/process.py PATH_TO_STAGED_HELPER` for the
 disposable CLI refusal and restart check. Native packaging, licence notices
 and platform checks remain separate release gates.
+
+## Optional archive trial
+
+Hand a trusted, staged discovery build and reviewed third-party notices for
+that feature and target to a matching native CI runner. Use a private local
+temporary directory and a new output path. For example, on Linux x86-64 run
+
+```sh
+python3 -m unittest scripts.test_discovery_archive
+python3 scripts/discovery-archive.py ./stage/mairc-discovery linux amd64 \
+  --licenses ./stage/THIRD-PARTY.txt --out ./trial-linux --native
+```
+
+Use `linux` or `darwin` for tar.gz, or `windows` with `mairc-discovery.exe`
+for ZIP. Select `amd64` or `arm64`. Each archive contains only the helper,
+this guide, LICENSE, NOTICE and THIRD-PARTY.txt. The script checks each
+unpacked file by SHA-256. With `--native` it runs the refusing loopback
+process check before removing the staged bundle and comparing the disposable
+private files, including the withdrawal journal. Temporary profiles are
+then discarded. Keep the archive checksum sidecar and record the runner,
+revision and result. Omitting `--native` checks packaging and removal only.
+The trial changes no installed files or default archives.

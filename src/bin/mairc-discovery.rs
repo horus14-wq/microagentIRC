@@ -165,7 +165,7 @@ async fn publish_as(dir: &str, grant: Grant, key: Credential) -> Result<()> {
     }
     let mut store = Store::open(Path::new(dir), true)?;
     // Commit replacement before probing relays. Retries reuse the signed bytes.
-    store.update(|journal: &mut Journal| {
+    let pending = store.update(|journal: &mut Journal| {
         if let Some(previous) = &journal.current
             && previous.event.id == event.id
         {
@@ -173,50 +173,48 @@ async fn publish_as(dir: &str, grant: Grant, key: Credential) -> Result<()> {
         } else {
             event.sign(&key)?;
         }
-        journal.stage(&grant, event.clone(), now()?)
+        let instant = now()?;
+        journal.stage(&grant, event.clone(), instant)?;
+        let publication = journal.live(&event.id, instant)?;
+        Ok(grant
+            .publish_relays
+            .iter()
+            .map(|relay| !publication.accepted(relay))
+            .collect::<Vec<_>>())
     })?;
     drop(key);
+    let probe_all = !grant.nip40 && pending.contains(&true);
     let mut support = Vec::new();
-    for relay in &grant.publish_relays {
-        store.update(|j: &mut Journal| j.live(&event.id, now()?).map(|_| ()))?;
-        support.push(grant.route.supports_expiry(relay).await);
+    for (relay, pending) in grant.publish_relays.iter().zip(pending) {
+        let supported = if pending || probe_all {
+            store.update(|j: &mut Journal| j.live(&event.id, now()?).map(|_| ()))?;
+            grant.route.supports_expiry(relay).await
+        } else {
+            false
+        };
+        support.push(supported);
     }
-    if !grant.nip40 && support.iter().all(|v| *v) {
+    if probe_all && support.iter().all(|v| *v) {
         return Err("all relays support NIP-40, preview a newer tagged revision");
     }
     let mut partial = false;
     for (relay, tagged) in grant.publish_relays.iter().zip(support) {
         let accepted = store.update(|j: &mut Journal| {
             let p = j.live(&event.id, now()?)?;
-            Ok(p.outcomes.get(relay).is_some_and(|s| s == "accepted"))
+            Ok(p.accepted(relay))
         })?;
         let outcome = if accepted {
             "accepted"
         } else if grant.nip40 && !tagged {
             "NIP-40 unavailable"
         } else {
-            match grant
-                .route
-                .publish(relay, &event, || {
-                    store.update(|j: &mut Journal| {
-                        let publication = j.live(&event.id, now()?)?;
-                        publication.outcomes.insert(relay.clone(), "unknown".into());
-                        Ok(())
-                    })
-                })
-                .await
-            {
+            match grant.route.publish(relay, &event, &mut store).await {
                 Ok(()) => "accepted",
                 Err(reason) => reason,
             }
         };
-        store.update(|j: &mut Journal| {
-            let p = j.live(&event.id, now()?)?;
-            if p.outcomes.get(relay).is_none_or(|v| v != "accepted") {
-                p.outcomes.insert(relay.clone(), outcome.into());
-            }
-            Ok(())
-        })?;
+        let outcome =
+            store.update(|j: &mut Journal| j.record_outcome(&event.id, relay, outcome, now()?))?;
         partial |= outcome != "accepted";
         println!("{}", json!({"relay":relay,"outcome":outcome,"id":event.id}));
     }

@@ -9,11 +9,17 @@ use rustls::{
 use serde_json::Value;
 use std::{process::Command, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
 use tokio_rustls::TlsAcceptor;
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{
+    accept_async, accept_hdr_async,
+    tungstenite::{
+        Message,
+        handshake::server::{Request, Response},
+    },
+};
 
 fn acceptor(dir: &Path) -> (TlsAcceptor, Vec<u8>) {
     let result = Command::new("openssl")
@@ -76,37 +82,41 @@ async fn socks(listener: &TcpListener) -> TcpStream {
     stream
 }
 
+async fn send_info(mut stream: impl AsyncRead + AsyncWrite + Unpin, expiry: bool) {
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        assert!(headers.len() < 4096);
+        headers.push(stream.read_u8().await.unwrap());
+    }
+    assert!(
+        String::from_utf8(headers)
+            .unwrap()
+            .contains("application/nostr+json")
+    );
+    let body = if expiry {
+        r#"{"supported_nips":[1,40]}"#
+    } else {
+        r#"{"supported_nips":[1]}"#
+    };
+    stream
+        .write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    stream.shutdown().await.unwrap();
+}
+
 async fn serve(listener: TcpListener, tls: TlsAcceptor, steps: &[&str]) {
     let mut stored = None;
     for step in steps {
-        let mut stream = tls.accept(socks(&listener).await).await.unwrap();
+        let stream = tls.accept(socks(&listener).await).await.unwrap();
         if step.starts_with("info") {
-            let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") {
-                assert!(headers.len() < 4096);
-                headers.push(stream.read_u8().await.unwrap());
-            }
-            assert!(
-                String::from_utf8(headers)
-                    .unwrap()
-                    .contains("application/nostr+json")
-            );
-            let body = if *step == "info" {
-                r#"{"supported_nips":[1,40]}"#
-            } else {
-                r#"{"supported_nips":[1]}"#
-            };
-            stream
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            stream.shutdown().await.unwrap();
+            send_info(stream, *step == "info").await;
             continue;
         }
         let mut ws = accept_async(stream).await.unwrap();
@@ -205,6 +215,10 @@ async fn separate_installations_publish_find_retry_withdraw() {
     publish_as(p, active.clone(), credential_for(&key))
         .await
         .unwrap();
+    // The fixture now expects a browser REQ. An accepted retry must not even probe.
+    publish_as(p, active.clone(), credential_for(&key))
+        .await
+        .unwrap();
     find(r, query(route.clone())).await.unwrap();
     let check = |expected: State| {
         Store::open(reader.path(), false)
@@ -257,7 +271,7 @@ async fn separate_installations_publish_find_retry_withdraw() {
 }
 
 #[tokio::test]
-async fn partial_renewal_and_edit_preserve_accepted_relay() {
+async fn partial_publications_preserve_accepted_relay_and_retry_withdrawal() {
     let publisher = home();
     let dir = publisher.path().to_str().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -277,12 +291,17 @@ async fn partial_renewal_and_edit_preserve_accepted_relay() {
             "accept",
             "refuse",
             "info",
-            "info",
             "retry",
             "info",
             "info-missing",
             "accept",
             "accept",
+            "info",
+            "info",
+            "accept",
+            "mismatch",
+            "info",
+            "retry",
         ],
     ));
     let key = SecretKey::generate();
@@ -315,7 +334,82 @@ async fn partial_renewal_and_edit_preserve_accepted_relay() {
     edit.created_at += 1;
     edit.listing.label = Some("New Orchard".into());
     edit.nip40 = false;
-    publish_as(dir, edit, credential_for(&key)).await.unwrap();
+    publish_as(dir, edit.clone(), credential_for(&key))
+        .await
+        .unwrap();
+
+    let mut withdrawal = grant(&key, t + 3, true);
+    withdrawal.route = edit.route.clone();
+    withdrawal.publish_relays = edit.publish_relays;
+    let mut smaller = grant(&key, t + 4, false);
+    smaller.route = edit.route;
+    assert_eq!(
+        publish_as(dir, withdrawal.clone(), credential_for(&key)).await,
+        Err("partial coverage, check status")
+    );
+    assert_eq!(
+        publish_as(dir, smaller.clone(), credential_for(&key)).await,
+        Err("withdraw on previous relays first or wait for expiry")
+    );
+    publish_as(dir, withdrawal, credential_for(&key))
+        .await
+        .unwrap();
+    Store::open(publisher.path(), true)
+        .unwrap()
+        .update(|journal: &mut Journal| journal.stage(&smaller, signed(&smaller, &key), now()?))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), fixture)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn withdrawal_during_handshake_stops_the_old_event_write() {
+    let publisher = home();
+    let dir = publisher.path().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (tls, root) = acceptor(publisher.path());
+    let route = Route::Fixture {
+        proxy: listener.local_addr().unwrap(),
+        root,
+    };
+    let key = SecretKey::generate();
+    let t = now().unwrap() - 10;
+    let mut active = grant(&key, t, false);
+    active.route = route.clone();
+    let mut withdrawal = grant(&key, t + 1, true);
+    withdrawal.route = route;
+    let withdrawal_event = signed(&withdrawal, &key);
+    let fixture = tokio::spawn(async move {
+        send_info(tls.accept(socks(&listener).await).await.unwrap(), true).await;
+        let stream = tls.accept(socks(&listener).await).await.unwrap();
+        #[expect(
+            clippy::result_large_err,
+            reason = "Tungstenite requires an HTTP error response for its handshake callback"
+        )]
+        let mut ws = accept_hdr_async(stream, |_: &Request, response: Response| {
+            Store::open(&dir, true)
+                .unwrap()
+                .update(|journal: &mut Journal| {
+                    journal.stage(&withdrawal, withdrawal_event, now()?)
+                })
+                .unwrap();
+            Ok(response)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(ws.next().await, None | Some(Err(_))));
+    });
+    assert_eq!(
+        publish_as(
+            publisher.path().to_str().unwrap(),
+            active,
+            credential_for(&key)
+        )
+        .await,
+        Err("expired or superseded")
+    );
     tokio::time::timeout(Duration::from_secs(3), fixture)
         .await
         .unwrap()

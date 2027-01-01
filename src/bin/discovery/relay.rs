@@ -1,7 +1,8 @@
 //! Bounded relay sessions. HTTPS and WSS share one route and trust policy.
 
 use super::{
-    Result,
+    Result, now,
+    state::{Journal, Store},
     wire::{ADDRESS, KIND, LIMIT, Wire},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -11,7 +12,7 @@ use hyper_util::rt::TokioIo;
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{future::poll_fn, net::SocketAddr, sync::Arc, task::Poll, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite},
     net::TcpStream,
@@ -183,18 +184,21 @@ impl Route {
         matches!(timeout(DEADLINE, self.info(&url)).await, Ok(Ok(true)))
     }
 
-    /// One submission. Recheck local authority immediately before writing.
-    pub(super) async fn publish(
-        &self,
-        raw: &str,
-        event: &Wire,
-        live: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
+    /// One submission. Serialize each write poll with local revision changes.
+    pub(super) async fn publish(&self, raw: &str, event: &Wire, store: &mut Store) -> Result<()> {
         timeout(DEADLINE, async {
             let url = Url::parse(raw).map_err(|_| "invalid relay")?;
             let mut socket = self.socket(&url).await?;
-            live()?;
-            submit(&mut socket, event).await
+            // Persist the uncertain outcome before a write can reach the relay.
+            let outcome = store
+                .update(|j: &mut Journal| j.record_outcome(&event.id, raw, "unknown", now()?))?;
+            if outcome == "accepted" {
+                return Ok(());
+            }
+            if send_event(&mut socket, event, raw, store).await? {
+                confirm(&mut socket, event).await?;
+            }
+            Ok(())
         })
         .await
         .unwrap_or(Err("unknown"))
@@ -230,13 +234,37 @@ async fn frame<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(parts)
 }
 
-async fn submit<S: AsyncRead + AsyncWrite + Unpin>(
+async fn send_event<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    event: &Wire,
+    relay: &str,
+    store: &mut Store,
+) -> Result<bool> {
+    let send = ws.send(Message::text(json!(["EVENT", event]).to_string()));
+    tokio::pin!(send);
+    // Release the transaction on Pending, while the socket waits for readiness.
+    // A withdrawal can take effect before the next poll writes more bytes.
+    poll_fn(|cx| {
+        match store.update(|journal: &mut Journal| {
+            if journal.live(&event.id, now()?)?.accepted(relay) {
+                return Ok(Poll::Ready(Ok(false)));
+            }
+            Ok(send
+                .as_mut()
+                .poll(cx)
+                .map(|r| r.map(|()| true).map_err(|_| "unknown")))
+        }) {
+            Ok(poll) => poll,
+            Err(err) => Poll::Ready(Err(err)),
+        }
+    })
+    .await
+}
+
+async fn confirm<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     event: &Wire,
 ) -> Result<()> {
-    ws.send(Message::text(json!(["EVENT", event]).to_string()))
-        .await
-        .map_err(|_| "unknown")?;
     let parts = frame(ws).await?;
     let [command, id, accepted, reason] = parts.as_slice() else {
         return Err("unknown");

@@ -2,13 +2,13 @@
 
 import json
 import os
-from pathlib import Path
 import secrets
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 def exercise(binary: Path, root: Path) -> None:
@@ -70,21 +70,21 @@ def exercise(binary: Path, root: Path) -> None:
             invoke("--service-key", "inspect", reader, author, success=False)
         created = int(time.time()) - 10
         relay = "wss://relay.invalid/"
-        grant = dict(
-            author=author,
-            created_at=created,
-            nip40=True,
-            route=route,
-            publish_relays=[relay],
-            listing=dict(
-                version=1,
-                state="active",
-                label="Orchard",
-                capabilities=["paired_direct_messages"],
-                introduction=dict(type="https", value="https://example.org/contact"),
-                expires_at=created + 86400,
-            ),
-        )
+        grant = {
+            "author": author,
+            "created_at": created,
+            "nip40": True,
+            "route": route,
+            "publish_relays": [relay],
+            "listing": {
+                "version": 1,
+                "state": "active",
+                "label": "Orchard",
+                "capabilities": ["paired_direct_messages"],
+                "introduction": {"type": "https", "value": "https://example.org/contact"},
+                "expires_at": created + 86400,
+            },
+        }
         path = root / "grant.json"
         path.write_text(json.dumps(grant))
         preview = json.loads(invoke("preview", path))
@@ -104,7 +104,7 @@ def exercise(binary: Path, root: Path) -> None:
         withdraw = dict(
             grant,
             created_at=created + 1,
-            listing=dict(version=1, state="withdrawn", expires_at=created + 86401),
+            listing={"version": 1, "state": "withdrawn", "expires_at": created + 86401},
         )
         stop = root / "withdraw.json"
         stop.write_text(json.dumps(withdraw))
@@ -113,7 +113,7 @@ def exercise(binary: Path, root: Path) -> None:
         invoke("publish", publisher, path, approval, signing=True, success=False)
         assert json.loads(invoke("status", publisher))["state"] == "withdrawn"
         query = root / "query.json"
-        query.write_text(json.dumps(dict(browse_relays=[relay], route=route)))
+        query.write_text(json.dumps({"browse_relays": [relay], "route": route}))
         invoke("find", reader, query, success=False)
         assert not list(reader.iterdir())
         output = invoke("find", reader, query, "--browse", success=False)
