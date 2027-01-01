@@ -42,6 +42,18 @@ release versions in metadata. For a release pair including rc11 and a different 
 it also accounts for the exact mairc-lva changes to the hook heading and MCP initialization
 instructions. The process checks pin the wording per client and daemon, including the rc11
 embedded skill digest. Original transcripts retain the full text.
+
+For the rc11 and rc13 pair the checker adds twelve documented defaults to
+the expected Go `config` output. It also projects the empty `daemon.lock`,
+the six empty tables and the four indexes introduced by
+[federation](../assets/sql/federation-inbox.sql) and
+[protected workflows](../assets/sql/protected-workflow-v1.sql) onto the
+Go snapshot before this profile first runs rc13. The comparison pins the
+DDL by digest. The Rust snapshot must match the full expectation. After
+rc13 has opened the home, even a subsequent Go restart must preserve the
+additions. [Regression tests](../scripts/test_release_parity.py) check a
+missing table, an unexpected row, a changed default and a nonempty lock.
+
 To compare the same version byte for byte after normalizing volatile fields,
 run `python3 scripts/parity.py compare` without `--release-pair`.
 

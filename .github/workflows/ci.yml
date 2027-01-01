@@ -51,7 +51,7 @@ jobs:
           python scripts/check-dependencies.py
           python scripts/check-release-version.py ''
           python scripts/parity.py ledger --verify
-          python -m unittest scripts.test_notify_checks scripts.test_release_gate scripts.test_rust_archive scripts.test_dependencies scripts.test_windows_fixtures scripts.test_keychain_fixture
+          python -m unittest scripts.test_notify_checks scripts.test_release_gate scripts.test_release_parity scripts.test_rust_archive scripts.test_dependencies scripts.test_windows_fixtures scripts.test_keychain_fixture
           suffix=""
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           binary="$GITHUB_WORKSPACE/target/debug/mairc$suffix"

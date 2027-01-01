@@ -1149,11 +1149,73 @@ def comparable_event(line, releases):
     return json.dumps(event, ensure_ascii=False, sort_keys=True)
 
 
+_RC11_RC13 = {"0.1.0-rc11", "0.1.0-rc13"}
+_RC13_CONFIG = """federation_ttl_s = 300
+federation_retry_initial_ms = 1000
+federation_retry_max_ms = 24000
+federation_queue_agent = 8
+federation_queue_peer = 128
+federation_queue_hub = 512
+federation_peer_per_minute = 30
+federation_peer_burst = 10
+federation_hub_per_minute = 60000
+federation_hub_burst = 1000
+federation_hook_lines = 5
+spoke_buffer_ms = 30000
+"""
+
+
+def _rc13_objects():
+    # Build the *expected* additions on the Go side. Do not drop SQL, rows or
+    # files from the candidate. The digest pins this pair to the reviewed DDL.
+    db = sqlite3.connect(":memory:")
+    try:
+        for script in ("federation-inbox.sql", "protected-workflow-v1.sql"):
+            db.executescript((REPO / "assets/sql" / script).read_text(encoding="utf-8"))
+        schema = [list(row) for row in db.execute(
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name")]
+    finally:
+        db.close()
+    digest = hashlib.sha256(json.dumps(schema).encode()).hexdigest()
+    if digest != "21c1434da5be541114d1a5acc6ee31c9c07f7ed519809cf2f32419f37f3cc551":
+        raise ValueError("rc13 schema additions changed, review the release comparison")
+    return schema
+
+
+def _release_lines(path, releases):
+    # A Go restart does not remove the new daemon's persistent lock or schema.
+    # Only project a legacy snapshot before this home first ran the new daemon.
+    pair = releases and set(releases) == _RC11_RC13
+    extra = _rc13_objects() if pair else []
+    legacy = False
+    upgraded = False
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if pair:
+            event = json.loads(line)
+            kind = event["kind"]
+            if kind == "http" and event.get("path") == "/v1/status":
+                body = event.get("body", "")
+                legacy = body.startswith('{"version":"0.1.0-rc11",')
+                upgraded |= body.startswith('{"version":"0.1.0-rc13",')
+            elif legacy and kind == "proc" and event.get("role") == "cli" and event.get("args") == ["config"]:
+                event["stdout"] += _RC13_CONFIG
+            elif legacy and not upgraded and kind == "files":
+                event["files"].append({"path": "daemon.lock", "size": 0, "text": "", "sha256": "<SHA>"})
+                event["files"].sort(key=lambda item: item["path"])
+            elif legacy and not upgraded and kind == "db" and "schema" in event:
+                event["schema"] = sorted(event["schema"] + extra)
+                for typ, name, _ in extra:
+                    if typ == "table":
+                        event["tables"].setdefault(name, [])
+            line = json.dumps(event)
+        yield comparable_event(line, releases)
+
+
 def diff_norm(run_a, run_b, label_a, label_b, outdir, stem, releases):
     """Write a unified transcript diff when two independent scenarios disagree."""
     na, nb = run_a.write_evidence(), run_b.write_evidence()
-    a_lines = [comparable_event(line, releases) for line in Path(na).read_text().splitlines()]
-    b_lines = [comparable_event(line, releases) for line in Path(nb).read_text().splitlines()]
+    a_lines = list(_release_lines(na, releases))
+    b_lines = list(_release_lines(nb, releases))
     diff = list(difflib.unified_diff(a_lines, b_lines, fromfile=label_a, tofile=label_b, lineterm=""))
     if diff:
         Path(outdir, f"{stem}.diff").write_text("\n".join(diff) + "\n")
@@ -1607,7 +1669,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("compare", help="run each scenario on both sides and diff transcripts")
-    p.add_argument("--release-pair", nargs=2, help="allow release metadata and the documented rc11 chat text change")
+    p.add_argument("--release-pair", nargs=2, help="compare release metadata, rc11 chat text and exact rc11 to rc13 additions")
     add_bins_args(p, "a")
     add_bins_args(p, "b")
     p.add_argument("--scenario", action="append", help="scenario name (repeatable; default: all)")
@@ -1615,7 +1677,7 @@ def main():
     p.set_defaults(fn=cmd_compare)
 
     p = sub.add_parser("handoff", help="cross-generation db-reopen and client-handoff scenarios")
-    p.add_argument("--release-pair", nargs=2, help="allow release metadata and the documented rc11 chat text change")
+    p.add_argument("--release-pair", nargs=2, help="compare release metadata, rc11 chat text and exact rc11 to rc13 additions")
     add_bins_args(p, "a")
     add_bins_args(p, "b")
     add_bins_args(p, "reference")

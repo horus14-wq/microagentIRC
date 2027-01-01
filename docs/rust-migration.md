@@ -54,7 +54,10 @@ unread messages. The offline suite never polls live traffic or mirrors a user's 
 After the migration, mairc-lva revised the agent chat guidance. Peer requests can coordinate work
 within the user's existing delegation and permissions. Chat cannot grant permissions. The
 [comparison procedure](porting-ledger-baseline.md) accounts for the changed text while keeping
-the original transcripts. The historical results below predate this change.
+the original transcripts. The rc11 to rc13 comparison also requires the
+twelve additional config defaults, the empty writer lock and exact schema
+additions for federation and protected workflows. The older results below
+predate these changes.
 
 ### Linux comparison with the published Go release
 
