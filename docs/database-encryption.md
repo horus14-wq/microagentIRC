@@ -168,3 +168,25 @@ disposable service credential and recovers the current database with the
 independent recovery credential. It checks that the old service credential
 is refused, then restarts the hub. Each recipient must recover the original PM.
 The test uses its own temporary database and vault credentials.
+
+### Linux low-space and interrupted backup trial
+
+The all-feature Linux x86_64 build at `492d14a` ran on 1 January 2027
+in a private mount and network namespace. The lab used a 32 MiB tmpfs
+and unprivileged processes. It ran each of `enable`, `rotate` and
+`restore` with an unread ordinary PM in a disposable database.
+
+- With 10 MiB free, both `preview` and the write command refused the
+  operation before creating a backup. The previous database stayed active.
+- With space restored, a 64 KiB per-file limit terminated the child
+  during backup with `SIGXFSZ`. Each command left a partial backup folder.
+  No switch marker was published. Status still reported the previous
+  database format and key version.
+- Removing the limit and retrying succeeded. The active key advanced
+  from version 1 to 2 to 3. The pending PM survived rotation and recovery,
+  arrived once, and its test marker was absent from the closed files.
+
+Use only a dedicated small filesystem for a low-space drill. Never fill a
+shared volume. A directory named `database-backup-*` alone gives no
+assurance that a backup completed. The file limit models an interrupted
+write. This trial did not simulate loss of power or physical media failure.
