@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: a619e022770faf3258db8a741b9c683127646fd9
+last_checked_commit: 844c1a98b5bd757b8d367fed7a921105bee30fb3
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -97,6 +97,12 @@ separately with an explicit roster. Take the publisher offline, verify
 the replica and check the first lookup after each reader restart.
 Directory membership grants no DM access. The regular CI checks require
 no public relay or DHT.[^paths][^directory][^ci]
+
+Run [the private v2 harness](../../scripts/federation/test_directory_v2.py)
+with a staged network binary. Verify its independent placement vector,
+partial coverage, repair, expiry and membership changes. Keep v1 small-group
+results separate from v2 readback counts. A test roster size alone does
+not establish the supported capacity.[^directory]
 
 The [two-host trial](../federation/optional-paths.md#two-host-trial-on-31-december-2026)
 recorded 64 accepted DMs and bidirectional directory lookups. The operators

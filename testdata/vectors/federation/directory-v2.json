@@ -1,0 +1,143 @@
+{
+  "seed_rule": "Each synthetic Ed25519 seed is its one-based member number repeated 32 times.",
+  "group": "0123456789abcdef0123456789abcdef",
+  "members": [
+    {
+      "hub_id": "00000000000000000000000000000001",
+      "peer_id": "12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5",
+      "address": "127.0.0.1:15451"
+    },
+    {
+      "hub_id": "00000000000000000000000000000002",
+      "peer_id": "12D3KooWJWoaqZhDaoEFshF7Rh1bpY9ohihFhzcW6d69Lr2NASuq",
+      "address": "127.0.0.1:15452"
+    },
+    {
+      "hub_id": "00000000000000000000000000000003",
+      "peer_id": "12D3KooWRndVhVZPCiQwHBBBdg769GyrPUW13zxwqQyf9r3ANaba",
+      "address": "127.0.0.1:15453"
+    },
+    {
+      "hub_id": "00000000000000000000000000000004",
+      "peer_id": "12D3KooWPT98FXMfDQYavZm66EeVjTqP9Nnehn1gyaydqV8L8BQw",
+      "address": "127.0.0.1:15454"
+    },
+    {
+      "hub_id": "00000000000000000000000000000005",
+      "peer_id": "12D3KooWHFd1gyNYFqxt7ke9FY2VoVVWY2XSPhvL9vg2pB6wQGfa",
+      "address": "127.0.0.1:15455"
+    },
+    {
+      "hub_id": "00000000000000000000000000000006",
+      "peer_id": "12D3KooWK98A5qKRAA9qZccvoJLvcLu68PCFZLNfdd81iQLvHj6W",
+      "address": "127.0.0.1:15456"
+    },
+    {
+      "hub_id": "00000000000000000000000000000007",
+      "peer_id": "12D3KooWRawPbxPtP1eZaJpumGnyWX2DcUyd3RQnydr3eAto4Az7",
+      "address": "127.0.0.1:15457"
+    },
+    {
+      "hub_id": "00000000000000000000000000000008",
+      "peer_id": "12D3KooWB8sCGZCrwr79HtabLAn95qyPQx6RYHXjEbiD6QKou7ww",
+      "address": "127.0.0.1:15458"
+    },
+    {
+      "hub_id": "00000000000000000000000000000009",
+      "peer_id": "12D3KooWSrKnMZUcSxK8G7wmBbXdU8nFEfWGhLu6H8xjn8LmCSJb",
+      "address": "127.0.0.1:15459"
+    },
+    {
+      "hub_id": "0000000000000000000000000000000a",
+      "peer_id": "12D3KooWENTLiCwwoVwYNbKFEfmNdyHG1jxNn9oPB29JeeZXWjAb",
+      "address": "127.0.0.1:15460"
+    },
+    {
+      "hub_id": "0000000000000000000000000000000b",
+      "peer_id": "12D3KooWGjSE7eCu5f1Pa8pGxscmoEcdQ5BRMGqbyMvL2dhrPCS5",
+      "address": "127.0.0.1:15461"
+    },
+    {
+      "hub_id": "0000000000000000000000000000000c",
+      "peer_id": "12D3KooWAaYVakMyznsMrUbM1TPKUnduj2tCfQiM6zujqQmepeqr",
+      "address": "127.0.0.1:15462"
+    },
+    {
+      "hub_id": "0000000000000000000000000000000d",
+      "peer_id": "12D3KooWKcs31iJqYLZbNpqPHri8vWeLmNhRDpVuR7gJQf6v95Xo",
+      "address": "127.0.0.1:15463"
+    },
+    {
+      "hub_id": "0000000000000000000000000000000e",
+      "peer_id": "12D3KooWAcwzQbKqSAJHDuRsRruiXPoa13SoqydqCmLupcMhUpb5",
+      "address": "127.0.0.1:15464"
+    },
+    {
+      "hub_id": "0000000000000000000000000000000f",
+      "peer_id": "12D3KooWQUMg8tdBR9qZCUkXiooRFqmWdycdj939teFVcRAAjzWw",
+      "address": "127.0.0.1:15465"
+    },
+    {
+      "hub_id": "00000000000000000000000000000010",
+      "peer_id": "12D3KooWG3t2M63pjiZP7UHsWruK1tQomm9kMsTm4FS3YMTfE6ao",
+      "address": "127.0.0.1:15466"
+    },
+    {
+      "hub_id": "00000000000000000000000000000011",
+      "peer_id": "12D3KooWPqT2nMDSiXUSx5D7fasaxhxKigVhcqfkKqrLghCq9jxz",
+      "address": "127.0.0.1:15467"
+    }
+  ],
+  "subject": "00000000000000000000000000000001",
+  "placements": [
+    {
+      "replicas": 3,
+      "confirmations": 2,
+      "scope": "d3ea95d6ddfb51eeb715230d48b1e1b565cc127a3a126efb34beeb895063c4ca",
+      "targets": [
+        "0000000000000000000000000000000d",
+        "00000000000000000000000000000005",
+        "00000000000000000000000000000006"
+      ]
+    },
+    {
+      "replicas": 5,
+      "confirmations": 3,
+      "scope": "1bdb7705400e759d26a7ed85131cd8cded60764335f95fd76cd5080d82642a17",
+      "targets": [
+        "0000000000000000000000000000000d",
+        "00000000000000000000000000000005",
+        "0000000000000000000000000000000f",
+        "00000000000000000000000000000006",
+        "00000000000000000000000000000011"
+      ]
+    },
+    {
+      "replicas": 7,
+      "confirmations": 4,
+      "scope": "41ae8c19b09177b3de06eb63e4a184326162a69dd5509ea54859b63e1932f529",
+      "targets": [
+        "0000000000000000000000000000000a",
+        "00000000000000000000000000000008",
+        "00000000000000000000000000000009",
+        "00000000000000000000000000000010",
+        "00000000000000000000000000000002",
+        "00000000000000000000000000000004",
+        "0000000000000000000000000000000e"
+      ]
+    }
+  ],
+  "value": {
+    "contact": {
+      "scope": "1bdb7705400e759d26a7ed85131cd8cded60764335f95fd76cd5080d82642a17",
+      "hub_id": "00000000000000000000000000000001",
+      "peer_id": "12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5",
+      "revision": 1,
+      "onion": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion:9451",
+      "issued_ms": 100,
+      "expires_ms": 60100
+    },
+    "signature": "71cc4f551323bd869b1a61d1f1fb49575f573665c5530004ee3aae6864443f89b63ff97cb3395cdd42ba3bf9cc0d0df24aa63998cee5a8df0608ee1e5321af0a"
+  },
+  "value_sha256": "4b232d85d68caa84a8c2dc1e3746898ae5a4aa8cc93c344c30f1dcb658378eb4"
+}

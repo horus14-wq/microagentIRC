@@ -185,6 +185,11 @@ The following describes the intended deployment. It does not change the existing
 - A separately launched [private Kademlia directory](docs/federation/private-directory.md)
   lets an explicit membership group exchange signed, expiring onion contacts.
   Each operator must still approve pairings and address changes independently.
+- Directory v1 keeps its 2–16 member roster and all-member confirmations.
+  An explicit `directory-v2` trial ranks a bounded subset of an independently
+  approved roster for each contact. A new group ID, fresh consent and an
+  explicit replication policy are required. A failed lookup never expands
+  into a roster-wide search. Capacity trials count independently read copies.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,
 reactions, presence or typing indicators, a web UI, end-to-end or at-rest encryption of messages (transport

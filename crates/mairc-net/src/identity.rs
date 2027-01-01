@@ -7,6 +7,9 @@ use std::path::Path;
 
 use libp2p_identity::Keypair;
 
+#[cfg(unix)]
+pub(crate) use platform::{open_private_profile, read_private_at};
+
 /// Create or load a private Ed25519 identity in an absolute profile directory.
 ///
 /// An existing key is never overwritten, including if it is invalid. Profile
@@ -203,7 +206,8 @@ pub(crate) mod private_file {
         replace(dir, "approval.json", bytes)
     }
 
-    pub(super) fn replace(dir: &File, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    /// Atomically replace a private file after the caller verifies and locks its directory.
+    pub(crate) fn replace(dir: &File, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         let mut stage = Stage::prepare(dir, bytes)?;
         stage.check_private()?;
         renameat(dir, stage.name.as_str(), dir, name).map_err(|_| ERROR)?;
@@ -349,6 +353,20 @@ mod platform {
             return Err(ERROR);
         }
         Ok(bytes)
+    }
+
+    /// Open an initialized Unix profile without following symlinks.
+    pub(crate) fn open_private_profile(path: &Path) -> Result<File, &'static str> {
+        open_profile(path, false)
+    }
+
+    /// Read a bounded private child of an anchored Unix profile.
+    pub(crate) fn read_private_at(
+        dir: &File,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>, &'static str> {
+        read_file(dir, name, limit as u64)
     }
 
     pub(super) fn read_private(

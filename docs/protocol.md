@@ -818,6 +818,16 @@ Both query and replication require authenticated membership. The record
 contains a signed, expiring onion contact. Directory results can never
 authorize a pairing, a move, a DM, a machine or a direct address disclosure.
 
+The `directory` operator command retains v1 and its 16-member cap.
+The separate [v2 trial](federation/private-directory.md#bounded-directory-v2)
+uses a fresh group and a new authenticated request protocol. The sorted
+roster, group and replication policy determine scope. Only the subject
+writes. Readers query the same fixed replica set even during outages.
+Count a transport acknowledgment separately from an independent validation
+of a stored copy. A partial read cannot establish absence. The
+[placement vector](../testdata/vectors/federation/directory-v2.json)
+covers three, five and seven replicas at the boundary above v1.
+
 ## Enrolled machines
 
 ### Enrollment and grants

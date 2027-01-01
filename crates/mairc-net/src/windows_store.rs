@@ -269,6 +269,18 @@ pub(crate) fn open_directory(path: &Path) -> io::Result<File> {
     walk(path, &User::current()?, false)
 }
 
+/// Hold an exclusive private child handle for a service's lifetime.
+pub(crate) fn lock_named(dir: &Path, name: &str) -> io::Result<File> {
+    if [LOCK, STAGING]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+    {
+        return Err(denied());
+    }
+    let user = User::current()?;
+    child(&walk(dir, &user, false)?, name, &user, Open::Lock)?.ok_or_else(denied)
+}
+
 /// Create missing path components with a protected DACL and verify the final directory.
 pub(crate) fn ensure_directory(path: &Path) -> Result<(), &'static str> {
     User::current()

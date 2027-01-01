@@ -82,7 +82,9 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
         [command, profile] if command == "iroh-init" => {
             output(format_args!("{}", iroh_path::init(Path::new(profile))?))
         }
-        [command, profile] if matches!(command.as_str(), "relay" | "directory") => {
+        [command, profile]
+            if matches!(command.as_str(), "relay" | "directory" | "directory-v2") =>
+        {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -90,6 +92,7 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
             let profile = Path::new(profile);
             let result = match command.as_str() {
                 "relay" => runtime.block_on(relay::serve(profile)),
+                "directory-v2" => runtime.block_on(directory::v2::run(profile)),
                 _ => runtime.block_on(directory::run(profile)),
             };
             runtime.shutdown_background();

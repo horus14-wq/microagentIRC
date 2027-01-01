@@ -4,6 +4,7 @@ mod network;
 mod store;
 #[cfg(test)]
 mod tests;
+pub(crate) mod v2;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
