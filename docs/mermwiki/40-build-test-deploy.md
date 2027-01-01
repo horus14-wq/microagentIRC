@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 42a50ddf063c22a87a10e53d97b41ac97db7c314
+last_checked_commit: 5992fac6c7f3305786786f449b9959ae977a389b
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -308,7 +308,9 @@ CI installs `cargo-about` with the `cli` feature to generate dependency notices.
 It normally stages six archives, a Python wheel, an npm package and one checksum file. It tests
 the archives on Linux, macOS and Windows, each on amd64 and arm64. Each archive
 stages sibling executables for the client, daemon and network service.
-The release notes explain that local chat can use `mairc` alone. Federation
+The release notes distinguish the standard Rust archives from the optional
+SQLCipher build and Nostr helper. They explain that local chat can use
+`mairc` alone. Federation
 testers need all three executables from the same archive. Before publication
 the gate verifies every archive member and checksum shard. The Windows arm64
 binary is built on x64 and checked on an arm64 runner. Each native smoke test compares

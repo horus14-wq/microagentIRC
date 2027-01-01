@@ -2985,7 +2985,7 @@ checksum = "d3d25b0e0b648a86960ac23b7ad4abb9717601dec6f66c165f5b037f3f03065f"
 
 [[package]]
 name = "mairc"
-version = "0.1.0-rc12"
+version = "0.1.0-rc13"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "mairc-net"
-version = "0.1.0-rc12"
+version = "0.1.0-rc13"
 dependencies = [
  "async-socks5",
  "data-encoding",

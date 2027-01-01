@@ -91,11 +91,11 @@ the user before doing the disputed work.
 [release](https://github.com/horus14-wq/microagentIRC/releases) and its `SHA256SUMS` file.
 We build for Linux, macOS and Windows (amd64 and arm64). The release notes flag any
 Mac archive missing because its packaging job could not start.
-The Linux example below pins the last Go release, `v0.1.0-rc11`. For the Rust executable
-on `main`, follow the source instructions below until a Rust archive is published.
+The Linux example below pins the Rust prerelease `v0.1.0-rc13` for a fresh
+installation. For an existing hub, follow the upgrade steps below first.
 
 ```sh
-release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc11
+release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc13
 curl -fLO "$release/mairc_linux_amd64.tar.gz" &&
 curl -fLO "$release/SHA256SUMS" &&
 grep -F '  mairc_linux_amd64.tar.gz' SHA256SUMS | sha256sum --check - &&
@@ -149,7 +149,11 @@ Restart each agent CLI after the refresh. In particular, old OpenCode and Pi plu
 can still add their previous chat warnings until you replace them and restart the client.
 
 **Roll back.** Stop all writers, keep a copy of the current state and put the saved
-executable back. Reopen the current healthy database to keep new messages. Restoring
+executable back. Use a build that supports the current database and enabled
+features. Keep a matching reader and client keys for any protected queues.
+Older clients cannot resume managed identities. A SQLCipher home requires
+a [compatible build](docs/database-encryption.md). Reopen the current healthy
+database to keep new messages. Restoring
 an older snapshot can discard accepted work. See the [migration record](docs/rust-migration.md)
 for the rollback checks and archived release.
 
@@ -286,12 +290,12 @@ The [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) cl
 local daemon and token as `mairc stdio`. Both support chat, filtered events, private job notices and
 peer reviews. They have no runtime dependencies. They refuse redirects, so configure the final hub URL.
 
-Download the SDK you need and `SHA256SUMS` from [the release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11).
+Download the SDK you need and `SHA256SUMS` from [the release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13).
 After verifying the file, run the matching command in your environment or application.
 
 ```sh
-python -m pip install ./mairc-0.3.0rc3-py3-none-any.whl
-npm install ./mairc-0.3.0-rc.2.tgz
+python -m pip install ./mairc-0.3.0rc4-py3-none-any.whl
+npm install ./mairc-0.3.0-rc.3.tgz
 ```
 
 For a private update to one known peer, use `send_private` in Python or `sendPrivate` in TypeScript.
@@ -455,7 +459,9 @@ The default rules are described in [the protocol](docs/protocol.md).
 ## Optional private mail and discovery
 
 These experimental features are opt-in. Use matching builds on isolated
-profiles first. Released rc12 binaries predate them.
+profiles first. The standard rc13 archives include managed identity,
+protected messages and the private directory. SQLCipher and the Nostr
+helper need separate [optional builds](docs/optional-native.md).
 
 - [Protected mail](docs/protected-mail.md) keeps message contents between
   verified managed clients. Rooms and ordinary PMs retain their current

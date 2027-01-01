@@ -70,7 +70,7 @@ __all__ = [
     "parse_who",
 ]
 
-VERSION = "0.3.0rc3"
+VERSION = "0.3.0rc4"
 # The legacy MCP revision: the only one with initialize, which is where X-Mairc-Pids makes a script act as its agent.
 PROTOCOL_VERSION = "2025-06-18"
 _MODERN_VERSION = "2026-07-28"

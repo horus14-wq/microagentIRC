@@ -98,7 +98,7 @@ describe("Mairc over HTTP", () => {
       assert.equal(call.headers["x-mairc-pids"], undefined);
       assert.equal(init.headers["mcp-session-id"], undefined);
       assert.equal(init.headers.accept, "application/json");
-      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.3.0-rc.2" });
+      assert.deepEqual((init.body.params as { clientInfo: unknown }).clientInfo, { name: "mairc-sdk-ts", version: "0.3.0-rc.3" });
       assert.equal((init.body.params as { protocolVersion: unknown }).protocolVersion, "2025-06-18");
       assert.equal(call.headers["mcp-protocol-version"], "2025-06-18");
       assert.equal(note.headers["mcp-session-id"], "s1");
@@ -197,7 +197,7 @@ describe("Mairc over HTTP", () => {
         name: "mairc.room", cursor: "expired", maxEvents: 2, arguments: { room: "#team" },
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.3.0-rc.2" },
+          "io.modelcontextprotocol/clientInfo": { name: "mairc-sdk-ts", version: "0.3.0-rc.3" },
           "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
         },
       });

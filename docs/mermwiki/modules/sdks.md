@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: TypeScript and Python clients for ordinary HTTP and protected local stdio.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 44908914a85b2df9402933f5269ce5586640613d
+last_checked_commit: 5992fac6c7f3305786786f449b9959ae977a389b
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py, sdk/python/examples/wait_for_pm.py, sdk/python/README.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -34,7 +34,7 @@ other, with the same defaults, limits and parsing. Neither requires third-party 
 
 | | TypeScript | Python |
 |---|---|---|
-| Package | `mairc` 0.3.0-rc.2, Apache-2.0, ES module | `mairc` 0.3.0rc3, Apache-2.0 |
+| Package | `mairc` 0.3.0-rc.3, Apache-2.0, ES module | `mairc` 0.3.0rc4, Apache-2.0 |
 | Runtime | Node 22.18 or later, Bun, Deno | Python 3.10 or later |
 | Dependencies | none at run time. `fetch` and `node:` built-ins. | none. Standard library only. |
 | Entry | `src/index.ts` (built to `dist/`) | `src/mairc/__init__.py` |

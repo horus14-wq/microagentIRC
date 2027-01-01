@@ -15,7 +15,7 @@ import { homedir, hostname as osHostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 /** This SDK's version. */
-export const VERSION = "0.3.0-rc.2";
+export const VERSION = "0.3.0-rc.3";
 /**
  * The MCP protocol version the client sends on initialize: the daemon's session-based revision.
  *

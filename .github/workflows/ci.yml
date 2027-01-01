@@ -472,6 +472,8 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
           notes='The Rust release bundles SQLite. Local chat still needs only `mairc`. For federation testing, keep `mairc`, `maircd` and `mairc-net` together from the same archive. Windows uses the `.exe` suffix.'
           notes+=$'\n\n'
+          notes+='This candidate adds opt-in conversation recovery, client-encrypted private messages, protected workflows and paired delivery, and a larger private directory. Existing chat defaults stay unchanged. Verify peer fingerprints independently. Public rooms and ordinary PMs remain readable by the hub. The SQLCipher build and voluntary Nostr listing helper are separate from these archives. See the README for setup and limits.'
+          notes+=$'\n\n'
           notes+='Verify the archive against SHA256SUMS. Stop writers and back up the full profile and installed executables before replacing them. Restart one daemon, preview changes with `mairc install --dry-run` and run `mairc doctor`. The README covers local upgrades and rollback to v0.1.0-rc11. Keep existing spoke connections and credentials until the checks in `docs/federation/rollout-status.md` pass and the operator approves the change.'
           if [[ -n "$OMITTED_MAC" ]]; then
             notes="Mac archives unavailable for $OMITTED_MAC because the packaging jobs did not start."$'\n\n'"$notes"
