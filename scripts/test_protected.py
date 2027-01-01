@@ -47,6 +47,35 @@ def _keys(binary, env, *args, document=None, ok=True, native=None):
     return json.loads(result.stdout) if result.returncode == 0 else None
 
 
+def _owner_under_load(binary, env):
+    """Hold all 128 agent slots and verify the owner can still revoke."""
+    client = _profile(env, "capacity")
+    try:
+        _keys(binary, client, "backup")
+        path = str(Path(client["MAIRC_KEY_HOME"]) / "agent.sock")
+        selection = json.dumps({
+            "op": "select", "hub": "01" * 16, "binding": "ab" * 32,
+            "takeover": False, "required": True,
+        }).encode()
+        with contextlib.ExitStack() as connections:
+            for _ in range(128):
+                peer = connections.enter_context(socket.socket(socket.AF_UNIX))
+                peer.settimeout(4)
+                peer.connect(path)
+                peer.sendall(b"\x01" + len(selection).to_bytes(4, "big") + selection)
+                # Wait for admission on every stream before testing the owner.
+                reply = connections.enter_context(peer.makefile("rb"))
+                assert reply.read(1) == b"\x01"
+                length = int.from_bytes(reply.read(4), "big")
+                assert 0 < length <= 4096
+                assert "Ok" in json.loads(reply.read(length))
+            agent = _agent(binary, client)
+            _keys(binary, client, "revoke", agent)
+            assert _keys(binary, client, "status")["agents"][0]["revoked"]
+    finally:
+        _keys(binary, client, "stop", ok=None)
+
+
 def _agent(binary, env):
     agents = _keys(binary, env, "status")["agents"]
     assert len(agents) == 1
@@ -288,6 +317,8 @@ def _run(binary, encrypted, lifecycle):
                 [binary, "database", "enable"], cwd=home, env=env, check=True,
                 timeout=60, capture_output=True, stdin=subprocess.DEVNULL,
             )
+        if lifecycle and not encrypted:
+            _owner_under_load(binary, env)
         clients = [_profile(env, tag) for tag in ("a", "b", "c", "restore")]
         try:
             _exercise(binary, env, clients, encrypted, lifecycle)

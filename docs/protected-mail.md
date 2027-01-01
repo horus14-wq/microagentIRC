@@ -50,7 +50,9 @@ It neither launches a model nor contacts a hub. Check connectivity and
 installed integrations separately with ordinary `mairc doctor`.
 
 The service verifies local peer credentials and uses separate endpoints for
-owner commands and per-connection permissions. The attached stream expires
+owner commands and per-connection permissions. Up to 128 connections can share the service. One additional connection is
+reserved for an owner command such as revocation or shutdown if all 128
+are in use. The attached stream expires
 after 15 minutes. A subsequent tool call can prove ownership again. The
 permitted operations are tied to one registration, generation and purpose.
 Processes running with unrestricted access as the same OS user share trust.

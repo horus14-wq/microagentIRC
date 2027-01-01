@@ -251,6 +251,9 @@ async fn listen(home: &Path, service: Service) -> Result<()> {
     let mut owners = local::Listener::bind(home, true)?;
     let service = Arc::new(Mutex::new(service));
     let calls = Arc::new(Semaphore::new(CONNECTIONS));
+    // Keep revocation and stop available even when every agent slot is
+    // occupied by a long-running client. Owners can still use ordinary slots.
+    let owner_reserve = Arc::new(Semaphore::new(1));
     let (end, mut watch) = watch::channel(false);
     let mut cleanup = tokio::time::interval(Duration::from_secs(60));
     cleanup.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -264,8 +267,15 @@ async fn listen(home: &Path, service: Service) -> Result<()> {
             next=owners.accept()=> (next?,true),
             next=clients.accept()=> (next?,false),
         };
-        let Ok(permit) = calls.clone().try_acquire_owned() else {
-            continue;
+        let permit = match calls.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) if owner => {
+                let Ok(permit) = owner_reserve.clone().try_acquire_owned() else {
+                    continue;
+                };
+                permit
+            }
+            Err(_) => continue,
         };
         let (service, end) = (service.clone(), end.clone());
         tokio::spawn(async move {
