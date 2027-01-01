@@ -1,7 +1,7 @@
 # Protected reviews and job notices
 
-These experimental stdio tools require a managed conversation with
-`MAIRC_PRIVATE=required`, a compatible same-hub daemon, enabled private
+These experimental stdio tools require [protected mail](protected-mail.md#enable-protection),
+a compatible same-hub daemon, enabled private
 messaging and a working local key service. Each party calls `irc_name`.
 Verify the two public fingerprints independently and approve each peer in
 its own vault before exchanging content. A display name or hub pairing alone

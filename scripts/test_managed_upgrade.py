@@ -30,16 +30,30 @@ def _command(binary, env, *args, ok=True, data=""):
     return (result.stdout if ok else result.stderr).strip()
 
 
-def _check_old_hub(candidate, profile):
+def _check_old_hub(reference, candidate, profile):
     init = {"method": "initialize", "id": 1, "jsonrpc": "2.0", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {},
         "clientInfo": {"name": "adoption-fixture", "version": "1"},
     }}
-    result = json.loads(_command(candidate, profile, "stdio", data=json.dumps(init) + "\n"))
-    assert result["error"]["message"] == (
-        "hub lacks conversation v1: upgrade the hub or choose a separate legacy profile"
+    request = json.dumps(init) + "\n"
+    required = dict(profile, MAIRC_PRIVATE="required")
+    # A private connection must not initialize as ordinary mail after a
+    # binary rollback, even if the older client ignores the environment.
+    for option in ("--private=required", "--managed-private=codex"):
+        old = subprocess.run(
+            [reference, "stdio", option], env=required, cwd=required["HOME"],
+            input=request, capture_output=True, text=True, timeout=10,
+        )
+        assert (old.returncode, old.stdout, old.stderr) == (2, "", "usage: mairc stdio\n")
+    assert _command(candidate, profile, "stdio", "--private=required", ok=False, data=request) == (
+        "usage: mairc stdio"
     )
-    assert not Path(profile["MAIRC_KEY_HOME"]).exists()
+    for client, args in ((profile, []), (required, ["--private=required"])):
+        result = json.loads(_command(candidate, client, "stdio", *args, data=request))
+        assert result["error"]["message"] == (
+            "hub lacks conversation v1: upgrade the hub or choose a separate legacy profile"
+        )
+        assert not Path(profile["MAIRC_KEY_HOME"]).exists()
 
 
 def _preview(binary, env, agent, count):
@@ -91,7 +105,7 @@ def _exercise(reference, candidate, root):
         with _shim(reference, friend) as sender:
             assert sender("name", name="Owl") == "you are Owl"
             assert sender("send", to="Finch", text="before migration") == "sent"
-        _check_old_hub(candidate, profile)
+        _check_old_hub(reference, candidate, profile)
 
     with contextlib.ExitStack() as cleanup:
         cleanup.callback(_keys, candidate, profile, "stop", ok=None)

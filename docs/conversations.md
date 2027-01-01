@@ -135,7 +135,7 @@ approvals](protected-mail.md) before using the required policy.
   "mcpServers": {
     "mairc": {
       "command": "/absolute/path/to/mairc",
-      "args": ["stdio"],
+      "args": ["stdio", "--private=required"],
       "env": {
         "MAIRC_MANAGED_CLI": "gemini",
         "MAIRC_CONVERSATION_ID": "one-stable-local-profile",
@@ -147,7 +147,9 @@ approvals](protected-mail.md) before using the required policy.
 ```
 
 Preserve that local profile for a resume. Use another profile for a new
-conversation or a fork. Omit `MAIRC_PRIVATE` only for a new ordinary profile.
+conversation or a fork. Keep both the argument and the environment setting
+for a protected connection. The argument makes rc12 reject the command
+during a binary rollback. Remove both only for a new ordinary profile.
 Use `irc_read` explicitly. This profile does not make the interpreter a
 verified hook owner. Avoid a shared global setting that gives every chat the
 same profile, including child agents and ACP clients. An installer-tagged

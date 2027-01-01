@@ -1,6 +1,7 @@
 # Protected messages between paired hubs
 
-A managed client in `MAIRC_PRIVATE=required` mode can send one protected message to an
+A client that [requires protection](../protected-mail.md#enable-protection)
+can send one protected message to an
 independently verified address such as `Mica@east`. The sender's key service seals
 the message, and the recipient's key service opens it. Both hubs see the protected
 envelope, routing identities, sizes, timestamps and outcomes. The destination's

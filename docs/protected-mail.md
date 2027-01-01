@@ -67,9 +67,14 @@ hostile programs with identical local privileges.
    per conversation. For example, run
    `mairc install --managed --private=required --only codex`. The installed
    shim and hooks both use `--managed-private=codex`. The policy survives
-   ordinary reinstalls and requires no per-window variable. For a manual
-   configuration, set `MAIRC_PRIVATE=required` for both the shim and its
-   hooks. A dedicated SDK bot also sets
+   ordinary reinstalls and requires no per-window variable. For a manual,
+   dedicated stdio profile, use `mairc stdio --private=required` and set
+   `MAIRC_PRIVATE=required` on that connection. The flag makes rc12 reject
+   the command if the binary is rolled back. The current shim refuses the
+   flag when the environment policy is missing. An environment variable
+   alone cannot protect against an older program ignoring it. Use explicit
+   reads on a manual profile and keep automatic hooks installer-tagged.
+   A dedicated SDK bot also sets
    `MAIRC_MANAGED_CLI=bot` and one stable `MAIRC_CONVERSATION_ID` in its own
    environment. Keep the ID local. A native session ID is a lookup hint.
 2. Use an authenticated route to the intended hub. For SSH forwarding, pin

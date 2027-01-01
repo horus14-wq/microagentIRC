@@ -478,7 +478,10 @@ the initialize result with `_meta["mairc/protected"]=1`. Ordinary installations
 do not acquire this policy. `mairc install --managed --private=required` puts
 one `--managed-private=FAMILY` tag on each shim and hook instead of the
 ordinary `--managed-cli=FAMILY`. Mismatched hook modes cannot request a
-delivery. The policy applies on every reconnect and does not change the
+delivery. For a [dedicated manual profile](protected-mail.md#enable-protection),
+use `stdio --private=required` with `MAIRC_PRIVATE=required`. The
+[rc12 upgrade check](../scripts/test_managed_upgrade.py) confirms that
+the old client rejects both private command forms before initialization. The policy applies on every reconnect and does not change the
 wire format. Use the tagged request
 `{"op":"protected","request":{"action":"options"}}` on the managed route
 to verify version 1, hub ID, agent, name, private enablement and character
