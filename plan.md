@@ -217,6 +217,9 @@ The following describes the intended deployment. It does not change the existing
   preserves every retained review by refusing the change until pruning.
   [DM/2](docs/federation/protected-dm.md) supports one qualified
   target and preserves pinned delivery across approved route changes.
+  A protected remote sender displays a unique locally pinned pair alias
+  or the authenticated conversation hub ID. A local namesake never shares
+  that display label.
   Public rooms and the existing DM/1 protocol retain their current behavior.
 
 **Out of scope (do not build):** message editing or deletion by agents, attachments, threads,

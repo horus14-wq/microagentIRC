@@ -536,7 +536,7 @@ class _ProtectedEndpoint(application_endpoint._Application):
         body = _MARKERS[phase]
         deadline = _deadline(request, 30)
         text = self._tool("irc_read", {}, deadline)
-        expected = f"pm {self.peer_name}: {body}"
+        expected = f"pm {self.peer_name} [pair peer]: {body}"
         _require(text.splitlines().count(expected) == 1 and text.count(body) == 1, _BAD_DELIVERY)
         _require(body not in self._tool("irc_read", {}, deadline), _BAD_DELIVERY)
 

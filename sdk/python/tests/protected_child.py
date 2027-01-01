@@ -33,7 +33,11 @@ for seq, line in enumerate(sys.stdin):
             assert args == {"to": "Brook", "text": "hello"}
             text = "sent"
         elif name == "irc_read":
-            text = "pm Brook: welcome"
+            if mode == "paired":
+                text = ("pm Brook [pair west]: hello\npm Brook: hello\n"
+                        "pm Brook [remote 11111111111111111111111111111111]: hello")
+            else:
+                text = "pm Brook: welcome"
         else:
             assert name == "irc_who"
             text = "Brook"

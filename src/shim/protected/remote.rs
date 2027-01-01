@@ -49,11 +49,17 @@ pub(super) async fn send(
     Ok(result)
 }
 
-fn pin<'a>(pins: &'a str, alias: &str) -> Option<(&'a str, &'a str)> {
+struct Pin<'a> {
+    alias: &'a str,
+    pair: &'a str,
+    conversation: &'a str,
+}
+
+fn parse_pins(pins: &str) -> Option<Vec<Pin<'_>>> {
     if pins.len() > 32 * 91 {
         return None;
     }
-    let mut found = None;
+    let mut entries = Vec::new();
     let mut aliases = std::collections::HashSet::new();
     for entry in pins.split(',') {
         let (label, ids) = entry.split_once('=')?;
@@ -66,11 +72,32 @@ fn pin<'a>(pins: &'a str, alias: &str) -> Option<(&'a str, &'a str)> {
         {
             return None;
         }
-        if label.eq_ignore_ascii_case(alias) {
-            found = Some((pair, conversation));
+        entries.push(Pin {
+            alias: label,
+            pair,
+            conversation,
+        });
+    }
+    Some(entries)
+}
+
+fn pin<'a>(pins: &'a str, alias: &str) -> Option<(&'a str, &'a str)> {
+    let entry = parse_pins(pins)?
+        .into_iter()
+        .find(|p| p.alias.eq_ignore_ascii_case(alias))?;
+    Some((entry.pair, entry.conversation))
+}
+
+/// Attribute an opened envelope using only its verified namespace and local pins.
+/// A missing or ambiguous return route must never look like a local sender.
+pub(super) fn sender_label(sender: &str, source: &str, pins: Option<&str>) -> String {
+    if let Some(entries) = pins.and_then(parse_pins) {
+        let mut matches = entries.iter().filter(|p| p.conversation == source);
+        if let (Some(entry), None) = (matches.next(), matches.next()) {
+            return format!("{sender} [pair {}]", entry.alias);
         }
     }
-    found
+    format!("{sender} [remote {source}]")
 }
 
 /// Run the protected stdio adapter over the enrolled Tor machine link.
@@ -248,7 +275,26 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::pin;
+    use super::{pin, sender_label};
+
+    #[test]
+    fn a_remote_sender_never_renders_as_a_bare_local_name() {
+        let mail: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/vectors/private-v1.json"))
+                .unwrap();
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../testdata/vectors/federation/protected-read-v2.json"
+        ))
+        .unwrap();
+        let source = mail["envelope"]["header"]["source_hub"].as_str().unwrap();
+        let sender = mail["sender"]["binding"]["name"].as_str().unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let label = sender_label(sender, source, case["pins"].as_str());
+            assert_eq!(label, case["sender"].as_str().unwrap());
+            assert!(!crate::names::valid(&label));
+            assert!(!label.contains('@'));
+        }
+    }
 
     #[test]
     fn qualified_send_requires_one_unambiguous_local_pair_pin() {

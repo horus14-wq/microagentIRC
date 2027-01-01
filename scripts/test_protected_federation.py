@@ -296,7 +296,9 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
     relay = None
     service_a = service_b = None
     try:
-        async with proxy_server:
+        # Stop accepting first. Waiting for the proxy before stopping the spoke
+        # would keep its live connection open on an early assertion failure.
+        with closing(proxy_server):
             a.peer, b.peer = await asyncio.gather(_pin(net, a), _pin(net, b))
             proxy.targets.update({_host("a"): a.listen, _host("b"): b.listen})
             await asyncio.gather(a.start(), b.start())
@@ -319,8 +321,10 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
             peer = await _enroll(net, b, spoke)
             bob = await _client(spoke.world, "Bob", b_credentials)
             spoke.clients.append(bob)
-            carol = await _client(b.world, "Carol", c_credentials)
-            b.clients.append(carol)
+            # Pin two different agents called Alice, one on each hub. A remote
+            # sender must never render as a bare name that routes to local Alice.
+            neighbor = await _client(b.world, "Alice", c_credentials)
+            b.clients.append(neighbor)
             local = (await a.admin("protected_conversation"))["conversation"]
             assert local is None  # Initialization alone must not select a client identity.
             remote = (await b.admin("protected_conversation"))["conversation"]
@@ -329,9 +333,9 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
             local = (await a.admin("protected_conversation"))["conversation"]
             alice_info = (http, a_credentials, _names(a, "Alice"), "Alice")
             bob_info = (spoke.world, b_credentials, _names(b, "Bob"), "Bob")
-            carol_info = (b.world, c_credentials, _names(b, "Carol"), "Carol")
+            neighbor_info = (b.world, c_credentials, _names(b, "Alice"), "Alice")
             for origin, target in ((alice_info, bob_info), (bob_info, alice_info),
-                                   (carol_info, bob_info), (bob_info, carol_info)):
+                                   (neighbor_info, bob_info), (bob_info, neighbor_info)):
                 await _trust(mairc, origin, target)
 
             assert not await _send(alice, "Bob@east", MARKER), "disabled pair accepted"
@@ -389,7 +393,7 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
                 assert after == digest and attempts >= 2 and envelope is None
                 assert _rows(b, "SELECT count(*) FROM protected_mail_v1 WHERE id=?", (message_id,)) == [(1,)]
             lines = await asyncio.to_thread(bob.ok, "irc_read")
-            assert lines.count(MARKER) == 1
+            assert lines == f"pm Alice [remote {local}]: {MARKER}", "remote attribution missing"
             assert MARKER not in await asyncio.to_thread(bob.ok, "irc_read")
             if not convert:
                 assert _rows(b, "SELECT state,envelope FROM protected_mail_v1 WHERE id=?", (message_id,)) == [
@@ -399,16 +403,18 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
 
             # Send a same-hub envelope to the renamed recipient over the enrolled spoke.
             if mode != "tor":
-                carol = await _client(b.world, "Carol", c_credentials)
-                b.clients.append(carol)
+                neighbor = await _client(b.world, "Alice", c_credentials)
+                b.clients.append(neighbor)
             bob_info = (spoke.world, b_credentials, bob_info[2], "Quartz")
-            await _trust(mairc, carol_info, bob_info)
-            local_send = await _send(carol, "Quartz", "same-hub protected over enrolled spoke")
+            await _trust(mairc, neighbor_info, bob_info)
+            local_send = await _send(neighbor, "Quartz", MARKER)
             assert local_send["outcome"] == "sent"
             lines = await asyncio.to_thread(bob.ok, "irc_read")
-            assert "same-hub protected over enrolled spoke" in lines
+            assert lines == f"pm Alice: {MARKER}", "unexpected local attribution"
+            assert MARKER not in await asyncio.to_thread(bob.ok, "irc_read")
+            await _no_plaintext(a, b)
             await b.admin("revoke_machine", peer=peer)
-            assert not await _send(bob, "Carol", "revoked-machine refusal")
+            assert not await _send(bob, "Alice", "revoked-machine refusal")
 
             await _ordinary_pair(a, b, legacy_a, legacy_b)
             if convert:
@@ -426,6 +432,7 @@ async def scenario(root, mairc, maircd, net, mode, dm1_net=None, *, convert=Fals
             await command(mairc, ["keys", "stop"], _env(world, credentials), world.work)
         for world in (a.world, b.world, spoke.world, http):
             shutil.rmtree(world.dir, ignore_errors=True)
+        await asyncio.wait_for(proxy_server.wait_closed(), 5)
 
 
 def main():

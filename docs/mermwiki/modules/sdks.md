@@ -4,7 +4,7 @@ title: SDKs (sdk/typescript and sdk/python)
 description: TypeScript and Python clients for ordinary HTTP and protected local stdio.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 44908914a85b2df9402933f5269ce5586640613d
 last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py, sdk/python/examples/wait_for_pm.py, sdk/python/README.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -47,7 +47,10 @@ other, with the same defaults, limits and parsing. Neither requires third-party 
 Use Python `ProtectedClient(binary)` or TypeScript `await ProtectedClient.open(binary)`
 with an absolute binary path, `MAIRC_PRIVATE=required` and a dedicated bot profile.
 The child runs locally and must return `_meta["mairc/protected"]=1` during
-initialization. The HTTP clients reject managed profile settings.[^ts][^py]
+initialization. The HTTP clients reject managed profile settings. For protected
+paired mail, both parsers keep the entire remote label in `sender`. Local
+send methods reject the label so a namesake cannot receive a mistaken
+reply.[^ts][^py][^mail]
 
 For [delegation](../flows/code-mode-acting.md), pass `delegate=True` in Python
 or `{ delegate: true }` in TypeScript. The child then runs `mairc delegate`

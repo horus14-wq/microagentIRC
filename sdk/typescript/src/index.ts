@@ -50,6 +50,8 @@ function isAgentName(to: unknown): boolean {
 // A room other than #all is named after the kind, `room #team bob: hi`; a name holds no "#". A name holds no "@"
 // either, so a sender followed by "@" names its machine: `pm owl@spoke1: hi`.
 const LINE = /^(pm|room|topic)(?: #([A-Za-z][A-Za-z0-9_-]*))? ([^:\s@#]+)(?:@([a-z0-9.-]+))?: (.*)$/s;
+// Never turn a verified remote sender label into a local reply address.
+const PAIRED_PM = /^pm ([A-Za-z][A-Za-z0-9_-]{1,23} \[(?:pair [A-Za-z][A-Za-z0-9_-]{1,23}|remote [a-f0-9]{32})\]): (.*)$/s;
 // The topic line heading an irc_who result. Its sender must look like a name, so an agent named "topic" with a
 // status, `topic (x: y, 3m)`, is not taken for it.
 const WHO_TOPIC = /^topic(?: #([A-Za-z][A-Za-z0-9_-]*))? ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$/s;
@@ -694,7 +696,7 @@ export interface Message {
   kind: "pm" | "room" | "topic" | "notice";
   /** For a notice, the delivery it is about ("pm" or "room"); undefined for a message or an unrecognised line. */
   about?: "pm" | "room";
-  /** The sender's name, in the case it was given (names are unique ignoring case); "" for a notice. */
+  /** The sender's name, the full display label for protected paired mail, or "" for a notice. */
   sender: string;
   /**
    * The sender's machine when it is not the reader's, such as "spoke1"; undefined for a line from the reader's own
@@ -970,6 +972,8 @@ export function parseLines(text: string): Message[] {
       const msg = withMachine({ kind: m[1] as "pm" | "room" | "topic", sender: m[3], text: m[5], line }, m[4]);
       return withRoom(msg, m[1], m[2]);
     }
+    const paired = PAIRED_PM.exec(line);
+    if (paired) return { kind: "pm", sender: paired[1], text: paired[2], line };
     const n = NOTICE.exec(line);
     if (n) return withRoom({ kind: "notice", about: n[1] as "pm" | "room", sender: "", text: n[3], line }, n[1], n[2]);
     return { kind: "notice", sender: "", text: line, line };

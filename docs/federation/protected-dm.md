@@ -55,6 +55,22 @@ acknowledges it separately after the client renders and flushes the output.
    `irc_dm_status` in the originating managed conversation. The recipient uses
    `irc_read` in its own protected session.
 
+### Read and reply
+
+The receiving client takes the sender name from its verified peer card.
+It compares the authenticated source namespace with its own local pins.
+
+| Protected line | Interpretation |
+| --- | --- |
+| `pm Alice: hello` | Local Alice |
+| `pm Alice [pair west]: hello` | Remote Alice whose namespace matches one locally configured alias. Use `Alice@west` only if the return route and peer are approved. |
+| `pm Alice [remote 11111111111111111111111111111111]: hello` | Remote Alice without a unique local alias. The value is the public conversation hub ID. Verify and configure the correct route before replying. |
+
+Never drop a remote label to reply locally. The sender's operator may
+use a different alias. Missing, malformed or ambiguous client pins leave
+the full public ID visible. The client never takes a display alias from
+the forwarding hub or the message text. This changes no envelope bytes.
+
 Missing pins, malformed qualified addresses, batches containing a qualified
 recipient and structured workflows addressed across a pair fail closed. A
 name-restricted bearer also fails closed on protected federation because the
@@ -153,6 +169,9 @@ disposable client, hub, network and credential profiles, binds loopback
 listeners and uses a SOCKS stand-in for Tor. It checks exact stored bytes,
 receipt loss and restart, recipient rename, machine revocation, same-hub
 protected delivery to an enrolled spoke, ciphertext removal and ordinary DM/1.
+It also verifies that identically named local and remote agents sending
+the same body produce distinguishable lines. The two-host check verifies
+the receiving operator's pinned alias.
 
 ```sh
 python3 scripts/test_protected_federation.py \

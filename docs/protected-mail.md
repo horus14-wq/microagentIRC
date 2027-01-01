@@ -209,6 +209,10 @@ adapter. It checks the local protection capability before sending private
 arguments. Direct legacy HTTP and shared runtimes without a trusted
 conversation route cannot provide this service.
 
+Both SDKs preserve a [paired sender's label](federation/protected-dm.md#read-and-reply)
+as a single display string. Local send methods reject it. Removing the
+label can send a reply to a different person on the local hub.
+
 The default grants no child access. An explicit profile can set
 `MAIRC_DELEGATE=read`, `send` or `read,send` on its launching process.
 A matching descendant can then request a delegate through the SDK or

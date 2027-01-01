@@ -48,6 +48,21 @@ class ProtectedTest(unittest.TestCase):
             spawn.assert_not_called()
 
     @unittest.skipIf(os.name == "nt", "POSIX fixture executable")
+    def test_remote_display_labels_are_not_local_addresses(self):
+        """Keep a local namesake distinct when a protected sender is remote."""
+        with patch.dict(os.environ, MAIRC_CONVERSATION_ID="paired"), ProtectedClient(self.binary) as client:
+            paired, local, remote = client.read()
+            self.assertEqual([paired.sender, local.sender, remote.sender], [
+                "Brook [pair west]", "Brook", "Brook [remote 11111111111111111111111111111111]",
+            ])
+            for item in (paired, remote):
+                self.assertEqual((item.kind, item.text, item.machine), ("pm", "hello", None))
+                assert item.sender is not None
+                with self.assertRaises(ValueError):
+                    client.send_private("hello", to=item.sender)
+            client.send_private("hello", to="Brook")
+
+    @unittest.skipIf(os.name == "nt", "POSIX fixture executable")
     def test_protected_calls(self):
         for delegate in (True, False):
             with ProtectedClient(self.binary, delegate=delegate) as client:

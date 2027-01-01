@@ -4,7 +4,7 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 44908914a85b2df9402933f5269ce5586640613d
 last_checked_scope: src, assets/install, sdk/typescript, docs/protocol.md, docs/compat.md, docs/conversations.md, docs/protected-workflows.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
@@ -206,7 +206,8 @@ Check `_meta["mairc/protected"]=1` on initialization before passing private argu
 The managed shim adds `irc_protected_review` and `irc_protected_notice` for
 [same-hub workflows](../protected-workflows.md). Their commands travel on the
 conversation route. Private arguments must never fall back to ordinary review,
-notice or chat endpoints.[^protocol][^work]
+notice or chat endpoints. A protected read includes the receiving client's
+pair alias or the full source conversation hub ID for remote senders.[^protocol][^work]
 
 ## The four default tools
 

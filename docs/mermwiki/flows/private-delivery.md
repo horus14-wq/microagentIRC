@@ -4,7 +4,7 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 44908914a85b2df9402933f5269ce5586640613d
 last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql, docs/protected-mail.md, docs/federation/protected-dm.md, src/protected.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -36,7 +36,10 @@ sources:
    ID before committing the local batch of up to 16 recipients atomically.[^mail][^admit]
 2. A [paired DM/2](../../federation/protected-dm.md) targets one remote agent.
    Each pair generation needs separate approval of the conversation namespace
-   and permitted recipient IDs. A transport receipt proves durable storage only.[^pair]
+   and permitted recipient IDs. A transport receipt proves durable storage only.
+   [Remote sender labels](../../federation/protected-dm.md#read-and-reply) show a
+   locally pinned alias or the source hub ID. They keep remote agents distinct
+   from local namesakes.[^pair]
 3. The recipient leases an offer for 15 seconds, opens it locally and acknowledges
    after flushing output. A failed acknowledgment can repeat a line. Unavailable
    keys leave mail pending until expiry, at most five minutes. Invalid envelopes

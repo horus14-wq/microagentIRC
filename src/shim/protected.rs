@@ -7,7 +7,7 @@ use crate::{
     core,
     keys::{
         Credential, Fault, Structured,
-        wire::{Envelope, Purpose},
+        wire::{Envelope, Header, Purpose},
     },
     protected::Target,
     tools,
@@ -91,8 +91,8 @@ impl Delivery {
     }
 }
 
-fn render(purpose: Purpose, sender: &str, text: String, limit: u64) -> Result<String> {
-    let body = match purpose {
+fn render(header: &Header, sender: &str, text: String, limit: u64) -> Result<String> {
+    let body = match header.purpose {
         Purpose::Private => text,
         Purpose::Structured => {
             let value: Structured = serde_json::from_str(&text).map_err(|_| INVALID)?;
@@ -103,7 +103,12 @@ fn render(purpose: Purpose, sender: &str, text: String, limit: u64) -> Result<St
     if body.chars().count() as u64 > limit {
         return Err(INVALID);
     }
-    Ok(format!("pm {sender}: {body}"))
+    if header.source_hub == header.destination_hub {
+        return Ok(format!("pm {sender}: {body}"));
+    }
+    let pins = std::env::var("MAIRC_PROTECTED_PAIRS").ok();
+    let label = remote::sender_label(sender, &header.source_hub, pins.as_deref());
+    Ok(format!("pm {label}: {body}"))
 }
 
 // Only locally opened envelopes may produce a normal PM line. In particular a
@@ -164,7 +169,7 @@ pub(crate) async fn receive(
         .await
         .map_err(|_| UNAVAILABLE)?;
     let action = match opened {
-        Ok((sender, text)) => match render(offer.envelope.header.purpose, &sender, text, limit) {
+        Ok((sender, text)) => match render(&offer.envelope.header, &sender, text, limit) {
             Ok(line) => {
                 lines.insert(0, line);
                 if room_receipt.is_some()

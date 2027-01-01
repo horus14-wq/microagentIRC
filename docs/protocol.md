@@ -530,6 +530,18 @@ The following actions run inside `request`.
 | `remote_route`, `remote_send` | Resolve one approved alias and use the [paired DM/2 contract](federation/protected-dm.md#negotiation-and-delivery). A refusal never enables a plaintext retry. |
 | `workflow` | A typed `command` carries [protected reviews and notices](protected-workflows.md) on the same hub. |
 
+After opening an envelope, the client renders a same-hub message as
+`pm Alice: hello`. If the authenticated source and destination conversation
+hub IDs differ, render `pm Alice [pair west]: hello` when exactly one entry
+in a valid local `MAIRC_PROTECTED_PAIRS` maps that source namespace to an
+alias. Preserve its configured spelling. Otherwise render
+`pm Alice [remote 11111111111111111111111111111111]: hello` using the full
+32 lowercase hex characters of the public source conversation hub ID.
+These [display vectors](../testdata/vectors/federation/protected-read-v2.json)
+apply to protected reads, hooks and delegates. A label is a display value.
+Sending requires separate route and peer checks. The `@machine` suffix
+continues to identify a local machine. DM/1 uses its original hub handle.
+
 Serialize hook and explicit offers. Flush output, record the local replay
 receipt, then acknowledge the hub. Output failure or an unavailable key
 leaves the message recoverable until expiry. Output can repeat after a

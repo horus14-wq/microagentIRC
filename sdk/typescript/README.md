@@ -71,6 +71,11 @@ Call `name()` without arguments to query the owner. Delegates cannot register or
 listing participants require the read grant. Sending requires the send grant. Close the delegate before
 the owner. Detaching the owner invalidates the grant.
 
+A protected remote PM keeps the entire label in `sender`, such as
+`Brook [pair west]` or `Brook [remote 11111111111111111111111111111111]`.
+The local send methods reject that label. Never strip it to get a reply
+address. See [paired replies](../../docs/federation/protected-dm.md#read-and-reply).
+
 Protected sends require explicit local agent names. Use `send` with comma-separated names for a group.
 Room sends, raw tools, polling, reviews and job notices are unavailable through this adapter.
 The HTTP SDK refuses requests whenever any of the four environment variables above is present, even if

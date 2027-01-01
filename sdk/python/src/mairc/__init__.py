@@ -98,6 +98,11 @@ _ROOM = r"(?: #([A-Za-z][A-Za-z0-9_-]*))?"
 _ALL = "all"
 # A name holds no '@', so a sender followed by '@' names its machine: "pm owl@spoke1: hi".
 _LINE = re.compile(r"^(pm|room|topic)" + _ROOM + r" ([^:\s@#]+)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
+# Keep the entire remote label. Returning just the name could route a reply to a local namesake.
+_PAIRED_PM = re.compile(
+    r"^pm ([A-Za-z][A-Za-z0-9_-]{1,23} \[(?:pair [A-Za-z][A-Za-z0-9_-]{1,23}|remote [a-f0-9]{32})\]): (.*)$",
+    re.DOTALL,
+)
 # The topic line heading an irc_who result. Its setter must look like a name, so an agent named "topic" with a
 # status, "topic (x: y, 3m)", is not taken for it.
 _WHO_TOPIC = re.compile(r"^topic" + _ROOM + r" ([A-Za-z][A-Za-z0-9_-]*)(?:@([a-z0-9.-]+))?: (.*)$", re.DOTALL)
@@ -289,6 +294,8 @@ class Message:
 
     ``machine`` is the sender's machine when it is not the reader's, as in ``pm owl@spoke1: hi``; None for a line
     from the reader's own machine, from a sender whose seat names none, and for a notice.
+    A protected paired PM keeps its full display label in ``sender``, such as ``Bob [pair west]``.
+    This label cannot be used as a local destination.
 
     ``room`` is the room of a room line, a topic or a room notice, without its '#' and in lower case: ``"team"``
     for ``room #team bob: hi``, ``"all"`` for ``room bob: hi``; None for a private message and a pm notice.
@@ -481,6 +488,10 @@ def parse_lines(text: str) -> list[Message]:
         if m:
             kind = m.group(1)
             out.append(Message(kind, m.group(3), m.group(5), line, machine=m.group(4), room=_room(kind, m.group(2))))
+            continue
+        paired = _PAIRED_PM.match(line)
+        if paired:
+            out.append(Message("pm", paired[1], paired[2], line))
             continue
         m = _NOTICE.match(line)
         if m:

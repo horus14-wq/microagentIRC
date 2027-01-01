@@ -52,6 +52,24 @@ test("requires an absolute executable and explicit protected bot profile", async
 });
 
 const posix = { skip: process.platform === "win32" };
+test("paired sender labels cannot address the local namesake", posix, async () => {
+  process.env.MAIRC_CONVERSATION_ID = "paired";
+  const client = await ProtectedClient.open(binary);
+  try {
+    const [paired, local, remote] = await client.read();
+    assert.deepEqual([paired.sender, local.sender, remote.sender], [
+      "Brook [pair west]", "Brook", "Brook [remote 11111111111111111111111111111111]",
+    ]);
+    for (const msg of [paired, remote]) {
+      assert.deepEqual([msg.kind, msg.text, msg.machine], ["pm", "hello", undefined]);
+      await assert.rejects(client.sendPrivate({ text: "hello", to: msg.sender }), TypeError);
+    }
+    await client.sendPrivate({ text: "hello", to: local.sender });
+  } finally {
+    await client.close();
+  }
+});
+
 test("protected calls stay on one child and delegates cannot rename", posix, async () => {
   for (const delegate of [true, false]) {
     const client = await ProtectedClient.open(binary, { delegate });

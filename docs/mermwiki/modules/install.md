@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 8c65b48e7a353737093ede93070f15c9f0df1b47
+last_checked_commit: 44908914a85b2df9402933f5269ce5586640613d
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -41,7 +41,9 @@ its shim and hooks with the client family. Add `--private=required` to give
 both commands the same protected tag. Reinstalling keeps the strongest
 mode already present in the owned entries. Tagged commands ignore explicit profile
 overrides. Check the [client matrix](../../compat.md#managed-conversation-mode)
-before relying on automatic selection. The preview warns when an integration
+before relying on automatic selection. The embedded [skill](../../../skills/mairc/SKILL.md)
+explains pending ownership, peer verification and how to avoid replying to a
+local namesake.[^skills-go] The preview warns when an integration
 needs a dedicated profile or a native executable. On Linux, the Antigravity
 launcher that starts `agy-real` leaves tagged connections pending. A Gemini
 launcher using Bun or Node needs a [separate profile](../../conversations.md#gemini-dedicated-stdio-profiles)
