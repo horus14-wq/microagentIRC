@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: e65abf706d5cc1a7af47a9499b9049a00bd800d6
+last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -115,6 +115,11 @@ feature and executable. Its local tests use disposable TLS relays and
 a private SOCKS endpoint. Keep its credential outside the chat home.
 Check all providers with [the notices collector](../../scripts/collect_notices.py)
 before distributing any executable.[^cargo][^ci]
+
+The [protected two-host trial](../federation/protected-pair-trial.md#linux-trials-on-1-january-2027)
+checks a lost receipt after a durable commit. Keep both the route and
+settlement path in the results. The case with DCUtR enabled still needs
+separate transport evidence for a specific upgrade.[^paths]
 
 The [two-host trial](../federation/optional-paths.md#two-host-trial-on-31-december-2026)
 recorded 64 accepted DMs and bidirectional directory lookups. The operators

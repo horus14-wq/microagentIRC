@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: e8a8c78a6685a1608641d193781a935e459c282a
+last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -51,7 +51,9 @@ The [protected process test](../../../scripts/test_protected.py) keeps
 128 client connections open and checks that the operator can still revoke
 an identity. The paired harness verifies a DM/1 receipt with the approved
 local recipients after a DM/2 retry. A successful enqueue alone does not
-prove acceptance.[^pair]
+prove acceptance. The [mixed-version trial](../../federation/protected-dm.md#isolated-checks)
+starts the receiver with an rc12 network child. A rejected DM/2 must leave
+the same pair available for ordinary traffic.[^pair]
 
 The [native matrix](../../optional-native.md) checks database conversion
 and recovery on disposable profiles. Its discovery trial verifies a signed

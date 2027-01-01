@@ -4,7 +4,7 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: e8a8c78a6685a1608641d193781a935e459c282a
+last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
 last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -35,6 +35,8 @@ A hub-scoped 128-bit agent ID survives terminal changes and renames. A native ID
 selects a local credential. The hub checks fresh proof before granting access.
 Automatic selection checks the dedicated CLI process, start time and account.
 An ambiguous child or shared process cannot select an independent mailbox.
+The [CLI trial](../../native-conversation-checks.md#real-linux-cli-fixture)
+uses two native sessions, an independent fork and an isolated model endpoint.
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
 
 The [client vault](../../protected-mail.md) separates proof keys from versioned

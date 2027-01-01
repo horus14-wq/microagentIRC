@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
+last_checked_commit: ddc2ce55f571d0f9ac4f010acd777b4ecdb94d25
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -43,7 +43,10 @@ mode already present in the owned entries. Tagged commands ignore explicit profi
 overrides. Check the [client matrix](../../compat.md#managed-conversation-mode)
 before relying on automatic selection. The preview warns when an integration
 needs a dedicated profile or a native executable. A shared runtime without
-a conversation route stays pending.[^conv][^install]
+a conversation route stays pending. A managed Grok install adds a
+selection-only start hook. Ordinary Grok installations retain their
+post-tool hook. [Dedicated Devin profiles](../../conversations.md#devin-dedicated-stdio-profiles)
+use separate configuration for each conversation.[^conv][^install]
 
 ## Responsibility
 
