@@ -50,9 +50,10 @@ It neither launches a model nor contacts a hub. Check connectivity and
 installed integrations separately with ordinary `mairc doctor`.
 
 The service verifies local peer credentials and uses separate endpoints for
-owner commands and per-connection permissions. Up to 128 connections can share the service. One additional connection is
-reserved for an owner command such as revocation or shutdown if all 128
-are in use. The attached stream expires
+owner commands and per-connection permissions. Up to 128 connections can
+share the service. One additional connection is reserved for an owner
+command such as revocation or shutdown if all 128 are in use. Concurrent
+first-use commands share the same vault. The attached stream expires
 after 15 minutes. A subsequent tool call can prove ownership again. The
 permitted operations are tied to one registration, generation and purpose.
 Processes running with unrestricted access as the same OS user share trust.
@@ -132,6 +133,12 @@ key service leaves the offer recoverable until expiry. A malformed, unrelated
 or unverifiable envelope is quarantined with a fixed notice. It takes no
 further place in the delivery queue. Its ciphertext expires on the original
 schedule. After resolving a pin issue, ask the sender to send again.
+
+The [delivery check](../scripts/test_protected.py) closes the output pipe
+of an attached reader and checks for a live lease over the original envelope.
+It stops the disposable hub, advances that lease deadline in the test database
+and verifies that the next reader can recover the message. On a running hub,
+leave the database alone and repeat the read after the lease expires.
 
 - To move an active conversation, close the previous owner first. If it
   remains attached, run `mairc keys takeover LOCAL_AGENT` on the approved

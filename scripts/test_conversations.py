@@ -43,6 +43,13 @@ def _daemon(binary, env):
 
 @contextlib.contextmanager
 def _shim(binary, env):
+    with _shim_streams(binary, env) as (call, _):
+        yield call
+
+
+@contextlib.contextmanager
+def _shim_streams(binary, env):
+    """Expose the initialized process for tests that interrupt a stdio stream."""
     with subprocess.Popen(
         [binary, "stdio", *env.get("MAIRC_FIXTURE_STDIO_FLAG", "").split()],
         env=env, cwd=env["HOME"], text=True,
@@ -69,7 +76,7 @@ def _shim(binary, env):
                 "protocolVersion": "2025-06-18", "capabilities": {},
                 "clientInfo": {"name": "fixture", "version": "1"},
             }) == "2025-06-18"
-            yield call
+            yield call, process
         finally:
             process.stdin.close()
             if process.wait(timeout=10) != 0:

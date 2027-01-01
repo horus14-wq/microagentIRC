@@ -1,6 +1,7 @@
 """Exercise a staged Linux client, private key daemons and an isolated hub end to end."""
 
 import argparse
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -10,12 +11,14 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 if __package__:
-    from .test_conversations import _daemon, _owner, _shim
+    from .test_conversations import _daemon, _owner, _shim, _shim_streams
 else:
-    from test_conversations import _daemon, _owner, _shim
+    from test_conversations import _daemon, _owner, _shim, _shim_streams
 
 
 def _credential(directory, name):
@@ -47,11 +50,26 @@ def _keys(binary, env, *args, document=None, ok=True, native=None):
     return json.loads(result.stdout) if result.returncode == 0 else None
 
 
+def _race_start(binary, client):
+    """Two simultaneous first-use commands must converge on one working vault."""
+    start = threading.Barrier(2, timeout=10)
+
+    def backup():
+        start.wait()
+        _keys(binary, client, "backup")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        both = [pool.submit(backup) for _ in range(2)]
+        for result in both:
+            result.result(timeout=15)
+    assert _keys(binary, client, "status")["agents"] == []
+
+
 def _owner_under_load(binary, env):
     """Hold all 128 agent slots and verify the owner can still revoke."""
     client = _profile(env, "capacity")
     try:
-        _keys(binary, client, "backup")
+        _race_start(binary, client)
         path = str(Path(client["MAIRC_KEY_HOME"]) / "agent.sock")
         selection = json.dumps({
             "op": "select", "hub": "01" * 16, "binding": "ab" * 32,
@@ -104,6 +122,42 @@ def _stored(home):
             "select envelope from protected_mail_v1 where state='pending' order by seq"
         )
         return [json.loads(blob) for (blob,) in rows]
+
+
+def _interrupt_read(binary, env, client):
+    """Break output after attachment and retain the encrypted offer for retry."""
+    home = Path(env["MAIRC_HOME"])
+    agent = _agent(binary, client)
+    before = _stored(home)
+    with _daemon(binary, env), _shim_streams(binary, client) as (call, process):
+        assert call("name") == "you are Brook"
+        process.stdout.close()
+        request = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                   "params": {"name": "irc_read", "arguments": {}}}
+        process.stdin.write(json.dumps(request) + "\n")
+        process.stdin.flush()
+        # Closing stdin before the offer could cancel the read before the
+        # broken pipe is exercised. Observe the actual lease instead.
+        with contextlib.closing(sqlite3.connect(home / "mairc.db")) as db:
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                if db.execute(
+                    "SELECT 1 FROM protected_mail_v1 WHERE recipient=? AND lease IS NOT NULL",
+                    (agent,),
+                ).fetchone():
+                    break
+                os.sched_yield()
+            else:
+                raise AssertionError("failed stdio read never acquired an offer")
+    assert _stored(home) == before
+    # Advance only the disposable lease deadline with the daemon stopped.
+    # Keep the original envelope, holder, digest, pending state and expiry.
+    with contextlib.closing(sqlite3.connect(home / "mairc.db")) as db, db:
+        expired = db.execute(
+            "UPDATE protected_mail_v1 SET lease_ms=1 "
+            "WHERE recipient=? AND state='pending' AND lease IS NOT NULL", (agent,),
+        )
+        assert expired.rowcount == 1
 
 
 def _transfer(binary, env, old, other, marker):
@@ -225,6 +279,8 @@ def _exercise(binary, env, clients, encrypted, lifecycle):
         _scan(root, marker)
     # The two recipients return in different terminal seats after a hub restart.
     bob["MAIRC_SEAT"], carol["MAIRC_SEAT"] = "new-one", "new-two"
+    if not encrypted:
+        _interrupt_read(binary, env, bob)
     if lifecycle:
         _policy(binary, env, alice)
     with _daemon(binary, env), _shim(binary, alice) as a, _shim(binary, bob) as b:
