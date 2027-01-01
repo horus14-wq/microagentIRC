@@ -1,13 +1,15 @@
 ---
 type: Module
 title: Stdio shim
-description: mairc stdio - a stateless stdio MCP server per agent that forwards every line to the daemon over HTTP, starts the daemon when it is down and survives daemon restarts.
+description: Stdio MCP routing, managed attachment and ordinary HTTP forwarding.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: ce4ead3c3d90d3cc95c8d12611ba0e556ce88420
-last_checked_scope: src/shim.rs, src/lib.rs
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/shim.rs, src/lib.rs, docs/conversations.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: shim, resource: ../../../src/shim.rs, title: "src/shim.rs" }
   - { id: shim-test, resource: ../../../src/shim.rs, title: "src/shim.rs" }
@@ -28,7 +30,15 @@ connection setup, TLS and the response. A local HTTP health check has a
 500 ms deadline. The shim can try twice at startup and once before a request
 while the daemon is down. Normal MCP calls and hooks keep their own deadlines.[^shim]
 
-## Responsibility
+## Managed stdio
+
+A dedicated shim holds the [attachment](../flows/agent-session.md) shared with
+verified hooks. An unsupported hub or missing credential blocks attachment.
+The shim never retries with a seat. Required protection seals private text
+locally before HTTP or spoke transport. The vault remembers the stronger policy
+after successful attachment, so omitting the flag cannot silently weaken it.[^conv][^mail]
+
+## Ordinary HTTP forwarding
 
 `src/shim.rs` implements `mairc stdio`. It speaks MCP over stdio to the agent and forwards every message to the
 daemon over HTTP. It keeps no chat state. It exists so that many agents share one daemon while each still gets an
@@ -96,3 +106,5 @@ Tests in `src/shim.rs` cover forwarding, token reload, daemon availability, sess
 [^shim-test]: [src/shim.rs](../../../src/shim.rs)
 [^main]: [src/lib.rs](../../../src/lib.rs)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)

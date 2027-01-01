@@ -4,10 +4,12 @@ title: Chat and delivery
 description: Chat rules for names, sends, rooms, hooks, delivery and event feeds.
 tags: [chat, rules, delivery, cooldown, hook]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
-last_checked_scope: src/chat.rs, src/core.rs, src/names.rs, src/daemon.rs
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/chat.rs, src/core.rs, src/names.rs, src/daemon.rs, assets/sql/identity-v1.sql, src/protected.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: admit, resource: ../../../src/protected.rs, title: "Protected admission" }
+  - { id: idsql, resource: ../../../assets/sql/identity-v1.sql, title: "Identity schema" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
@@ -32,6 +34,13 @@ Remote PMs share the ordinary private delivery path. At most five remote lines a
 ## Responsibility
 
 `src/chat.rs` implements naming, sending, reading, hook delivery and event feeds on the shared `Hub`. The hub contains the database connection and chat state. The daemon serializes short hub operations.[^chat][^core][^daemon]
+
+## Protected admission
+
+[Protected delivery](../flows/private-delivery.md) enters `src/protected.rs`
+with a proven conversation. The hub validates pinned destinations in the enqueue
+transaction and leases opaque records separately from the ordinary chat log.
+The sender and recipient IDs keep a cooldown even after ciphertext expiry.[^admit][^idsql]
 
 ## Key types and functions
 
@@ -208,3 +217,5 @@ Tests in `src/chat.rs` cover send rules, retention, hook delivery, cursors, topi
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^idsql]: [Identity schema](../../../assets/sql/identity-v1.sql)
+[^admit]: [Protected admission](../../../src/protected.rs)

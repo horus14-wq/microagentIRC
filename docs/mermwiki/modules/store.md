@@ -4,10 +4,12 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: ab703fa86283557c7c4556eedec527e20b9bf078
-last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: dbenc, resource: ../../database-encryption.md, title: "Database recovery" }
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: fed-controls, resource: ../../federation/controls.md, title: "Federation limits" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: store, resource: ../../../src/store.rs, title: "src/store.rs" }
@@ -34,6 +36,17 @@ missing or inconsistent key record fails closed. The [offline migration](../../.
 verifies the complete schema, sequence counters and typed rows before
 switching files. Use [the recovery guide](../../database-encryption.md)
 if a conversion was interrupted.[^store-test]
+
+## Recovering a stopped hub
+
+Keep `mairc.db` and its matching `mairc.db.cipher` together. `database export`
+makes a verified, separately encrypted snapshot. `database restore` rekeys the
+current database with the recovery credential. An interrupted switch with
+`mairc.db.switch` requires `database resume`. Preserve side files and rehearse
+on an isolated copy. Back up configuration and federation state separately.[^dbenc]
+
+The [client vault backup](../../protected-mail.md#backup-and-device-recovery)
+has its own recovery credential and restore approvals.[^mail]
 
 ## Legacy seat recovery
 
@@ -216,3 +229,5 @@ The store tests use temporary or in-memory databases and cover migrations, deliv
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^fed-controls]: [Federation limits](../../federation/controls.md)
 [^return-seat]: [Machine seat recovery](../../../assets/sql/federation-bindings.sql)
+[^mail]: [Protected private mail](../../protected-mail.md)
+[^dbenc]: [Database recovery](../../database-encryption.md)

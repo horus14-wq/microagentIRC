@@ -4,10 +4,14 @@ title: The SQLite database
 description: The mairc.db schema as an ER diagram, every named query grouped by purpose, the pruning rules and limits, and which process touches which table.
 tags: [database, sqlite, store, retention]
 status: draft
-last_checked_commit: ab703fa86283557c7c4556eedec527e20b9bf078
-last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/store.rs, src/coord/store.rs, assets/sql, src/core.rs, src/chat.rs, src/daemon, docs/protocol.md, docs/conversations.md, docs/protected-workflows.md, assets/sql/identity-v1.sql, assets/sql/protected-v1.sql
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: pmsql, resource: ../../assets/sql/protected-v1.sql, title: "Envelope schema" }
+  - { id: idsql, resource: ../../assets/sql/identity-v1.sql, title: "Identity schema" }
+  - { id: work, resource: ../protected-workflows.md, title: "Protected reviews and notices" }
+  - { id: conv, resource: ../conversations.md, title: "Managed conversations" }
   - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: reviews, resource: ../../src/coord/store.rs, title: "src/coord/store.rs" }
@@ -29,6 +33,19 @@ sources:
 
 # The SQLite database
 
+## Managed ownership and protected queues
+
+First managed initialization creates `conversation_hub_v1` for the hub ID and
+`conversation_v1` for proof registrations.
+`conversation_identity_v1` maps names to stable IDs, including legacy rows.
+Sender and recipient indexes track ordinary PM ownership across renames.
+Triggers guard managed seats. Adoption requires [offline approval](../conversations.md#migrate-a-local-legacy-name).[^idsql][^conv]
+
+The base diagram below omits `protected_mail_v1`. Its unique source hub, sender and
+message ID identify a retry. A digest survives acknowledgment. The recipient
+references a registration, and the row tracks expiry, lease and delivery state.
+Protected workflows instead store sealed fields in coordination records.[^pmsql][^work]
+
 ## Optional encrypted storage
 
 The [database open path](../../src/database.rs) checks the database header,
@@ -47,7 +64,7 @@ Machine grants, scoped seat bindings and delivery offers have their own additive
 The retention ticker also removes expired routes and send receipts once per minute using the
 `notice_expiry` and `send_expiry` indexes. Removing a route cascades to its updates.
 
-mairc keeps its state in one SQLite file, `mairc.db`, in the mairc home directory (`$MAIRC_HOME`, else the per-OS
+The hub keeps chat state in one SQLite file, `mairc.db`, in the mairc home directory (`$MAIRC_HOME`, else the per-OS
 data directory).[^config] Additional tables depend on enabled features. The store prepares named statements
 and runs separate receipt, notice and review queries.[^schema][^queries][^receipts][^notices][^reviews]
 Chat clients reach data through the daemon. Offline owner operations open a stopped home directly.[^daemon]
@@ -235,7 +252,7 @@ Indexes:[^schema][^store]
 | `agent_room.name` to `agent.name` | Query only. `Join` adds a row only for an existing agent; `PruneAgents` drops a pruned name's rows (`DropAgentRooms`).[^queries][^store] |
 | `agent.seat` | `UNIQUE`: a seat holds at most one name. `ReleaseSeat` frees the seat from any other name before a name takes it.[^schema][^store] |
 
-## Every query, by purpose
+## Base queries by purpose
 
 `grep -c '^-- name:' assets/sql/queries.sql` gives **56**.[^queries][^store]
 
@@ -452,3 +469,7 @@ See also: [boundary interfaces](05-boundary-interfaces.md), [room delivery](flow
 
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../protocol.md)
+[^conv]: [Managed conversations](../conversations.md)
+[^work]: [Protected reviews and notices](../protected-workflows.md)
+[^idsql]: [Identity schema](../../assets/sql/identity-v1.sql)
+[^pmsql]: [Envelope schema](../../assets/sql/protected-v1.sql)

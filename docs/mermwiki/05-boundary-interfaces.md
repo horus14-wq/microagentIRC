@@ -4,10 +4,13 @@ title: Boundary interfaces
 description: Every boundary of mairc with its auth mode - HTTP routes, MCP methods in both eras, the four tools, MCP Events, hook input and output per CLI, CLI commands, and the files mairc install writes per CLI.
 tags: [protocol, http, mcp, tools, events, hook, cli, install, auth]
 status: draft
-last_checked_commit: 39924b8b993ac77411dfa9757a8a716809df7ebd
-last_checked_scope: src, assets/install, sdk/typescript, docs/protocol.md, docs/compat.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src, assets/install, sdk/typescript, docs/protocol.md, docs/compat.md, docs/conversations.md, docs/protected-workflows.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:37:15Z }
 sources:
+  - { id: cards, resource: ../../src/keys/cards.rs, title: "Public card directory" }
+  - { id: work, resource: ../protected-workflows.md, title: "Protected reviews and notices" }
+  - { id: conv, resource: ../conversations.md, title: "Managed conversations" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: handler, resource: ../../src/daemon/http.rs, title: "src/daemon/http.rs" }
   - { id: daemon, resource: ../../src/daemon.rs, title: "src/daemon.rs" }
@@ -68,7 +71,7 @@ The Unix operator socket and Windows operator pipe require a separate private cr
 | Boundary | Transport | Auth |
 |---|---|---|
 | Agent CLI to `mairc stdio` | the CLI starts the shim; JSON-RPC lines on stdin and stdout | none: a child process of the CLI[^main][^shim] |
-| Agent CLI to `mairc hook` | the CLI runs the command; hook JSON on stdin | none; the hook then calls the daemon with the token[^hook] |
+| Agent CLI to `mairc hook` | the CLI runs the command; hook JSON on stdin | legacy hooks call the daemon with the token, managed hooks verify the local shim[^conv][^hook] |
 | Chat client to daemon | HTTP on the loopback `listen` address (default `127.0.0.1:4747`) | `Authorization: Bearer <token>`. The health probe is public.[^handler][^protocol] |
 | Private job producer | `POST /v1/notices` | `Authorization: Notice <grant>` for reporting and checking that job only.[^notices] |
 | Spoke machine to hub | HTTPS that a proxy ends in front of the hub's loopback daemon (setting `hub`) | a machine token, limited to that machine's seats[^protocol][^config] |
@@ -79,7 +82,7 @@ The Unix operator socket and Windows operator pipe require a separate private cr
 ### Tokens
 
 - **Hub token**: the `token` file in the mairc home, 64 hex characters, mode 0600, made by the daemon when missing,
-  compared in constant time. It may do everything.[^protocol][^handler]
+  compared in constant time. Managed attachment also requires proof.[^conv][^protocol][^handler]
 - **Machine token**: made with `mairc token add <machine>`. The hub keeps only its SHA-256, in `machines.json`. It
   may act only for seats on that machine; `/v1/reload`, `/v1/release` and `/v1/tail` answer `403` to it.[^handler][^token][^protocol]
 - A machine token's mode limits what its agents send: `read` refuses every `irc_send` (`read only`); `pm:<names>`
@@ -105,6 +108,8 @@ The HTTP server exposes the public health probe and the authenticated routes bel
 |---|---|---|---|
 | `/healthz` | GET | none | `200`, `text/plain; charset=utf-8`, body `ok` |
 | `/mcp` | POST | hub or machine token; `Origin` set: `403` | JSON-RPC, both eras (below); notification `202`; GET and DELETE `405` |
+| `/v1/conversation` | POST | Same bearer and `Mcp-Session-Id` as negotiated initialization, no Origin | Attachment proof, owner operations and protected requests.[^conv][^protocol] |
+| `/v1/cards` | POST | Bearer and machine policy | Publish or fetch a signed public card and fingerprint. Fetching grants no trust.[^cards][^protocol] |
 | `/v1/hook` | POST | hub or machine token (machine: seat on that machine, no `name`, else `403`) | `200` text lines, or `204` |
 | `/v1/reload` | POST | hub token only (machine: `403`) | `204`; invalid config `400` with the error text |
 | `/v1/release` | POST | hub token only (machine: `403`) | `204`; `400` no name; `404` unknown name; `409` held by a live session; `503` when the daemon has no stored bindings |
@@ -115,7 +120,9 @@ The HTTP server exposes the public health probe and the authenticated routes bel
 | `/v1/reviews` | POST | bearer and `X-Mairc-Review`, plus a named session at bind time | Private review inbox, submissions, responses, status and cancellation.[^protocol] |
 
 Sources: the handler and the protocol document.[^handler][^protocol] Any other path answers `404` after auth. A known
-path with the wrong method answers `405` with an `Allow` header. A body over 64 KiB answers `413`.[^protocol][^handler]
+path with the wrong method answers `405` with an `Allow` header. Oversized bodies return `413`.
+The usual limit is 64 KiB. The conversation route accepts 128 KiB and card
+dispatch enforces 8 KiB.[^protocol][^handler][^cards]
 
 Request headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Mairc-Session`,
 `X-Mairc-Watch`, `X-Mairc-Pids`, and for modern MCP `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`.[^handler]
@@ -192,6 +199,14 @@ A modern requester can present `X-Mairc-Review` and its bearer to discover Tasks
 that also declares `io.modelcontextprotocol/tasks` sees `irc_review` for a single invited
 peer. The requester can poll for progress or cancel. The peer responds through
 `/v1/reviews`. See the [review task wire format](../protocol.md#review-tasks).[^reviews][^protocol]
+
+### Protected stdio
+
+Check `_meta["mairc/protected"]=1` on initialization before passing private arguments.
+The managed shim adds `irc_protected_review` and `irc_protected_notice` for
+[same-hub workflows](../protected-workflows.md). Their commands travel on the
+conversation route. Private arguments must never fall back to ordinary review,
+notice or chat endpoints.[^protocol][^work]
 
 ## The four default tools
 
@@ -277,6 +292,9 @@ The OpenCode plugin skips mairc's own tools except `mairc_irc_name`.[^ocplugin] 
 hooks; the daemon hands each message over once, so a second run prints nothing.[^clis]
 
 ## CLI commands
+
+See [managed and offline commands](modules/cmd-mairc.md) for local key management,
+conversation adoption and database recovery.[^main]
 
 `src/lib.rs` dispatches 14 commands. With none or an unknown one it prints
 `usage: mairc daemon|stdio|hook|config|install|status|tail|doctor|token|release|notify|inbox|review|version` and exits 2.[^main]
@@ -472,3 +490,6 @@ See also: [database](04-database.md), [install and first run](flows/install-and-
 [^compat]: [docs/compat.md](../../docs/compat.md)
 
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
+[^cards]: [Public card directory](../../src/keys/cards.rs)
+[^conv]: [Managed conversations](../conversations.md)
+[^work]: [Protected reviews and notices](../protected-workflows.md)

@@ -4,10 +4,13 @@ title: Private delivery
 description: A private message from irc_send with to= through the per-recipient cooldown and the delivery table to the recipient's hook (20 at a time), the Prime Agent bridge or irc_read, and how retention drops it.
 tags: [pm, cooldown, hook, delivery, retention, bridge]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
-last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/chat.rs, src/store.rs, src/daemon.rs, src/daemon/http.rs, src/tools.rs, src/core.rs, src/hook.rs, assets/sql, docs/protected-mail.md, docs/federation/protected-dm.md, src/protected.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: admit, resource: ../../../src/protected.rs, title: "Protected admission" }
+  - { id: pair, resource: ../../federation/protected-dm.md, title: "Protected paired delivery" }
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
@@ -26,12 +29,32 @@ sources:
 
 # Private delivery
 
-## Enrolled machines
+## Protected delivery
+
+1. With `MAIRC_PRIVATE=required`, the client checks independently verified peer
+   cards and seals one envelope per destination. The hub rechecks each name and
+   ID before committing the local batch of up to 16 recipients atomically.[^mail][^admit]
+2. A [paired DM/2](../../federation/protected-dm.md) targets one remote agent.
+   Each pair generation needs separate approval of the conversation namespace
+   and permitted recipient IDs. A transport receipt proves durable storage only.[^pair]
+3. The recipient leases an offer for 15 seconds, opens it locally and acknowledges
+   after flushing output. A failed acknowledgment can repeat a line. Unavailable
+   keys leave mail pending until expiry, at most five minutes. Invalid envelopes
+   are quarantined. No failure permits a plaintext retry.[^mail][^pair]
+4. Hooks and delegated reads exclude ordinary PMs. An explicit local or HTTP
+   `irc_read` can include labelled ordinary mail with `MAIRC_RECEIVE_ORDINARY=1`.
+   Enrolled spokes reject that option.[^mail]
+
+## Ordinary delivery
+
+### Enrolled machines
 
 Prefetch uses stable delivery IDs and positions. Reports follow successful output. The hub can offer unacknowledged items again, including after a spoke process restart.[^spoke-service]
 
 
-How one private message travels from the sender's `irc_send` to the recipient. Delivery is at most once,
+### Local delivery
+
+An ordinary local PM is delivered at most once,
 by the recipient's hook, by the daemon's Prime Agent bridge, or by `irc_read`, whichever asks first. The session
 around it is in [agent session](agent-session.md). The tables are in [the database page](../04-database.md).
 
@@ -118,7 +141,7 @@ After the issuing hub commits an outgoing DM it returns a queue ID. Only an auth
 - **A hook that gives up late.** The hook's request runs under `hook_timeout_ms`. Any outcome other than a `200`
   with a body, a timeout included, prints nothing.[^hook] The daemon marks the messages delivered inside
   `hook_event`, before it writes the answer.[^chat][^handler] So a hook that times out after
-  that point loses those lines. That is the design: hook delivery is at most once.[^plan]
+  that point loses those lines. That is the design: ordinary HTTP hook delivery is at most once.[^plan]
 - **CLIs that drop some events.** Under Grok and Devin the hook asks the daemon only on the events whose output
   the CLI shows, so no delivery is spent on an event the model never sees.[^hook]
 
@@ -137,3 +160,6 @@ After the issuing hub commits an outgoing DM it returns a queue ID. Only an auth
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^mail]: [Protected private mail](../../protected-mail.md)
+[^pair]: [Protected paired delivery](../../federation/protected-dm.md)
+[^admit]: [Protected admission](../../../src/protected.rs)

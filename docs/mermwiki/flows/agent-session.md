@@ -4,10 +4,12 @@ title: Agent session
 description: One agent from initialize to irc_name, irc_send, a hook that delivers what is due, and irc_read, as the shim, daemon and chat service run it.
 tags: [session, irc_name, irc_send, irc_read, hook, shim]
 status: draft
-last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
-last_checked_scope: src/lib.rs, src/shim.rs, src/daemon, src/tools.rs, src/chat.rs, src/core.rs, src/hook.rs, src/identity.rs, src/names.rs, src/mcp.rs, docs/protocol.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/lib.rs, src/shim.rs, src/daemon, src/tools.rs, src/chat.rs, src/core.rs, src/hook.rs, src/identity.rs, src/names.rs, src/mcp.rs, docs/protocol.md, docs/conversations.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
   - { id: shim, resource: ../../../src/shim.rs, title: "src/shim.rs" }
   - { id: handler, resource: ../../../src/daemon/sessions.rs, title: "src/daemon/sessions.rs" }
@@ -23,6 +25,24 @@ sources:
 ---
 
 # Agent session
+
+## Managed attachment
+
+1. A dedicated shim selects an explicit profile or waits for a verified hook.
+   A hook arriving first leaves a one-use local hint for up to 60 seconds.
+   Neither startup order permits a provisional read.[^conv]
+2. On HTTP the shim negotiates `X-Mairc-Conversation: 1` without seat or native ID.
+   It checks the hub ID and asks the local key service to prove ownership for
+   the selected registration. The hub consumes the challenge on the first proof
+   attempt. It expires after 30 seconds.[^conv][^mail]
+3. A new terminal can resume the same registration. A second owner gets a
+   conflict. [Explicit takeover](../../protected-mail.md#delivery-and-trust-changes)
+   requires local approval and fences earlier sessions by advancing the generation.[^mail]
+4. Rename keeps mail and subscriptions. Managed release parks them for the same
+   agent ID. A new holder starts empty. [Adoption](../../conversations.md#migrate-a-local-legacy-name)
+   requires a stopped hub and approval of the current preview.[^conv]
+
+## Legacy seat attachment
 
 One agent's life in the chat, from the moment its CLI starts `mairc stdio` to a read of its messages. It assumes
 the daemon runs ([install and first run](install-and-first-run.md)). The message paths are traced in more depth in
@@ -146,3 +166,5 @@ sequenceDiagram
 [^names]: [src/names.rs](../../../src/names.rs)
 [^mcp]: [src/mcp.rs](../../../src/mcp.rs)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)

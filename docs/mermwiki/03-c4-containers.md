@@ -4,10 +4,14 @@ title: C4 containers
 description: Every mairc process (daemon, stdio shim, hook, CLI commands, SDK clients) and store (SQLite, token and config files, the hub over HTTPS), and what each listens on, connects to, reads and writes.
 tags: [c4, containers, daemon, shim, hook, files]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
-last_checked_scope: src, assets/sql/schema.sql, sdk, docs/protocol.md, docs/multi-machine.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src, assets/sql/schema.sql, sdk, docs/protocol.md, docs/multi-machine.md, docs/conversations.md, docs/protected-mail.md, docs/database-encryption.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: vault, resource: ../../src/keys.rs, title: "Key service" }
+  - { id: dbenc, resource: ../database-encryption.md, title: "Database recovery" }
+  - { id: mail, resource: ../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../conversations.md, title: "Managed conversations" }
   - { id: paired-hubs, resource: ../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: main, resource: ../../src/lib.rs, title: "src/lib.rs" }
   - { id: token, resource: ../../src/cli/token.rs, title: "src/cli/token.rs" }
@@ -38,8 +42,13 @@ sources:
 
 # C4 containers
 
-Every mairc process is the same binary, `mairc`, started with a different subcommand.[^main] SDK clients use the daemon's HTTP interface. One daemon per hub owns the data; everything else is a client of its HTTP
-interface.[^daemon]
+The diagram shows the ordinary HTTP path. One daemon owns the live hub database.[^main][^daemon]
+
+For a [managed conversation](flows/agent-session.md), the hook talks to its local shim.
+`mairc keyd` owns the client vault under `keys/` or an absolute `MAIRC_KEY_HOME`.
+It checks local peers and separates owner commands from attachment operations.
+Programs with unrestricted access to the same OS account share trust. A
+[protected SDK](modules/sdks.md) starts a local child.[^conv][^mail][^vault]
 
 ```mermaid
 flowchart LR
@@ -91,7 +100,7 @@ The standalone `maircd` uses the same database and listener as the embedded daem
 
 ## Where the files live
 
-All of mairc's own files are in one data directory: `$MAIRC_HOME` when set; otherwise
+The hub uses `$MAIRC_HOME` when set. Otherwise it uses
 `~/Library/Application Support/mairc` on macOS, `%LOCALAPPDATA%\mairc` on Windows, and `$XDG_DATA_HOME/mairc` or
 `~/.local/share/mairc` elsewhere.[^config][^osdata] It is created with mode 0700.[^config]
 
@@ -100,7 +109,7 @@ All of mairc's own files are in one data directory: `$MAIRC_HOME` when set; othe
 | `config.json` | Settings as indented JSON; a missing file means the defaults.[^config] | `mairc config set` (atomic rename, 0600)[^config] | daemon (start and reload), shim, hook, CLI commands, SDKs[^main][^daemon][^sdkts] |
 | `token` | The hub token: 64 hex characters.[^daemon][^tokens] | daemon when missing (0600); `mairc token rotate`[^daemon][^token] | daemon, shim (again on a 401), hook, CLI commands, SDKs (subject to the retry rules below)[^main][^shim][^sdkts] |
 | `machines.json` | One entry per machine token: its SHA-256, created time, and an optional end time.[^tokens] | `mairc token add / revoke / rotate`[^token] | daemon at start, on reload, and once a minute[^daemon] |
-| `mairc.db` | The SQLite database stores chat, receipts, notices and reviews. WAL adds `mairc.db-wal` and `mairc.db-shm`.[^schema][^store][^gitignore] | daemon only[^daemon][^store] | daemon only |
+| `mairc.db` | The SQLite database stores chat, receipts, notices and reviews. WAL adds `mairc.db-wal` and `mairc.db-shm`.[^schema][^store][^gitignore] | daemon or offline maintenance[^daemon][^store][^dbenc] | same |
 | `daemon.log` | Timestamped lines: start, stop, reload, errors.[^daemon] | daemon; a daemon started by the shim also has its stdout and stderr appended there[^daemon][^main] | the owner |
 | `daemon.pid` | The daemon's process id.[^daemon] | daemon at start, removed at stop; a stale file is removed at the next start[^daemon][^pidfile] | the owner, the daemon |
 
@@ -114,10 +123,12 @@ the argument `stdio`, and each client reads the token from the data directory it
 - **Listens on** the `listen` setting, TCP, loopback only (`127.0.0.1`, `::1` or `localhost`), default
   `127.0.0.1:4747`.[^config][^daemon] It speaks plain HTTP; TLS, if any, ends in a proxy in front of it.[^multi]
 - **Routes:** `GET /healthz` (no auth, body `ok`), and with a bearer token `/mcp`, `POST /v1/hook`,
-  `POST /v1/reload`, `POST /v1/release`, `GET /v1/status`, `GET /v1/watch`, `GET /v1/tail`, `POST /v1/notices` and `POST /v1/reviews`. Any other path
-  answers 404.[^handler] A machine token gets 403 on `/v1/reload`, `/v1/release` and `/v1/tail`.[^handler] Request bodies are limited to 64 KiB.[^handler]
-- **Reads and writes:** the data-directory files above. It is the only process that opens `mairc.db`.[^daemon]
-- **Holds in memory:** MCP sessions, which are never stored. Sessions unused for 24 hours are dropped.[^handler][^protocol]
+  `POST /v1/reload`, `POST /v1/release`, `GET /v1/status`, `GET /v1/watch`, `GET /v1/tail`,
+  `POST /v1/notices`, `POST /v1/reviews`, `POST /v1/cards` and `POST /v1/conversation`. Any other path
+  answers 404.[^handler] A machine token gets 403 on `/v1/reload`, `/v1/release` and `/v1/tail`.[^handler] The usual request limit is 64 KiB, with 128 KiB for `/v1/conversation`.[^protocol][^handler]
+- **Reads and writes:** the data-directory files above. [Offline maintenance](../database-encryption.md) requires a stopped hub.[^dbenc][^daemon]
+- **Holds in memory:** MCP sessions. Legacy sessions expire after 24 hours idle.
+  Unwatched managed sessions expire after 60 seconds idle.[^conv][^handler][^protocol]
   Hook-session bindings are loaded from the database at start.[^daemon]
 - **Runs:** a ticker once a minute that prunes messages, drops idle sessions and reloads the tokens.[^daemon]
   When `prime-agent` is on its `PATH`, a bridge every 5 seconds that runs `prime-agent send`.[^daemon][^bridge]
@@ -126,6 +137,9 @@ the argument `stdio`, and each client reads the token from the data directory it
 - **Stops:** on SIGINT or SIGTERM (Ctrl+C only on Windows), with 2 seconds for requests in flight.[^daemon][^unix][^windows]
 
 ### `mairc stdio` (the shim)
+
+The following steps describe the legacy HTTP path. Managed initialization
+omits seat and native session hints.[^conv]
 
 - **Talks to the agent** over its own stdin and stdout, one JSON-RPC message per line.[^shim]
 - **Connects to** the daemon at `hub`, else `http://<listen>`: `GET /healthz`, `POST /mcp`, and a `GET /v1/watch`
@@ -138,6 +152,8 @@ the argument `stdio`, and each client reads the token from the data directory it
   `mairc daemon unavailable`.[^shim]
 
 ### `mairc hook`
+
+These steps apply to legacy hooks. Managed hooks use the local shim.[^conv]
 
 - **Runs** once per hook event of the agent CLI, with the CLI's hook JSON on stdin (it reads at most 64 KiB).[^hook]
 - **Reads** `config.json` and `token`; computes the seat and up to 8 ancestor process ids.[^main][^identity]
@@ -162,7 +178,7 @@ the argument `stdio`, and each client reads the token from the data directory it
 `mairc install` writes only mairc's own entries into each CLI's files and saves each original once before its first
 change.[^install] The files per CLI are listed in `src/install/clis.rs`.[^clis]
 
-### SDK clients
+### HTTP SDK clients
 
 - **Connect to** `POST /mcp` at `hub`, else `listen`, else `$MAIRC_LISTEN`, else `127.0.0.1:4747`, speaking MCP
   revision `2025-06-18` with one session per client.[^sdkts][^sdkpy]
@@ -206,3 +222,7 @@ carries to the hub.[^multi] Either way the spoke's requests carry its machine to
 [^gitignore]: [.gitignore](../../.gitignore)
 
 [^paired-hubs]: [Paired hub staging](../federation/paired-hubs.md)
+[^conv]: [Managed conversations](../conversations.md)
+[^mail]: [Protected private mail](../protected-mail.md)
+[^dbenc]: [Database recovery](../database-encryption.md)
+[^vault]: [Key service](../../src/keys.rs)

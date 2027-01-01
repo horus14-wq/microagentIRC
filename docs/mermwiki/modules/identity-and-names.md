@@ -4,10 +4,14 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
-last_checked_scope: src/identity.rs, src/identity, src/names.rs
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, src/keys.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: vault, resource: ../../../src/keys.rs, title: "Key service" }
+  - { id: native, resource: ../../native-conversation-checks.md, title: "Native checks" }
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: identity, resource: ../../../src/identity.rs, title: "src/identity.rs" }
   - { id: host, resource: ../../../src/identity.rs, title: "src/identity.rs" }
@@ -25,6 +29,25 @@ sources:
 
 # Agent identity and names
 
+## Managed identity
+
+A hub-scoped 128-bit agent ID survives terminal changes and renames. A native ID
+selects a local credential. The hub checks fresh proof before granting access.
+Automatic selection checks the dedicated CLI process, start time and account.
+An ambiguous child or shared process cannot select an independent mailbox.
+See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
+
+The [client vault](../../protected-mail.md) separates proof keys from versioned
+message keys. Check the full fingerprint of the exact signed peer card over
+an independent channel. Reverify after rename, renewal or rotation. A previous
+message key can open outstanding mail for up to 330 seconds.[^mail][^vault]
+
+[Recovery](../../protected-mail.md#backup-and-device-recovery) uses an encrypted
+`backup.v1` and a separate recovery credential. Restore into an empty vault.
+Registrations return pending with peer approvals cleared. Owner approval replaces
+both keys. Authorize the replacement on the stopped hub, then reverify peers.
+A stale backup can leave outstanding mail unreadable.[^mail]
+
 ## Enrolled machines
 
 Machine grants authenticate a specific Peer ID. Each seat keeps an independent name binding. A spelling match cannot recover another machine's seat. Transfer requires an operator action.[^spoke-service]
@@ -33,7 +56,7 @@ Machine grants authenticate a specific Peer ID. Each seat keeps an independent n
 Two small Rust modules. **identity** says where an agent sits and which processes are its ancestors.
 **names** says which agent names are valid and makes up free ones.[^identity][^names]
 
-## Identity
+## Legacy identity
 
 ### Responsibility
 
@@ -154,3 +177,7 @@ Tests in `src/names.rs` cover name validation and generation.[^names-test]
 [^names]: [src/names.rs](../../../src/names.rs)
 [^names-test]: [src/names.rs](../../../src/names.rs)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)
+[^native]: [Native checks](../../native-conversation-checks.md)
+[^vault]: [Key service](../../../src/keys.rs)

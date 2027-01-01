@@ -4,10 +4,13 @@ title: Daemon lifecycle
 description: Who starts the daemon, how the home lock and listen address prevent duplicates and daemon.pid records it, what a restart keeps (names, seats, hook bindings, cursors, messages) and loses (sessions, claim windows, counters), and how it stops.
 tags: [daemon, lifecycle, start, restart, stop, pidfile]
 status: draft
-last_checked_commit: 1eeec637a780135c318a6e8effcdf975bf5a86bf
-last_checked_scope: src/lib.rs, src/daemon.rs, src/daemon, src/shim.rs, src/chat.rs, src/store.rs, src/config.rs, assets/sql/schema.sql, scripts/test_app.py, docs/multi-machine.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/lib.rs, src/daemon.rs, src/daemon, src/shim.rs, src/chat.rs, src/store.rs, src/config.rs, assets/sql/schema.sql, scripts/test_app.py, docs/multi-machine.md, docs/conversations.md, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: dbenc, resource: ../../database-encryption.md, title: "Database recovery" }
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: main, resource: ../../../src/lib.rs, title: "src/lib.rs" }
@@ -29,6 +32,14 @@ sources:
 ---
 
 # Daemon lifecycle
+
+## Client and hub restarts
+
+The client key service has its own lifetime. An idle hook starts neither service.
+After a disconnect a tool call can attach again using the local credential.[^conv][^mail]
+An encrypted hub requires a compatible build and matching key record. If an
+offline switch is pending, follow [database recovery](../../database-encryption.md#recovery-and-retention)
+before restarting the daemon.[^dbenc]
 
 ## Enrolled machines
 
@@ -86,7 +97,7 @@ The optional `maircd` entry point reuses startup, duplicate detection, SQLite, P
 2. **Detached.** `start_daemon` runs the binary as `mairc daemon`, stdin from `/dev/null`, output appended to
    `daemon.log`, and releases it.[^main] On unix the child gets its own session (a new session).[^unix] On Windows it gets no console, its own process group and, when allowed, leaves the CLI's job
    object.[^windows]
-3. **Files.** Everything lives in the data directory: `config.json`, `mairc.db`, `token`, `daemon.log` and
+3. **Files.** The ordinary hub files include `config.json`, `mairc.db`, `token`, `daemon.log` and
    `daemon.pid`. `$MAIRC_HOME` overrides the per-OS default. The directory is made with mode 0700.[^config]
 4. **Home ownership.** Unix startup takes a directory lock shared with offline migration. The daemon holds an exclusive lock on the persistent daemon.lock file until shutdown, even if the listen address changes. The owner removes `daemon.pid` when it does not parse or names a dead process. It
    logs `removed stale daemon.pid` or `removed stale daemon.pid (pid N)`.[^pidfile]
@@ -175,3 +186,6 @@ hook.[^chat]
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)
+[^dbenc]: [Database recovery](../../database-encryption.md)

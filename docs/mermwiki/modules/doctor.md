@@ -4,10 +4,11 @@ title: Diagnostics
 description: mairc doctor - checks the daemon and each configured CLI's MCP entry and hook, one line per check with a plain fix, and with --live runs each CLI once headless.
 tags: [doctor, diagnostics, install]
 status: draft
-last_checked_commit: 75ce9482d45831849c62de31829c2f36b5ea5678
-last_checked_scope: src/doctor.rs, src/doctor/smoke.rs, src/install/status.rs, src/lib.rs
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/doctor.rs, src/doctor/smoke.rs, src/install/status.rs, src/lib.rs, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: doctor, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: live, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
   - { id: doctor-test, resource: ../../../src/doctor.rs, title: "src/doctor.rs" }
@@ -17,6 +18,12 @@ sources:
 ---
 
 # Diagnostics
+
+## Managed diagnostics
+
+`mairc doctor --managed` checks local policy and hub pin syntax and reports
+registration counts from a running key service. It makes no hub request.
+Use ordinary doctor separately for connectivity and installation checks.[^mail]
 
 ## Responsibility
 
@@ -114,3 +121,4 @@ The argument tests check both Antigravity allowlists byte for byte.[^doctor-test
 [^smoke]: [Installed client smoke test](../../../src/doctor/smoke.rs)
 [^status]: [Installed hook selection](../../../src/install/status.rs)
 [^main]: [src/lib.rs](../../../src/lib.rs)
+[^mail]: [Protected private mail](../../protected-mail.md)

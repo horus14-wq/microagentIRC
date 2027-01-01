@@ -4,7 +4,7 @@ title: Modules
 description: Rust implementation modules, process tests and client SDKs.
 tags: [modules, index]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
 last_checked_scope: src, scripts, sdk, docs/mermwiki/modules
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -31,8 +31,8 @@ These pages describe the executable, its implementation, checks and clients.[^li
 |---|---|
 | [core](core.md) | Shared values, settings and hub state. |
 | [chat](chat.md) | Names, sends, delivery, rooms and event feeds. |
-| [store](store.md) | SQLite persistence, transactions and retention. |
-| [identity and names](identity-and-names.md) | Seats, hosts, process ancestry and name rules. |
+| [store](store.md) | SQLite, encrypted snapshots, recovery and retention. |
+| [identity and names](identity-and-names.md) | Managed credentials, recovery, legacy seats and name rules. |
 | [config](config.md) | Paths, settings, tokens and machine policy. |
 
 ## Protocol and processes
@@ -42,7 +42,7 @@ These pages describe the executable, its implementation, checks and clients.[^li
 | [mcp](mcp.md) | JSON-RPC, MCP methods, resources, reviews and events. |
 | [tools](tools.md) | The chat tool definitions and results. |
 | [daemon](daemon.md) | HTTP, sessions, hub dispatch and the delivery bridge. |
-| [shim](shim.md) | Stdio forwarding to the daemon. |
+| [shim](shim.md) | Managed attachment and ordinary HTTP forwarding. |
 | [hook](hook.md) | Delivery checks and client-specific output. |
 
 ## Setup and checks

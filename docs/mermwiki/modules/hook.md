@@ -4,10 +4,12 @@ title: Hook client
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 8b8a878c9af966efb0e711e554811593a9a74e55
-last_checked_scope: src/hook.rs, src/daemon/http.rs, testdata/vectors/hook
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/hook.rs, src/daemon/http.rs, testdata/vectors/hook, docs/conversations.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: hook-visibility, resource: ../../federation/hook-latency.md, title: "Hook latency and visibility" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: hook, resource: ../../../src/hook.rs, title: "src/hook.rs" }
@@ -28,7 +30,15 @@ The Linux loopback experiment times process exit and first visible private
 delivery separately. The latter includes service prefetch and polling.
 Quiet stdout cannot distinguish empty results from internal timeouts.[^hook-visibility]
 
-## Responsibility
+## Managed hooks
+
+An eligible hook can leave a pending hint or contact the verified local shim.
+It stays silent without an attachment and starts neither hub nor vault. The shim
+and hook must agree on protection. A protected hook acknowledges only after
+flushing output. See [managed selection](../../conversations.md) and
+[delivery retries](../flows/private-delivery.md).[^conv][^mail]
+
+## Legacy HTTP hook
 
 `src/hook.rs` implements `mairc hook`, the program an agent CLI runs after each tool call. It asks the daemon
 whether anything is waiting for this agent.[^hook]
@@ -101,3 +111,5 @@ Tests in `src/hook.rs` cover delivery, host events, input and output formatting.
 [^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
 [^hook-visibility]: [Hook latency and visibility](../../federation/hook-latency.md)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)

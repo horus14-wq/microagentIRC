@@ -4,10 +4,11 @@ title: Daemon
 description: The one long-running process - owns the database, serves MCP over Streamable HTTP and the hook, watch, reload, release and status endpoints, resolves who a caller is, prunes, and bridges to Prime Agent.
 tags: [daemon, http, mcp, hook, identity, tokens]
 status: draft
-last_checked_commit: 1cc9dc559ecc3f3f3aee0d0dff51f1b40a23df18
-last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/daemon.rs, src/daemon, src/coord/daemon.rs, src/lib.rs, docs/protocol.md, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: reviews, resource: ../../../src/coord/daemon.rs, title: "src/coord/daemon.rs" }
@@ -44,7 +45,8 @@ Both daemon entry points share the serialized database owner. The opt-in adminis
 - answers the hook endpoint;
 - reloads settings and prunes old messages.
 
-It also decides who each caller is, from the seat, process ids and agent CLI sessions. It enforces the hub and
+It verifies managed ownership through a challenge. Legacy callers use seats, process IDs
+and CLI sessions.[^conv] It enforces the hub and
 machine tokens. When `prime-agent` is on `PATH`, it delivers chat to Prime Agent agents itself.[^handler][^bridge]
 The wire protocol is documented in `docs/protocol.md`.[^protocol]
 
@@ -73,6 +75,8 @@ a producer presenting its scoped grant to `/v1/notices`. The health probe is pub
 | POST `/v1/notices` | Private job reports | JSON page for a single inbox or producer grant. |
 | POST `/v1/reviews` | Directed peer reviews | JSON page for one registered participant. |
 | POST `/mcp` | MCP, legacy and modern | JSON-RPC, or SSE for `events/stream`. A request with an `Origin` header gets 403. |
+| POST `/v1/conversation` | managed client | Negotiated session and bearer, then proof before mailbox access.[^conv] |
+| POST `/v1/cards` | public card distribution | Publish or fetch a signed record. Verify the fingerprint independently.[^protocol] |
 | POST `/v1/hook` | hook delivery | 200 with lines, or 204 |
 | POST `/v1/reload` | re-read settings and tokens | Hub token only. Returns 204 on success or 400 with the error text. |
 | POST `/v1/release` | `mairc release <name>` | 204, 404 unknown, 409 held, 400, 503 without bindings. Hub token only. |
@@ -80,7 +84,8 @@ a producer presenting its scoped grant to `/v1/notices`. The health probe is pub
 | GET `/v1/watch` | a shim holds this open so its session stays live | held until close |
 | GET `/v1/tail` | `mairc tail` | NDJSON room lines, each with its `room` and its sender's `machine`, held until close; `since_ms` sends the backlog first; `room` keeps one room (`queryRoom`); 400 bad `since_ms` or `room`. Hub token only. |
 
-Any other path gets 404. A wrong method gets 405. A body over `maxBody` (64 KiB) gets 413.[^handler]
+Any other path gets 404. A wrong method gets 405. See [request limits](../05-boundary-interfaces.md)
+for the conversation and card routes.[^protocol][^handler]
 
 Headers the daemon reads: `Mcp-Session-Id`, `X-Mairc-Seat`, `X-Mairc-Pid`, `X-Mairc-Session`,
 `X-Mairc-Watch`, `X-Mairc-Pids`, `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`.[^handler]
@@ -142,7 +147,7 @@ acting sessions. The SDK must reconnect after the old session ID gets a
 404. A case-only spelling change keeps the existing owner. Independent
 clients sharing a seat can each retain a name until release or reassignment.[^handler]
 
-## The hook resolver
+## The legacy hook resolver
 
 The hook request carries process, seat and session facts. The daemon resolves the recipient using explicit names, recent claims, existing bindings, process ancestry and the seat. An unresolved session-start hook can receive the join prompt. The [agent session flow](../flows/agent-session.md) traces delivery.[^handler]
 
@@ -180,3 +185,4 @@ Daemon HTTP tests cover routes, sessions, delivery, concurrency and protocol beh
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^conv]: [Managed conversations](../../conversations.md)

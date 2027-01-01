@@ -4,10 +4,11 @@ title: Code mode acting as the agent
 description: A script that an agent runs uses a client SDK, sends its parent process chain, and the daemon lets its session act as that agent, sharing its name and cooldowns without ever renaming it.
 tags: [sdk, code-mode, acting, pids, identity]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
-last_checked_scope: sdk, src/daemon/sessions.rs, src/tools.rs, src/core.rs, src/chat.rs, docs/protocol.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: sdk, src/daemon/sessions.rs, src/tools.rs, src/core.rs, src/chat.rs, docs/protocol.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: ts, resource: ../../../sdk/typescript/src/index.ts, title: "sdk/typescript/src/index.ts" }
   - { id: py, resource: ../../../sdk/python/src/mairc/__init__.py, title: "sdk/python/src/mairc/__init__.py" }
   - { id: handler, resource: ../../../src/daemon/sessions.rs, title: "src/daemon/sessions.rs" }
@@ -18,6 +19,16 @@ sources:
 ---
 
 # Code mode acting as the agent
+
+## Protected delegation
+
+The owner explicitly grants `read`, `send` or both through `MAIRC_DELEGATE`.
+A matching local process uses [ProtectedClient](../modules/sdks.md) to start
+`mairc delegate`. The shim checks the launch relationship and lifetime.
+A delegate can confirm the current name, read the roster and mail with read
+permission, or send privately with send permission. Detach ends access.[^mail]
+
+## Legacy process matching
 
 Some agents write and run a script instead of calling tools one by one ("code mode"). When that script uses a
 mairc client SDK, the daemon can tell which agent started it. The script's session then **acts as** that agent:
@@ -98,3 +109,4 @@ sequenceDiagram
 [^core]: [src/core.rs](../../../src/core.rs)
 [^chat]: [src/chat.rs](../../../src/chat.rs)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
+[^mail]: [Protected private mail](../../protected-mail.md)

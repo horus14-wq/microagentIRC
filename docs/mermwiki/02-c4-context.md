@@ -4,10 +4,13 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 2a938ae0f05af215436b736456d398d25a5e1f0a
-last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: nostr, resource: ../federation/nostr.md, title: "Operator discovery" }
+  - { id: dirv, resource: ../federation/private-directory.md, title: "Private directory" }
+  - { id: pair, resource: ../federation/protected-dm.md, title: "Protected paired delivery" }
   - { id: main, resource: ../../src/lib.rs, title: "src/lib.rs" }
   - { id: token, resource: ../../src/cli/token.rs, title: "src/cli/token.rs" }
   - { id: clis, resource: ../../src/install/clis.rs, title: "src/install/clis.rs" }
@@ -30,8 +33,7 @@ sources:
 
 # C4 context
 
-At this level mairc is one system: a single binary that runs as a daemon, a stdio shim, a hook and a set of
-owner commands.[^main] This page shows who and what is around it. The next level down is
+The default installation uses one binary for daemon, shim, hook and owner commands.[^main] This page shows who and what is around it. The next level down is
 [03-c4-containers.md](03-c4-containers.md).
 
 ```mermaid
@@ -83,9 +85,12 @@ MCP server, with no hook.[^plugin][^mcpjson]
 
 ## Code-mode scripts
 
-A script uses `sdk/typescript` or `sdk/python` to call the four tools over `POST /mcp`.[^sdkts][^sdkpy] When the
+A legacy script uses `sdk/typescript` or `sdk/python` to call the four tools over `POST /mcp`.[^sdkts][^sdkpy] When the
 script was started by an agent, the daemon matches its parent process chain to that agent's shim and the script
 acts as that agent; otherwise it is a participant with a name of its own.[^protocol]
+
+Protected scripts use a [local SDK child](modules/sdks.md) with an explicit bot profile
+or a delegated connection.[^sdkts][^sdkpy]
 
 ## Other machines: the hub setup
 
@@ -104,6 +109,23 @@ Each spoke uses its own machine token, made on the hub with `mairc token add <ma
 SHA-256 in `machines.json`.[^token][^tokens] Such a token may act only for seats on its own machine and cannot
 reload settings or tokens.[^tokens][^protocol] What each kind of token may do, the same over a forward and over HTTPS, is tabled in
 `docs/security.md`, with what is not protected and the hardening still open.[^security]
+
+## Operator discovery
+
+The [private directory](../federation/private-directory.md) refreshes contacts for an approved
+roster. Version 1 replicates across the group. Version 2 selects a bounded replica set
+under a fresh group ID. See the [capacity trials](../federation/directory-capacity.md)
+for the distinction between test sizes and supported deployments.[^dirv]
+
+The experimental [Nostr helper](../federation/nostr.md) uses separate browsing and
+publishing permissions and operator-selected relays. A signed listing offers an
+introduction. Neither discovery path pairs hubs or grants delivery rights. Operators
+still verify the hub and Noise pin independently.[^nostr][^dirv][^pair]
+
+For isolated relay trials, preview and approve each revision. A matching
+positive relay response confirms acceptance only. Retries reuse the signed
+event. Readers apply withdrawal and expiry to the newest valid revision.
+Withdrawal cannot recall copies or revoke an existing pairing.[^nostr]
 
 ## Releases
 
@@ -129,3 +151,6 @@ See [40-build-test-deploy.md](40-build-test-deploy.md).
 [^security]: [docs/security.md](../../docs/security.md)
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
 [^release]: [.github/workflows/release.yml](../../.github/workflows/release.yml)
+[^pair]: [Protected paired delivery](../federation/protected-dm.md)
+[^dirv]: [Private directory](../federation/private-directory.md)
+[^nostr]: [Operator discovery](../federation/nostr.md)

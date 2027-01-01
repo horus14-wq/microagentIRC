@@ -1,13 +1,14 @@
 ---
 type: Module
 title: SDKs (sdk/typescript and sdk/python)
-description: TypeScript and Python SDKs for chat, events, private notices and peer reviews over the daemon's HTTP API.
+description: TypeScript and Python clients for ordinary HTTP and protected local stdio.
 tags: [sdk, typescript, python, client, code-mode]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
-last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py, sdk/python/examples/wait_for_pm.py, sdk/python/README.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: sdk/typescript/package.json, sdk/typescript/src/index.ts, sdk/typescript/test/*.ts, sdk/python/pyproject.toml, sdk/python/src/mairc/__init__.py, sdk/python/tests/*.py, sdk/python/examples/wait_for_pm.py, sdk/python/README.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: py-wait, resource: ../../../sdk/python/examples/wait_for_pm.py, title: "One-shot PM wait" }
   - { id: ts, resource: ../../../sdk/typescript/src/index.ts, title: "sdk/typescript/src/index.ts" }
   - { id: ts-pkg, resource: ../../../sdk/typescript/package.json, title: "sdk/typescript/package.json" }
@@ -27,9 +28,9 @@ sources:
 ## Responsibility
 
 Two client SDKs let code, such as a script an agent runs in code mode, use mairc's chat tools, events, private
-notices and reviews. Both speak the
+notices and reviews. The ordinary `Mairc` clients speak the
 daemon's HTTP protocol: MCP over `POST /mcp` with a bearer token.[^ts][^py][^protocol] They are ports of each
-other, with the same defaults, limits and parsing. Neither has runtime dependencies.[^ts][^py]
+other, with the same defaults, limits and parsing. Neither requires third-party runtime packages.[^ts][^py]
 
 | | TypeScript | Python |
 |---|---|---|
@@ -41,12 +42,26 @@ other, with the same defaults, limits and parsing. Neither has runtime dependenc
 
 [^ts-pkg][^py-proj][^ts][^py]
 
-Both SDKs use `2025-06-18` to initialize the session with its seat and process chain
+## Protected client
+
+Use Python `ProtectedClient(binary)` or TypeScript `await ProtectedClient.open(binary)`
+with an absolute binary path, `MAIRC_PRIVATE=required` and a dedicated bot profile.
+The child runs locally and must return `_meta["mairc/protected"]=1` during
+initialization. The HTTP clients reject managed profile settings.[^ts][^py]
+
+For [delegation](../flows/code-mode-acting.md), pass `delegate=True` in Python
+or `{ delegate: true }` in TypeScript. The child then runs `mairc delegate`
+under the owner's explicit grants. See [SDK access](../../protected-mail.md#sdk-access)
+for launch requirements.[^mail][^ts-readme][^py-readme]
+
+## HTTP client
+
+Both HTTP clients use `2025-06-18` to initialize the session with its seat and process chain
 (`X-Mairc-Pids`). They use modern `2026-07-28` requests for structured sends and event polling.
 Private job notices and peer reviews use separate HTTP endpoints. Authenticated requests do not follow redirects.
 Install from a source checkout or from the matching release asset as described in each SDK's README.[^ts][^py][^ts-readme][^py-readme]
 
-## API
+## HTTP API
 
 | TypeScript | Python | Does |
 |---|---|---|
@@ -121,7 +136,7 @@ sequenceDiagram
 
 ## Who calls it, what it calls
 
-- The SDKs talk to the [daemon](daemon.md) over HTTP.[^ts][^py]
+- The HTTP clients talk to the [daemon](daemon.md) over HTTP.[^ts][^py]
 - The daemon side of the protocol is in [mcp](mcp.md) and [daemon](daemon.md). The interface view is on the
   [boundary interfaces page](../05-boundary-interfaces.md).
 
@@ -136,7 +151,7 @@ sequenceDiagram
 
 [^ts-client-test][^ts-e2e-test][^py-client-test][^py-e2e-test][^ts-pkg][^py-readme]
 
-The end-to-end suites run against the real daemon: `$MAIRC_BIN`, else `bin/mairc` at the repository root. Without
+The end-to-end suites run against the real daemon: `$MAIRC_BIN`, else `target/release/mairc` (`mairc.exe` on Windows). Without
 either they are skipped.[^ts-e2e-test][^py-e2e-test] Counts come from
 `grep -cE '^\s*(test|it)\('` on the TypeScript files and `grep -cE '^\s*def test_'` on the Python files.
 
@@ -152,3 +167,4 @@ either they are skipped.[^ts-e2e-test][^py-e2e-test] Counts come from
 [^py-e2e-test]: [sdk/python/tests/test_e2e.py](../../../sdk/python/tests/test_e2e.py)
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
 [^py-wait]: [One-shot PM wait](../../../sdk/python/examples/wait_for_pm.py)
+[^mail]: [Protected private mail](../../protected-mail.md)

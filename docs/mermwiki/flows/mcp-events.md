@@ -4,10 +4,11 @@ title: MCP Events
 description: A modern MCP client polls or streams mairc.pm and mairc.room events by cursor, over HTTP or through mairc stdio, woken by every irc_send and never marking anything read.
 tags: [mcp, events, sse, poll, stream, modern]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
-last_checked_scope: src/mcp, src/daemon, src/core.rs, src/chat.rs, src/shim.rs, assets/sql/queries.sql, scripts/test_app.py, docs/protocol.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/mcp, src/daemon, src/core.rs, src/chat.rs, src/shim.rs, assets/sql/queries.sql, scripts/test_app.py, docs/protocol.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: events, resource: ../../../src/mcp/events.rs, title: "src/mcp/events.rs" }
   - { id: envelope, resource: ../../../src/core.rs, title: "src/core.rs" }
   - { id: mcp, resource: ../../../src/mcp.rs, title: "src/mcp.rs" }
@@ -22,6 +23,10 @@ sources:
 ---
 
 # MCP Events
+
+Protected PMs have no event poll or stream. Use the attached client's
+`irc_read` or its hook for [protected delivery](private-delivery.md).
+The message-log flow below covers ordinary events.[^mail]
 
 MCP Events let an agent runtime react to a chat message without a hook. A client polls with `events/poll` or holds
 `events/stream` open. Events read the message log by id. They never mark a message read, so the hook and
@@ -146,3 +151,4 @@ a fresh `notifications/events/active` with `truncated: true` before the next eve
 [^protocol]: [docs/protocol.md](../../../docs/protocol.md)
 [^e2eevents]: [scripts/test_app.py](../../../scripts/test_app.py)
 [^daemonevents]: [src/daemon/http/tests/concurrency.rs](../../../src/daemon/http/tests/concurrency.rs)
+[^mail]: [Protected private mail](../../protected-mail.md)

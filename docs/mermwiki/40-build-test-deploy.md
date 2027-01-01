@@ -4,10 +4,15 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 5c8a3009e89c16e36e97b110b02a90912c31790b
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: psdk, resource: ../../scripts/test_protected_sdks.py, title: "SDK process tests" }
+  - { id: native, resource: ../native-conversation-checks.md, title: "Native checks" }
+  - { id: measure-p, resource: ../measure-protected.md, title: "Protected measurements" }
+  - { id: nostr, resource: ../federation/nostr.md, title: "Operator discovery" }
+  - { id: dbenc, resource: ../database-encryption.md, title: "Database recovery" }
   - { id: spoke-service, resource: ../protocol.md, title: "Enrolled machines" }
   - { id: rollout, resource: ../federation/rollout-status.md, title: "Federation rollout record" }
   - { id: capacity, resource: ../federation/capacity-results.md, title: "Controlled Linux measurements" }
@@ -205,9 +210,24 @@ profile. It runs the static doctor against a private daemon, compares the three 
 with the archive, checks that a second install leaves settings unchanged and verifies removal.
 This sequence runs without a model login.[^verify]
 
+## Staged protection checks
+
+The default build uses bundled SQLite. `sqlcipher` selects bundled SQLCipher
+with vendored OpenSSL. Stage matching client and daemon binaries and a separate
+plain build for [conversion and refusal checks](../database-encryption.md#verification-scope).
+The `discovery` feature separately enables `mairc-discovery`. The remote wrapper
+can stage it alongside the three ordinary binaries in one release receipt.[^cargo][^dbenc][^rch]
+
+Use `scripts/verify-release.py --managed-clients` for the additional installer
+checks. Follow the [native checklist](../native-conversation-checks.md) for
+process identity, IPC and vault coverage on each OS. For [matched Linux
+measurements](../measure-protected.md), verify distinct baseline and candidate
+hashes and use a SQLCipher-capable candidate. A smoke run cannot establish tail latency.[^verify][^native][^measure-p]
+
 ## SDK tests
 
-`task sdk` runs the TypeScript and Python client checks. The clients communicate with the daemon through HTTP.[^task]
+`task sdk` runs the TypeScript and Python client checks. The ordinary clients use HTTP.[^task]
+Run [protected SDK checks](../../scripts/test_protected_sdks.py) separately with a staged Linux binary and disposable profiles.[^psdk]
 
 ## Continuous integration
 
@@ -224,8 +244,15 @@ in the same staging directory. The daemon must stay alive until teardown.
 The verifier checks its exit code and PID file after a successful Windows
 console break. On a runner without that signal it reports forced cleanup
 and leaves graceful shutdown unverified.[^ci][^verify]
-CI checks licenses for every workspace member and generates the distributed notices
-for the full workspace.[^ci][^net]
+Native process jobs check managed owners and offline recovery. The Windows
+smoke uses only disposable hosted runners. Non-Windows jobs exercise both
+directory versions. Linux adds protected delivery, HTTPS and paired transport
+checks. A separate Ubuntu job lints and tests the optional features, checks
+SQLCipher conversion and exercises discovery offline. The packaged SDK job
+also checks managed installation and protected clients.
+The [notices collector](../../scripts/collect_notices.py) covers all workspace
+features. [Discovery packaging](../../scripts/discovery-archive.py) stays separate
+from the three-executable archives.[^ci][^nostr]
 
 The archive validator checks the target CPU of all three executables in
 the Linux ELF, Windows PE and Mac Mach-O headers. Linux accepts executable
@@ -308,3 +335,8 @@ See [install and first run](flows/install-and-first-run.md) and [the installer m
 [^cutover]: [Staged canary](../federation/cutover.md)
 [^rollout]: [Federation rollout record](../federation/rollout-status.md)
 [^capacity]: [Controlled Linux measurements](../federation/capacity-results.md)
+[^dbenc]: [Database recovery](../database-encryption.md)
+[^nostr]: [Operator discovery](../federation/nostr.md)
+[^measure-p]: [Protected measurements](../measure-protected.md)
+[^native]: [Native checks](../native-conversation-checks.md)
+[^psdk]: [SDK process tests](../../scripts/test_protected_sdks.py)

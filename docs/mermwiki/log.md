@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: a619e022770faf3258db8a741b9c683127646fd9
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,14 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-01 — Managed sessions and protected delivery (mairc-v3kb.12)
+
+Checked the [session](flows/agent-session.md), [delivery](flows/private-delivery.md),
+[storage](04-database.md), [SDK](modules/sdks.md), [discovery](02-c4-context.md)
+and [build](40-build-test-deploy.md) changes against `02532da`. Reviewed source
+and operator guides and ran the wiki validator. This documentation pass included
+no native execution, network trials or release checks.[^validator]
 
 ## 2027-01-01 — Verify Grok Build delivery (mairc-qz6)
 

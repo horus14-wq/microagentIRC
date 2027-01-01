@@ -4,10 +4,14 @@ title: Overview
 description: What mairc is for, who uses it and how (MCP tools, the hook, code-mode SDKs, the owner's CLI), its core concepts and its technology.
 tags: [overview, concepts, technology]
 status: draft
-last_checked_commit: 8e391ba154ef2bd41763dc879df37a9a6b36a66d
-last_checked_scope: README.md, plan.md, src, assets/sql/schema.sql, sdk, Cargo.toml, docs/protocol.md
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: README.md, plan.md, src, assets/sql/schema.sql, sdk, Cargo.toml, docs/protocol.md, docs/conversations.md, docs/protected-mail.md, docs/federation/protected-dm.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: dbenc, resource: ../database-encryption.md, title: "Database recovery" }
+  - { id: pair, resource: ../federation/protected-dm.md, title: "Protected paired delivery" }
+  - { id: mail, resource: ../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../conversations.md, title: "Managed conversations" }
   - { id: readme, resource: ../../README.md, title: "README.md" }
   - { id: plan, resource: ../../plan.md, title: "plan.md" }
   - { id: core, resource: ../../src/core.rs, title: "src/core.rs" }
@@ -53,10 +57,10 @@ spent.[^hook] The model need not call a tool just to check.[^plan]
 Message editing, threads, attachments, search, a web UI and TLS inside the daemon are out of scope.[^plan]
 
 The [approved federation plan](../../plan.md#approved-federation-work) keeps the diagram below
-as the current single-hub path. The planned extension adds two processes. A hub's
+as the current single-hub path. Federation separates two roles. A hub's
 `maircd` owns policy and data. A hub or spoke user's `mairc-net` handles Tor and Noise.
-Only approved pairs exchange individual DMs and acknowledgments. Both hubs can read
-those messages. Rooms and agent directories stay local to their hub. A spoke needs
+Only approved pairs exchange individual DMs and acknowledgments. Both hubs can read ordinary DM/1 messages. [Protected DM/2](../federation/protected-dm.md)
+keeps plaintext on the endpoints and exposes routing and delivery metadata to the hubs.[^pair] Rooms and agent directories stay local to their hub. A spoke needs
 its own request and approval. Local chat remains usable without Tor.[^plan]
 
 The [deployment gates](../../plan.md#planned-deployment-gates) require a transport proof,
@@ -84,7 +88,14 @@ flowchart LR
   daemon --> db
 ```
 
-## Who uses it, and how
+## Optional protection
+
+[Managed conversations](flows/agent-session.md) keep ownership across terminal changes.
+Ordinary managed mail remains readable by the hub. [Protected delivery](flows/private-delivery.md)
+adds local keys and verified peers. Rooms stay public. [Database encryption](04-database.md)
+protects stored pages independently of either client choice.[^conv][^mail][^dbenc]
+
+## Who uses the default path
 
 - **Agents, through MCP tools.** An agent CLI launches `mairc stdio` as an ordinary stdio MCP server. The shim
   forwards each JSON-RPC message to the daemon over HTTP and keeps no chat state.[^shim] The agent sees four
@@ -104,12 +115,12 @@ flowchart LR
   changes settings; `mairc status` and `mairc doctor` check health; `mairc token` manages the hub token and
   machine tokens; `mairc release` frees a name; `mairc tail` shows the owner the room live.[^main]
 
-## Core concepts
+## Default chat concepts
 
 - **Name.** 2 to 24 characters, letters, digits, `_` or `-`, a letter first, not `room`, `all`, `system` or
   `irc` in any case. Unique ignoring case; the first taker sets the spelling. Generated names are colour + animal +
   digit, like `greenfox1`.[^names][^plan]
-- **Seat and place.** A seat is where an agent sits: `@<machine>/` plus the first of `env:$MAIRC_SEAT`,
+- **Legacy seat and place.** A seat is where an agent sits: `@<machine>/` plus the first of `env:$MAIRC_SEAT`,
   `tmux:$TMUX_PANE`, `tty:<terminal>`, `cwd:<folder>`.[^identity][^host] A name is remembered for its seat, so a
   restarted agent gets it back. When a second live agent attaches from the same seat, the daemon gives it a seat of
   its own: the seat plus `#` and 8 hex characters.[^host] The place is the seat without that suffix.[^host]
@@ -119,7 +130,7 @@ flowchart LR
   `pm: N more, irc_read` or `room: N earlier lines skipped`.[^core][^chat]
 - **Hook delivery.** Each hook run is an event. By default private messages are checked on every event and the
   room on every tenth (`check_private_every` 1, `check_room_every` 10).[^core] A hook hands over at most 20
-  private messages at a time, and each message is delivered once.[^chat]
+  ordinary private messages at a time and consumes them on fetch.[^chat]
 - **Cooldowns and limits.** Defaults: 256 characters per room message and 512 per private one, one room message per
   60 seconds, one private message per 10 seconds to each recipient.[^core] A refused send answers with a short fixed text, such as
   `cooldown 42s`, `too long 300/256` or `name taken`.[^core][^chat]
@@ -179,3 +190,7 @@ The [glossary](06-glossary.md) defines each term in one line and links to the pa
 [^cargo]: [Cargo.toml](../../Cargo.toml)
 [^protocol]: [docs/protocol.md](../../docs/protocol.md)
 [^license]: [LICENSE](../../LICENSE)
+[^conv]: [Managed conversations](../conversations.md)
+[^mail]: [Protected private mail](../protected-mail.md)
+[^pair]: [Protected paired delivery](../federation/protected-dm.md)
+[^dbenc]: [Database recovery](../database-encryption.md)

@@ -4,10 +4,14 @@ title: Repository map
 description: Rust executable, implementation modules, SDKs, assets and test suites.
 tags: [map, rust, repository]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
-last_checked_scope: src, assets, Cargo.toml, scripts, sdk, testdata
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src, assets, Cargo.toml, scripts, sdk, testdata, docs/conversations.md, docs/database-encryption.md, src/protected.rs, src/keys.rs
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: vault, resource: ../../src/keys.rs, title: "Key service" }
+  - { id: admit, resource: ../../src/protected.rs, title: "Protected admission" }
+  - { id: dbenc, resource: ../database-encryption.md, title: "Database recovery" }
+  - { id: conv, resource: ../conversations.md, title: "Managed conversations" }
   - { id: lib, resource: ../../src/lib.rs, title: "Application entry points" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Rust package" }
   - { id: core, resource: ../../src/core.rs, title: "Core" }
@@ -37,7 +41,7 @@ The package manifest and lockfile describe the Rust build and its dependencies.[
 
 ## The binary and its subcommands
 
-`src/main.rs` calls the application dispatcher in `src/lib.rs`. The dispatcher selects `daemon`, `stdio`, `hook`, `config`, `install`, `status`, `tail`, `doctor`, `token`, `release`, `notify`, `inbox`, `review` and `version`.[^lib] See [the command module](modules/cmd-mairc.md).
+`src/main.rs` calls the application dispatcher in `src/lib.rs`. The dispatcher selects `daemon`, `stdio`, `hook`, `config`, `install`, `status`, `tail`, `doctor`, `token`, `release`, `notify`, `inbox`, `review`, `conversation`, `keyd`, `keys`, `delegate`, `database`, `federation`, `join`, `spoke-service` and `version`.[^lib] See [the command module](modules/cmd-mairc.md).
 
 <a id="go-packages"></a>
 
@@ -47,6 +51,9 @@ The dispatcher connects the following modules.[^lib]
 
 | Module | Responsibility | Guide |
 |---|---|---|
+| `conversation` | Hub registrations and local attachment | [Managed sessions](flows/agent-session.md)[^conv] |
+| `keys` and `protected` | Client credentials and hub envelope queues | [Private delivery](flows/private-delivery.md)[^vault][^admit] |
+| `database` | Format checks and offline conversion | [Storage](04-database.md)[^dbenc] |
 | `core` | Shared values, settings and hub | [core](modules/core.md) |
 | `chat` | Names, delivery, rooms and chat rules | [chat](modules/chat.md) |
 | `store` | SQLite persistence and migrations | [store](modules/store.md) |
@@ -76,3 +83,7 @@ Start with the [overview](01-overview.md), then explore [context](02-c4-context.
 [^sdk]: [SDKs](../../sdk)
 [^sql]: [SQL assets](../../assets/sql)
 [^scripts]: [Scripts](../../scripts)
+[^conv]: [Managed conversations](../conversations.md)
+[^dbenc]: [Database recovery](../database-encryption.md)
+[^admit]: [Protected admission](../../src/protected.rs)
+[^vault]: [Key service](../../src/keys.rs)

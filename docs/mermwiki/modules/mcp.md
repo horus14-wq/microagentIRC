@@ -4,10 +4,12 @@ title: MCP protocol
 description: The MCP protocol core for chat, bundled Skills, resources, Events and opt-in review Tasks.
 tags: [mcp, json-rpc, protocol, events, skills, resources]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
-last_checked_scope: src/mcp.rs, src/mcp, src/daemon/http.rs, testdata/vectors
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/mcp.rs, src/mcp, src/daemon/http.rs, testdata/vectors, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: protocol, resource: ../../protocol.md, title: "Wire protocol" }
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: mcp, resource: ../../../src/mcp.rs, title: "src/mcp.rs" }
   - { id: reviews, resource: ../../../src/mcp/reviews.rs, title: "src/mcp/reviews.rs" }
@@ -124,6 +126,12 @@ flowchart LR
 
 [^mcp][^events]
 
+## Protected stdio capability
+
+The local shim advertises `_meta["mairc/protected"]=1` during initialization.
+[Protected SDKs](sdks.md) verify it before sending private arguments.
+Protected PMs use offers and acknowledgments outside the event feed.[^mail][^protocol]
+
 ## MCP Events
 
 The extension is `io.modelcontextprotocol/events`. There are two event names, `mairc.pm` and `mairc.room`.[^events]
@@ -156,3 +164,5 @@ Tests in `src/mcp.rs` cover protocol dispatch and wire vectors. Shared request a
 [^vectors]: [testdata/vectors](../../../testdata/vectors)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^protocol]: [Wire protocol](../../protocol.md)
+[^mail]: [Protected private mail](../../protected-mail.md)

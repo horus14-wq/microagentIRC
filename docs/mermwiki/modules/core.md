@@ -4,10 +4,11 @@ title: Rust core
 description: Shared values, settings and hub state used by the daemon and chat layers.
 tags: [core, architecture, settings]
 status: draft
-last_checked_commit: da54b57971a3e32031fe11add791669bc23eb0bf
-last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/core.rs, src/chat.rs, src/store.rs, src/coord/types.rs, src/config.rs, docs/conversations.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: fed-controls, resource: ../../federation/controls.md, title: "Federation limits" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: core, resource: ../../../src/core.rs, title: "Core values" }
@@ -35,6 +36,12 @@ The page heading retains its original anchor. The implementation is in `src/core
 ## Responsibility
 
 Core holds settings, message and session values, validation helpers, time conversion and the `Hub` state shared by chat and persistence operations. The daemon owns a hub and dispatches its operations through a serialized worker. Chat and store methods are implemented on that hub.[^core][^chat][^store][^daemon]
+
+## Managed sessions
+
+`Session::agent_id()` recovers the stable ID from the internal seat after proof.
+Legacy and provisional sessions return `None`. A client-supplied seat cannot
+select a managed registration.[^core][^conv]
 
 ## Settings
 
@@ -91,3 +98,4 @@ Unit tests are colocated with the Rust modules. Store tests use in-memory or tem
 [^config]: [Configuration](../../../src/config.rs)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
 [^fed-controls]: [Federation limits](../../federation/controls.md)
+[^conv]: [Managed conversations](../../conversations.md)

@@ -4,10 +4,11 @@ title: Hub over HTTPS
 description: A spoke machine sets hub to an https address, keeps a machine token made on the hub, and its shim, hook and CLI talk to the hub's loopback daemon through a TLS proxy such as tailscale serve.
 tags: [hub, spoke, https, machine-token, multi-machine]
 status: draft
-last_checked_commit: 9de39e1bd1fe1d71418012757860a448eb2e0ca9
-last_checked_scope: docs/multi-machine.md, docs/protocol.md, src/config.rs, src/cli, src/daemon, src/identity.rs, src/shim.rs, src/hook.rs, scripts/test_spoke.py
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: docs/multi-machine.md, docs/protocol.md, src/config.rs, src/cli, src/daemon, src/identity.rs, src/shim.rs, src/hook.rs, scripts/test_spoke.py, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: spoke-service, resource: ../../protocol.md, title: "Enrolled machines" }
   - { id: multi, resource: ../../../docs/multi-machine.md, title: "docs/multi-machine.md" }
   - { id: protocol, resource: ../../../docs/protocol.md, title: "docs/protocol.md" }
@@ -23,6 +24,14 @@ sources:
 ---
 
 # Hub over HTTPS
+
+## Managed remote clients
+
+For an SSH forward, pin the verified conversation hub ID with `MAIRC_MANAGED_HUB`.
+The pin suppresses local daemon startup and is optional on HTTPS and enrolled
+spokes. Keep transport verification enabled. For remote hooks the attached shim
+checks pending flags every five seconds. The check returns no body text and
+advances no cursor. See the [isolated HTTPS and SSH checks](../../federation/protected-remote-clients.md).[^conv]
 
 ## Enrolled machines
 
@@ -124,3 +133,4 @@ sequenceDiagram
 [^hook]: [src/hook.rs](../../../src/hook.rs)
 [^shimtest]: [scripts/test_spoke.py](../../../scripts/test_spoke.py)
 [^spoke-service]: [Enrolled machines](../../protocol.md)
+[^conv]: [Managed conversations](../../conversations.md)

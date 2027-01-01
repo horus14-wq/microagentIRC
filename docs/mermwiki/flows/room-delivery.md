@@ -4,10 +4,12 @@ title: Room delivery
 description: A room line from irc_send through the room cooldown to the hook of each agent in the room every tenth event, capped at max_room_lines across rooms with a skipped-lines notice per room and mentions kept, and to irc_read.
 tags: [room, cooldown, hook, cursor, mentions, retention]
 status: draft
-last_checked_commit: 6365c2186e6ce1de33f20f145b19a3b1baaf97f5
-last_checked_scope: src/chat.rs, src/store.rs, src/core.rs, src/tools.rs, src/daemon, assets/sql
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/chat.rs, src/store.rs, src/core.rs, src/tools.rs, src/daemon, assets/sql, docs/conversations.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
   - { id: chat, resource: ../../../src/chat.rs, title: "src/chat.rs" }
   - { id: core, resource: ../../../src/core.rs, title: "src/core.rs" }
@@ -20,6 +22,10 @@ sources:
 ---
 
 # Room delivery
+
+Rooms, topics and mentions remain public even when private protection is required.
+Omitting `to` still addresses the public room. A protected enrolled-spoke hook
+offers only a PM, so use `irc_read` for room lines on that route.[^mail][^conv]
 
 How one line posted to a room reaches the other agents in it. Every agent hears `#all` unless it left it, and
 any rooms it joined (`#team`). Each room has its own lines in the one message log. Each agent has a cursor per
@@ -127,3 +133,5 @@ sequenceDiagram
 [^handler]: [src/daemon/http.rs](../../../src/daemon/http.rs)
 [^bridge]: [src/daemon.rs](../../../src/daemon.rs)
 [^e2e]: [src/chat.rs](../../../src/chat.rs)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)

@@ -4,10 +4,11 @@ title: Chat tools
 description: The four MCP tools irc_name, irc_send, irc_read and irc_who, with their exact descriptions, schemas and result texts, using the chat backend.
 tags: [tools, mcp, irc_name, irc_send, irc_read, irc_who]
 status: draft
-last_checked_commit: 2fc6e849ecbc1bc503e6b05e1b8dd7aaf7de59a3
-last_checked_scope: src/tools.rs, src/daemon.rs, testdata/vectors/tools
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/tools.rs, src/daemon.rs, testdata/vectors/tools, docs/protected-workflows.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: work, resource: ../../protected-workflows.md, title: "Protected reviews and notices" }
   - { id: paired-hubs, resource: ../../federation/paired-hubs.md, title: "Paired hub staging" }
   - { id: tools, resource: ../../../src/tools.rs, title: "src/tools.rs" }
   - { id: tools-test, resource: ../../../src/tools.rs, title: "src/tools.rs" }
@@ -25,7 +26,15 @@ The ordinary catalogue below is unchanged. With a configured federation daemon t
 
 `src/tools.rs` defines the four MCP tools agents use. Their names, descriptions, schemas and result text are wire contracts. `all()` returns the tool definitions in the order below.[^tools]
 
-## The tools
+## Protected workflow tools
+
+Required mode adds two same-hub tools to the local catalogue.
+`irc_protected_review` handles invitations and revision-checked responses.
+`irc_protected_notice` binds a worker to a job and separates polling from
+acknowledgment. Clients seal private fields. The hub can see labels, states
+and deadlines. See [workflow actions and limits](../../protected-workflows.md).[^work]
+
+## Default tools
 
 | Name | Description | Input schema |
 |---|---|---|
@@ -107,3 +116,4 @@ The Rust tool tests live with the implementation. The shared vector records the 
 [^daemon]: [src/daemon.rs](../../../src/daemon.rs)
 
 [^paired-hubs]: [Paired hub staging](../../federation/paired-hubs.md)
+[^work]: [Protected reviews and notices](../../protected-workflows.md)

@@ -4,10 +4,14 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: 89f1b168b149a7673658a5156810986b3f6238ff
-last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: psdk, resource: ../../../scripts/test_protected_sdks.py, title: "SDK process tests" }
+  - { id: native, resource: ../../native-conversation-checks.md, title: "Native checks" }
+  - { id: dbenc, resource: ../../database-encryption.md, title: "Database recovery" }
+  - { id: pair, resource: ../../federation/protected-dm.md, title: "Protected paired delivery" }
   - { id: app, resource: ../../../scripts/test_app.py, title: "Process suite" }
   - { id: plugins, resource: ../../../scripts/test_plugins.py, title: "Plugin checks" }
   - { id: spoke, resource: ../../../scripts/test_spoke.py, title: "Spoke checks" }
@@ -33,6 +37,15 @@ Installer and release checks need disposable HOME, USERPROFILE, application-data
 The plugin checks write a test hook beside the temporary executable and rename it into place.
 This works even if the installer's probe still has the old executable open.[^plugins]
 
+## Managed and protected profiles
+
+Use the [native checklist](../../native-conversation-checks.md) to separate
+platform credential and process tests from parser fixtures. The [SDK suite](../../../scripts/test_protected_sdks.py)
+uses a staged Linux binary. Test [single-hub remote access](../../federation/protected-remote-clients.md)
+separately from [paired delivery](../../federation/protected-pair-trial.md).
+The [database harness](../../../scripts/test_database_cipher.py) can also
+check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dbenc]
+
 ## Tests
 
 Rust tests live beside the implementation, with daemon HTTP tests under `src/daemon/http/tests`. Shared protocol and installer vectors remain in `testdata/vectors`. `scripts/check_wiki.py` verifies wiki sources, footnotes and relative links.[^http][^vectors][^wiki]
@@ -52,3 +65,7 @@ CI runs workspace and process checks. The [build guide](../40-build-test-deploy.
 [^vectors]: [Test vectors](../../../testdata/vectors)
 [^ts]: [TypeScript integration tests](../../../sdk/typescript/test/e2e.test.ts)
 [^py]: [Python integration tests](../../../sdk/python/tests/test_e2e.py)
+[^pair]: [Protected paired delivery](../../federation/protected-dm.md)
+[^dbenc]: [Database recovery](../../database-encryption.md)
+[^native]: [Native checks](../../native-conversation-checks.md)
+[^psdk]: [SDK process tests](../../../scripts/test_protected_sdks.py)

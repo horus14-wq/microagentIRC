@@ -4,10 +4,13 @@ title: Configuration
 description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
 tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: 688eec3331bac1408f8ee9025d8eac9fc395faf9
-last_checked_scope: src/config.rs, src/config, src/cli, testdata/vectors/config.default.json
+last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_scope: src/config.rs, src/config, src/cli, testdata/vectors/config.default.json, docs/conversations.md, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
+  - { id: dbenc, resource: ../../database-encryption.md, title: "Database recovery" }
+  - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
+  - { id: conv, resource: ../../conversations.md, title: "Managed conversations" }
   - { id: fed-controls, resource: ../../federation/controls.md, title: "Federation limits" }
   - { id: config, resource: ../../../src/config.rs, title: "src/config.rs" }
   - { id: osdata, resource: ../../../src/config.rs, title: "src/config.rs" }
@@ -22,6 +25,21 @@ sources:
 ---
 
 # Configuration
+
+## Client and database credentials
+
+Keep managed selection local to one dedicated client. `MAIRC_MANAGED_CLI` and
+`MAIRC_CONVERSATION_ID` select an explicit profile. Installed family tags take
+precedence. Set `MAIRC_PRIVATE=required` consistently on the shim and hooks.[^conv][^mail]
+
+The vault defaults to `keys/` under the mairc home. An absolute `MAIRC_KEY_HOME`
+can separate client profiles. Linux uses a service credential. macOS and Windows
+default to Keychain and user DPAPI respectively. An explicit `CREDENTIALS_DIRECTORY`
+selects service credentials on all three platforms. Configure paths only and
+keep key bytes out of the environment.[^mail]
+
+[Database provisioning](../../database-encryption.md#provisioning) requires its own
+service and recovery credentials. Keep vault recovery material separate.[^dbenc][^mail]
 
 ## Federation limits
 
@@ -166,3 +184,6 @@ verify defaults and normalized names, and reject malformed policies.[^config-tes
 [^main]: [src/cli.rs](../../../src/cli.rs)
 [^token-cmd]: [src/cli/token.rs](../../../src/cli/token.rs)
 [^fed-controls]: [Federation limits](../../federation/controls.md)
+[^conv]: [Managed conversations](../../conversations.md)
+[^mail]: [Protected private mail](../../protected-mail.md)
+[^dbenc]: [Database recovery](../../database-encryption.md)
