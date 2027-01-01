@@ -135,7 +135,12 @@ impl Output {
 }
 
 /// An idle hook speaks only to the already attached local shim.
-pub(crate) async fn hook(installed: Option<&str>, native: &str, start: bool) -> Option<Output> {
+pub(crate) async fn hook(
+    installed: Option<&str>,
+    native: &str,
+    start: bool,
+    required: bool,
+) -> Option<Output> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         let (family, profile) = config(installed)?;
@@ -149,11 +154,11 @@ pub(crate) async fn hook(installed: Option<&str>, native: &str, start: bool) -> 
             hint(native)?
         };
         let instance = instance::Instance::new(&family, profile.is_some())?;
-        instance.deliver(&binding, start).await
+        instance.deliver(&binding, start, required).await
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = (installed, native, start);
+        let _ = (installed, native, start, required);
         None
     }
 }

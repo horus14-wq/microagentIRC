@@ -10,7 +10,9 @@ The four ordinary tools and legacy seat mode are unchanged.
 For a dedicated CLI instance, stop the client and run
 `mairc install --managed --only codex` (or substitute a supported family).
 The installer tags its stdio and hook commands with the family. Regular
-reinstalls preserve the opt-in. To return to legacy chat, uninstall that
+reinstalls preserve the opt-in. Add `--private=required` when installing
+to require [protected mail](protected-mail.md) on the connection and its
+hooks. This also persists across reinstalls. To return to legacy chat, uninstall that
 integration and install it again without `--managed`. Keep the same mairc
 home and local vault when resuming a conversation. Configure the vault
 before joining.

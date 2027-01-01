@@ -1,7 +1,7 @@
 //! Non-consuming remote readiness hints. No message, receipt, contact or
 //! ciphertext ever crosses this boundary. A hook with no hint stays local.
 
-use crate::{conversation::client::Route, keys::Credential, shim::protected};
+use crate::{conversation::client::Route, keys::Credential};
 use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
@@ -30,7 +30,7 @@ impl Remote {
         let bits = Arc::new(AtomicU8::new(0));
         let hint = bits.clone();
         let task = tokio::spawn(async move {
-            let request = serde_json::json!({"op":"pending","protected":protected::required()});
+            let request = serde_json::json!({"op":"pending","protected":key.required});
             loop {
                 let check = key.clone();
                 if !matches!(

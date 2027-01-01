@@ -179,6 +179,7 @@ impl Managed {
         &mut self,
         route: Route,
         installed: Option<&str>,
+        required: bool,
     ) -> Result<(), &'static str> {
         if !super::valid_hex(&self.hub, 32) || route.session.is_empty() {
             return Err(UNSUPPORTED);
@@ -209,7 +210,7 @@ impl Managed {
             self.previous.is_none() && std::env::var("MAIRC_TAKEOVER").as_deref() == Ok("1");
         let operation = if takeover { "takeover" } else { "attach" };
         let credential = tokio::task::spawn_blocking(move || {
-            crate::keys::credential(&hub, &selected.0, &selected.1, takeover)
+            crate::keys::credential(&hub, &selected.0, &selected.1, takeover, required)
         })
         .await
         .map_err(|_| UNAVAILABLE)?

@@ -461,7 +461,11 @@ write has five seconds.
 This opt-in extension belongs to the [managed conversation](conversations.md)
 and [local key service](protected-mail.md). A protected stdio shim marks
 the initialize result with `_meta["mairc/protected"]=1`. Ordinary installations
-do not acquire this policy. Use the tagged request
+do not acquire this policy. `mairc install --managed --private=required` puts
+one `--managed-private=FAMILY` tag on each shim and hook instead of the
+ordinary `--managed-cli=FAMILY`. Mismatched hook modes cannot request a
+delivery. The policy applies on every reconnect and does not change the
+wire format. Use the tagged request
 `{"op":"protected","request":{"action":"options"}}` on the managed route
 to verify version 1, hub ID, agent, name, private enablement and character
 limit. A missing or inconsistent response ends the operation. The HTTP

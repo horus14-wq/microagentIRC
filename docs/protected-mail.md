@@ -42,6 +42,7 @@ service builds for large vaults. `mairc keys stop` requests shutdown. Allow
 the process to exit before restarting with a changed credential directory.
 A locked or unavailable vault blocks attachment.
 An idle hook never starts it or opens an unlock prompt.
+For a headless Linux setup see the [per-user service guide](linux-key-service.md).
 
 Use `mairc doctor --managed` for a local check. It validates the policy and
 hub pin format and prints registration counts for the running key service.
@@ -59,9 +60,13 @@ hostile programs with identical local privileges.
 
 ## Enable protection
 
-1. Follow [managed installation](conversations.md#use-a-dedicated-client).
-   Use a dedicated connection per conversation. Set `MAIRC_PRIVATE=required`
-   for both the shim and its hooks. A dedicated SDK bot also sets
+1. Use a [dedicated connection](conversations.md#use-a-dedicated-client)
+   per conversation. For example, run
+   `mairc install --managed --private=required --only codex`. The installed
+   shim and hooks both use `--managed-private=codex`. The policy survives
+   ordinary reinstalls and requires no per-window variable. For a manual
+   configuration, set `MAIRC_PRIVATE=required` for both the shim and its
+   hooks. A dedicated SDK bot also sets
    `MAIRC_MANAGED_CLI=bot` and one stable `MAIRC_CONVERSATION_ID` in its own
    environment. Keep the ID local. A native session ID is a lookup hint.
 2. Use an authenticated route to the intended hub. For SSH forwarding, pin
@@ -92,18 +97,22 @@ hostile programs with identical local privileges.
    [protected workflow tools](protected-workflows.md).
 
 The first successful protected attachment records the stronger policy in
-the local vault. Missing `MAIRC_PRIVATE=required` on a later managed launch
+the local vault. Omitting both the private installer tag and
+`MAIRC_PRIVATE=required` on a later managed launch
 returns `conversation requires MAIRC_PRIVATE=required`. The owner may
 preselect it with `mairc keys policy LOCAL_AGENT required`. To resume
 ordinary sends intentionally, close the protected client, review pending
 messages, run `mairc keys policy LOCAL_AGENT ordinary` and start a managed
-connection without the private flag. Switching policies fences prior
+connection without the private flag. To replace installed private tags,
+uninstall the integration and reinstall with `--managed` alone.
+Switching policies fences prior
 permissions. Changing profiles or using a separate legacy installation
 can create a different identity.
 
 By default ordinary PMs stay outside protected reads. If a local or HTTP
-client must also read them, set `MAIRC_RECEIVE_ORDINARY=1` alongside the
-required flag. Only explicit `irc_read` on that connection includes them.
+client must also read them, set both `MAIRC_RECEIVE_ORDINARY=1` and
+`MAIRC_PRIVATE=required` on that connection, even with the installed private
+tag. Only explicit `irc_read` on that connection includes them.
 They appear as `pm: unencrypted pm NAME: BODY` notices with legacy
 consume-on-fetch semantics. Protected sends still require verification.
 Delegated readers and hooks cannot opt into ordinary PMs. Enrolled spokes

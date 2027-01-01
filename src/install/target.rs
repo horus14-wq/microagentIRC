@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::block;
 use super::json;
+use super::managed::{self, Mode};
 use super::ordered::{self, Kind, Node};
 use super::{
     CREATED_SUFFIX, FileSpec, MADE_FILE, backup, backup_file, join, parent_dir, prune_dirs,
@@ -97,16 +98,14 @@ impl Target {
         Ok(())
     }
 
-    /// Whether this installed entry already opted into managed identity.
-    pub(super) fn has_managed(&self) -> bool {
-        self.root
-            .as_ref()
-            .is_some_and(|root| json::has_managed(root, &self.spec))
-            || self
-                .spec
-                .block
-                .as_ref()
-                .is_some_and(|block| super::managed::has_block(&self.raw, block))
+    /// The strongest mode recorded in any entry this file owns.
+    pub(super) fn managed_mode(&self, family: &str) -> Mode {
+        if let Some(root) = &self.root {
+            return json::managed_mode(root, &self.spec, family);
+        }
+        self.spec.block.as_ref().map_or(Mode::Legacy, |block| {
+            managed::block_mode(&self.raw, block, family)
+        })
     }
 
     /// Apply the file writer and retain a managed tag when requested.
@@ -114,12 +113,12 @@ impl Target {
         &mut self,
         binary: &str,
         uninstall: bool,
-        family: Option<&str>,
+        argument: Option<&str>,
     ) -> (bool, String) {
         match self.spec.format {
             super::Format::Json => {
                 let root = self.root.as_mut().expect("json target has a root");
-                let (edited, ok) = json::apply_json(root, &self.spec, binary, uninstall, family);
+                let (edited, ok) = json::apply_json(root, &self.spec, binary, uninstall, argument);
                 if !ok {
                     return (
                         false,
@@ -137,8 +136,8 @@ impl Target {
                     );
                 };
                 let tagged;
-                let spec = if let Some(family) = family {
-                    let body = super::managed::block(b, binary, family);
+                let spec = if let Some(argument) = argument {
+                    let body = managed::block(b, binary, argument);
                     tagged = super::BlockSpec {
                         begin: b.begin.clone(),
                         end: b.end.clone(),

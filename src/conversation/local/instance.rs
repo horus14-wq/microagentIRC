@@ -221,7 +221,12 @@ impl Instance {
         })?
     }
 
-    pub(super) async fn deliver(&self, binding: &str, start: bool) -> Option<super::Output> {
+    pub(super) async fn deliver(
+        &self,
+        binding: &str,
+        start: bool,
+        required: bool,
+    ) -> Option<super::Output> {
         if !self.explicit {
             self.select(Event::Hook(binding))?;
         }
@@ -229,7 +234,7 @@ impl Instance {
         if !self.peer(platform::server_pid(&stream)?) {
             return None;
         }
-        let mode = u8::from(crate::shim::protected::required()) << 1;
+        let mode = u8::from(required) << 1;
         stream.write_u8(u8::from(start) | mode).await.ok()?;
         let len = stream.read_u32().await.ok()? as usize;
         if len == 0 || len > MAX_BODY {
@@ -261,7 +266,7 @@ impl Instance {
                     }
                     let flags = stream.read_u8().await.ok()?;
                     let start = flags & 1 != 0;
-                    let protected = crate::shim::protected::required();
+                    let protected = credential.required;
                     if flags > 3 || protected != (flags & 2 != 0) || !self.can_deliver(&binding) {
                         return None;
                     }

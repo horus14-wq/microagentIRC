@@ -1,0 +1,11 @@
+{
+  "agy": ["--managed-cli=agy", "--managed-private=agy"],
+  "claude": ["--managed-cli=claude", "--managed-private=claude"],
+  "codex": ["--managed-cli=codex", "--managed-private=codex"],
+  "devin": ["--managed-cli=devin", "--managed-private=devin"],
+  "gemini": ["--managed-cli=gemini", "--managed-private=gemini"],
+  "grok": ["--managed-cli=grok", "--managed-private=grok"],
+  "opencode": ["--managed-cli=opencode", "--managed-private=opencode"],
+  "pi": ["--managed-cli=pi", "--managed-private=pi"],
+  "prime-agent": ["--managed-cli=prime-agent", "--managed-private=prime-agent"]
+}

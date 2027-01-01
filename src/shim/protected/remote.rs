@@ -83,6 +83,7 @@ pub(in crate::shim) async fn spoke_stdio(home: &std::path::Path, installed: Opti
     };
     let options = ShimOptions {
         installed,
+        required: true,
         base_url: String::new(),
         token: String::new(),
         review_key: String::new(),
@@ -185,9 +186,7 @@ where
                     && !response["body"].is_null()
                     && (!shim.session_id.is_empty() || response["body"].get("error").is_some())
                 {
-                    if super::required() {
-                        super::mark_protected(&mut response["body"]);
-                    }
+                    super::mark_protected(&mut response["body"]);
                     let mut wire = serde_json::to_vec(&response["body"].take())
                         .map_err(std::io::Error::other)?;
                     wire.push(b'\n');
@@ -213,7 +212,11 @@ where
                     continue;
                 };
                 if let Err(message) = managed
-                    .attach(route(&shim.session_id), shim.options.installed.as_deref())
+                    .attach(
+                        route(&shim.session_id),
+                        shim.options.installed.as_deref(),
+                        true,
+                    )
                     .await
                 {
                     shim.conversation_error(probe.id_bytes(), message).await;

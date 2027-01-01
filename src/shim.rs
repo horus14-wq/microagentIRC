@@ -47,35 +47,38 @@ const HTTPS_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 /// An installed client may supply one explicit family tag. Configuration failures return zero
 /// as in Go: the shim itself reports daemon failure to the MCP client instead of stderr.
 pub(crate) async fn run(args: &[String]) -> i32 {
-    let installed = match args {
-        [] => None,
-        [arg] if arg == "--" => None,
+    let parsed = match args {
+        [] => Some((None, false)),
+        [arg] if arg == "--" => Some((None, false)),
         // SDKs pass this in addition to policy in the environment. An old
         // executable must reject the invocation before seeing a private body.
-        [arg] if arg == "--private=required" && protected::required() => None,
-        [arg]
-            if arg
-                .strip_prefix("--managed-cli=")
-                .is_some_and(local::valid_family) =>
-        {
-            arg.strip_prefix("--managed-cli=").map(str::to_owned)
-        }
-        _ => {
-            eprintln!("usage: mairc stdio");
-            return 2;
-        }
+        [arg] if arg == "--private=required" && protected::required() => Some((None, false)),
+        [arg] => match arg.split_once('=') {
+            Some((tag @ ("--managed-cli" | "--managed-private"), family))
+                if local::valid_family(family) =>
+            {
+                Some((Some(family.to_owned()), tag == "--managed-private"))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some((installed, private_tag)) = parsed else {
+        eprintln!("usage: mairc stdio");
+        return 2;
     };
     let managed = installed.is_some() || local::enabled();
     if protected::configured() && (!managed || !protected::required()) {
         eprintln!("private mode requires a dedicated managed conversation");
         return 2;
     }
+    let required = private_tag || protected::required();
     let Ok(paths) = config::resolve_paths() else {
         return 0;
     };
     if crate::spoke::configured(&paths.home) {
         if managed {
-            if !protected::required() || protected::ordinary_requested() {
+            if !required || protected::ordinary_requested() {
                 return 2;
             }
             return protected::spoke_stdio(&paths.home, installed).await;
@@ -99,6 +102,7 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     let token_path = paths.token.clone();
     let options = ShimOptions {
         installed,
+        required,
         base_url: config::base_url(&settings),
         token,
         review_key: read_review_key(&env_string("MAIRC_REVIEW_KEY_FILE")),
@@ -416,6 +420,8 @@ fn open_review_key(path: &str) -> io::Result<File> {
 pub(crate) struct ShimOptions {
     /// Installer tag for a dedicated family, independent of shell environment inheritance.
     pub installed: Option<String>,
+    /// Immutable private delivery policy for this connection, including reconnects.
+    pub required: bool,
     pub base_url: String,
     pub token: String,
     pub review_key: String,
@@ -624,7 +630,11 @@ where
             self.session_id.clone(),
         );
         if let Err(message) = managed
-            .attach(route, self.options.installed.as_deref())
+            .attach(
+                route,
+                self.options.installed.as_deref(),
+                self.options.required,
+            )
             .await
         {
             self.conversation_error(id, message).await;
@@ -644,12 +654,12 @@ where
     async fn forward(&mut self, line: &[u8]) {
         let probe = probe_line(line);
         // A cached workflow tool must not leak arguments after a profile change.
-        if probe.workflow && !protected::required() {
+        if probe.workflow && !self.options.required {
             self.conversation_error(probe.id_bytes(), "unavailable in protected mode")
                 .await;
             return;
         }
-        if protected::configured() && !crate::mcp::json::valid_call(line) {
+        if self.options.required && !crate::mcp::json::valid_call(line) {
             self.conversation_error(probe.id_bytes(), "invalid protected message")
                 .await;
             return;
@@ -679,7 +689,7 @@ where
         if private && !self.ensure_conversation(probe.id_bytes()).await {
             return;
         }
-        if private && protected::configured() && self.protected_request(line, &probe).await {
+        if private && self.options.required && self.protected_request(line, &probe).await {
             return;
         }
         if probe.method == "notifications/cancelled" {
@@ -753,7 +763,7 @@ where
             self.take_session(&response);
             self.init_line = line.to_vec();
             self.watch();
-            if protected::required() && self.managed.is_some() {
+            if self.options.required && self.managed.is_some() {
                 if let Ok(mut response) = response.json::<Value>().await {
                     protected::mark_protected(&mut response);
                     let mut bytes = response.to_string().into_bytes();
@@ -766,7 +776,7 @@ where
             }
         }
         if probe.method == "tools/list"
-            && protected::required()
+            && self.options.required
             && self.managed.is_some()
             && response.status() == StatusCode::OK
         {
@@ -871,7 +881,7 @@ where
 
     fn uses_review_key(&self, is_init: bool, modern: Option<&ModernRequest>) -> bool {
         !is_init
-            && !protected::configured()
+            && !self.options.required
             && self.options.review_key != self.options.token
             && valid_review_key(&self.options.review_key)
             && modern.is_some_and(review_request)
@@ -1499,6 +1509,7 @@ mod tests {
     fn options(base_url: String) -> ShimOptions {
         ShimOptions {
             installed: None,
+            required: false,
             base_url,
             token: "old-token".into(),
             review_key: String::new(),
@@ -2261,6 +2272,7 @@ mod tests {
         let key = "a".repeat(64);
         let options = ShimOptions {
             installed: None,
+            required: false,
             base_url: "http://example.test".into(),
             token: String::new(),
             review_key: key,

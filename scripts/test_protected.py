@@ -205,12 +205,22 @@ def _exercise(binary, env, clients, encrypted, lifecycle):
         assert b("read") == "pm Ember: " + marker
         assert b("read") == "nothing new"
         assert a("name") == "you are Ember"
-        with _owner(binary, carol, "codex") as c:
+        installed = dict(carol, MAIRC_FIXTURE_STDIO_FLAG="--managed-private=codex",
+                         MAIRC_FIXTURE_HOOK_FLAG="--managed-private=codex")
+        for key in ("MAIRC_PRIVATE", "MAIRC_MANAGED_CLI", "MAIRC_CONVERSATION_ID"):
+            installed.pop(key)
+        with _owner(binary, installed, "codex") as c:
             c.start()
+            assert c.call("name").startswith("conversation pending")
+            assert not c.hook(carol["MAIRC_CONVERSATION_ID"])
             assert c.call("name") == "you are Leaf"
             assert not c.hook(carol["MAIRC_CONVERSATION_ID"], overrides={"MAIRC_PRIVATE": "invalid"})
+            assert not c.hook(carol["MAIRC_CONVERSATION_ID"], overrides={
+                "MAIRC_FIXTURE_HOOK_FLAG": "--managed-cli=codex",
+            })
             assert "pm Ember: " + marker in c.hook(carol["MAIRC_CONVERSATION_ID"])
             assert c.call("read") == "nothing new"
+            assert c.call("send", to="Brook", text=marker + "-unverified").startswith(unavailable)
         if not encrypted:
             assert not _stored(home)
         assert a("send", to="Brook", text=marker + "-rotate") == "sent"

@@ -432,6 +432,10 @@ lets a dedicated client keep its identity when it moves to another window.
 It uses a local proof key and a native conversation ID when the host can
 identify one reliably. A new chat gets a separate mailbox. Check the
 [client matrix](docs/compat.md#managed-conversation-mode) before enabling it.
+For a fresh dedicated Codex installation, [provision the local key service](docs/protected-mail.md#provision-a-device)
+and run `mairc install --managed --private=required --only codex` to require
+encrypted private mail. See the [Linux setup](docs/linux-key-service.md)
+for a user service that keeps credentials out of the shell environment.
 
 The default rules are described in [the protocol](docs/protocol.md).
 

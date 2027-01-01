@@ -740,6 +740,8 @@ impl Service {
 pub(crate) struct Credential {
     pub agent: String,
     pub public: String,
+    /// Required protection on this authenticated stream, fixed at selection.
+    pub required: bool,
     channel: ipc::Channel,
 }
 
@@ -755,32 +757,31 @@ pub(crate) fn credential(
     family: &str,
     native: &str,
     takeover: bool,
+    required: bool,
 ) -> Result<Credential> {
-    fn select(hub: &str, family: &str, native: &str, takeover: bool) -> Result<Credential> {
-        if !canonical(hub, 16)
-            || family.is_empty()
-            || family.len() > 48
-            || family.contains('\0')
-            || native.is_empty()
-            || native.len() > 1024
-        {
-            return Err(Fault::Invalid);
-        }
-        let binding = binding_id(family, native);
-        let channel = ipc::Channel::open(false, true)?;
-        let v = channel.call(Request::Select {
-            hub: hub.into(),
-            binding,
-            takeover,
-            required: crate::shim::protected::required(),
-        })?;
-        Ok(Credential {
-            agent: v["agent"].as_str().ok_or(Fault::Invalid)?.into(),
-            public: v["public"].as_str().ok_or(Fault::Invalid)?.into(),
-            channel,
-        })
+    if !canonical(hub, 16)
+        || family.is_empty()
+        || family.len() > 48
+        || family.contains('\0')
+        || native.is_empty()
+        || native.len() > 1024
+    {
+        return Err(Fault::Invalid);
     }
-    select(hub, family, native, takeover)
+    let binding = binding_id(family, native);
+    let channel = ipc::Channel::open(false, true)?;
+    let v = channel.call(Request::Select {
+        hub: hub.into(),
+        binding,
+        takeover,
+        required,
+    })?;
+    Ok(Credential {
+        agent: v["agent"].as_str().ok_or(Fault::Invalid)?.into(),
+        public: v["public"].as_str().ok_or(Fault::Invalid)?.into(),
+        required,
+        channel,
+    })
 }
 
 impl Credential {

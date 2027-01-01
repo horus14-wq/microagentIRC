@@ -203,6 +203,8 @@ The following describes the intended deployment. It does not change the existing
   a generation fence. The local client maps a supported native conversation or
   dedicated bot profile to that registration. Keep the seat path for legacy
   chat. Adopt a legacy mailbox only through explicit owner approval.
+  `mairc install --managed --private=required` tags the shim and hooks together.
+  A routine reinstall preserves the strongest policy for each client.
 - [Protected PMs](docs/protected-mail.md) require locally approved cards,
   a scoped key-service connection, authenticated HPKE envelopes and an
   acknowledgment after output. Protection remains required for that profile

@@ -50,12 +50,20 @@ def check_install(run, binary, home):
         raise ValueError("missing Gemini interpreter notice")
     if snapshot():
         raise ValueError("managed preview modified client settings")
+    for flags in (
+        ("--private=required",),
+        ("--managed", "--private=auto"),
+        ("--managed", "--private=required", "--uninstall"),
+    ):
+        run(binary, "install", *clients, *flags, "--yes", expected_code=2)
+        if snapshot():
+            raise ValueError("rejected protection flags modified client settings")
     run(binary, "install", *clients, "--yes")
     for path, keys in servers.values():
         if command_args(path, keys) != ["stdio"]:
             raise ValueError("legacy install opted into managed identity")
     for path in hooks.values():
-        if "--managed-cli=" in (home / path).read_text(encoding="utf-8"):
+        if "--managed-" in (home / path).read_text(encoding="utf-8"):
             raise ValueError("legacy install tagged a hook")
 
     run(binary, "install", *clients, "--managed", "--yes")
@@ -73,6 +81,32 @@ def check_install(run, binary, home):
         run(binary, "install", *clients, *flags, "--yes")
         if snapshot() != before:
             raise ValueError("repeat install changed managed client settings")
+    private = ("--managed", "--private=required")
+    run(binary, "install", *clients, *private, "--dry-run", "--yes")
+    if snapshot() != before:
+        raise ValueError("private preview modified client settings")
+    run(binary, "install", *clients, *private, "--yes")
+    for family, (path, keys) in servers.items():
+        if command_args(path, keys) != ["stdio", f"--managed-private={family}"]:
+            raise ValueError(f"incorrect protection tag for {family}")
+    for family, path in hooks.items():
+        body = (home / path).read_text(encoding="utf-8")
+        if f"--managed-private={family}" not in body or "--managed-cli=" in body:
+            raise ValueError(f"hook policy mismatch for {family}")
+    for family, path in plugins.items():
+        body = (home / path).read_text(encoding="utf-8")
+        expected = (
+            f'const MANAGED_CLI = "--managed-private={family}";',
+            "if (MANAGED_CLI) return;",
+            '["hook", "--client", "plain", "--event", event, MANAGED_CLI]',
+        )
+        if any(part not in body for part in expected):
+            raise ValueError(f"missing protected plugin guard or hook for {family}")
+    before = snapshot()
+    for flags in ((), ("--managed",), private):
+        run(binary, "install", *clients, *flags, "--yes")
+        if snapshot() != before:
+            raise ValueError("reinstall weakened or changed managed protection")
     run(binary, "install", *clients, "--uninstall", "--yes")
     if snapshot():
         raise ValueError("uninstall left a managed client entry")

@@ -1,11 +1,9 @@
 """Smoke-test an unpacked MAIRC release in a disposable user home."""
 
 import argparse
-from contextlib import contextmanager
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import socket
@@ -13,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 
 def _discovered_version(port, hub):
@@ -135,12 +135,13 @@ def verify(binary, expected, bundle=False, managed_clients=False):
             port = listener.getsockname()[1]
         (hub / "config.json").write_text(json.dumps({"listen": f"127.0.0.1:{port}"}), encoding="utf-8")
 
-        def run(program, *args):
-            result = subprocess.run([program, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
+        def run(program, *args, expected_code=0):
+            result = subprocess.run([program, *args], env=env, cwd=home, stdin=subprocess.DEVNULL, check=False,
                                     stdout=subprocess.PIPE, encoding="utf-8", timeout=20)
-            if result.returncode:
+            if result.returncode != expected_code:
                 print(result.stdout, file=sys.stderr)
                 result.check_returncode()
+                raise ValueError(f"{args[0]} unexpectedly succeeded")
             return result.stdout
 
         executables = (binary, daemon_binary, network_binary) if bundle else (binary,)
@@ -175,7 +176,7 @@ def verify(binary, expected, bundle=False, managed_clients=False):
             deadline = time.monotonic() + 15
             while daemon.poll() is None and time.monotonic() < deadline:
                 if pid.is_file() and pid.read_text(encoding="ascii").strip() == str(daemon.pid):
-                    status = subprocess.run([binary, "status"], env=env, cwd=home, capture_output=True,
+                    status = subprocess.run([binary, "status"], env=env, cwd=home, capture_output=True, check=False,
                                             encoding="utf-8", timeout=5)
                     if status.returncode == 0 and status.stdout.startswith(f"running {expected},"):
                         break

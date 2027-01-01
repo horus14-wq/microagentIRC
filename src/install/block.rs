@@ -265,8 +265,14 @@ pub(crate) fn toml_unquote(quoted: &str) -> Option<String> {
 /// tomlMCPServer is mairc's [mcp_servers.mairc] table for TOML-configured
 /// CLIs (Codex, Grok).
 pub(crate) fn toml_mcp_server(binary: &str) -> String {
+    toml_mcp_server_with_tag(binary, None)
+}
+
+/// Render the owned server table with an optional family argument.
+pub(super) fn toml_mcp_server_with_tag(binary: &str, argument: Option<&str>) -> String {
+    let tag = argument.map_or_else(String::new, |arg| format!(", {}", toml_string(arg)));
     format!(
-        "[mcp_servers.mairc]\ncommand = {}\nargs = [\"stdio\"]\n",
+        "[mcp_servers.mairc]\ncommand = {}\nargs = [\"stdio\"{tag}]\n",
         toml_string(binary)
     )
 }

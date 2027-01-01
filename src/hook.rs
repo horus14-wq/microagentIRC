@@ -29,6 +29,7 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     };
     let local = flags.managed_cli.as_deref();
     let managed = local.is_some() || crate::conversation::local::enabled();
+    let required = flags.private_tag || crate::shim::protected::required();
     if crate::shim::protected::configured() && (!crate::shim::protected::required() || !managed) {
         return 0;
     }
@@ -117,9 +118,9 @@ pub(crate) async fn run(args: &[String]) -> i32 {
     if managed {
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(job.timeout_ms.max(1) as u64);
-        if (!is_spoke || crate::shim::protected::required())
+        if (!is_spoke || required)
             && let Ok(Some((out, delivery))) =
-                tokio::time::timeout_at(deadline, managed_hook(&job, local)).await
+                tokio::time::timeout_at(deadline, managed_hook(&job, local, required)).await
         {
             let success = {
                 let mut stdout = std::io::stdout().lock();
@@ -151,6 +152,7 @@ pub(crate) async fn run(args: &[String]) -> i32 {
 async fn managed_hook(
     job: &HookJob,
     installed: Option<&str>,
+    required: bool,
 ) -> Option<(String, crate::conversation::local::Output)> {
     let facts = read_stdin(job.stdin.as_deref());
     if installed.is_some() && facts.session.is_empty() {
@@ -224,7 +226,7 @@ async fn managed_hook(
         return None;
     }
     let start = matches!(event, "SessionStart" | "BeforeAgent");
-    let body = crate::conversation::local::hook(installed, native, start).await?;
+    let body = crate::conversation::local::hook(installed, native, start, required).await?;
     let kind = if !job.host.is_empty() && job.client != CLIENT_AGY && job.client != CLIENT_GEMINI {
         "json"
     } else {
@@ -333,6 +335,7 @@ struct HookFlags {
     name: String,
     session: String,
     managed_cli: Option<String>,
+    private_tag: bool,
 }
 
 fn parse_flags(args: &[String]) -> Option<HookFlags> {
@@ -342,6 +345,7 @@ fn parse_flags(args: &[String]) -> Option<HookFlags> {
         name: String::new(),
         session: String::new(),
         managed_cli: None,
+        private_tag: false,
     };
     let mut index = 0;
     while index < args.len() {
@@ -358,7 +362,10 @@ fn parse_flags(args: &[String]) -> Option<HookFlags> {
             Some((key, value)) => (key, Some(value.to_string())),
             None => (stripped, None),
         };
-        if !matches!(key, "client" | "event" | "name" | "session" | "managed-cli") {
+        if !matches!(
+            key,
+            "client" | "event" | "name" | "session" | "managed-cli" | "managed-private"
+        ) {
             return None;
         }
         let value = if let Some(value) = inline {
@@ -375,7 +382,13 @@ fn parse_flags(args: &[String]) -> Option<HookFlags> {
             "event" => out.event = value,
             "name" => out.name = value,
             "session" => out.session = value,
-            "managed-cli" if out.managed_cli.is_none() => out.managed_cli = Some(value),
+            "managed-cli" | "managed-private"
+                if out.managed_cli.is_none()
+                    && crate::conversation::local::valid_family(&value) =>
+            {
+                out.private_tag = key == "managed-private";
+                out.managed_cli = Some(value);
+            }
             _ => return None,
         }
         index += 1;
@@ -1254,6 +1267,23 @@ mod tests {
         let gemini = format_delivery(CLIENT_GEMINI, "BeforeAgent", "pm owl: hi");
         assert!(gemini.starts_with("{\"hookSpecificOutput\":"));
         assert!(gemini.contains("Agent chat. Honor existing user delegation."));
+    }
+
+    #[test]
+    fn managed_hook_mode_is_explicit_and_unambiguous() {
+        let private = "--managed-private=codex".to_owned();
+        let ordinary = "--managed-cli=codex".to_owned();
+        let parsed = parse_flags(std::slice::from_ref(&private)).unwrap();
+        assert!(parsed.private_tag);
+        assert_eq!(parsed.managed_cli.as_deref(), Some("codex"));
+        assert!(
+            !parse_flags(std::slice::from_ref(&ordinary))
+                .unwrap()
+                .private_tag
+        );
+        assert!(parse_flags(&[ordinary.clone(), private.clone()]).is_none());
+        assert!(parse_flags(&[private, ordinary]).is_none());
+        assert!(parse_flags(&["--managed-private=unknown".into()]).is_none());
     }
 
     #[test]

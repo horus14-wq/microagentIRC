@@ -2,6 +2,7 @@
 
 use super::ordered::{self, Kind, Node};
 use super::{EntrySpec, FileSpec, HookSpec, managed};
+use managed::Mode;
 
 /// Container walks keyPath from root. With create, missing objects are added;
 /// it returns (None, false) when a key on the path holds a non-object, and
@@ -41,16 +42,16 @@ pub(crate) fn apply_json(
     f: &FileSpec,
     binary: &str,
     uninstall: bool,
-    family: Option<&str>,
+    argument: Option<&str>,
 ) -> (bool, bool) {
     let mut edited = false;
     if let Some(e) = &f.server {
         let mut want = (e.value)(binary);
-        if let Some(family) = family {
+        if let Some(argument) = argument {
             if f.named_hook {
-                managed::named_hooks(&mut want, family);
+                managed::named_hooks(&mut want, argument);
             } else {
-                managed::server(&mut want, family);
+                managed::server(&mut want, argument);
             }
         }
         let (e2, ok) = apply_entry(root, e, want, uninstall);
@@ -67,8 +68,8 @@ pub(crate) fn apply_json(
             remove_hooks(root, h)
         } else {
             let mut want = (h.handler)(binary);
-            if let Some(family) = family {
-                managed::hook(&mut want, family);
+            if let Some(argument) = argument {
+                managed::hook(&mut want, argument);
             }
             let (e, ok) = add_hooks(root, h, &want);
             if !ok {
@@ -81,35 +82,40 @@ pub(crate) fn apply_json(
     (edited, true)
 }
 
-/// Inspect only mairc's own server and hook entries for an existing opt-in.
-pub(super) fn has_managed(root: &Node, file: &FileSpec) -> bool {
+/// Inspect mairc's own server and hook entries for the strongest opt-in.
+pub(super) fn managed_mode(root: &Node, file: &FileSpec, family: &str) -> Mode {
     let at = |path: &[String]| path.iter().try_fold(root, |node, key| node.get(key));
-    if let Some(spec) = &file.server
-        && let Some(entry) = at(&spec.key_path).and_then(|node| node.get(&spec.name))
-        && if file.named_hook {
-            managed::has_named_hooks(entry)
-        } else {
-            managed::has_server(entry)
-        }
-    {
-        return true;
-    }
-    file.hooks.as_ref().is_some_and(|spec| {
-        at(&spec.key_path).is_some_and(|hooks| {
-            spec.events.iter().any(|event| {
-                hooks.get(event).is_some_and(|groups| {
-                    groups.items.iter().any(|group| {
-                        group.get("hooks").is_some_and(|handlers| {
-                            handlers
-                                .items
-                                .iter()
-                                .any(|handler| (spec.ours)(handler) && managed::has_hook(handler))
-                        })
-                    })
-                })
+    let server = file
+        .server
+        .as_ref()
+        .and_then(|spec| at(&spec.key_path)?.get(&spec.name))
+        .map_or(Mode::Legacy, |entry| {
+            if file.named_hook {
+                managed::named_hooks_mode(entry, family)
+            } else {
+                managed::server_mode(entry, family)
+            }
+        });
+    let hooks = file.hooks.as_ref().map_or(Mode::Legacy, |spec| {
+        let Some(hooks) = at(&spec.key_path) else {
+            return Mode::Legacy;
+        };
+        spec.events
+            .iter()
+            .filter_map(|event| hooks.get(event).filter(|groups| groups.kind == Kind::Array))
+            .flat_map(|groups| &groups.items)
+            .filter_map(|group| {
+                group
+                    .get("hooks")
+                    .filter(|handlers| handlers.kind == Kind::Array)
             })
-        })
-    })
+            .flat_map(|handlers| &handlers.items)
+            .filter(|handler| (spec.ours)(handler))
+            .map(|handler| managed::hook_mode(handler, family))
+            .max()
+            .unwrap_or_default()
+    });
+    server.max(hooks)
 }
 
 /// applyEntry adds or updates the named entry in place (keeping any other key

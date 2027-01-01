@@ -18,6 +18,7 @@ pub(crate) mod target;
 pub(crate) use self::ordered::{Kind, Node};
 use self::ordered::{array, num_node, object, str_node};
 
+use self::managed::Mode;
 use self::target::Target;
 
 /// A file's format selects its one writer (Go's fileSpec.format).
@@ -106,6 +107,8 @@ pub(crate) struct Options {
     pub uninstall: bool,
     /// --managed: tag installed MCP and hook commands for managed identity.
     pub managed: bool,
+    /// --private: the requested delivery policy, currently only "required".
+    pub private: Option<String>,
     /// The CLIs to set up (--only); empty means every supported CLI detected
     /// on this machine.
     pub only: Vec<String>,
@@ -201,8 +204,15 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
         let _ = writeln!(out, "{usage_msg}");
         return 2;
     }
+    let requested = if o.private.is_some() {
+        Mode::PrivateRequired
+    } else if o.managed {
+        Mode::Managed
+    } else {
+        Mode::Legacy
+    };
     if o.print {
-        print_snippets(out, &o.binary, o.managed);
+        print_snippets(out, &o.binary, requested);
         return 0;
     }
     let (selected, skipped, msg) = select_clis(o);
@@ -243,22 +253,25 @@ pub(crate) fn run_install(o: &mut Options, out: &mut dyn Write) -> i32 {
                 .collect(),
             changed: Vec::new(),
         };
-        let problem = run.prepare(&o.binary, o.uninstall, o.managed);
-        if !problem.is_empty() {
-            let _ = writeln!(out, "{}: skipped, {}", run.name, problem);
-            failed.push(run);
-            continue;
-        }
+        let mode = match run.prepare(&o.binary, o.uninstall, requested) {
+            Ok(mode) => mode,
+            Err(problem) => {
+                let _ = writeln!(out, "{}: skipped, {}", run.name, problem);
+                failed.push(run);
+                continue;
+            }
+        };
         // A valid tagged configuration can still have no safe automatic route.
         // Explain that distinction before confirmation, including in previews.
         if o.managed {
             match c.name {
                 "devin" | "grok" | "opencode" | "pi" | "prime-agent" => {
-                    let _ = writeln!(
-                        out,
-                        "{}: managed chat stays pending here. Use a dedicated stdio profile or keep legacy mode.",
-                        c.name
-                    );
+                    let pending = if mode == Mode::PrivateRequired {
+                        "managed private chat stays pending here. Use a dedicated stdio profile."
+                    } else {
+                        "managed chat stays pending here. Use a dedicated stdio profile or keep legacy mode."
+                    };
+                    let _ = writeln!(out, "{}: {pending}", c.name);
                 }
                 "gemini" => {
                     let _ = writeln!(
@@ -336,25 +349,33 @@ pub(crate) struct CliRun {
 }
 
 impl CliRun {
-    /// prepare loads and edits every file of the CLI in memory. The return is
-    /// the one-line reason the CLI is skipped, "" when it is ready.
-    pub(crate) fn prepare(&mut self, binary: &str, uninstall: bool, managed: bool) -> String {
+    /// Load and edit every file in memory, returning the effective mode or a
+    /// one-line reason to skip this CLI.
+    fn prepare(&mut self, binary: &str, uninstall: bool, requested: Mode) -> Result<Mode, String> {
         for f in &mut self.files {
             if let Err(e) = f.load() {
-                return match e {
+                return Err(match e {
                     target::LoadError::NotJson => {
                         format!("cannot parse {}: fix it or use --print", f.path)
                     }
                     target::LoadError::Io => format!("cannot read {}", f.path),
-                };
+                });
             }
         }
-        let family = (!uninstall && (managed || self.files.iter().any(Target::has_managed)))
-            .then_some(self.name.as_str());
+        let mode = if uninstall {
+            Mode::Legacy
+        } else {
+            self.files
+                .iter()
+                .map(|file| file.managed_mode(&self.name))
+                .fold(requested, Mode::max)
+        };
+        let argument = mode.argument(&self.name);
         for i in 0..self.files.len() {
-            let (mut edited, problem) = self.files[i].apply_mode(binary, uninstall, family);
+            let (mut edited, problem) =
+                self.files[i].apply_mode(binary, uninstall, argument.as_deref());
             if !problem.is_empty() {
-                return problem;
+                return Err(problem);
             }
             // A file mairc created that uninstall leaves empty is a stub: it
             // is removed, not written back.
@@ -370,7 +391,7 @@ impl CliRun {
                 self.changed.push(i);
             }
         }
-        String::new()
+        Ok(mode)
     }
 
     /// store writes the CLI's changed files and reports each; it stops at the
@@ -547,7 +568,20 @@ fn split_lines(b: &[u8]) -> Vec<String> {
     text.split('\n').map(|l| l.to_string()).collect()
 }
 
+const PRIVATE_VALUE_USAGE: &str = "usage: --private must be required";
+
 fn usage(o: &Options, scope: &str) -> String {
+    if let Some(private) = &o.private {
+        if private != "required" {
+            return PRIVATE_VALUE_USAGE.to_string();
+        }
+        if o.uninstall {
+            return "usage: --private and --uninstall cannot be combined".to_string();
+        }
+        if !o.managed {
+            return "usage: --private=required requires --managed".to_string();
+        }
+    }
     if o.managed && o.uninstall {
         return "usage: --managed and --uninstall cannot be combined".to_string();
     }
@@ -676,7 +710,8 @@ pub(crate) fn is_our_hook(h: &Node) -> bool {
 }
 
 fn legacy_hook_command(command: &str) -> &str {
-    if let Some((base, family)) = command.rsplit_once(" --managed-cli=")
+    if let Some((base, argument)) = managed::split_hook_tag(command)
+        && let Some((_, family)) = argument.split_once('=')
         && clis::clis().iter().any(|cli| cli.name == family)
     {
         return base;
@@ -686,15 +721,15 @@ fn legacy_hook_command(command: &str) -> &str {
 
 /// printSnippets writes the Claude Code snippets and the generic lines for
 /// other agent CLIs; it changes no file.
-fn print_snippets(out: &mut dyn Write, binary: &str, managed: bool) {
+fn print_snippets(out: &mut dyn Write, binary: &str, mode: Mode) {
     let mut server = object(&[
         ("command", str_node(binary)),
         ("args", array(vec![str_node("stdio")])),
     ]);
     let mut handler = hook_handler(binary);
-    if managed {
-        managed::server(&mut server, "claude");
-        managed::hook(&mut handler, "claude");
+    if let Some(argument) = mode.argument("claude") {
+        managed::server(&mut server, &argument);
+        managed::hook(&mut handler, &argument);
     }
     let mcp = object(&[("mcpServers", object(&[("mairc", server)]))]);
     let mut hooks = Node::new(Kind::Object);
@@ -716,10 +751,17 @@ fn print_snippets(out: &mut dyn Write, binary: &str, managed: bool) {
     );
     let _ = out.write_all(&settings.bytes());
     let _ = writeln!(out, "Other agent CLIs:");
-    let family = if managed {
-        " --managed-cli=<family>"
+    let family = mode
+        .argument("<family>")
+        .map_or_else(String::new, |argument| format!(" {argument}"));
+    let binary = if mode == Mode::PrivateRequired {
+        if windows_binary(binary) {
+            format!("\"{binary}\"")
+        } else {
+            shell_word(binary)
+        }
     } else {
-        ""
+        binary.to_owned()
     };
     let _ = writeln!(out, "MCP (stdio): {binary} stdio{family}");
     let _ = writeln!(
@@ -928,6 +970,7 @@ pub fn run(args: &[String]) -> i32 {
         ("print", true),
         ("uninstall", true),
         ("managed", true),
+        ("private", false),
     ];
     let mut vals: Vec<Option<String>> = vec![None; specs.len()];
     let mut i = 0;
@@ -974,6 +1017,10 @@ pub fn run(args: &[String]) -> i32 {
                     args[i].clone()
                 }
             };
+            if name == "private" && v != "required" {
+                eprintln!("{PRIVATE_VALUE_USAGE}");
+                return 2;
+            }
             vals[idx] = Some(v);
         }
         i += 1;
@@ -1090,6 +1137,7 @@ pub fn run(args: &[String]) -> i32 {
         print: print_only,
         uninstall,
         managed: flag(8),
+        private: vals[9].take(),
         only: only_list.clone(),
         dry_run,
         confirm,
@@ -1459,6 +1507,195 @@ mod tests {
         assert!(out.contains("mcpServers"), "{out}");
         assert!(out.contains("Other agent CLIs"), "{out}");
         assert!(!tmp.path().join(".claude.json").exists());
+    }
+
+    #[test]
+    fn private_install_rejects_invalid_options_before_preparation() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (managed, uninstall, private, error) in [
+            (
+                false,
+                false,
+                "required",
+                "--private=required requires --managed",
+            ),
+            (true, false, "", "--private must be required"),
+            (true, false, "optional", "--private must be required"),
+            (
+                true,
+                true,
+                "required",
+                "--private and --uninstall cannot be combined",
+            ),
+        ] {
+            let mut o = base_opts(tmp.path());
+            o.only = vec!["codex".into()];
+            o.managed = managed;
+            o.private = Some(private.into());
+            o.uninstall = uninstall;
+            o.prepare_binary = Some(Arc::new(|_| panic!("invalid flags reached preparation")));
+            assert_eq!(run_opts(&mut o), (2, format!("usage: {error}\n")));
+            assert!(tmp.path().read_dir().unwrap().next().is_none());
+        }
+        // An unsupported value must be rejected even if a later flag is valid.
+        let args = [
+            "--print",
+            "--managed",
+            "--private=optional",
+            "--private=required",
+        ]
+        .map(str::to_owned);
+        assert_eq!(run(&args), 2);
+    }
+
+    #[test]
+    fn private_print_and_dry_run_leave_no_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut o = base_opts(tmp.path());
+        o.only = vec!["codex".into()];
+        o.binary = "/tools with spaces/mairc".into();
+        o.managed = true;
+        o.private = Some("required".into());
+        o.print = true;
+        let (code, out) = run_opts(&mut o);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("\"--managed-private=claude\""), "{out}");
+        assert!(
+            out.contains("hook --client claude --managed-private=claude"),
+            "{out}"
+        );
+        assert!(
+            out.contains("'/tools with spaces/mairc' stdio --managed-private=<family>"),
+            "{out}"
+        );
+        assert!(!out.contains("--managed-cli"), "{out}");
+
+        o.print = false;
+        o.dry_run = true;
+        let (code, out) = run_opts(&mut o);
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains("args = [\"stdio\", \"--managed-private=codex\"]"),
+            "{out}"
+        );
+        assert!(
+            out.contains("hook --client claude --managed-private=codex"),
+            "{out}"
+        );
+        assert!(tmp.path().read_dir().unwrap().next().is_none());
+    }
+
+    #[test]
+    fn every_family_upgrades_to_private_and_keeps_it_on_reinstall() {
+        let clients = clis::clis();
+        let tags: std::collections::BTreeMap<String, [String; 2]> = serde_json::from_str(
+            include_str!("../testdata/vectors/install/managed-argv.json"),
+        )
+        .unwrap();
+        assert_eq!(clients.len(), tags.len());
+        for client in clients {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut o = base_opts(tmp.path());
+            o.only = vec![client.name.into()];
+            o.managed = true;
+
+            let (code, out) = run_opts(&mut o);
+            assert_eq!(code, 0, "{}: {out}", client.name);
+            let [managed, protected] = tags[client.name].clone();
+            let files = (client.files)("user", &o);
+            let mut tagged = Vec::new();
+            for f in &files {
+                let plugin = f.block.as_ref().is_some_and(|block| block.plugin);
+                let toml = f
+                    .block
+                    .as_ref()
+                    .is_some_and(|block| !block.conflicts.is_empty());
+                let commands = usize::from(f.server.is_some() && !f.named_hook)
+                    + usize::from(toml)
+                    + usize::from(plugin)
+                    + if f.named_hook {
+                        AGY_HOOK_EVENTS.len()
+                    } else {
+                        0
+                    }
+                    + f.hooks.as_ref().map_or(0, |spec| spec.events.len());
+                if commands == 0 {
+                    continue;
+                }
+                let contents = std::fs::read_to_string(&f.path).unwrap();
+                if plugin {
+                    assert!(
+                        contents.contains(&format!("const MANAGED_CLI = \"{}\";", client.name))
+                    );
+                    assert!(contents.contains("if (MANAGED_CLI) return;"));
+                } else {
+                    assert_eq!(contents.matches(&managed).count(), commands, "{}", f.path);
+                }
+                assert!(!contents.contains(&protected), "{}", f.path);
+                tagged.push((f, commands, plugin));
+            }
+
+            o.private = Some("required".into());
+            let (code, out) = run_opts(&mut o);
+            assert_eq!(code, 0, "{}: {out}", client.name);
+            for (f, commands, plugin) in &tagged {
+                let contents = std::fs::read_to_string(&f.path).unwrap();
+                assert_eq!(
+                    contents.matches(&protected).count(),
+                    *commands,
+                    "{}",
+                    f.path
+                );
+                assert!(!contents.contains(&managed), "{}", f.path);
+                if *plugin {
+                    assert!(contents.contains("if (MANAGED_CLI) return;"));
+                    assert!(contents.contains(
+                        "[\"hook\", \"--client\", \"plain\", \"--event\", event, MANAGED_CLI]"
+                    ));
+                }
+            }
+
+            for (managed_flag, private) in
+                [(true, Some("required".into())), (true, None), (false, None)]
+            {
+                o.managed = managed_flag;
+                o.private = private;
+                let (code, out) = run_opts(&mut o);
+                assert_eq!(code, 0, "{}: {out}", client.name);
+                assert!(out.contains("already installed"), "{}: {out}", client.name);
+            }
+
+            o.uninstall = true;
+            let (code, out) = run_opts(&mut o);
+            assert_eq!(code, 0, "{}: {out}", client.name);
+            for f in &files {
+                assert!(!Path::new(&f.path).exists(), "{}", f.path);
+            }
+        }
+    }
+
+    #[test]
+    fn repeats_repair_a_mixed_codex_install_from_either_private_tag() {
+        for downgraded in [".codex/config.toml", ".codex/hooks.json"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut o = base_opts(tmp.path());
+            o.only = vec!["codex".into()];
+            o.binary = "/tools with 'quotes'/mairc".into();
+            o.managed = true;
+            o.private = Some("required".into());
+            assert_eq!(run_opts(&mut o).0, 0);
+            let path = tmp.path().join(downgraded);
+            let original = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(
+                &path,
+                original.replace("--managed-private=codex", "--managed-cli=codex"),
+            )
+            .unwrap();
+            o.private = None;
+            o.managed = false;
+            assert_eq!(run_opts(&mut o).0, 0);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        }
     }
 
     #[test]
