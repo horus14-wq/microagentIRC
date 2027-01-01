@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: bba83a7e4ee7edb6ca04cd256a341dd1a98ece71
+last_checked_commit: 6e4683ea362f76528b483bd74e827820e5495c20
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -269,7 +269,9 @@ for each protocol and delivery mode. Use [handler probes](../measure-protected.m
 
 The [rc13 Linux measurements](../measure-protected-results.md) show the
 cost of a delivered protected message and the extra memory of each key
-service. The empty hook stayed within target on the shared test host.
+service. Check the compiler recorded in each binary. The worker used
+Rust 1.101.0 for these staged runs and CI built the rc12 control with
+1.100.1. The empty hook stayed within target on the shared test host.
 The modern catalogue went over the byte budget on both rc12 and rc13.[^measure-results]
 
 ## SDK tests
