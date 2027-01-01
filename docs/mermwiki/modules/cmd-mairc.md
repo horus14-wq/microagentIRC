@@ -4,7 +4,7 @@ title: Command line
 description: The mairc binary parses commands and dispatches chat, notice and review operations.
 tags: [cli, main, entry-point]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
 last_checked_scope: src/lib.rs, src/cli, src/coord/cli.rs, src/shim.rs, docs/conversations.md, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -42,7 +42,7 @@ The executable version comes from the package manifest.[^main] The [SDKs](sdks.m
 
 | Command | Boundary |
 |---|---|
-| `install --managed`, `doctor --managed` | Tag dedicated clients or check local readiness.[^conv][^mail] |
+| `install --managed`, `doctor --managed` | Tag dedicated clients or check local readiness. Add `--private=required` to the managed installation to require protected delivery.[^conv][^mail] |
 | `keyd`, `keys` | Run the local service or manage credentials, peer trust and [vault recovery](../../protected-mail.md#backup-and-device-recovery).[^mail] |
 | `delegate` | Request scoped access from the attached local owner.[^mail] |
 | `conversation` | Preview and approve adoption or device replacement on a stopped hub.[^conv][^mail] |

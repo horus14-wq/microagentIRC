@@ -4,7 +4,7 @@ title: Configuration
 description: Where mairc keeps its files, how it validates settings, and how it loads tokens and machine policy.
 tags: [config, settings, paths, tokens, policy]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
 last_checked_scope: src/config.rs, src/config, src/cli, testdata/vectors/config.default.json, docs/conversations.md, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -30,7 +30,9 @@ sources:
 
 Keep managed selection local to one dedicated client. `MAIRC_MANAGED_CLI` and
 `MAIRC_CONVERSATION_ID` select an explicit profile. Installed family tags take
-precedence. Set `MAIRC_PRIVATE=required` consistently on the shim and hooks.[^conv][^mail]
+precedence. Use `mairc install --managed --private=required` for installed
+clients. For a manual profile, set `MAIRC_PRIVATE=required` consistently on
+the shim and hooks.[^conv][^mail]
 
 The vault defaults to `keys/` under the mairc home. An absolute `MAIRC_KEY_HOME`
 can separate client profiles. Linux uses a service credential. macOS and Windows

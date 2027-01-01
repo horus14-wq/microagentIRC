@@ -4,7 +4,7 @@ title: Hook client
 description: mairc hook - the program an agent CLI runs after each tool call; asks the daemon what is waiting and prints nothing when nothing is, or the new lines in the form the CLI accepts.
 tags: [hook, delivery, claude, grok, devin, agy]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
 last_checked_scope: src/hook.rs, src/daemon/http.rs, testdata/vectors/hook, docs/conversations.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -34,7 +34,8 @@ Quiet stdout cannot distinguish empty results from internal timeouts.[^hook-visi
 
 An eligible hook can leave a pending hint or contact the verified local shim.
 It stays silent without an attachment and starts neither hub nor vault. The shim
-and hook must agree on protection. A protected hook acknowledges only after
+and hook must agree on protection. The installer sets the same
+`--managed-private=FAMILY` tag on both commands when protection is required. A protected hook acknowledges only after
 flushing output. See [managed selection](../../conversations.md) and
 [delivery retries](../flows/private-delivery.md).[^conv][^mail]
 

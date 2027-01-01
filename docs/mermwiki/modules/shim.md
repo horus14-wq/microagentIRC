@@ -4,7 +4,7 @@ title: Stdio shim
 description: Stdio MCP routing, managed attachment and ordinary HTTP forwarding.
 tags: [shim, stdio, mcp, transport]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
 last_checked_scope: src/shim.rs, src/lib.rs, docs/conversations.md, docs/protected-mail.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -34,7 +34,8 @@ while the daemon is down. Normal MCP calls and hooks keep their own deadlines.[^
 
 A dedicated shim holds the [attachment](../flows/agent-session.md) shared with
 verified hooks. An unsupported hub or missing credential blocks attachment.
-The shim never retries with a seat. Required protection seals private text
+The shim never retries with a seat. An installed `--managed-private=FAMILY`
+tag requires protection on each connection, even without a profile variable. Required protection seals private text
 locally before HTTP or spoke transport. The vault remembers the stronger policy
 after successful attachment, so omitting the flag cannot silently weaken it.[^conv][^mail]
 

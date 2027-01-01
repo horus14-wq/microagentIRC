@@ -4,7 +4,7 @@ title: Install and first run
 description: mairc install writes an MCP entry and a hook into each agent CLI found, then the first CLI that starts mairc stdio starts the daemon in the background.
 tags: [install, doctor, stdio, daemon, first-run]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
 last_checked_scope: src/install.rs, src/install, src/doctor.rs, src/shim.rs, src/daemon.rs, src/daemon/http.rs, src/hook.rs, README.md, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -28,7 +28,9 @@ sources:
 
 [Managed installation](../../conversations.md#use-a-dedicated-client) adds
 `--managed` to the installer invocation for a selected CLI. Provision its vault
-before joining. A reinstall retains the selection. To return to legacy mode,
+before joining. Use `mairc install --managed --private=required --only codex`
+to require protected delivery. A reinstall retains the strongest selection.
+Removing installer tags leaves the vault policy in place. To return to legacy mode,
 uninstall that integration and reinstall without the flag. An unavailable
 conversation ID leaves the shim pending.[^conv]
 

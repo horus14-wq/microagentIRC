@@ -4,7 +4,7 @@ title: Installer
 description: mairc install - detects the supported agent CLIs and merges mairc's MCP entry, hook, plugin or extension and fallback instructions into their files without disturbing anything else, and writes mairc's skill into each CLI's skills folder; also feeds mairc doctor.
 tags: [install, uninstall, config-files, json, toml, cli]
 status: draft
-last_checked_commit: 5c1b1d651ad3876454b013aa01c4a5b9f5869a08
+last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
 last_checked_scope: src/install.rs, src/install, assets/install, skills/mairc, testdata/vectors/install, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -37,7 +37,9 @@ Approval registration selects user systemd, launchd or the opt-in Windows stagin
 ## Managed installation
 
 `mairc install --managed --only codex` selects a dedicated integration and tags
-its shim and hooks with the client family. Tagged commands ignore explicit profile
+its shim and hooks with the client family. Add `--private=required` to give
+both commands the same protected tag. Reinstalling keeps the strongest
+mode already present in the owned entries. Tagged commands ignore explicit profile
 overrides. Check the [client matrix](../../compat.md#managed-conversation-mode)
 before relying on automatic selection. The preview warns when an integration
 needs a dedicated profile or a native executable. A shared runtime without
