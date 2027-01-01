@@ -4,11 +4,14 @@ title: Agent identity and names
 description: Who and where an agent is - seats, host-qualified seats, ancestor process ids, CLI session ids, Prime Agent sessions - and the agent name rule and colour-animal-digit generator.
 tags: [identity, seat, pid, session, names]
 status: draft
-last_checked_commit: 8d56ebf8d66321de1e43a3f71378ca2092e8177d
-last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs
+last_checked_commit: 8e01413485eaad09e6c527fc597afb9f5dde0252
+last_checked_scope: src/identity.rs, src/identity, src/names.rs, docs/conversations.md, docs/protected-mail.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, src/keys.rs, src/conversation/local/unix.rs, src/conversation/local/windows.rs, src/keys/ipc/windows.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
   - { id: plugins, resource: ../../dedicated-plugin-profiles.md, title: "Dedicated plugin profiles" }
+  - { id: hook-unix, resource: ../../../src/conversation/local/unix.rs, title: "Local Unix hooks" }
+  - { id: hook-pipe, resource: ../../../src/conversation/local/windows.rs, title: "Local Windows hooks" }
+  - { id: key-pipe, resource: ../../../src/keys/ipc/windows.rs, title: "Windows key service pipes" }
   - { id: vault, resource: ../../../src/keys.rs, title: "Key service" }
   - { id: native, resource: ../../native-conversation-checks.md, title: "Native checks" }
   - { id: mail, resource: ../../protected-mail.md, title: "Protected private mail" }
@@ -48,6 +51,12 @@ rejected a mismatched profile and recovered two inboxes in reverse order.
 In the OpenCode fixture the adapter could discard an already acknowledged
 read after cancellation. Keep shared automatic selection disabled.[^plugins]
 See [attachment](../flows/agent-session.md) and [native checks](../../native-conversation-checks.md).[^conv][^native]
+
+On both Unix and Windows a hook listener serves one connection at a time.
+It checks the native peer PID and closes the previous connection before
+waiting for the next client. The separate Windows key service derives its
+pipe names from the validated directory handle and uses different names
+for the owner and ordinary clients.[^hook-unix][^hook-pipe][^key-pipe]
 
 An isolated [systemd credential trial](../../native-conversation-checks.md#linux-systemd-credential-delivery)
 tested service restart with a queued PM and refusal of a wrong wrapping
@@ -203,4 +212,7 @@ Tests in `src/names.rs` cover name validation and generation.[^names-test]
 [^mail]: [Protected private mail](../../protected-mail.md)
 [^plugins]: [Dedicated plugin profiles](../../dedicated-plugin-profiles.md)
 [^native]: [Native checks](../../native-conversation-checks.md)
+[^hook-unix]: [Local Unix hooks](../../../src/conversation/local/unix.rs)
+[^hook-pipe]: [Local Windows hooks](../../../src/conversation/local/windows.rs)
+[^key-pipe]: [Windows key service pipes](../../../src/keys/ipc/windows.rs)
 [^vault]: [Key service](../../../src/keys.rs)
