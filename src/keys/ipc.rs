@@ -26,6 +26,8 @@ use windows as local;
 
 // Sixteen 4 KiB structured envelopes expand when encoded in base64.
 const FRAME: usize = 128 * 1024;
+// Status contains up to 4096 public identity summaries; it carries no envelopes.
+const STATUS_FRAME: usize = 2 * 1024 * 1024;
 const CALL: Duration = Duration::from_secs(4);
 const LEASE: Duration = Duration::from_secs(15 * 60);
 const CONNECTIONS: usize = 128;
@@ -56,10 +58,15 @@ impl Channel {
                     return;
                 }
                 while let Ok((request, reply)) = rx.recv() {
+                    let response_limit = if owner && matches!(request, Request::Status) {
+                        STATUS_FRAME
+                    } else {
+                        FRAME
+                    };
                     let res = runtime.block_on(async {
                         timeout(CALL, async {
                             send(&mut stream, &request).await?;
-                            read::<Result<Value>>(&mut stream).await
+                            read_bounded::<Result<Value>>(&mut stream, response_limit).await
                         })
                         .await
                         .unwrap_or(Err(Fault::Offline))
@@ -139,9 +146,16 @@ async fn connect(owner: bool, auto: bool) -> Result<local::Client> {
 }
 
 async fn read<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> Result<T> {
+    read_bounded(stream, FRAME).await
+}
+
+async fn read_bounded<T: DeserializeOwned>(
+    stream: &mut (impl AsyncRead + Unpin),
+    limit: usize,
+) -> Result<T> {
     let version = stream.read_u8().await.map_err(|_| Fault::Offline)?;
     let len = stream.read_u32().await.map_err(|_| Fault::Offline)? as usize;
-    if version != 1 || !(1..=FRAME).contains(&len) {
+    if version != 1 || !(1..=limit).contains(&len) {
         return Err(Fault::Invalid);
     }
     let mut data = zeroize::Zeroizing::new(vec![0; len]);
@@ -153,8 +167,16 @@ async fn read<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> Res
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), v: &impl Serialize) -> Result<()> {
+    send_bounded(stream, v, FRAME).await
+}
+
+async fn send_bounded(
+    stream: &mut (impl AsyncWrite + Unpin),
+    v: &impl Serialize,
+    limit: usize,
+) -> Result<()> {
     let bytes = zeroize::Zeroizing::new(serde_json::to_vec(v).map_err(|_| Fault::Invalid)?);
-    if bytes.len() > FRAME {
+    if bytes.len() > limit {
         return Err(Fault::Capacity);
     }
     stream.write_u8(1).await.map_err(|_| Fault::Offline)?;
@@ -164,6 +186,24 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), v: &impl Serialize) -> Res
         .map_err(|_| Fault::Offline)?;
     stream.write_all(&bytes).await.map_err(|_| Fault::Offline)?;
     stream.flush().await.map_err(|_| Fault::Offline)
+}
+
+async fn reply(
+    stream: &mut (impl AsyncWrite + Unpin),
+    result: &Result<Value>,
+    limit: usize,
+    ending: bool,
+    stop: &watch::Sender<bool>,
+) -> Result<()> {
+    let sent = timeout(CALL, send_bounded(stream, result, limit))
+        .await
+        .map_err(|_| Fault::Offline)
+        .and_then(|result| result);
+    // A disconnected owner must not cancel an already accepted stop request.
+    if ending {
+        let _ = stop.send(true);
+    }
+    sent
 }
 
 async fn handle(
@@ -188,18 +228,18 @@ async fn handle(
             return Err(Fault::Stale);
         }
         let ending = owner && matches!(request, Request::Stop);
+        let response_limit = if owner && matches!(request, Request::Status) {
+            STATUS_FRAME
+        } else {
+            FRAME
+        };
         let now = clock()?;
         let result = if owner {
             service.lock().await.owner(request, now)
         } else {
             service.lock().await.client(&mut lease, request, now)
         };
-        timeout(CALL, send(&mut stream, &result))
-            .await
-            .map_err(|_| Fault::Offline)??;
-        if ending {
-            let _ = stop.send(true);
-        }
+        reply(&mut stream, &result, response_limit, ending, &stop).await?;
         if owner {
             return Ok(());
         }
@@ -256,6 +296,51 @@ pub(super) fn serve() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn maximum_status_fits_only_the_dedicated_response_bound() {
+        let entry = json!({
+            "agent": "a".repeat(32), "hub": "b".repeat(32),
+            "version": u32::MAX, "generation": u64::MAX,
+            "public": "c".repeat(64), "revoked": false, "pending": false,
+            "verified_peers": usize::MAX, "private": "ordinary"
+        });
+        let status: Result<Value> = Ok(json!({"agents": vec![entry; 4096]}));
+        let bytes = serde_json::to_vec(&status).unwrap();
+        assert!(bytes.len() > FRAME && bytes.len() <= STATUS_FRAME);
+        assert_eq!(
+            send(&mut tokio::io::sink(), &status).await,
+            Err(Fault::Capacity)
+        );
+        let (mut writer, mut reader) = tokio::io::duplex(4096);
+        let (sent, received) = tokio::join!(
+            send_bounded(&mut writer, &status, STATUS_FRAME),
+            read_bounded::<Result<Value>>(&mut reader, STATUS_FRAME)
+        );
+        sent.unwrap();
+        assert_eq!(
+            received.unwrap().unwrap()["agents"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4096
+        );
+    }
+
+    #[tokio::test]
+    async fn disconnected_stop_requester_still_signals_shutdown() {
+        let (mut writer, reader) = tokio::io::duplex(64);
+        drop(reader);
+        let (stop, mut watching) = watch::channel(false);
+        assert_eq!(
+            reply(&mut writer, &Ok(json!({"ok": true})), FRAME, true, &stop).await,
+            Err(Fault::Offline)
+        );
+        watching.changed().await.unwrap();
+        assert!(*watching.borrow());
+    }
+
     #[tokio::test]
     async fn rejects_oversized_or_unknown_frames_before_body() {
         for bytes in [[1, 0, 2, 0, 1], [2, 0, 0, 0, 1], [1, 0, 0, 0, 0]] {

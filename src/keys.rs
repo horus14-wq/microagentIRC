@@ -336,6 +336,22 @@ struct Vault {
     slots: BTreeMap<String, KeySlot>,
 }
 
+fn status(vault: &Vault) -> Value {
+    let agents: Vec<_> = vault
+        .slots
+        .values()
+        .map(|s| {
+            json!({
+                "agent":s.agent,"hub":s.hub,"version":s.version,"generation":s.generation,
+                "public":if s.revoked {None} else {Some(s.public())},
+                "revoked":s.revoked,"pending":s.pending,"verified_peers":s.peers.len(),
+                "private":if s.required { "required" } else { "ordinary" }
+            })
+        })
+        .collect();
+    json!({"agents": agents})
+}
+
 /// A local process cannot use a name as a key handle. The authenticated stream
 /// itself is the permission, expiring on disconnect or service restart.
 #[derive(Default)]
@@ -484,13 +500,7 @@ impl Service {
                 self.takeover.remove(&agent);
             }
             Request::Status => {
-                let agents:Vec<_>=self.vault.slots.values().map(|s|json!({
-                    "agent":s.agent,"hub":s.hub,"version":s.version,"generation":s.generation,
-                    "public":if s.revoked {None} else {Some(s.public())},
-                    "revoked":s.revoked,"pending":s.pending,"verified_peers":s.peers.len(),
-                    "private":if s.required { "required" } else { "ordinary" }
-                })).collect();
-                return Ok(json!({"agents":agents}));
+                return Ok(status(&self.vault));
             }
             Request::Public { agent, name } => {
                 let s = self

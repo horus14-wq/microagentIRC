@@ -111,8 +111,11 @@ lease expires.
    hex Ed25519 signature. Expect HTTP 200 and matching `generation`. A proof
    attempt consumes the challenge. A second owner receives 409. A direct
    owner client may explicitly request and sign `takeover` instead of
-   `attach`. Stdio never signs a takeover. A committed generation fences all
-   previous connections, events and hooks. Retry from initialization on 404.
+   `attach`. Stdio requests takeover only on initial attachment when the
+   launch sets `MAIRC_TAKEOVER=1` and the key service has a matching
+   [one-use local approval](protected-mail.md#delivery-and-trust-changes).
+   A committed generation fences all previous connections, events and hooks.
+   Retry from initialization on 404.
 5. Use the session with ordinary MCP calls. Maintain `GET /v1/watch` for
    process lifetime. Without a watch, an idle session expires after 60 seconds.
    `{"op":"hook","start":false}` returns `lines` for the named owner.

@@ -36,8 +36,11 @@ The service can start on demand. To use a credential mount available only to
 the service, start `mairc keyd` under the service manager first, then use the
 same mairc and key home for each client. `mairc keys init` opens the vault
 or creates it. `mairc keys status` inspects a running service without starting
-one. `mairc keys stop` requests shutdown. Restart the service to pick up a
-changed credential directory. A locked or unavailable vault blocks attachment.
+one. The owner status reply allows up to 2 MiB for 4,096 public summaries.
+Requests and other replies retain a 128 KiB limit. Use matching client and
+service builds for large vaults. `mairc keys stop` requests shutdown. Allow
+the process to exit before restarting with a changed credential directory.
+A locked or unavailable vault blocks attachment.
 An idle hook never starts it or opens an unlock prompt.
 
 Use `mairc doctor --managed` for a local check. It validates the policy and

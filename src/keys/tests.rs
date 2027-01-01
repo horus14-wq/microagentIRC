@@ -4,6 +4,27 @@ use super::*;
 const NOW: u64 = 1_800_000_000;
 
 #[test]
+fn full_vault_status_includes_all_slots_within_owner_frame() {
+    let mut vault = Vault::default();
+    let mut slot = KeySlot::new(&"01".repeat(16));
+    slot.version = u32::MAX;
+    slot.generation = u64::MAX;
+    for n in 0..4096 {
+        vault.slots.insert(format!("{n:064x}"), slot.clone());
+    }
+    let response: Result<Value> = Ok(status(&vault));
+    assert_eq!(
+        response.as_ref().unwrap()["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4096
+    );
+    let bytes = serde_json::to_vec(&response).unwrap();
+    assert!(bytes.len() > 128 * 1024 && bytes.len() <= 2 * 1024 * 1024);
+}
+
+#[test]
 fn conversation_proof_matches_independent_transcript() {
     let data: Value =
         serde_json::from_str(include_str!("../../testdata/vectors/conversation-v1.json")).unwrap();
