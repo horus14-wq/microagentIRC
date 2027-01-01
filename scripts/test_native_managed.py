@@ -69,7 +69,7 @@ def _private_create(path, flags):
 
 def _command(binary, env, *args, data=""):
     return subprocess.run(
-        [binary, *args], cwd=env["HOME"], env=env, input=data, capture_output=True,
+        [binary, *args], cwd=env["MAIRC_HOME"], env=env, input=data, capture_output=True,
         encoding="utf-8", timeout=_TIMEOUT, check=False,
     )
 
@@ -83,7 +83,7 @@ def _keys(binary, env, *args, data=None):
 @contextlib.contextmanager
 def _process(binary, env, *args, pipes=False, creationflags=0):
     with subprocess.Popen(
-        [binary, *args], cwd=env["HOME"], env=env, encoding="utf-8",
+        [binary, *args], cwd=env["MAIRC_HOME"], env=env, encoding="utf-8",
         stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,
         stdout=subprocess.PIPE if pipes else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, creationflags=creationflags,
@@ -109,7 +109,7 @@ def _await_ready(process, ready, label):
             process.wait(timeout=0.05)
         except subprocess.TimeoutExpired:
             continue
-    raise RuntimeError(f"{label} failed to become ready")
+    raise RuntimeError(f"{label} failed to become ready (exit {process.poll()})")
 
 
 @contextlib.contextmanager
@@ -158,8 +158,16 @@ def _offline(binary, env):
 @contextlib.contextmanager
 def _keyd(binary, env):
     with _process(binary, env, "keyd") as process:
-        _await_ready(process, lambda: _command(binary, env, "keys", "status").returncode == 0,
-                     "disposable key service")
+        try:
+            _await_ready(process, lambda: _command(binary, env, "keys", "status").returncode == 0,
+                         "disposable key service")
+        except RuntimeError:
+            # Report only milestones. Vault bytes, process output and paths stay private.
+            home = Path(env["MAIRC_KEY_HOME"])
+            print("key service startup", "directory", home.is_dir(), "lock",
+                  (home / "daemon.lock").is_file(), "vault", (home / "vault.v1").is_file(),
+                  "DPAPI", (home / "vault.dpapi").is_file(), flush=True)
+            raise
         try:
             yield
         finally:
@@ -289,7 +297,7 @@ def _change_owner(binary, left, right, left_id, right_id, aster, birch):
 
 def _launch_profiles(binary, left, right, powershell):
     """Recover the renamed profile under different parents without changing its identity."""
-    root = Path(right["HOME"])
+    root = Path(right["MAIRC_HOME"])
     directory = root / "cli with spaces"
     directory.mkdir(mode=0o700)
     staged = directory / ("mairc.exe" if os.name == "nt" else "mairc")

@@ -103,8 +103,16 @@ running it in a personal login session. It changes the user domain's
 temporarily and requires a readable initial default and search list.
 
 The script creates two file-based Keychains with temporary passwords kept
-in process memory. It selects one, starts two managed profiles, queues
-protected mail and restarts the hub. With a message waiting, the test
+in process memory. Service clients in this trial keep the disposable VM
+account’s `HOME` so that the user preferences match the fixture. All mairc
+paths, application data and working directories remain under the dedicated
+temporary root. Before starting services a fresh process in the client
+environment checks the default file and its unlock status. The fixture stops
+if the selected file differs. It repeats that check for the empty Keychain
+and after switching back.
+
+The test starts two managed profiles, queues protected mail and restarts
+the hub. With a message waiting, the test
 locks the Keychain and requires the offline client to refuse key service
 startup, reads and sends within the normal deadlines. Unlocking must recover
 the original identity and the exact PM once. Pointing the existing vault at

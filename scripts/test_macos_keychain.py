@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -48,6 +49,7 @@ def _framework():
         "SetDomainSearchList": [number, ref],
         "Create": [data, number, data, flag, ref, out],
         "Lock": [ref],
+        "GetPath": [ref, ffi.POINTER(number), ref],
         "GetStatus": [ref, ffi.POINTER(number)],
         "Unlock": [ref, number, data, flag],
         "Delete": [ref],
@@ -66,6 +68,46 @@ def _framework():
             raise RuntimeError(f"Keychain {name} returned {result}, expected {expected}")
 
     return call, cf.CFRelease
+
+
+def _keychain_path(call, ref):
+    path = ffi.create_string_buffer(4096)
+    length = ffi.c_uint32(ffi.sizeof(path))
+    call("GetPath", ref, ffi.byref(length), path)
+    return Path(os.fsdecode(path.value))
+
+
+def _check_default(expected):
+    """Check a fresh process sees the disposable, unlocked user Keychain."""
+    call, release = _framework()
+    call("SetUserInteractionAllowed", False)
+    ref = ffi.c_void_p()
+    call("CopyDomainDefault", _USER, ffi.byref(ref))
+    try:
+        if not _keychain_path(call, ref).samefile(expected):
+            raise RuntimeError("service process selected a different user Keychain")
+        status = ffi.c_uint32()
+        call("GetStatus", ref, ffi.byref(status))
+        smoke._expect(status.value & 1, 1, "service Keychain unlocked")
+    finally:
+        release(ref)
+
+
+def _verify_child(call, ref, env):
+    """Refuse to start the service if a child would select the login Keychain."""
+    if not _hosted():
+        raise RuntimeError("requires a disposable macOS workflow runner")
+    expected = _keychain_path(call, ref)
+    root = Path(env["MAIRC_HOME"])
+    if expected.resolve(strict=True).parent != root:
+        raise RuntimeError("unexpected disposable Keychain location")
+    probe = (
+        "import runpy,sys; from pathlib import Path; "
+        "sys.path.insert(0, str(Path(sys.argv[1]).parent)); "
+        "runpy.run_path(sys.argv[1])['_check_default'](sys.argv[2])"
+    )
+    subprocess.run([sys.executable, "-IB", "-c", probe, Path(__file__).resolve(), expected],
+                   env=env, cwd=root, check=True, timeout=15)
 
 
 @contextlib.contextmanager
@@ -114,10 +156,15 @@ def _temporary_user_keychains(root):
 
 
 def _exercise(binary, root):
+    if not _hosted():
+        raise RuntimeError("requires a disposable macOS workflow runner")
     env = smoke._environment(root)
     profiles = []
     for tag in ("a", "b"):
-        profiles.append(dict(env, MAIRC_KEY_HOME=str(root / tag), MAIRC_MANAGED_CLI="codex",
+        # Security.framework user preferences must match the process that chose
+        # the temporary Keychain. All mairc paths and working files stay in root.
+        profiles.append(dict(env, HOME=os.environ["HOME"], MAIRC_KEY_HOME=str(root / tag),
+                             MAIRC_MANAGED_CLI="codex",
                              MAIRC_CONVERSATION_ID="native-managed-smoke", MAIRC_SEAT=tag,
                              MAIRC_PRIVATE="required"))
     with socket.socket() as listener:
@@ -128,6 +175,7 @@ def _exercise(binary, root):
     }), encoding="utf-8")
     left, right = profiles
     with _temporary_user_keychains(root) as (call, live, empty, outage):
+        _verify_child(call, live, left)
         smoke._exercise(binary, env, port, left, right, outage)
         # Request item existence only. Supplying null outputs avoids reading
         # the wrapping secret into the fixture.
@@ -135,12 +183,14 @@ def _exercise(binary, root):
         query = (len(_SERVICE), _SERVICE, len(account), account, None, None, None)
         call("FindGenericPassword", live, *query)
         call("SetDomainDefault", _USER, empty)
+        _verify_child(call, empty, left)
         call("FindGenericPassword", empty, *query, expected=_NO_ITEM)
         result = smoke._command(binary, left, "keyd")
         smoke._expect((result.returncode, result.stderr), (1, "key vault locked or unavailable\n"),
                       "missing Keychain item must prevent startup")
         call("FindGenericPassword", empty, *query, expected=_NO_ITEM)
         call("SetDomainDefault", _USER, live)
+        _verify_child(call, live, left)
         with smoke._keyd(binary, left):
             smoke._identity(binary, left)
 
