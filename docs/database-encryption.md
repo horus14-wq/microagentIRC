@@ -16,7 +16,10 @@ commands. The feature does not switch ordinary installations automatically.
 Stop the daemon and every other process accessing the hub database. Select
 the intended private `MAIRC_HOME` and check its ownership. On Unix use a directory
 owned by the service user with mode 0700. Keep the home on one local volume
-with durable rename and sync semantics.
+with durable rename and sync semantics. Keep user-created links out of the
+database path. On macOS, the SQLite opener accepts the system aliases `/tmp`
+and `/var` only when they resolve to `/private/tmp` and `/private/var`
+respectively. SQLite still checks all subsequent path components.
 
 Provision two independent OS-protected credentials, each exactly 32 random
 bytes from a cryptographic generator. Give the service an absolute

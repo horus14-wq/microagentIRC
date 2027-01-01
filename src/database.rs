@@ -91,7 +91,31 @@ fn detect(path: &Path) -> Result<Format> {
     }
 }
 
+/// Expand only the two system aliases used by macOS temporary directories.
+///
+/// SQLite's NOFOLLOW rejects a link in any component. Resolving the full
+/// filename here would also follow links inside the operator's profile.
+#[cfg(target_os = "macos")]
+fn macos_sqlite_path(path: &Path) -> Result<PathBuf> {
+    for (root, real) in [("/tmp", "/private/tmp"), ("/var", "/private/var")] {
+        let Ok(rest) = path.strip_prefix(root) else {
+            continue;
+        };
+        if fs::symlink_metadata(root).map_err(|_| UNSAFE)?.is_symlink() {
+            if rest.as_os_str().is_empty()
+                || fs::canonicalize(root).map_err(|_| UNSAFE)? != Path::new(real)
+            {
+                return Err(UNSAFE);
+            }
+            return Ok(Path::new(real).join(rest));
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
 fn connect(path: &Path) -> Result<Connection> {
+    #[cfg(target_os = "macos")]
+    let path = macos_sqlite_path(path)?;
     Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -221,6 +245,47 @@ mod tests {
         fs::hard_link(&source, &path).unwrap();
         assert!(open(&path).is_err());
         assert_eq!(fs::read(source).unwrap(), b"unchanged");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_literal_database_keeps_user_directory_links_forbidden() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("real");
+        let alias = temp.path().join("alias");
+        fs::create_dir(&home).unwrap();
+        let path = home.join("mairc.db");
+        open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE preserved(value); INSERT INTO preserved VALUES (42);")
+            .unwrap();
+        std::os::unix::fs::symlink(&home, &alias).unwrap();
+        assert!(open(&alias.join("mairc.db")).is_err());
+        let value: i64 = open(&path)
+            .unwrap()
+            .query_row("SELECT value FROM preserved", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, 42);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_temporary_directories_resolve_only_the_system_prefix() {
+        for root in ["/tmp", "/var"] {
+            let path = Path::new(root).join("test-home/mairc.db");
+            assert_eq!(
+                macos_sqlite_path(&path).unwrap(),
+                fs::canonicalize(root).unwrap().join("test-home/mairc.db")
+            );
+        }
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let path = temp.path().join("literal ? #.db");
+        open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE probe(value);")
+            .unwrap();
+        assert!(path.is_file());
+        assert!(open(&path).is_ok());
     }
 
     #[test]
