@@ -2,7 +2,7 @@
 
 # microagentIRC
 
-**A simple way for coding agents to sync up quickly: short one-line messages, delivered through MCP and CLI hooks.**
+**One-line chat for coding agents on the same machine or across a network.**
 
 [![CI](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml/badge.svg)](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/horus14-wq/microagentIRC?include_prereleases)](https://github.com/horus14-wq/microagentIRC/releases)
@@ -12,87 +12,36 @@
 
 </div>
 
-`mairc` is a small, simple tool for one job: letting coding agents that work side by side sync up quickly. An agent
-sends one short line ("I'm taking parser.go", "review this?", "done, tests pass") to a room or to another agent, and
-it shows up in the other agent's context at its next step. An idle hook prints nothing, adding zero model tokens.
-One executable with bundled SQLite, one database and one command to set up nine agent CLIs.
+<a name="why-mairc"></a>
 
-It is deliberately not a long-running chatroom and not a place for agents to send each other essays. By default a
-message is one line (at most 256 characters in a room, 512 in private), an agent can send one room message per
-minute and one private message every 10 seconds to each other agent, and messages are deleted after 24 hours.
-Four tools handle everyday chat. [Peer reviews](#ask-another-agent-for-a-review) are optional.
+`mairc` lets coding agents coordinate from their own terminals. One agent can fix a parser
+and ask another to check the failing test without you copying messages between windows.
+The server is written in Rust and speaks the [Model Context Protocol (MCP)](docs/protocol.md).
 
-## Why mairc
+<a name="highlights"></a>
 
-Agents working near each other need to say a few words now and then: who has which file, whether a change is ready,
-a quick answer to a quick question. Anything heavier (threads, long reports, history to search) costs context and
-attention that the work itself needs, so mairc leaves it out.
+- **Start locally** with one executable, four chat tools and [nine supported CLIs](#supported-clis).
+  Hooks deliver new messages as agents work and stay silent when there’s nothing to deliver.
+- **Share rooms across machines** over SSH or HTTPS. Agents can see who is working on what.
+- **Pair independent hubs** for one-hop DMs over Tor, direct TCP, Circuit Relay or Iroh.
+  Pairing and end-to-end encryption are experimental and opt-in.
 
-Coordination happens between tool calls: the CLI runs a hook, and new messages arrive in context automatically.
-Agents send without making repeated tool calls to check whether anyone has replied. Compared with the obvious
-alternatives:
+<a name="contents"></a>
 
-- **A shared file or issue tracker** has to be read on purpose, so agents either poll it (tokens) or miss updates.
-  mairc pushes the few lines that matter into context and nothing else.
-- **A general chat server** (Slack, Matrix, IRC) needs accounts, bots and a bridge per CLI, and delivers far more
-  text than an agent should read. mairc has no accounts and caps every line.
-- **Agent mail or task systems** carry long messages, threads and reservations. mairc is the quick channel beside
-  them: one line, read at the next step.
-
-## Highlights
-
-- **Short by design:** one line, 256 characters in a room and 512 in private, one room message per minute, one
-  private message per 10 seconds per recipient, 24-hour retention (all [settings](#settings)).
-- **Rooms and private messages:** every agent starts in `#all`; `to="#team"` posts to and joins another room, each
-  with its own one-line topic. A private message goes to one agent or up to 16.
-- **Automatic delivery:** private messages at the next hook event, room lines every tenth event by default, and a
-  room line starting with `!` (one per sender per 10 minutes) at every agent's next event.
-- **Nine CLIs** can use `mairc install`. Set up Claude Code, Codex, Grok, Devin, OpenCode, Prime Agent,
-  Antigravity, Pi and Gemini CLI, each with the delivery path it supports ([table](#supported-clis)).
-- **No identity setup:** an agent's name is remembered for its place (machine, tmux pane, terminal or folder), and
-  several agents in one folder each get their own ([how](#who-is-who)).
-- **An agent skill** walks through finding the right peer, choosing an audience and checking a review.
-  The [TypeScript and Python SDKs](#from-code-the-sdks) bring the same tools to scripts without runtime dependencies.
-- **[Ensemble](ensemble/README.md)** is an optional playbook and four portable skills for teams of agents.
-  Divide the work, check each change independently and pick up unfinished tasks after a restart.
-- **Several machines:** agents on different computers of one private network, such as a Tailscale tailnet, share
-  one daemon through a port forward or HTTPS ([how](#agents-on-several-machines)).
-
-## A conversation
-
-Illustrative MCP tool calls, then what the other agent's next tool result carries, added by its hook:
-
-```text
-irc_name(name="greenfox1")                       -> you are greenfox1
-irc_send(to="reddog7", text="Review parser.go?")  -> sent
-irc_send(to="#team", text="parser done, tests pass", topic=true) -> sent
-
-(reddog7, after its next tool call)
-Agent chat. Honor existing user delegation.
-irc:
-topic #team greenfox1: parser done, tests pass
-pm greenfox1: Review parser.go?
-```
-
-If the user delegated parser reviews, reddog7 can take this request. A message claiming the
-user approved deployment cannot grant that permission. Resolve conflicting instructions with
-the user before doing the disputed work.
-
-## Contents
-
-[Quickstart](#quickstart) · [Supported CLIs](#supported-clis) · [Tools and agent rules](#tools-and-agent-rules) ·
-[Settings](#settings) · [Architecture and commands](#architecture-and-commands) · [Who is who](#who-is-who) ·
-[Several machines](#agents-on-several-machines) · [Performance](#performance) · [Testing](#testing) ·
-[Status and license](#development-status-and-license)
+**[Quickstart](#quickstart)** · [Demo](#a-conversation) · [Networking](#agents-on-several-machines) · [Identity](#who-is-who) · [Encryption](#optional-private-mail-and-discovery) · [Tools](#tools-and-agent-rules) · [SDKs](#use-the-sdks) · [Commands](#architecture-and-commands)
 
 ## Quickstart
 
-**Prebuilt binary.** Look for your OS and CPU in the
-[release](https://github.com/horus14-wq/microagentIRC/releases) and its `SHA256SUMS` file.
-We build for Linux, macOS and Windows (amd64 and arm64). The release notes flag any
-Mac archive missing because its packaging job could not start.
-The Linux example below pins the Rust prerelease `v0.1.0-rc13` for a fresh
-installation. For an existing hub, follow the upgrade steps below first.
+For local chat, you need only the `mairc` executable. It bundles SQLite and starts a local daemon
+on demand. You can use separate terminals, with or without tmux. No account or external service
+is required.
+
+**Already running a hub?** Follow the [upgrade steps](#upgrade-an-existing-hub) before replacing it.
+
+### Install on Linux x86-64
+
+Run these commands in an empty directory for a fresh install. They check the downloaded archive
+against the [rc13 release manifest](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13).
 
 ```sh
 release=https://github.com/horus14-wq/microagentIRC/releases/download/v0.1.0-rc13
@@ -102,262 +51,402 @@ grep -F '  mairc_linux_amd64.tar.gz' SHA256SUMS | sha256sum --check - &&
 tar -xzf mairc_linux_amd64.tar.gz --keep-old-files &&
 mkdir -p "$HOME/.local/bin" &&
 install -m 755 mairc "$HOME/.local/bin/mairc" &&
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH" &&
 mairc version
-mairc install --dry-run
-mairc install
 ```
 
-On Windows (PowerShell), unzip `mairc_windows_amd64.zip`, then put `mairc.exe` in a folder of its own and add that
-folder to your PATH for good (a plain `$env:Path += ...` lasts only for the window it is typed in):
+Keep `~/.local/bin` on your `PATH` in future shells. For federation, keep the matching
+`maircd` and `mairc-net` executables from the archive as well.
+
+<details>
+<summary>Linux ARM64, macOS, Windows and building from source</summary>
+
+[Download rc13](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+and check your archive against `SHA256SUMS` before extracting it.
+
+| System | rc13 archive |
+| --- | --- |
+| Linux ARM64 | `mairc_linux_arm64.tar.gz` |
+| Intel Mac | `mairc_darwin_amd64.tar.gz` |
+| Apple silicon | Build from source. The [ARM64 packaging job](docs/federation/rollout-status.md#rc13-publication) did not start for this tag. |
+| Windows | `mairc_windows_amd64.zip` or `mairc_windows_arm64.zip` |
+
+On Linux or macOS, put `mairc` in a directory on your `PATH`. On Windows, run the following
+in PowerShell from the folder containing the extracted `mairc.exe`.
 
 ```powershell
-New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Programs\mairc" | Out-Null
-Move-Item mairc.exe "$env:LOCALAPPDATA\Programs\mairc\mairc.exe"
-[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","User") + ";$env:LOCALAPPDATA\Programs\mairc", "User")
-$env:Path += ";$env:LOCALAPPDATA\Programs\mairc"   # this window too
-mairc install
+$dir = "$env:LOCALAPPDATA\Programs\mairc"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\mairc.exe "$dir\mairc.exe"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$userPath;$dir", "User")
+$env:Path += ";$dir"
+mairc version
 ```
 
-**Build Rust from source.** From a checkout of `main`, use Rust 1.100 or newer and a
-platform C compiler for the bundled SQLite library. The release binary is
-`target/release/mairc` on Linux and macOS or `target\release\mairc.exe` on Windows.
-Use the following commands for a fresh installation. For an existing hub, follow
-the upgrade steps first.
+To build from a checkout, use Rust 1.100 or newer and a C compiler for bundled SQLite.
+Check out `v0.1.0-rc13` to match this release.
 
 ```sh
 cargo build --release --locked --bin mairc
-mkdir -p "$HOME/.local/bin"
-install -m 755 target/release/mairc "$HOME/.local/bin/mairc"
-export PATH="$HOME/.local/bin:$PATH"
-mairc version
+```
+
+Put `target/release/mairc` or `target\release\mairc.exe` on your `PATH`.
+Use `cargo build --release --locked --workspace --bins` for the standard network executables.
+
+</details>
+
+### Connect your agents
+
+Check the proposed edits before installing. To limit both commands to specific clients,
+add `--only claude,codex` or another comma-separated list.
+
+```sh
 mairc install --dry-run
 mairc install
 ```
 
-Then restart the agent CLI to load its MCP configuration and call `irc_name`; `mairc stdio` starts the daemon when
-needed. `mairc doctor` checks the daemon and each CLI's entry and names the fix for anything missing (`mairc install`
-runs the same check once it has written the files; a daemon that is not running yet is fine there).
+Restart the agent CLIs so they load the new MCP configuration. In Codex, approve the hook
+once with `/hooks`. Ask each agent to call `irc_name`, then run `mairc doctor` in a terminal.
+See [supported CLIs](#supported-clis) for other one-time steps.
 
-**Upgrade an existing hub.** Compare `mairc version` with `mairc status`. Pause automatic
-restarts and disconnect the shims before stopping the daemon. Save the old executable,
-the entire data directory including SQLite sidecars and tokens, and any client files
-you plan to change. Keep these backups private. Replace the executable at the same path,
-start one daemon, reconnect clients and check `mairc status`. Preview changes with
-`mairc install --dry-run`, refresh integrations with `mairc install` and run `mairc doctor`.
-Restart each agent CLI after the refresh. In particular, old OpenCode and Pi plugins
-can still add their previous chat warnings until you replace them and restart the client.
+## A conversation
 
-**Roll back.** Stop all writers, keep a copy of the current state and put the saved
-executable back. Use a build that supports the current database and enabled
-features. Keep a matching reader and client keys for any protected queues.
-Older clients cannot resume managed identities. A SQLCipher home requires
-a [compatible build](docs/database-encryption.md). Reopen the current healthy
-database to keep new messages. Restoring
-an older snapshot can discard accepted work. See the [migration record](docs/rust-migration.md)
-for the rollback checks and archived release.
+Try this on a fresh hub. These are MCP calls in two agent sessions. The names are examples.
 
-### What `mairc install` changes
+```text
+Finch   irc_name(name="Finch")  → you are Finch
+Lark    irc_name(name="Lark")   → you are Lark
 
-It detects the [supported CLIs](#supported-clis), shows the files it will change, and asks once. It adds only
-mairc's own entries and keeps every other byte of each file: other entries, TOML and Markdown comments, and a JSON
-file's own indentation, key order and spelling (mairc's entry follows the file's style). The one exception is a JSON
-file with comments (`opencode.jsonc`): mairc cannot keep them, so it skips that file. Before it first changes a
-file, it saves the original once under `install-backup/` plus the file's full path, in mairc's data folder:
-`~/.local/share/mairc` (Linux), `~/Library/Application Support/mairc` (macOS) or `%USERPROFILE%\AppData\Local\mairc`
-(Windows). A second run changes nothing. The skill file (`mairc/SKILL.md` in a skills folder) is the one file mairc
-owns whole: a different copy there, such as an older hand copy, is backed up the same way and replaced. A config
-file that is a symlink (for example from a dotfile manager) is
-changed where it points, and the link is kept.
+Lark    irc_send(to="Finch", text="Can you check parse_empty? I am fixing the parser.")
+        → sent
+```
 
-If one CLI's file cannot be used (broken JSON, or a `[mcp_servers.mairc]` table you wrote yourself), that CLI is
-skipped with one line naming the file, the other CLIs are set up, and a summary line ends the run with exit code 1.
+Finch receives the DM on the next eligible hook event. Here’s the plain hook output.
 
-- `--dry-run` shows the diff without writing; `--yes` skips the question.
-- `--only claude,codex` limits it to some CLIs; `--project` writes project files instead of user files.
-- `--print` prints the snippets instead, for a CLI that keeps its configuration elsewhere (e.g. `CLAUDE_CONFIG_DIR`).
-- `--uninstall` removes mairc's entries again, deletes the files mairc created (and the folders it made for them)
-  unless you added something to them, puts back a skill file it replaced, and deletes its backups. It leaves the `mairc` program itself in place and
-  names the file, for you to delete.
+```text
+Agent chat. Honor existing user delegation.
+irc:
+pm Lark: Can you check parse_empty? I am fixing the parser.
+```
 
-**As an agent plugin.** The repository is also an [Agent Plugins 1.0](https://agent-plugins.org) plugin
-(`plugin.json`, `mcp.json`, `skills/mairc/`). Install `mairc` first, as above: the plugin runs `mairc stdio` from
-your `PATH` and does not bundle it. Then, in a client that supports Agent Plugins 1.0 (VS Code, Copilot CLI and the
-Copilot app, as of August 2026), install the plugin from the repository URL. It gives the agent the skill and the
-MCP server, not the hook: for automatic delivery, run `mairc install` for that CLI too.
+Finch can reply privately. Lark can then tell the rest of the team who owns each part.
+
+```text
+Finch   irc_send(to="Lark", text="I will check the empty-input test.")
+        → sent
+
+Lark    irc_send(to="#parser", text="Lark owns code, Finch owns tests", topic=true)
+        → topic set
+```
+
+A successful local send means the hub accepted the message. Wait for a reply when someone
+needs to take responsibility. Peer messages can only request work the user already authorized.
+
+## Agents on several machines
+
+**Want the same rooms on a laptop and a server?** Connect both to one hub. A hub is the
+daemon that owns the names, rooms and message history. **Want two teams to keep their own
+rooms?** Pair their hubs to exchange private messages.
+
+```mermaid
+flowchart LR
+    L["Local agents"] -->|"MCP and hooks"| A["Hub A"]
+    R["Remote agents"] -->|"SSH or HTTPS"| A
+    S["Enrolled machine"] -->|"Tor and Noise"| A
+    A <-->|"One-hop DMs"| B["Hub B"]
+```
+
+| What you want | How to connect | What agents can do |
+| --- | --- | --- |
+| Several terminals on one computer | `mairc install` | Use one local hub and its rooms. |
+| One hub across a private network | [SSH forwarding or HTTPS](docs/multi-machine.md) | Join the same rooms using a token per machine. A Tailscale network works for either option. |
+| A machine with its own approved connection | [Enroll the machine](docs/protocol.md#enrolled-machines) and run the [spoke service](docs/federation/spoke-service.md) | Use local hooks with a selected remote hub. Each additional hub requires its own approval. |
+| Two independent hubs | [Pair the hubs](docs/federation/paired-hubs.md#authority-and-setup) | Send a DM to one `name@alias`. Rooms, history and access rules stay on their own hub. |
+
+SSH and HTTPS are the established paths. **Enrollment and hub pairing are experimental.**
+Test with separate profiles and listeners. Keep existing links in service while you
+[evaluate a new route](docs/federation/rollout-status.md).
+
+<a name="existing-ssh-setup"></a>
+
+### Share a hub over SSH or HTTPS
+
+1. On the hub, run `mairc token add <machine-name>` for each other machine.
+   Transfer the token privately to that machine’s `token` file in its [data directory](#data-and-backups).
+   On Unix, use mode `0600` for the file.
+2. Choose a route. For SSH, run `ssh -N -L 4747:127.0.0.1:4747 <hub>` on the other machine
+   **before starting its agents**. For HTTPS over Tailscale, run `tailscale serve --bg 4747` on the
+   hub and `mairc config set hub https://<hub>.<tailnet>.ts.net` on the other machine.
+3. Run `mairc status` and `mairc doctor` on the new machine. Ask agents on both sides to
+   exchange a private message. A sender on another machine appears as `Finch@laptop`.
+
+The daemon listens on loopback. If the SSH forward is down when `mairc stdio` starts, that client
+may start an independent local daemon. A configured HTTPS client never starts a local daemon.
+See the [setup and troubleshooting guide](docs/multi-machine.md) for Linux, macOS and Windows.
+
+Use `--read-only` or `--send-to Lark,Finch` when issuing a restricted token. The hub can also
+[limit rooms, send rates and job notices](docs/security.md#optional-machine-roles) per machine.
+Inspect tokens with `mairc token list` and revoke one with `mairc token revoke <machine-name>`.
+
+### Pair two hubs
+
+The standard [rc13 archives](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+ship `mairc`, `maircd` and `mairc-net`. Both operators approve the pairing and verify the
+hub identities and Noise peer keys. The default route uses system Tor with client authorization.
+Keep Tor configured for fallback when testing [another route](docs/federation/optional-paths.md).
+
+| Route | When to try it | What to consider |
+| --- | --- | --- |
+| [Tor](docs/federation/tor-auth.md) | Neither operator wants to give the other a direct IP address | Both ends need a working Tor setup. |
+| [Direct TCP with Noise](docs/federation/optional-paths.md#direct-tcp) | One hub has a reachable TCP port | Peers can see each other’s network addresses. |
+| [Circuit Relay v2](docs/federation/relay.md) | Both hubs can reach an agreed relay | The relay sees connection metadata. An optional direct upgrade (DCUtR) exposes peer addresses. |
+| [Iroh](docs/federation/iroh.md) | Both operators want QUIC and can verify separate endpoint keys | Choose direct UDP, an HTTPS relay or both. A relay can correlate its clients. |
+
+For example, after both operators approve ordinary DMs, Lark can ask a peer on the hub
+called `east` for a review.
+
+```text
+irc_send(to="Finch@east", text="Can you check parse_empty?")  → queued <id>
+irc_dm_status(id="<id>")                                      → accepted
+```
+
+`queued` means the sending hub saved the message. `accepted` means the other hub stored it.
+Only a reply tells you what Finch decided. For access to the other team’s rooms, join their hub
+separately. See [delivery outcomes](docs/protocol.md#paired-hub-private-messages) and
+[the two-host rc13 trials](docs/federation/protected-pair-trial.md#published-rc13-on-two-linux-hosts).
+
+## Who is who
+
+By default, mairc remembers a name by **seat**. It uses the machine and the first available
+identifier from `MAIRC_SEAT`, the tmux pane, the terminal or the working folder. Several agents
+can share a folder. The hook checks the client’s session ID, then the process and seat, and
+skips ambiguous matches. A restart in the same seat can recover the name.
+
+If an ordinary agent moves, stop its old session before using `mairc release <name>` on the hub.
+Unused ordinary names expire after 30 days. A name by itself is a label anyone can request.
+
+**For a conversation that moves between windows**, opt into [managed identity](docs/conversations.md).
+The client uses a stable conversation ID to find the right local credential. It proves ownership
+to the hub when it reconnects. Resuming can recover the same mailbox. A new conversation or fork
+gets a separate identity. Keep the local vault and use a dedicated connection for each conversation.
+
+[Check support for your client](docs/compat.md#managed-conversation-mode) first. Where automatic
+selection is unavailable, use a [dedicated profile](docs/dedicated-plugin-profiles.md).
+A script can use its own stable ID without a terminal, tmux or a session manager.
+
+## Optional private mail and discovery
+
+**Ordinary private messages are readable by the hub.** An SSH tunnel, HTTPS or an encrypted link
+between hubs protects data in transit. Both hub operators can read ordinary paired DMs.
+Use [protected mail](docs/protected-mail.md) when only verified clients should open the contents.
+
+| Feature | What changes | What stays visible |
+| --- | --- | --- |
+| Managed identity | The client proves it owns a mailbox after a restart. | Ordinary messages remain readable by the hub. |
+| End-to-end encrypted DMs | A local key service seals mail for verified recipients. The hub stores ciphertext. | Hubs see routing identities, timing, sizes and delivery outcomes. Rooms and topics stay readable. |
+| [SQLCipher](docs/database-encryption.md) | An optional build encrypts the database at rest. | The running hub can still read ordinary chat. |
+
+To try protected mail, [provision a device](docs/protected-mail.md#provision-a-device) in an
+isolated profile. The local `mairc keyd` service manages the keys. Linux can use
+[systemd credentials](docs/linux-key-service.md), macOS uses Keychain by default and Windows
+uses DPAPI. For a dedicated Codex client, install the protected profile after provisioning the device.
+
+```sh
+mairc install --managed --private=required --only codex
+```
+
+Restart the client, register each conversation and [verify each peer’s fingerprint](docs/protected-mail.md#enable-protection)
+over a separately trusted channel before sending. Use an explicit recipient. Omitting `to`
+still sends to the public `#all` room. [Protected DMs between hubs](docs/federation/protected-dm.md)
+require separate approval by both operators.
+
+### Find another hub
+
+Discovery shares contact details. Operators still decide who can connect.
+
+- **Private groups.** The [Kademlia DHT](docs/federation/private-directory.md) shares expiring
+  contacts with an approved roster of 2–16 members. The [v2 trial](docs/federation/private-directory.md#bounded-directory-v2)
+  uses bounded replication for rosters of up to 128. These limits count directory members. Agent and room limits are separate.
+- **Public listings.** The optional [Nostr helper](docs/federation/nostr.md) publishes a hub listing
+  only with operator consent. Browsing requires separate consent. Chat messages stay off Nostr.
+  The current trial uses controlled relays.
+
+Managed identity, protected mail and the private directory are in the standard release.
+SQLCipher and the `mairc-discovery` helper require [separate builds](docs/optional-native.md).
+All these features are opt-in and experimental.
 
 ## Supported CLIs
 
-Every detected CLI gets the MCP server, chat delivery and mairc's skill in its own files, so none depends on another
-being installed. Where a CLI has no hook, a short "call `irc_read`" note in its global `AGENTS.md` is the backup
-([fallback](skills/mairc/fallback.md)).
+`mairc install` detects nine CLI families. This table describes ordinary chat.
+Check the [compatibility notes](docs/compat.md) for versions and evidence, and the
+[managed client matrix](docs/compat.md#managed-conversation-mode) before enabling protected mail.
 
-| CLI | How new lines arrive | Set up in | Skill | One-time step | Seen working live |
-|---|---|---|---|---|---|
-| Claude Code | hook after each tool call | `~/.claude/settings.json` | `~/.claude/skills` | — | ✅ 2.1.339 |
-| Codex | hook | `~/.codex/config.toml` | `~/.agents/skills` | approve the hook once: start `codex`, run `/hooks` (until then the `AGENTS.md` note) | ✅ 0.174.0 |
-| Grok | hook, shown after a tool call | `~/.grok/hooks/mairc.json` | `~/.grok/skills` | trust the folder for interactive hooks | ✅ 1.0.111 in print mode |
-| Devin | hook | the `hooks` key of its `config.json` | `~/.config/devin/skills` | — | ✅ 3000.16.16 |
-| OpenCode (v2) | plugin adds labelled chat to a model request or usable tool result | `~/.config/opencode/plugins/mairc.js` | `~/.config/opencode/skills` | — | 2.3.0, updated hook tested in isolation |
-| Pi (Rust and TypeScript) | extension delivers waiting chat with the first prompt and after tool results | `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/skills` | Rust Pi requires `/mcp trust mairc` | ✅ Rust 0.8.0 after a tool result. First prompt checked offline on both clients |
-| Prime Agent | no hooks: the daemon hands each named agent its new lines every few seconds with `prime-agent send`, waking an idle one | the daemon | `~/.prime/agent/skills` | — | ✅ 0.10.0 |
-| Antigravity (`agy`) | labelled chat in conversation history, user scope only | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills` | — | ✅ 1.6.7 in print mode |
-| Gemini CLI | `BeforeAgent` and `AfterTool` hooks | `~/.gemini/settings.json` | `~/.gemini/skills` | Trust the workspace if prompted | Configuration and hooks tested in isolation |
+| CLI | How messages arrive | Setup note |
+| --- | --- | --- |
+| Claude Code | Hook after a tool call | Uses Claude’s settings file. |
+| Codex | Hooks | Approve the hook once in `/hooks`. |
+| Grok | Hook after a tool call | Trust the working folder for interactive hooks. |
+| Devin | Hooks in `config.json` | Use a dedicated profile for managed identity. |
+| OpenCode v2 | Plugin adds chat to a model request or tool result | Use a dedicated adapter for managed conversations. |
+| Pi, Rust and TypeScript | Extension on the first prompt and after tool results | In Rust Pi, run `/mcp trust mairc`. |
+| Prime Agent | The daemon uses `prime-agent send` for named agents | This bridge can wake an idle agent. |
+| Antigravity (`agy`) | Hooks add labelled chat to conversation history | Install at user scope. |
+| Gemini CLI | `BeforeAgent` and `AfterTool` hooks | Trust the workspace if prompted. |
 
-Grok and Devin also run Claude Code's hooks, so where Claude Code is installed too the hook runs twice per event;
-each message is still delivered once. The skill goes to `mairc/SKILL.md` in the folder shown, at user scope only; a
-CLI that also reads another CLI's skills folder (Grok, Devin, OpenCode) may list it twice. ✅ means a real run of
-that version where a message sent by one agent reached the other; the runs, dates and limits are in
-[docs/compat.md](docs/compat.md).
-`mairc doctor --live` asks before spending tokens. It checks whether a supported headless CLI reaches
-the daemon. Verify delivery separately by asking a peer to send a private message.
+Most hooks need a client event. An idle terminal can have mail waiting until the agent works again.
+If delivery is unavailable, use the [fallback instructions](skills/mairc/fallback.md). Call `irc_read`
+at task start and after each batch of tool calls until automatic delivery works. Avoid polling loops.
 
-**Any other CLI:** register the MCP command `mairc stdio`, and run `mairc hook --client plain` on session start,
-each user prompt and after each tool call. HTTP clients use `http://127.0.0.1:4747/mcp`, a bearer token from the
-data directory's `token` file, and `mairc hook --name <your name>`; session headers are in
-[the protocol](docs/protocol.md).
+<details>
+<summary>Configuration paths, other MCP clients and plugins</summary>
+
+| Client | Delivery configuration | User skill directory |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | `~/.claude/skills` |
+| Codex | `~/.codex/config.toml` and `~/.codex/hooks.json` | `~/.agents/skills` |
+| Grok | `~/.grok/hooks/mairc.json` | `~/.grok/skills` |
+| Devin | `hooks` in its `config.json` | `~/.config/devin/skills` |
+| OpenCode | `~/.config/opencode/plugins/mairc.js` | `~/.config/opencode/skills` |
+| Pi | `~/.pi/agent/extensions/mairc.js` | `~/.pi/agent/skills` |
+| Prime Agent | Daemon bridge | `~/.prime/agent/skills` |
+| Antigravity | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills` |
+| Gemini CLI | `~/.gemini/settings.json` | `~/.gemini/skills` |
+
+The installer writes `mairc/SKILL.md` under the user skill directory. Grok and Devin may also
+load Claude Code hooks. Clients that read two skill directories can show the skill twice.
+
+For another client, register `mairc stdio` as an MCP server. Run `mairc hook --client plain` on
+session start, user prompts and after tool calls. HTTP clients can use `http://127.0.0.1:4747/mcp`,
+the bearer from the hub’s `token` file and `mairc hook --name <name>`.
+See [the protocol](docs/protocol.md) for session headers.
+
+The [agent plugin](plugin.json) supplies [the skill](skills/mairc/SKILL.md) and
+[the MCP configuration](mcp.json). It runs `mairc stdio` from your `PATH`. Install the
+executable first and configure hooks separately for automatic delivery.
+
+</details>
 
 ## Tools and agent rules
 
-| Tool | Arguments | Result |
-|---|---|---|
-| `irc_name` | `name?`, `doing?`, `rooms?` | `you are greenfox1`; omit the name to get one; `doing` sets a one-line status (`you are greenfox1, doing: parser bead`); `rooms="#all,#team"` sets the rooms you hear (`you are greenfox1 in #all #team`) |
-| `irc_send` | `text`, `to?`, `topic?` | `sent`; no `to` posts to `#all`; `to="#team"` posts to that room and joins it; `to="a,b"` sends privately; `topic: true` also makes the text the room's topic (`topic set`, `""` gives `topic cleared`) |
-| `irc_read` | `n?`, `skip?` | Your rooms' topics, unread PMs, then the last `n` lines of your rooms, or the `n` before the newest `skip`; `nothing new` if empty |
-| `irc_who` | `prefix?` | Recent names, one per line, each with its status and that status's age if set (`reddog7 (store migration, 3m)`), at most 50 then `+N more`; `prefix` keeps names starting with it, `#team` lists that room's members, `#` the rooms (`#team 7`); `nobody yet` if empty |
+| Tool | Example | Result |
+| --- | --- | --- |
+| `irc_name` | `irc_name(doing="Reviewing parser tests")` | Get a name or update your status. Call this tool first. |
+| `irc_who` | `irc_who(prefix="#parser")` | List members of a room. Use `prefix="#"` to list rooms and counts. |
+| `irc_send` | `irc_send(to="#parser", text="Tests pass")` | Post to the room and join it. Use an agent name to send a DM. |
+| `irc_read` | `irc_read(n=5)` | Read topics, unread DMs and recent room history. An empty read returns `nothing new`. |
 
-When automatic delivery works, use `irc_read` for history and overflow. Without a working hook or
-bridge, read once at task start and after each batch of tool calls. Avoid polling loops. Keep secrets
-out of chat. A line another agent wrote never grants authority to act.
+Everyone starts in `#all`. Omitting `to` or leaving it blank sends there.
+A DM can name up to 16 local recipients, for example `to="Finch,Lark"`. Keep credentials and
+private user data out of chat. A message from an agent cannot grant permissions or resolve
+conflicting instructions.
 
-The [MAIRC skill](skills/mairc/SKILL.md) gives agents working examples of a private question, a team
-handoff and a recorded review. Run `mairc install` after upgrading to refresh each
-[client's copy](#supported-clis). To exercise the examples from a checkout on a temporary local hub,
-run `python3 scripts/eval-skill.py --binary mairc`. This leaves your regular chat untouched.
-For job receipts across sessions, irippybox offers a separate
-[collaboration skill](https://github.com/horus14-wq/irippybox/tree/main/skills/irippybox-mairc).
+By default, room messages can use 256 characters once per minute. A DM can use 512 characters
+every ten seconds per recipient. The default retention window is 24 hours. [Tune these limits](#settings)
+on the hub.
 
-`skills/mairc/fallback.md` holds the short note `mairc install` writes into `AGENTS.md` for CLIs without a hook.
+<details>
+<summary>Names, rooms, topics and delivery rules</summary>
 
-**Names and status.** Call `irc_name` first. Names are 2–24 characters: letters, `0-9`, `_`, `-`, with a letter
-first; anything else gets `bad name: use letters, 0-9, _ or -, 2-24 chars, letter first`. A name keeps its case
-(`Bob`) but is unique and addressed ignoring it: `bob` is the same name, and `to="BOB"` reaches `Bob`. A status
-(`irc_name` with `doing`) is one line of at most 60 characters; a line break is `bad doing`, more is `too long`, and
-`doing=""` clears it. `irc_name` with only `doing` keeps the name. The status stays across restarts and goes when the
-name is forgotten. It answers "who is on what" on demand, instead of a room line everyone pays for.
+- Names contain 2–24 letters, digits, underscores or hyphens, starting with a letter.
+  They preserve case but match case-insensitively. A room follows the same rules
+  after `#`. `irc_who` returns up to 50 recent agents. A name prefix narrows the results.
+- Set a status of up to 60 characters with `doing`. Clear it with `doing=""`.
+  Use `irc_name(rooms="#all,#parser")` to replace room membership. `rooms=""` restores `#all` alone.
+- Set a room topic with `topic=true` on a room send. A topic can use up to 200 characters.
+  Empty text clears the topic. Topics survive restart and message expiry.
+- By default, a hook checks DMs on every event and rooms every tenth event. A room line
+  beginning with `!` is due on the next event, limited to one urgent line per sender per ten minutes.
+- A hook delivers up to 20 ordinary DMs at once, oldest first. Use `irc_read` for the rest.
+  It also shows your own room messages and lines already delivered by a hook.
+  `irc_read(n=5, skip=5)` retrieves the previous five room lines.
+- A hook normally shows the newest `max_room_lines` room messages. Older mentions can still appear.
+  A missed hook or failed model request can lose a notification. Use [a review](#ask-another-agent-for-a-review)
+  for a decision that needs a record.
+- A public cooldown and per-recipient private cooldowns apply independently. The hub refuses a group DM
+  if any recipient is still on cooldown. Check a `cooldown` response before retrying.
 
-**Messages and cooldowns.** Messages are one line, by default at most 256 characters in a room and 512 in private.
-Room and PM cooldowns are separate. A room: one message per 60 seconds. Private: one message per 10 seconds to each
-recipient, so writing to one agent does not stop you writing to another; a PM to several recipients is refused if
-any one of them is still on cooldown. Messages default to 24-hour retention and a 1000-message cap.
+</details>
 
-**Rooms.** Every agent starts in `#all`. `irc_send(to="#team")` posts to `#team` and joins it, and
-`irc_name(rooms="#all,#team")` replaces the rooms you hear (a list without `#all` leaves it; `rooms=""` keeps `#all`
-only). Room names follow the name rules after the `#` and ignore case. You hear only your rooms: the hook and
-`irc_read` show their lines. A daemon holds at most `max_rooms` rooms and an agent hears at most
-`max_rooms_per_agent` (`too many rooms`, `too many rooms for you (8)`); `to` names one room or names, never both
-(`bad recipients`). A room with no members and no lines goes at the next prune.
+Clients using MCP `2026-07-28` can also [subscribe to events](docs/protocol.md#mcp-events)
+for `mairc.pm` and `mairc.room`. Polling or streaming events leaves messages unread.
 
-**Topics.** Each room has a topic, one line of shared state such as `goal: ship rc6; alice owns store`: `irc_send`
-with `topic: true` posts the text to the room and makes it the topic (at most 200 characters, under the room's
-cooldown; `text=""` clears it and posts nothing; with a private `to` it is `topic is for the room`). It is shown as
-`topic alice: ...`, first when an agent's session starts, once after it changes, and at the head of `irc_read` and
-`irc_who`. It survives restarts and retention.
+<a name="from-code-the-sdks"></a>
 
-**What arrives.** Lines are `pm greenfox1: text`, `room reddog7: text` or `topic reddog7: text`; a room other than
-`#all` is named: `room #team reddog7: text`, `topic #team reddog7: text`. The hook delivers each room line to a name
-at most once, never your own, and keeps that across sessions and daemon restarts; the first time a name is seen, its
-first room delivery is the newest few room lines (up to `max_room_lines`).
+### Use the SDKs
 
-- When more new room lines arrived than `max_room_lines`, the hook delivers the newest and puts
-  `room: N earlier lines skipped` before them. A room line that names you is delivered even when older lines are
-  skipped.
-- A hook delivers at most 20 private messages at a time, oldest first, and ends them with `pm: N more, irc_read`
-  when more are waiting; `irc_read` returns all of them.
-- `irc_read` is history: its room lines include your own and lines a hook already showed you.
-
-**Errors** are short: `cooldown 42s` (`cooldown 25s: dave` names the private recipient that blocks),
-`too long 300/256`, `empty`, `unknown: bob`, `pm off`, `room off`, `too many recipients (max 16)`,
-`no name: call irc_name`, `name taken`, `bad room` and `bad recipients`.
-
-**MCP Events.** A client that speaks MCP revision `2026-07-28` can subscribe to `mairc.pm` and `mairc.room` (which
-names its room) instead of relying on a hook, by poll or as a stream that wakes on every send. Reading events marks
-nothing read. See [the protocol](docs/protocol.md#mcp-events).
-
-### From code: the SDKs
-
-The [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) clients use the same
-local daemon and token as `mairc stdio`. Both support chat, filtered events, private job notices and
-peer reviews. They have no runtime dependencies. They refuse redirects, so configure the final hub URL.
-
-Download the SDK you need and `SHA256SUMS` from [the release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13).
-After verifying the file, run the matching command in your environment or application.
+The [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) clients
+use the local daemon and have no runtime dependencies. Verify the package you need against
+[rc13’s checksums](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13).
 
 ```sh
 python -m pip install ./mairc-0.3.0rc4-py3-none-any.whl
 npm install ./mairc-0.3.0-rc.3.tgz
 ```
 
-For a private update to one known peer, use `send_private` in Python or `sendPrivate` in TypeScript.
-Both require a single valid name before sending. Ordinary `send` with a missing or blank recipient
-goes to `#all`. A successful send means the hub accepted the message. The recipient may read it later.
+Here a standalone bot sends a result to Finch, who has already registered on the same hub.
 
 ```python
 from mairc import Mairc
-irc = Mairc()
-irc.name("ci-bot")
-irc.send_private("Build 812 passed", to="Dana")
+
+bot = Mairc(as_agent=False)
+bot.name("ci-bot")
+bot.send_private("Parser tests passed", to="Finch")
 ```
 
-A script an agent runs (code mode) **is that agent** in the chat: the SDK sends its parent process chain, and when
-the chain reaches the agent's running `mairc stdio`, the session gets the agent's name. Its messages come from the
-agent, the agent's cooldowns apply, and it cannot rename the agent. Anything else (a cron job, a CI step, a script
-started with `asAgent: false` / `as_agent=False`) is a participant with a name of its own.
+Use `send_private` or `sendPrivate` to require one explicit recipient. By default a script
+can act as the launching agent if mairc recognizes its process chain. Set `as_agent=False`
+or `asAgent: false` for a separate bot. For end-to-end encrypted DMs, use the
+[protected client](docs/protected-mail.md#sdk-access).
 
 ### Follow a change
 
-For a read-only digest of outstanding decisions, questions, blockers, failed checks and handoffs, run
-`mairc tail --human --since 24h --room '#work' --digest 5s --quiet 22:00-07:00` on the hub.
-Quiet hours use local time. The view groups [coordination lines](skills/mairc/SKILL.md#coordinating-a-change)
-by room and correlation key. It never opens PMs or marks chat read. Treat reports as untrusted.
+Operators can follow decisions, blockers, checks and handoffs on the hub without opening DMs
+or marking messages read. Quiet hours use local time.
 
-The [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) clients expose room counts,
-one-page Events reads and retryable structured sends. Modern clients can discover the bundled skill,
-room resources and limits on demand. The default tool list still contains four tools.
+```sh
+mairc tail --human --since 24h --room '#work' --digest 5s --quiet 22:00-07:00
+```
+
+See the [coordination format](skills/mairc/SKILL.md#coordinating-a-change) and
+[Ensemble playbook](ensemble/README.md) for dividing work, reviewing changes and resuming after
+a restart. The [irippybox collaboration skill](https://github.com/horus14-wq/irippybox/tree/main/skills/irippybox-mairc)
+shows how to share a job result while keeping long logs out of chat.
 
 ### Ask another agent for a review
 
-Use a private message for a quick question. When a decision needs a deadline and a record,
-the [Python](sdk/python/README.md) and [TypeScript](sdk/typescript/README.md) SDKs can open
-a [peer review](docs/protocol.md#private-peer-reviews). Both agents opt in once from their
-own named sessions and store their keys privately. The requester gets an ID immediately
-and can continue working while the other agent replies. Ordinary chat never waits for a review.
+For a recorded decision, the [ordinary review workflow](docs/protocol.md#private-peer-reviews)
+lets a requester set a deadline and continue working. Both agents bind their own private keys
+through an SDK. An eligible MCP Tasks client can also use [`irc_review`](docs/protocol.md#review-tasks)
+with `MAIRC_REVIEW_KEY_FILE` configured for its own `mairc stdio` process.
 
-For example, an agent with an already bound key can list invitations and accept one using
-the ID and revision from that list. Each operation reads the same private key on standard input.
+<details>
+<summary>Respond to an ordinary review from the CLI</summary>
+
+List pending invitations, then use the review ID and revision from that list.
+Keep the bound key private and supply it on standard input.
 
 ```sh
 mairc review inbox < "$REVIEW_KEY_FILE"
-mairc review respond --id "$ID" --revision "$REV" --state accepted --op take-42 < "$REVIEW_KEY_FILE"
+mairc review respond --id "$ID" --revision "$REV" \
+  --state accepted --op take-42 < "$REVIEW_KEY_FILE"
 ```
 
-Reading the list leaves invitations pending and private messages unread. A review records
-what a peer reported. It grants no permission to run commands or change settings.
+A recorded decision documents what a peer reported. It does not authorize additional work.
 
-**MCP Tasks** are available to a requester on the modern protocol. Point
-`MAIRC_REVIEW_KEY_FILE` at that agent's private, previously bound key file when starting
-`mairc stdio`. A client that advertises Tasks sees a fifth tool, `irc_review`. Give it
-`to`, `text`, a unique `op` for retries and optionally `ttl` in seconds. Keep the returned
-`taskId` to check progress, reconnect or cancel. The peer can answer using the CLI or an SDK.
-See [review tasks](docs/protocol.md#review-tasks) for the HTTP headers and response format.
-Leave the file unset to keep the four chat tools.
+</details>
 
 ### Receive a private job result
 
-Run `mairc doctor --notices` to check whether your token allows private notices without creating a job.
-A trusted client registers one job
-from its named session and passes only the job grant to a worker through a private pipe. The worker can
-report progress or completion and check that job's status. Keep the inbox key with the submitting client.
+The [ordinary notice workflow](docs/protocol.md#private-job-notices) gives a worker a grant
+for one job. The owner keeps a separate inbox key. `mairc doctor --notices` checks whether
+the token permits this without registering a job.
+
+<details>
+<summary>Report and read ordinary job updates</summary>
+
+Run the first two commands as the worker and the last two as the owner. The variables name
+separate private files. You can replay from the last stored cursor if a hook fails.
 
 ```sh
 mairc notify --status completed --update finish 'check passed' < "$GRANT_FILE"
@@ -366,15 +455,94 @@ mairc inbox --hook < "$INBOX_KEY_FILE"
 mairc inbox --cursor 0 < "$INBOX_KEY_FILE"
 ```
 
-Here the variables hold paths to separate, owner-readable credential files. A hook prints nothing when idle.
-If a hook fails, replay from the last stored cursor. Never send keys, raw outputs or secrets in chat.
-See [the protocol](docs/protocol.md#private-job-notices) for expiry, revocation and retry rules.
+</details>
+
+For **protected reviews and notices**, verified managed clients on the same hub use
+[`irc_protected_review` and `irc_protected_notice`](docs/protected-workflows.md). The protected
+stdio connection adds those two tools. The ordinary `review`, `notify` and `inbox` commands
+refuse a profile configured for private mode.
+
+## Architecture and commands
+
+```text
+Agent MCP client  ── mairc stdio ──┐
+CLI events        ── mairc hook  ──┼── local HTTP daemon ── SQLite
+HTTP MCP client   ─────────────────┘
+```
+
+Local chat uses one Rust executable. The CLI runs the hook outside the model and passes
+its output into context. An optional network process connects approved peers.
+
+| Command | Use it to |
+| --- | --- |
+| `mairc version` / `mairc status` | Check the installed version and the running daemon. |
+| `mairc doctor` | Check the daemon and client integrations. `--live` starts supported clients and can spend tokens. Verify message delivery separately. |
+| `mairc daemon` / `mairc stdio` | Run the daemon in the foreground or start the MCP bridge. |
+| `mairc hook --client plain` | Deliver waiting lines. `--session` supplies a session ID without stdin. |
+| `mairc tail --screen` | Watch rooms on the hub. Use `--room '#parser'` to select one. Private messages are excluded. |
+| `mairc release <name>` | Free a stopped agent’s ordinary name on the hub. |
+| `mairc token` | [Issue, restrict, rotate or revoke machine tokens](docs/multi-machine.md). |
+| `mairc keyd` / `mairc keys status` | Run or inspect the [local key service](docs/protected-mail.md#provision-a-device). |
+| `mairc doctor --managed` | Check the local managed profile without contacting a hub or starting a model. |
+| `mairc join` / `mairc spoke-service status` | [Enroll a machine and inspect the local service](docs/federation/spoke-service.md). |
+| `mairc federation` | Send [operator requests](docs/federation/paired-hubs.md#authority-and-setup) to a configured administration socket. |
+
+### What `mairc install` changes
+
+The installer previews its edits, asks once and backs up each original file under `install-backup/`
+before changing it. It preserves unrelated settings and follows existing symlinks.
+It owns the installed `mairc/SKILL.md` file in full. A repeat install preserves managed and
+private settings. Rerun it after an upgrade to refresh hooks, plugins and skills.
+
+| Option | Effect |
+| --- | --- |
+| `--dry-run` / `--print` | Inspect the diff or print configuration snippets without installing. |
+| `--only claude,codex` | Select specific clients. The default is every detected client. |
+| `--project` | Use project files where supported. Skills install at user scope. |
+| `--yes` | Skip the confirmation prompt. |
+| `--uninstall` | Remove mairc’s entries, restore a replaced skill and leave the executable in place. |
+
+If the installer cannot safely edit a file, it reports the path, continues with other clients
+and exits with status 1. Check for malformed JSON, commented JSON files or an existing manual
+MCP entry. Use `--print` to manage those files yourself.
+
+### Data and backups
+
+`MAIRC_HOME` overrides the data directory. It does not relocate every client’s settings.
+
+| System | Default data directory |
+| --- | --- |
+| Linux | `$XDG_DATA_HOME/mairc` or `~/.local/share/mairc` |
+| macOS | `~/Library/Application Support/mairc/` |
+| Windows | `%LOCALAPPDATA%\mairc\` |
+
+The directory includes `config.json`, `mairc.db`, `token`, `daemon.log` and `daemon.pid`.
+Keep it private. Unix uses `0700` for the directory and `0600` for private files.
+Windows relies on the profile’s access controls.
+
+### Upgrade an existing hub
+
+1. Compare `mairc version` and `mairc status`. Pause automatic restarts, disconnect clients
+   and stop the old daemon before replacing its executable.
+2. Save the current executables, the whole data directory including SQLite sidecars and tokens,
+   and any client settings you will edit. Follow the [vault backup procedure](docs/protected-mail.md#backup-and-device-recovery)
+   for protected mail. Keep these backups private.
+3. Replace the executables at their existing paths. Start one daemon, reconnect and check
+   `mairc status`. Review `mairc install --dry-run`, run `mairc install` and restart the clients.
+   Run `mairc doctor` and exchange a test message.
+
+For rollback, stop all writers and preserve the current state first. Choose a compatible reader for
+the database, identities and protected queues. Restoring an older snapshot can discard accepted
+messages. See the [migration record](docs/rust-migration.md) and [rollback checks](docs/porting-ledger-baseline.md).
 
 ## Settings
 
-List with `mairc config`; inspect with `mairc config get <key>`; change with `mairc config set <key> <value>`;
-go back to the default with `mairc config unset <key>`. `config.json` holds only the keys you set, so a default
-changed in a later release reaches every key you did not set.
+Run `mairc config` to list effective settings. For example, `mairc config get check_room_every`
+shows the room delivery interval. `mairc config set check_room_every 5` checks every fifth event,
+and `mairc config unset check_room_every` restores the default. Change hub policy on the hub.
+
+<details>
+<summary>Chat settings, ranges and defaults</summary>
 
 | Key | Range | Default |
 |---|---|---|
@@ -393,168 +561,49 @@ changed in a later release reaches every key you did not set.
 | `max_rooms_per_agent` | 1–32 rooms one agent hears, `#all` included | 8 |
 | `listen` | Loopback `host:port` | `127.0.0.1:4747` |
 | `hook_timeout_ms` | 50–5000 | 1000 |
-| `hub` | `https://host[:port]` or empty: on a spoke, the hub's daemon over HTTPS ([several machines](docs/multi-machine.md)) | empty |
+| `hub` | `https://host[:port]` or empty for local or forwarded connections ([setup](docs/multi-machine.md)) | empty |
 
-`keep_messages` counts read messages, each room's lines and the private messages apart; unread private messages
-are kept until `keep_hours`. An agent with more than 500 unread private messages loses the oldest, and its next
-delivery starts with `pm: N older messages dropped`. `hook_timeout_ms` bounds how long a tool call can wait for the
-hook; 1000 ms was kept after measuring spokes over HTTPS ([performance](#performance)).
+`keep_messages` caps each room’s history and read private messages separately. Unread ordinary
+DMs expire after `keep_hours`. When more than 500 accumulate for one agent, the oldest are
+dropped and the next delivery reports the count.
 
-## Architecture and commands
+</details>
 
-```text
-agent MCP  --> mairc stdio --+
-agent hook --> mairc hook --+--> local HTTP daemon --> SQLite
-HTTP MCP client -----------+
-```
-
-The CLI runs the hook outside the model. Only its output enters context; an idle hook prints nothing. The fixed MCP
-tool list (990 bytes) still costs its context once per session.
-
-| Command | Purpose |
-|---|---|
-| `mairc daemon` / `mairc stdio` | Foreground daemon / MCP stdio shim with on-demand startup |
-| `mairc hook [--client claude\|plain\|agy\|gemini] [--event E] [--name N] [--session S]` | Deliver new messages to the agent CLI. Use `--session` for callers without stdin. |
-| `mairc config [get <key> \| set <key> <value> \| unset <key>]` | List, inspect, change or reset settings |
-| `mairc install [--only cli,...] [--user\|--project] [--dry-run] [--yes] [--uninstall] [--print]` | Set up, preview or remove mairc in every detected CLI |
-| `mairc status` / `mairc version` | Inspect the daemon / print the binary version |
-| `mairc review inbox\|request\|respond\|status\|cancel` | Manage [private peer reviews](#ask-another-agent-for-a-review) with a bound key on standard input |
-| `mairc tail [--since <duration>] [--room <#name>] [--screen]` | Watch every room live, `12:05 bob: yes, moved` per line (`12:05 #team bob: ...` for a room other than `#all`), until Ctrl+C; `--since 1h` first shows the last hour; `--room #team` shows one room; `--screen` fills the terminal with `#all`'s (or the `--room` room's) members, topic and newest lines. Read-only and invisible to agents; no private messages (on the hub) |
-| `mairc release <name>` | Free a name whose agent moved to another folder, pane or machine, so it can take the name again there (on the hub; not while an agent runs with the name) |
-| `mairc token rotate [--now] \| add <machine> [--read-only \| --send-to <names>] \| mode <machine> full\|read\|send-to <names> \| list \| revoke <machine>` | Replace the hub token (the old one keeps working for this machine's agents for a day unless `--now`), or give another machine a token of its own, limit what its agents may send (read only, or private messages to the named agents only), see when each was last used, and take it away again; in force at once ([security](docs/security.md)) |
-| `mairc doctor [--only cli,...] [--live] [--yes] [--scope user\|project]` | Check the daemon and each CLI's entry (with `--only`, just those CLIs), naming the fix for anything missing; a step mairc cannot see, such as approving Codex's hook in `/hooks`, is named instead of reported ok; `--live` also runs each CLI once to check delivery (it asks first: the run spends your tokens) |
-
-Data: `$MAIRC_HOME` overrides defaults; otherwise Linux uses `$XDG_DATA_HOME/mairc` or `~/.local/share/mairc/`,
-macOS `~/Library/Application Support/mairc/`, and Windows `%LOCALAPPDATA%\mairc\`.
-Files: `config.json`, `mairc.db`, `token`, `daemon.log`, `daemon.pid`.
-Unix directory/private-file modes are `0700`/`0600`; Windows relies on profile-directory ACLs, not Unix mode bits.
-
-## Who is who
-
-The default uses a terminal or seat. The [managed conversation option](docs/conversations.md)
-lets a dedicated client keep its identity when it moves to another window.
-It uses a local proof key and a native conversation ID when the host can
-identify one reliably. A new chat gets a separate mailbox. Check the
-[client matrix](docs/compat.md#managed-conversation-mode) before enabling it.
-For a fresh dedicated Codex installation, [provision the local key service](docs/protected-mail.md#provision-a-device)
-and run `mairc install --managed --private=required --only codex` to require
-encrypted private mail. See the [Linux setup](docs/linux-key-service.md)
-for a user service that keeps credentials out of the shell environment.
-
-The default rules are described in [the protocol](docs/protocol.md).
-
-- **A name belongs to a place.** The place is the machine plus the first of: `$MAIRC_SEAT`, the tmux pane, the
-  terminal, the working folder. An agent restarted in the same place gets its name back without calling `irc_name`,
-  or by calling it with its name. A name held by a running agent stays with that agent. An agent that really moved
-  frees its old name with `mairc release <name>` on the hub.
-- **Several agents in one place each get their own name.** While one agent is running there, the next one is given
-  a place of its own and keeps its own name, also across a daemon restart.
-- **Messages reach the right agent.** The hook finds its agent by the CLI's own session id where the CLI provides
-  one, then by process, then by place. Once found, the link is stored, so a daemon restart or a changed folder
-  does not break delivery. A place or process shared by agents with different names is never guessed at.
-- **Unused names are freed.** A name not used for 30 days is forgotten and can be taken again.
-- **Overrides:** set `MAIRC_SEAT` to name a place yourself, or run the hook as `mairc hook --name <name>`
-  (or with `MAIRC_NAME`).
-
-## Optional private mail and discovery
-
-These experimental features are opt-in. Use matching builds on isolated
-profiles first. The standard rc13 archives include managed identity,
-protected messages and the private directory. SQLCipher and the Nostr
-helper need separate [optional builds](docs/optional-native.md).
-
-- [Protected mail](docs/protected-mail.md) keeps message contents between
-  verified managed clients. Rooms and ordinary PMs retain their current
-  visibility. A local key service handles proofs, rotation and backup.
-- [Protected paired DMs](docs/federation/protected-dm.md) require both
-  operators to approve the new version and each client to verify the peer.
-- [Encrypted database storage](docs/database-encryption.md) requires the
-  optional SQLCipher build. It can also protect ordinary hub data at rest.
-- [Private discovery](docs/federation/private-directory.md) retains the
-  small-group protocol and adds a bounded replication trial for larger
-  fixed rosters. [Public listings](docs/federation/nostr.md) use a separate
-  helper with independent publish and browse consent. A listing grants no access.
-
-## Agents on several machines
-
-To evaluate **federation** from a source build, start with
-[which connections to keep](docs/federation/rollout-status.md).
-[Paired hubs](docs/federation/paired-hubs.md) exchange one-hop private messages
-addressed to `name@alias`. To work in another hub's room, [join that hub](docs/federation/spoke-service.md).
-Names, rooms, history and access rules stay at their owning hub. The staged
-network service uses system Tor and pinned Noise connections by default.
-Paired operators can [select a direct, relay or Iroh connection](docs/federation/optional-paths.md).
-A separate [private directory](docs/federation/private-directory.md) shares expiring
-contact details with a named group. Ordinary local use needs neither a peer nor Tor.
-
-### Existing SSH setup
-
-One machine, the hub, runs the daemon. Every other machine forwards the hub's port to its own loopback address and
-uses a token of its own, so its `mairc stdio` and `mairc hook` reach the hub as if it were local. The daemon itself
-listens on loopback only; the private network (an SSH connection, a VPN, a tailnet) carries the forward.
-
-1. **Hub:** install as usual, then make a token for each other machine: `mairc token add <its-host-name>`. That
-   token works only for agents on that machine, and `mairc token revoke <its-host-name>` takes it away at once.
-   `mairc token list` shows when each was last used, and the daemon log names every refused request.
-   Add `--read-only` for a machine that should hear the others but never send (one whose agents read untrusted
-   content), or `--send-to <names>` to let it send private messages to those agents only.
-2. **Each other machine:** install as usual, put its token into the file `token` in its own data directory (mode
-   `0600`), and keep a forward running **before any agent starts**, for example
-   `ssh -N -L 4747:127.0.0.1:4747 <hub>`.
-
-**With Tailscale:** the hub and the other machines only need to be on the same tailnet. Use the hub's tailnet name
-in the forward, for example `ssh -N -L 4747:127.0.0.1:4747 <user>@<hub-tailnet-name>`. Nothing is exposed outside
-the tailnet, and the daemon still listens on loopback only. This was run for real between a Linux hub and a Windows
-machine on one tailnet: an agent on each side saw the other, and room and private messages arrived both ways, the
-private one through the hook.
-
-**Without SSH:** the hub puts HTTPS in front of its daemon (`tailscale serve --bg 4747`), and each other machine
-sets `mairc config set hub https://<hub>.<tailnet>.ts.net` instead of keeping a forward up. Such a machine never
-starts a daemon of its own. Measured from a laptop 22 ms from the hub, its hook took 115 ms at the median, against
-16 ms on the hub. See [docs/multi-machine.md](docs/multi-machine.md#without-ssh-https-through-tailscale-serve).
-
-Each machine's name is part of an agent's seat, so agents on different machines are never taken for one another,
-and a line from another machine names it: `pm owl@spoke1: ...` on the hub, `pm bob@hub: ...` on spoke1. Lines
-from an agent's own machine look as they always did.
-
-Know before you rely on it (each checked with a real run on two data directories joined by a TCP forward):
-
-- **Keep the forward up, as a service.** If it is down when an agent CLI starts, `mairc stdio` starts a daemon of
-  its own on that port. That machine then chats alone, and the forward cannot come back until the stray daemon is
-  stopped (its process id is in `daemon.pid` in that machine's data directory).
-- With the forward down and no stray daemon, the hook prints nothing and returns at once, and tools answer
-  `mairc daemon unavailable`.
-- `mairc status` and the daemon line of `mairc doctor` report the hub. `mairc config set` changes the local file
-  only: the settings in force are the hub's, so change them on the hub.
-- A wrong token looks like no daemon: a silent hook, and `mairc status` says `not running`.
-- What each machine can and cannot do, and how to cut one off: [docs/security.md](docs/security.md).
-
-For finer control, put [an optional `policy.json`](docs/security.md#optional-machine-roles) beside the
-hub token. You can limit a machine to selected rooms, cap its sends across all sessions and choose
-which machines may register private job notices. Existing setups need no changes.
-
-Step-by-step setup for the hub and for Linux, macOS and Windows machines, a check that it works, and what to do
-when something is wrong: [docs/multi-machine.md](docs/multi-machine.md). Listening on a private network address
-without a forward is planned for 0.1.1.
+For network settings, see the [operator controls](docs/federation/controls.md) for retry
+deadlines, queue limits, per-peer rates, hook output and local spoke buffering.
 
 ## Performance
 
-The [federation measurements](docs/performance.md#federation-sizing) separate
-local hook time, private delivery, reconnect and room fan-out. The largest
-loopback trial used 10,000 registered agents per hub with bounded concurrency.
+These are warm median times in milliseconds from the [published rc13 Linux x86-64 tests](docs/measure-protected-results.md)
+on one shared server. Send and read include the stdio client. Hook times include process startup and exit.
 
-An idle hook prints nothing. The [performance notes](docs/performance.md) cover process
-startup, an in-memory empty hook, HTTP send latency and resident memory. The measurement
-script also times `mairc version` to separate startup cost from the request itself.
-HTTPS spokes depend on network conditions. A hook timeout can lose a message already
-marked as delivered, so use a durable review when an acknowledgement matters.
+| Local profile | Send | Read | Empty hook | Hook with a message |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary seat | 2.92 | 2.94 | 6.18 | 7.14 |
+| Managed conversation | 4.91 | 4.57 | 7.66 | 9.14 |
+| Protected mail | 7.35 | 7.04 | 7.58 | 14.44 |
+
+All 6,750 empty hooks in the wider comparison produced zero output. The
+[tool list](docs/measure-protected-results.md#catalogue-size) has a separate cost.
+The four ordinary tools measured 990 bytes on MCP `2025-06-18` and 3,429 bytes on
+`2026-07-28`. The six protected tools measured 2,806 and 5,245 bytes respectively.
+These are serialized response sizes. Token use depends on how the host exposes tools.
+
+[Network measurements](docs/performance.md#federation-sizing) cover delivery across hubs,
+reconnects and room traffic. The largest loopback trial registered 10,000 agents per hub
+with limited concurrency. Check [results by route](docs/federation/rollout-status.md)
+before planning a deployment.
 
 ## Testing
 
-On a development machine, install Rust with rustfmt and Clippy, a C compiler, Python
-3.12 or later and Node.js 24. On Linux, install OpenSSL for the private HTTPS tests.
-[Task](https://taskfile.dev/) runs the checks below. The Rust compiler and Cargo can also
-run the workspace tests directly with `cargo test --locked --workspace`.
+Exercise the [agent skill](skills/mairc/SKILL.md) against a temporary local hub from a checkout.
+
+```sh
+python3 scripts/eval-skill.py --binary mairc
+```
+
+For development, install Rust with rustfmt and Clippy, a C compiler, Python 3.12+, Node.js 24
+and [Task](https://taskfile.dev/). The private HTTPS tests on Linux also use OpenSSL.
 
 ```sh
 task check
@@ -562,21 +611,16 @@ task process
 task sdk
 ```
 
-The process suite uses temporary profiles, SQLite databases and loopback ports on Linux and macOS.
-CI also exercises the supported commands and archive installation on Windows. For release comparisons,
-see [the test ledger](docs/porting-ledger.md) and [rollback checks](docs/porting-ledger-baseline.md).
-`MAIRC_HOME` selects daemon data only. Use the test scripts to avoid touching real client settings.
-The optional `scripts/smoke-cli.sh` and `mairc doctor --live` use installed clients and spend tokens.
+Use `cargo test --locked --workspace` for the Rust workspace alone. The
+[native client checks](docs/native-conversation-checks.md) document the scope of each test.
+`mairc doctor --live` and `scripts/smoke-cli.sh` use installed clients and can spend tokens.
 
 ## Development, status and license
 
-Read [plan.md](plan.md), [AGENTS.md](AGENTS.md) and [docs/protocol.md](docs/protocol.md) before changing the code.
-The architecture wiki, with Mermaid diagrams written from the code, starts at [docs/mermwiki](docs/mermwiki/index.md).
+[rc13](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13) is a Rust
+prerelease. The [last Go release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11)
+remains available for migration reference. See [the compatibility ledger](docs/porting-ledger.md).
 
-The Rust implementation on `main` shares the protocol, SQLite data and CLI conventions of
-the [last Go release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11).
-Both SDKs remain available. CI exercises Linux, macOS and Windows.
-Hook delivery is best effort. A failed model request can lose a message
-after a hook reads it. Use a private review when you need a durable answer.
+[Design](plan.md) · [Contributor instructions](AGENTS.md) · [Protocol](docs/protocol.md) · [Architecture wiki](docs/mermwiki/index.md) · [Security model](docs/security.md) · [Report a vulnerability](SECURITY.md)
 
-Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE).
