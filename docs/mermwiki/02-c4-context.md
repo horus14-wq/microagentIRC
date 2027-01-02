@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 0f963346e52fc1438d148631bfc707b6d3291224
+last_checked_commit: 319c430db023b1af94844ff6204877a9bed4f2f2
 last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -132,6 +132,12 @@ searches. The operator chooses the relays and approves publishing and browsing
 separately. Chat messages stay off Nostr. A listing lets another operator
 request an introduction. Both operators still verify identities and approve
 pairing before their hubs can exchange DMs.[^nostr][^dirv][^pair]
+
+For a [public seed listing](../federation/nostr.md#public-directory-seeds),
+the operator chooses a particular signed revision before configuring a
+directory. The helper can browse over Tor. Joining the selected public
+network opens direct TCP connections. Private and loopback networks
+reject these seed exports.[^nostr][^dynamic]
 
 For isolated relay trials, preview and approve each revision. A matching
 positive relay response confirms acceptance only. Retries reuse the signed

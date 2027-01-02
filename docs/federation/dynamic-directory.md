@@ -100,8 +100,10 @@ LF). Require a `ready` response with the expected local `peer_id` and
 `scope` before sending commands. That confirms local startup only.
 A new server can start with an empty `seeds` array. For an existing
 network, supply one to eight independently verified server members. Use
-several independent seeds to survive outages. A client requires a seed,
-omits `listen` and has no address in `member`.
+several independent seeds to survive outages. Public operators can also [select an expiring Nostr seed](nostr.md#select-a-server).
+The optional `nostr_seeds` array and ordinary `seeds` share the eight-entry
+limit. Private and loopback configurations refuse Nostr seeds. A client
+requires a seed, omits `listen` and has no address in `member`.
 
 - **Private.** Pass the authority Peer ID in `access` and signed member
   objects for both the local identity and the seeds. Keep both directions
@@ -129,7 +131,7 @@ the handshake alone can reveal the listening identity. An onion contact
 does not route directory traffic over Tor.
 
 A public server can withhold results or supply misleading referrals.
-The process filters [special-use addresses](../../crates/mairc-net/src/directory/v3/endpoint.rs)
+The process filters [special-use addresses](../../crates/mairc-net/src/directory/public_seed.rs)
 and verifies each referral before calling it. Third parties can still
 induce outbound connections to public addresses. Restrict egress and
 isolate the process from sensitive networks. Public routing has no proof

@@ -365,6 +365,57 @@ async fn partial_publications_preserve_accepted_relay_and_retry_withdrawal() {
 }
 
 #[tokio::test]
+async fn public_seed_is_a_separate_choice_after_browsing() {
+    let publisher = home();
+    let reader = home();
+    let p = publisher.path().to_str().unwrap();
+    let r = reader.path().to_str().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (tls, root) = acceptor(publisher.path());
+    let route = Route::Fixture {
+        proxy: listener.local_addr().unwrap(),
+        root,
+    };
+    let relay = tokio::spawn(serve(
+        listener,
+        tls,
+        &["info", "accept", "find", "info", "accept", "find"],
+    ));
+    let key = SecretKey::generate();
+    let t = now().unwrap() - 10;
+    let mut active = seed_grant(&key, t);
+    active.route = route.clone();
+    let author = active.author.clone();
+    let id = active.template().unwrap().id;
+    let mut browse = query(route.clone());
+    browse.capability = Some(Capability::DirectoryV3);
+    let network = "a7".repeat(16);
+    let select = || seed(reader.path(), &author, &id, &network, now().unwrap());
+    publish_as(p, active, credential_for(&key)).await.unwrap();
+    assert!(select().is_err());
+    find(r, browse).await.unwrap();
+    let projection = select().unwrap();
+    assert_eq!(projection.seed.network, network);
+    assert_eq!(projection.seed.address.to_string(), "1.1.1.1:19451");
+    assert_eq!(projection.expires_at, t + 3600);
+    run(&[
+        "seed".into(),
+        r.into(),
+        author.clone(),
+        id.clone(),
+        network.clone(),
+    ])
+    .await
+    .unwrap();
+    let mut remove = grant(&key, t + 1, true);
+    remove.route = route.clone();
+    publish_as(p, remove, credential_for(&key)).await.unwrap();
+    find(r, query(route)).await.unwrap();
+    assert!(select().is_err());
+    relay.await.unwrap();
+}
+
+#[tokio::test]
 async fn withdrawal_during_handshake_stops_the_old_event_write() {
     let publisher = home();
     let dir = publisher.path().to_owned();

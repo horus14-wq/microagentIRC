@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = frozenset(
     """
     axum base64 chacha20poly1305 ed25519-dalek futures-util hex hostname hpke hyper hyper-util
-    http-body-util libc nostr rand reqwest rusqlite rustls security-framework
+    http-body-util libc libp2p-identity nostr rand reqwest rusqlite rustls security-framework
     tokio-rustls tokio-socks tokio-tungstenite webpki-roots
     serde serde_json sha2 subtle time tokio tokio-stream tokio-util
     unicode-general-category url windows-sys zeroize
@@ -41,6 +41,7 @@ TRANSPORT_FEATURES = {
 
 PROTECTION_FEATURES = {
     "hpke": {"alloc", "chacha", "getrandom", "x25519"},
+    "libp2p-identity": {"ed25519", "peerid", "serde"},
     "nostr": {"std", "os-rng"},
     "tokio-rustls": {"ring", "tls12"},
     "tokio-tungstenite": {"handshake", "rustls-tls-webpki-roots"},
@@ -59,7 +60,7 @@ def check_protection(manifest):
         raise SystemExit("the executable must include SQLite without a default codec")
     optional = {
         "nostr", "tokio-tungstenite", "tokio-socks", "tokio-rustls",
-        "webpki-roots", "http-body-util",
+        "webpki-roots", "http-body-util", "libp2p-identity",
     }
     if {k for k, v in deps.items() if isinstance(v, dict) and v.get("optional")} != optional:
         raise SystemExit("review optional discovery dependencies")

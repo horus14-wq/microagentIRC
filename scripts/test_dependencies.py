@@ -57,6 +57,7 @@ class DependencyGuardTests(unittest.TestCase):
         for before, after in (
             ("[features]", '[features]\ndefault = ["discovery"]'),
             ('"getrandom", "x25519"', '"getrandom", "p256"'),
+            ('"ed25519", "peerid", "serde"', '"ed25519", "peerid", "serde", "rand"'),
             ('"std", "os-rng"', '"std", "os-rng", "all-nips"'),
             ('version = "=0.45.12"', 'version = "0.45"'),
             ("rusqlite/bundled-sqlcipher-vendored-openssl", "rusqlite/sqlcipher"),

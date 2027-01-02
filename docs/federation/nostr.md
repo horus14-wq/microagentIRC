@@ -2,7 +2,8 @@
 
 Use `mairc-discovery` to list a hub for other operators or find a hub to contact.
 A signed listing can include a label, supported features, an expiry time and a
-contact link. An operator who finds it can request an introduction. Pairing
+contact link. A separate [public seed listing](#public-directory-seeds) can
+help people join a dynamic directory. An operator who finds it can request an introduction. Pairing
 still requires both operators’ approval. Chat messages stay off Nostr.
 
 **The [rc13 downloads](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
@@ -175,6 +176,97 @@ together through a trusted channel. Keep verified references outside the
 search cache and follow [manual pairing](paired-hubs.md#authority-and-setup).
 A key change requires fresh verification.
 
+## Public directory seeds
+
+A seed is a server that helps a new participant find other servers in a
+[public v3 network](dynamic-directory.md#start-or-join-a-network). You can
+run a public network using manually supplied seeds alone. Neither the hub
+nor the directory ever contacts a Nostr relay.
+
+**Only publish a server you control and want strangers to contact.** This
+reveals its public network ID, full directory Peer ID and listening address
+together. A relay can associate them with the listing author. A private
+server, client or onion address cannot be a seed. Use a dedicated Nostr
+credential separate from your directory profile and any other listing.
+An author has one replaceable listing. Using the same key for two purposes
+causes the newer listing to replace the other one.
+
+### Offer a server
+
+Use the [preview and consent](#preview-and-consent) procedure with this
+version 2 active `listing` in your grant. Replace the placeholders with
+the public network ID, full server pin and a numeric public IP and port
+1024–65535. Use a current expiry within 24 hours of creation.
+
+```json
+{
+  "version": 2,
+  "state": "active",
+  "expires_at": 1800003600,
+  "label": "Orchard",
+  "capabilities": ["directory_v3"],
+  "introduction": {
+    "type": "directory_v3",
+    "value": {
+      "network": "<32 lowercase hex digits>",
+      "peer_id": "<full Ed25519 Peer ID>",
+      "address": "<public IP:port>"
+    }
+  }
+}
+```
+
+Only `directory_v3` is allowed in this schema. There is no grant, account,
+agent, contact list or message field. The [signed example](../../testdata/vectors/federation/nostr/seed.json)
+is a test fixture. Never dial its example IP. The event kind, identifier,
+signature, size limits, visibility and replacement rules are the same as
+[version 1](#version-1-wire-contract-and-limits). Use a newer **version 1**
+withdrawal with no active fields for either type of listing. Older helpers
+can read that withdrawal, though they cannot read version 2 offers.
+
+### Select a server
+
+Set the browser query's `capability` to `directory_v3`. Choose relays and
+use `find DIR QUERY --browse` as above. Check relay coverage, expiry and
+whether the selected result is cached. Verify the author, server pin,
+network and endpoint separately. A valid Nostr signature authenticates
+a claim by that author. It cannot establish control of the server.
+
+```sh
+mairc-discovery inspect "$BROWSER" "$AUTHOR"
+mairc-discovery seed "$BROWSER" "$AUTHOR" "$EVENT_ID" "$NETWORK"
+```
+
+Use the exact `unverified_lead` and `id` from the selected row as `AUTHOR`
+and `EVENT_ID`. The second command works offline. It rechecks the latest
+cached revision for that author and refuses a changed ID, invalid signature,
+withdrawal, expired listing or different network. An offline cache cannot
+tell you about unseen withdrawals. Repeat browsing before relying on a seed.
+
+After review, put the entire output object in the optional `nostr_seeds`
+array of a **public** v3 configuration. Keep the ordinary `seeds` array,
+even if empty. This `jq` example prepares a new client configuration
+from one approved output saved in `$SEED_FILE` and a separate local
+directory Peer ID in `$CLIENT`.
+
+```sh
+jq -cn --arg n "$NETWORK" --arg p "$CLIENT" --slurpfile hints "$SEED_FILE" \
+  '{version:3,network:$n,access:{mode:"public"},role:"client",member:{peer_id:$p},seeds:[],nostr_seeds:$hints}'
+```
+
+Only after checking the configuration, supply it as the first line of
+`mairc-net directory-v3 PROFILE`. The output object is local configuration.
+It contains the public seed and its expiry. Protect it from edits. Signature
+verification happens in `mairc-discovery`. The directory checks the network,
+endpoint, expiry and pin format and authenticates the remote Peer ID with
+Noise before sending requests. This uses **direct TCP**, even when you used
+Tor to browse a relay. The eight-seed maximum counts both arrays together.
+
+A walk ignores expired bootstrap hints. Reachable servers learned through
+Noise have their own signed route lifetimes. Withdrawing a listing cannot
+disconnect existing participants or recall saved endpoints. Stop the server
+and remove the seed from configurations when taking it out of service.
+
 ## Version 1 wire contract and limits
 
 * One [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md)
@@ -187,7 +279,7 @@ A key change requires fresh verification.
   unknown fields, extra tags, invalid IDs or signatures, future timestamps
   and lifetimes outside 1–86400 seconds. Active labels are 1–80 ASCII bytes
   drawn from letters, digits, spaces, underscore and hyphen, with no exterior
-  spaces. The sole supported capability is required exactly once.
+  spaces. Version 1 requires `paired_direct_messages` exactly once.
 * A reference is either a canonical ASCII HTTPS domain URL up to 512 bytes,
   without credentials, escapes, nonstandard port, query or fragment, or
   `{"type":"public_key","value":"<64 lowercase hex digits>"}` encoding a

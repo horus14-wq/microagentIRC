@@ -54,7 +54,7 @@ pub(super) enum Reply {
 
 impl Node {
     pub(super) async fn call(&self, to: &Member, request: Request) -> Result<Reply> {
-        let outcome = timeout(TIMEOUT, self.exchange(to, request))
+        let outcome = timeout(TIMEOUT, self.exchange(to, request, TcpStream::connect))
             .await
             .unwrap_or(Err(UNAVAILABLE));
         if outcome.is_err() {
@@ -63,13 +63,23 @@ impl Node {
         outcome
     }
 
-    async fn exchange(&self, to: &Member, request: Request) -> Result<Reply> {
+    /// Validate the endpoint before transport setup and the remote pin
+    /// before sending any application data. Tests supply a loopback connector.
+    pub(super) async fn exchange<F>(
+        &self,
+        to: &Member,
+        request: Request,
+        connect: impl FnOnce(SocketAddr) -> F,
+    ) -> Result<Reply>
+    where
+        F: Future<Output = std::io::Result<TcpStream>>,
+    {
         let scope = &self.config.scope;
         // Private referrals need a current grant for this exact endpoint
         // before we dial, even if another server just vouched for them.
         scope.validate(to, self.now()?)?;
         check(to.peer_id != self.local())?;
-        let socket = TcpStream::connect(to.address.ok_or(INVALID)?)
+        let socket = connect(to.address.ok_or(INVALID)?)
             .await
             .map_err(|_| UNAVAILABLE)?;
         let (_, mut mux) =

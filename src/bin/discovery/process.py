@@ -35,7 +35,7 @@ def _refusing_proxy():
         finally:
             server.shutdown()
             thread.join()
-    assert greetings == [b"\x05\x01\x00"] * 7, "unexpected SOCKS5 attempts"
+    assert greetings == [b"\x05\x01\x00"] * 8, "unexpected SOCKS5 attempts"
 
 
 def _private_store(folder):
@@ -142,7 +142,7 @@ def _exercise(binary, reader_binary, root):
     secret = secrets.token_bytes(32)
 
     def invoke(*args, signing=False, success=True):
-        reading = args[0] in ("find", "inspect")
+        reading = args[0] in ("find", "inspect", "seed")
         profile = browser if reading else owner
         env = _environment(profile)
         if args[0] == "--service-key":
@@ -249,10 +249,39 @@ def _exercise(binary, reader_binary, root):
         assert inspected.pop("age_seconds") >= lead.pop("age_seconds")
         assert inspected == lead
 
+        # Never dial the endpoint. Exercise the offline selection boundary
+        # on a signed, disposable revision with a refused relay connection.
+        reference = {
+            "network": "a7" * 16,
+            "peer_id": "12D3KooWMMCTprdAZocxAYQ4y7gduJSWvK3gxppEk8upnhVdw1An",
+            "address": "1.1.1.1:19451",
+        }
+        seed_listing = {
+            "version": 2, "label": "Orchard", "state": "active",
+            "capabilities": ["directory_v3"], "expires_at": created + 3600,
+            "introduction": {"type": "directory_v3", "value": reference},
+        }
+        offer = owner / "seed.json"
+        offer.write_text(json.dumps(dict(grant, created_at=created + 1, listing=seed_listing)))
+        seed_preview = json.loads(invoke("preview", offer))
+        assert "listening address" in seed_preview["warning"]
+        assert not invoke("publish", publisher, offer, approval, signing=True, success=False)
+        invoke("publish", publisher, offer, seed_preview["approval"], signing=True, success=False)
+        offered = seed_preview["event_before_signature"]
+        select = ("seed", reader, author, offered["id"], reference["network"])
+        assert not invoke(*select, success=False)
+        _seed_cache(publisher, reader, offered, relay, tamper=True)
+        assert not invoke(*select, success=False)
+        _seed_cache(publisher, reader, offered, relay)
+        assert not invoke(*select[:-1], "00" * 16, success=False)
+        assert json.loads(invoke(*select)) == {
+            "seed": reference, "expires_at": seed_listing["expires_at"],
+        }
+
         withdraw = dict(
             grant,
-            created_at=created + 1,
-            listing={"version": 1, "state": "withdrawn", "expires_at": created + 86401},
+            created_at=created + 2,
+            listing={"version": 1, "state": "withdrawn", "expires_at": created + 86402},
         )
         stop = owner / "withdraw.json"
         stop.write_text(json.dumps(withdraw))
@@ -264,6 +293,7 @@ def _exercise(binary, reader_binary, root):
         _seed_cache(publisher, reader, inactive["event_before_signature"], relay)
         assert search() == [{"leads": 0, "offline": False}]
         assert inspect() == [{"leads": 0, "offline": True}]
+        assert not invoke(*select, success=False)
         assert not (reader / "publisher-v1.sqlite").exists()
         assert not (publisher / "browser-v1.sqlite").exists()
 

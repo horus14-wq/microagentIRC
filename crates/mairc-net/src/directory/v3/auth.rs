@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 
 use libp2p::kad::KBucketKey;
-use libp2p_identity::{KeyType, Keypair, PeerId, PublicKey};
+use libp2p_identity::{Keypair, PeerId, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::super::INVALID;
@@ -25,9 +25,7 @@ pub(super) fn check(valid: bool) -> Result<()> {
 }
 
 pub(super) fn key(id: PeerId) -> Result<PublicKey> {
-    let key = PublicKey::try_decode_protobuf(id.as_ref().digest()).map_err(|_| INVALID)?;
-    check(key.key_type() == KeyType::Ed25519 && key.to_peer_id() == id)?;
-    Ok(key)
+    super::super::public_seed::ed25519(id).ok_or(INVALID)
 }
 
 pub(super) fn hash(bytes: &[u8]) -> [u8; 32] {

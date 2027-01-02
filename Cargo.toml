@@ -16,7 +16,7 @@ publish = false
 # Keep the default plaintext build independent of the optional codec provider.
 sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
 discovery = [
-  "dep:nostr", "dep:tokio-tungstenite", "dep:tokio-socks", "futures-util/sink",
+  "dep:libp2p-identity", "dep:nostr", "dep:tokio-tungstenite", "dep:tokio-socks", "futures-util/sink",
   "dep:tokio-rustls", "dep:webpki-roots", "hyper/client", "dep:http-body-util",
 ]
 
@@ -37,6 +37,7 @@ http-body-util = { version = "0.1", optional = true }
 hpke = { version = "0.15.3", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+libp2p-identity = { version = "0.3", default-features = false, features = ["ed25519", "peerid", "serde"], optional = true }
 rand = "0.8"
 nostr = { version = "=0.45.12", default-features = false, features = ["std", "os-rng"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "blocking", "stream", "json"] }

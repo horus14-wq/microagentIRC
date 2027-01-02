@@ -4,10 +4,11 @@ title: mairc architecture wiki
 description: The entry page. What each page covers, the order to read them in, and how the wiki is kept true to the code.
 tags: [index, wiki]
 status: draft
-last_checked_commit: d0cfbfe2bfcf5189619a645407a521722f0ec901
-last_checked_scope: docs/mermwiki, AGENTS.md, scripts/check_wiki.py, docs/conversations.md, docs/protected-mail.md, docs/protected-workflows.md, docs/federation/protected-dm.md, docs/database-encryption.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/native-conversation-checks.md
+last_checked_commit: 319c430db023b1af94844ff6204877a9bed4f2f2
+last_checked_scope: docs/mermwiki, AGENTS.md, scripts/check_wiki.py, docs/conversations.md, docs/protected-mail.md, docs/protected-workflows.md, docs/federation/protected-dm.md, docs/database-encryption.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/native-conversation-checks.md, docs/federation/dynamic-directory.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T09:30:00Z }
 sources:
+  - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
   - { id: native, resource: ../native-conversation-checks.md, title: "Native checks" }
   - { id: nostr, resource: ../federation/nostr.md, title: "Operator discovery" }
   - { id: dirv, resource: ../federation/private-directory.md, title: "Private directory" }
@@ -42,6 +43,7 @@ the builder's.
 - [Managed conversations](../conversations.md) and [native checks](../native-conversation-checks.md)[^conv][^native]
 - [Protected mail and vault recovery](../protected-mail.md), [paired delivery](../federation/protected-dm.md) and [same-hub workflows](../protected-workflows.md)[^mail][^pair][^work]
 - [Database encryption and recovery](../database-encryption.md)[^dbenc]
+- [Dynamic directory](../federation/dynamic-directory.md) and [optional public seed listings](../federation/nostr.md#public-directory-seeds) in current source[^dynamic][^nostr]
 - [Private directory](../federation/private-directory.md) (included in rc13) and [experimental Nostr discovery](../federation/nostr.md) (separate build)[^dirv][^nostr]
 
 ## Reference
@@ -102,6 +104,7 @@ written ([log](log.md)).
 [^work]: [Protected reviews and notices](../protected-workflows.md)
 [^pair]: [Protected paired delivery](../federation/protected-dm.md)
 [^dbenc]: [Database recovery](../database-encryption.md)
+[^dynamic]: [Dynamic directory](../federation/dynamic-directory.md)
 [^dirv]: [Private directory](../federation/private-directory.md)
 [^nostr]: [Operator discovery](../federation/nostr.md)
 [^native]: [Native checks](../native-conversation-checks.md)

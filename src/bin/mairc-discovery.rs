@@ -4,6 +4,8 @@
 mod credentials;
 #[path = "discovery/listing.rs"]
 mod listing;
+#[path = "../../crates/mairc-net/src/directory/public_seed.rs"]
+mod public_seed;
 #[path = "discovery/relay.rs"]
 mod relay;
 #[path = "discovery/revision.rs"]
@@ -37,7 +39,7 @@ use wire::{Credential, Wire};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-const USAGE: &str = "mairc-discovery [--service-key] fingerprint | preview GRANT | publish DIR GRANT APPROVAL | withdraw DIR GRANT APPROVAL | status DIR | find DIR QUERY --browse | inspect DIR AUTHOR\nSee docs/federation/nostr.md. Use a dedicated credential on redirected stdin or --service-key for signing. No automatic renewal.";
+const USAGE: &str = "mairc-discovery [--service-key] fingerprint | preview GRANT | publish DIR GRANT APPROVAL | withdraw DIR GRANT APPROVAL | status DIR | find DIR QUERY --browse | inspect DIR AUTHOR | seed DIR AUTHOR EVENT_ID NETWORK\nSee docs/federation/nostr.md. Use a dedicated credential on redirected stdin or --service-key for signing. No automatic renewal.";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -133,6 +135,14 @@ fn credential(service: bool) -> Result<Credential> {
 
 fn preview(grant: Grant) -> Result<()> {
     let mut public = json!(grant.template()?);
+    let warning = if matches!(
+        grant.listing.introduction,
+        Some(Introduction::DirectoryV3(_))
+    ) {
+        "This publishes your public network ID, directory Peer ID and listening address. Anyone may try to connect. Public copies may persist indefinitely."
+    } else {
+        "Public copies may persist indefinitely. Label, contact, route and relay metadata may identify or correlate you."
+    };
     public
         .as_object_mut()
         .ok_or("invalid template")?
@@ -140,7 +150,7 @@ fn preview(grant: Grant) -> Result<()> {
     println!(
         "{}",
         json!({"event_before_signature":public,"publish_relays":grant.publish_relays,"route":grant.route,
-        "renewal":"manual","approval":grant.approval()?,"warning":"Public copies may persist indefinitely. Label, contact, route and relay metadata may identify or correlate you."})
+        "renewal":"manual","approval":grant.approval()?,"warning":warning})
     );
     Ok(())
 }
@@ -311,6 +321,38 @@ async fn find(dir: &str, query: Query) -> Result<()> {
     Ok(())
 }
 
+/// Export just the selected revision, never a relay-supplied substitute.
+/// Rechecking the signature here protects against a changed on-disk cache.
+fn seed(
+    dir: &Path,
+    author: &str,
+    id: &str,
+    network: &str,
+    instant: u64,
+) -> Result<public_seed::Approved> {
+    wire::public_key(author)?;
+    let event = Store::open(dir, false)?
+        .update(|cache: &mut Cache| {
+            cache.prune(instant)?;
+            Ok(cache.authors.get(author).map(|lead| lead.event.clone()))
+        })?
+        .ok_or("no current listing for this author")?;
+    if event.pubkey != author || event.id != id {
+        return Err("inspect the latest listing before choosing a seed");
+    }
+    let listing = event.verify(instant)?;
+    let Some(Introduction::DirectoryV3(seed)) = listing.introduction else {
+        return Err("listing has no public directory seed");
+    };
+    if listing.state != State::Active || listing.expires_at <= instant || seed.network != network {
+        return Err("no current seed for this network");
+    }
+    Ok(public_seed::Approved {
+        seed,
+        expires_at: listing.expires_at,
+    })
+}
+
 async fn run(args: &[String]) -> Result<()> {
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     let (service, args) = match args.as_slice() {
@@ -346,6 +388,13 @@ async fn run(args: &[String]) -> Result<()> {
             println!("{report}");
         }
         ["find", dir, query, "--browse"] => find(dir, load(query)?).await?,
+        ["seed", dir, author, id, network] => {
+            let selected = seed(Path::new(dir), author, id, network, now()?)?;
+            if now()? >= selected.expires_at {
+                return Err("directory seed expired");
+            }
+            println!("{}", json!(selected));
+        }
         ["inspect", dir, author] => {
             wire::public_key(author)?;
             display(

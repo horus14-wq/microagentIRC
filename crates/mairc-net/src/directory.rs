@@ -3,6 +3,7 @@
 mod files;
 mod frame;
 mod network;
+mod public_seed;
 mod store;
 #[cfg(test)]
 mod tests;

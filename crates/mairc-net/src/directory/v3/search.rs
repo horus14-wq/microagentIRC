@@ -96,10 +96,8 @@ impl Node {
         for ad in self.routes.borrow().closest(&target, self.local(), start) {
             frontier.offer(ad.body.member);
         }
-        for peer in &self.config.seeds {
-            if peer.deadline() > start {
-                frontier.offer(peer.clone());
-            }
+        for peer in self.config.bootstrap(start) {
+            frontier.offer(peer);
         }
         let mut records = Vec::new();
         let deadline = Instant::now() + WINDOW;

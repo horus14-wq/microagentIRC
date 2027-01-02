@@ -1053,6 +1053,23 @@ latest valid event before applying expiry, including offline. See the
 Only explicit browse and publication commands reach the approved relays.
 Neither author nor relay data creates an approved route or an agent pin.
 
+The [public seed format](federation/nostr.md#public-directory-seeds) uses
+version 2 for active listings with exactly one capability `directory_v3`
+and a `directory_v3` introduction. Its value orders `network,peer_id,address`
+with a 16-byte lower-hex network, Ed25519 server pin and public numeric
+socket. All other event limits apply. A version 1 withdrawal supersedes
+either listing type. The [seed fixture](../testdata/vectors/federation/nostr/seed.json)
+uses Unix second 1800000000 and an independently signed event.
+
+`mairc-discovery seed DIR AUTHOR EVENT_ID NETWORK` verifies the exact latest
+cached revision offline and returns `{"seed":{…},"expires_at":…}` in Unix
+seconds. The operator may copy this projection to `nostr_seeds` in a public
+v3 configuration. Up to eight unique seeds are permitted across both arrays.
+Only the helper checks Nostr signatures. At startup the directory checks
+scope and remaining lifetime (positive, at most 86,400 seconds). It omits
+expired hints at the start of each walk. A successful authenticated exchange
+can establish a route with its own expiry.
+
 ## Enrolled machines
 
 ### Enrollment and grants

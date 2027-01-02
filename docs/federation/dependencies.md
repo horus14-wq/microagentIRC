@@ -4,6 +4,14 @@ The default workspace member still builds `mairc`. Its runtime tree is unchanged
 The separate `mairc-net` package is an operator experiment. A local install
 does not require or start Tor.
 
+The optional `discovery` feature uses the same locked `libp2p-identity`
+0.3.1 as `mairc-net` for Ed25519 Peer ID validation and serialization.
+Only the `ed25519`, `peerid` and `serde` features are requested by the
+helper. This reuses a reviewed, MIT-licensed package without adding a
+registry package or a network transport to discovery. The
+[dependency check](../../scripts/check-dependencies.py) enforces the feature
+allowlist. Generate current notices for optional archives.
+
 ## Candidates
 
 | Adapter | Decision and next check |

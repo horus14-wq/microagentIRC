@@ -286,8 +286,10 @@ Run a client without opening a port, or a server to help route lookups and
 replace lost copies. Pairing still requires separate approval.
 
 **Public discovery on Nostr.** An operator can publish a signed listing with a hub name,
-capabilities and a way to request an introduction. Browsing and publishing each require
-permission. Chat messages stay off Nostr. The [experimental helper](docs/federation/nostr.md)
+capabilities and a way to request an introduction. They can also choose to
+[list a public v3 seed](docs/federation/nostr.md#public-directory-seeds) so others
+can find a first server. Browsing, publishing and joining are separate choices.
+Chat messages stay off Nostr. The [experimental helper](docs/federation/nostr.md)
 was tested with temporary relays running on the same machine. Public relay compatibility
 has yet to be verified.
 

@@ -5,6 +5,7 @@
 //! applying expiry or withdrawal. The wire format is pending interoperability
 //! review.
 
+use super::public_seed::Seed;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use url::{Host, Url};
@@ -20,6 +21,8 @@ const MAX_LIFETIME_SECONDS: u64 = 24 * 60 * 60;
 pub(crate) enum Capability {
     /// Operators can arrange private messages through a separate manual pairing.
     PairedDirectMessages,
+    /// This public server can bootstrap a specific v3 network.
+    DirectoryV3,
 }
 
 /// An explicitly public introduction reference, never opened by discovery.
@@ -35,13 +38,15 @@ pub(crate) enum Introduction {
     Https(String),
     /// Public x-only contact key in lowercase hex.
     PublicKey(String),
+    /// Explicit public network, Peer ID and numeric server endpoint.
+    DirectoryV3(Seed),
 }
 
 /// Public content only; event metadata and signature are checked elsewhere.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Listing {
-    /// Wire schema version, currently 1.
+    /// Wire schema 1 for introductions and withdrawals, 2 for public seeds.
     pub(crate) version: u8,
     /// Whether to offer or withdraw introductions.
     pub(crate) state: State,
@@ -113,7 +118,7 @@ impl Listing {
     }
 
     fn validate(&self, created_at: u64) -> Result<(), &'static str> {
-        if self.version != 1
+        if !matches!(self.version, 1 | 2)
             || self.expires_at <= created_at
             || self.expires_at - created_at > MAX_LIFETIME_SECONDS
         {
@@ -121,7 +126,8 @@ impl Listing {
         }
         match self.state {
             State::Withdrawn => {
-                if self.label.is_some()
+                if self.version != 1
+                    || self.label.is_some()
                     || self.capabilities.is_some()
                     || self.introduction.is_some()
                 {
@@ -145,7 +151,20 @@ impl Listing {
                 {
                     return Err("invalid capabilities");
                 }
-                match self.introduction.as_ref().ok_or("missing introduction")? {
+                let introduction = self.introduction.as_ref().ok_or("missing introduction")?;
+                let is_seed = matches!(introduction, Introduction::DirectoryV3(_));
+                if (self.version == 2) != is_seed
+                    || capabilities.contains(&Capability::DirectoryV3) != is_seed
+                    || (is_seed && capabilities.len() != 1)
+                {
+                    return Err("invalid directory capability");
+                }
+                match introduction {
+                    Introduction::DirectoryV3(seed) => {
+                        if !seed.valid() {
+                            return Err("invalid public directory seed");
+                        }
+                    }
                     Introduction::PublicKey(key) => {
                         if super::wire::public_key(key).is_err()
                             || !key

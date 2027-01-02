@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 0f963346e52fc1438d148631bfc707b6d3291224
+last_checked_commit: 319c430db023b1af94844ff6204877a9bed4f2f2
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -264,6 +264,12 @@ The rc13 archives omit both SQLCipher and `mairc-discovery`. To try Nostr
 listings, [build the helper](../federation/nostr.md#before-testing) with
 the `discovery` feature. Local chat, private directory lookups and paired
 messages work without it.[^cargo][^dbenc][^nostr][^matrix]
+
+Run the [discovery tests](../federation/nostr.md#recovery-and-verification)
+and the directory tests separately. The Linux TLS fixture checks an
+approved public seed and withdrawal. The network tests use that same
+seed format with local sockets and a mismatched Noise pin. No public
+service or real listing credential is needed.[^nostr][^dynamic]
 
 Use `scripts/verify-release.py --managed-clients` for the additional installer
 checks. Follow the [native checklist](../native-conversation-checks.md) for

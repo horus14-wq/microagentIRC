@@ -4,6 +4,7 @@ use super::*;
 use nostr::prelude::SecretKey;
 use tempfile::{TempDir, tempdir};
 
+const SEED: &str = include_str!("../../../testdata/vectors/federation/nostr/seed.json");
 const ACTIVE: &str = include_str!("../../../testdata/vectors/federation/nostr/active.json");
 const WITHDRAWN: &str = include_str!("../../../testdata/vectors/federation/nostr/withdrawn.json");
 const T: u64 = 1800000000;
@@ -44,7 +45,7 @@ fn signed(grant: &Grant, secret: &SecretKey) -> Wire {
 
 #[test]
 fn independent_vectors_and_invalid_signatures() {
-    for raw in [ACTIVE, WITHDRAWN] {
+    for raw in [ACTIVE, WITHDRAWN, SEED] {
         let event: Wire = serde_json::from_str(raw).unwrap();
         let body = event.verify(T + 1).unwrap();
         let expected = Wire::template(&event.pubkey, event.created_at, &body, true).unwrap();
@@ -300,4 +301,119 @@ fn conflicting_revisions_converge_but_local_second_write_is_blocked() {
         assert!(cache.authors.is_empty());
         assert!(cache.merge(left.clone(), "a", T + 86400).is_err());
     }
+}
+
+fn seed_grant(secret: &SecretKey, created: u64) -> Grant {
+    let mut selected = grant(secret, created, false);
+    let wire: Wire = serde_json::from_str(SEED).unwrap();
+    selected.listing = wire.verify(T).unwrap();
+    selected.listing.expires_at = created + 3600;
+    selected
+}
+
+#[test]
+fn public_seed_schema_is_separate_from_contact_listings() {
+    let event: Wire = serde_json::from_str(SEED).unwrap();
+    let good = json!(event.verify(T).unwrap());
+    for (pointer, value) in [
+        ("/version", json!(1)),
+        ("/capabilities", json!(["paired_direct_messages"])),
+        (
+            "/capabilities",
+            json!(["paired_direct_messages", "directory_v3"]),
+        ),
+        (
+            "/introduction",
+            json!({"type":"https","value":"https://example.org/"}),
+        ),
+        ("/introduction/value/network", json!("A7".repeat(16))),
+        ("/introduction/value/address", json!("192.168.1.1:4567")),
+        ("/introduction/value/address", json!("[::1]:4567")),
+        ("/introduction/value/address", json!("1.1.1.1:443")),
+        ("/introduction/value/address", json!("relay.invalid:4567")),
+        ("/introduction/value/peer_id", json!("unverified")),
+    ] {
+        let mut bad = good.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(Listing::parse(&bad.to_string(), T).is_err(), "{pointer}");
+    }
+    let mut extra = good;
+    extra["introduction"]["value"]["grant"] = json!({});
+    assert!(Listing::parse(&extra.to_string(), T).is_err());
+}
+
+#[test]
+fn selected_revision_must_still_be_signed_current_and_in_scope() {
+    let reader = home();
+    let key = SecretKey::generate();
+    let offer = seed_grant(&key, T);
+    let event = signed(&offer, &key);
+    let author = &offer.author;
+    let id = &event.id;
+    let dir = reader.path();
+    let network = "a7".repeat(16);
+    let update = |new: &Wire| {
+        Store::open(dir, false)
+            .unwrap()
+            .update(|cache: &mut Cache| cache.merge(new.clone(), "wss://relay.invalid/", T + 2))
+            .unwrap()
+    };
+    update(&event);
+    let selected = seed(dir, author, id, &network, T + 2).unwrap();
+    assert_eq!(selected.expires_at, T + 3600);
+    assert_eq!(selected.seed.network, network);
+    assert!(seed(dir, author, id, &"de".repeat(16), T + 2).is_err());
+    assert!(seed(dir, author, &"00".repeat(32), &network, T + 2).is_err());
+    assert!(
+        seed(
+            dir,
+            &credential_for(&SecretKey::generate()).author(),
+            id,
+            &network,
+            T + 2
+        )
+        .is_err()
+    );
+    Store::open(dir, false)
+        .unwrap()
+        .update(|cache: &mut Cache| {
+            let mut corrupted = json!(event);
+            corrupted["sig"] = json!("00".repeat(64));
+            cache.authors.get_mut(author).unwrap().event =
+                serde_json::from_value(corrupted).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert!(seed(dir, author, id, &network, T + 2).is_err());
+    let newer = signed(&seed_grant(&key, T + 1), &key);
+    update(&newer);
+    assert!(seed(dir, author, id, &network, T + 2).is_err());
+    assert!(seed(dir, author, &newer.id, &network, T + 2).is_ok());
+    let withdrawn = signed(&grant(&key, T + 2, true), &key);
+    update(&withdrawn);
+    update(&event);
+    assert!(seed(dir, author, &newer.id, &network, T + 2).is_err());
+    assert!(seed(dir, author, &withdrawn.id, &network, T + 2).is_err());
+}
+
+#[test]
+fn expired_seed_masks_the_previous_revision() {
+    let reader = home();
+    let key = SecretKey::generate();
+    let prior = signed(&seed_grant(&key, T), &key);
+    let mut short = seed_grant(&key, T + 1);
+    short.listing.expires_at = T + 10;
+    let next = signed(&short, &key);
+    Store::open(reader.path(), false)
+        .unwrap()
+        .update(|cache: &mut Cache| {
+            cache.merge(prior.clone(), "wss://relay.invalid/", T + 1)?;
+            cache.merge(next.clone(), "wss://relay.invalid/", T + 1)
+        })
+        .unwrap();
+    let selected = |id: &str, now| seed(reader.path(), &prior.pubkey, id, &"a7".repeat(16), now);
+    assert!(selected(&next.id, T + 9).is_ok());
+    assert!(selected(&next.id, T + 10).is_err());
+    assert!(selected(&prior.id, T + 10).is_err());
+    assert!(selected(&next.id, T + 9).is_err());
 }

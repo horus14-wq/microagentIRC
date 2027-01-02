@@ -2999,6 +2999,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
+ "libp2p-identity",
  "nostr",
  "rand 0.8.8",
  "reqwest",
