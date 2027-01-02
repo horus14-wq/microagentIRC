@@ -103,6 +103,50 @@ and [local workloads](../measure-protected-results.md). Those tests used
 disposable profiles. Group transport decisions still require matched
 measurements on the intended networks.
 
+### rc14 publication
+
+The [rc14 tag](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc14)
+points to [`b1cece2`](https://github.com/horus14-wq/microagentIRC/commit/b1cece23a806cc8bc8daa6f6f50a3c966b546233).
+On 2 January 2027 the [release run](https://github.com/horus14-wq/microagentIRC/actions/runs/53327170774)
+published Linux and Windows builds for x86-64 and ARM64, an Intel Mac
+build, the Python wheel, the npm package and `SHA256SUMS`. GitHub could
+not assign a runner for either macOS ARM64 job. Those cancellations mark
+the run as failed. [Validation](https://github.com/horus14-wq/microagentIRC/actions/runs/53327170774/job/165158203429)
+confirmed neither job started. [Publication](https://github.com/horus14-wq/microagentIRC/actions/runs/53327170774/job/165158363832)
+succeeded and named the missing target.
+
+Each native archive contains `mairc`, `maircd`, `mairc-net` and
+`mairc-discovery`. We compared the downloads with the individual build
+checksums, the staged files and GitHub’s asset digests. The SHA-256 of the
+published `SHA256SUMS` is
+`b58810d34434958d07a60a9d4e0616adcce727eb87cc3f00674d1aad22356f9c`.
+
+The [Linux x86-64 job](https://github.com/horus14-wq/microagentIRC/actions/runs/53327170774/job/165151412940)
+unpacked and tested the archive. The same source passed
+[SQLCipher and discovery checks](https://github.com/horus14-wq/microagentIRC/actions/runs/53327170774/job/165149078299).
+In disposable profiles we used the download to convert a database created
+by the published rc13 client, rotate the key, recover and export the data. A protected
+DM reached its recipient after both hubs converted and restored their
+pending queues. Both [packaged SDKs](https://github.com/horus14-wq/microagentIRC/actions/runs/53327170774/job/165153934657)
+also exchanged protected mail after installation. Discovery used temporary
+local relays. These tests made no public Nostr listing.
+
+The [directory trials](directory-scale-results.md#published-rc14-binaries)
+used the same `mairc-net` binary as the public download. Tests with
+[unequal hub limits](protected-dm.md#message-length-and-cooldowns)
+used agents on separate loopback hubs. With a 512-character origin and a
+256-character destination, a 300-character ordinary message queued and then
+showed `rejected`. The protected equivalent showed `accepted` at the origin
+and was quarantined by the recipient. Exactly 256 non-ASCII characters
+passed both ways in ordinary DMs, including with one rc13 hub.
+
+With the sending cooldown disabled and the receiving hub’s own send
+cooldown set to 60 seconds, two messages arrived in 0.15 seconds.
+An incoming burst allowance of two and a refill rate of 30 per minute
+delayed the third. The original ID reached `accepted` on attempt three
+at 2.99 seconds. The recipient read all three messages exactly once.
+These timings describe one local run.
+
 ## Per-group decisions
 
 | Staged platform and route | Warm send, read and roster | Hooks and recovery | Decision |

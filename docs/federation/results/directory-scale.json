@@ -637,5 +637,85 @@
         "unreachable": 149796
       }
     ]
+  },
+  "rc14": {
+    "tag": "v0.1.0-rc14",
+    "commit": "b1cece23a806cc8bc8daa6f6f50a3c966b546233",
+    "archive": "mairc_linux_amd64.tar.gz",
+    "archive_sha256": "f12128cdf9e4d6fce9a5dd77ffa814d30abb49c1d5c344906ab1c85795697e99",
+    "mairc_net_sha256": "7c1fc1d95fdca9fbcb1afe2d1094ee7a34e61823c4d8d142e69acdb2a900dbae",
+    "v2": {
+      "members": 4096,
+      "ready": 4096,
+      "start_seconds": 307.0714,
+      "ready_anon_bytes": 13975076864,
+      "sampled_sum_rss_peak_bytes": 44010385408,
+      "sampled_directory_cpu_seconds": 868.28,
+      "sampled_directory_interval_ms": 100,
+      "seconds": 936.673,
+      "attempts": 8192,
+      "confirmed": 8192,
+      "verified": 8192,
+      "verified_per_second": 15.196,
+      "workload_validated_per_second": 15.144,
+      "minimum_copies": 5,
+      "stored_per_hub_min": 0,
+      "stored_per_hub_max": 17,
+      "wrong_digest_copies": 0,
+      "hot_reads": 64,
+      "fresh": 64,
+      "hot_p95_ms": 299.62,
+      "offline_first": "fresh",
+      "offline_repeat_reads": 31,
+      "offline_repeat_fresh": 31
+    },
+    "v3": {
+      "child_cpu_seconds": 1795.39,
+      "servers": 2048,
+      "rounds": 32,
+      "seeds_per_join": 1,
+      "start_and_refresh_seconds": 475.109,
+      "routes": {
+        "min": 29,
+        "p50": 43,
+        "p95": 67,
+        "max": 77
+      },
+      "exact_top_five": 32,
+      "acknowledgments": {
+        "min": 5,
+        "p50": 5,
+        "p95": 5,
+        "max": 5
+      },
+      "published": 32,
+      "offline_found": 32,
+      "matching_digests": 32,
+      "copies": {
+        "min": 5,
+        "p50": 5,
+        "p95": 5,
+        "max": 5
+      },
+      "lookup_queries": {
+        "min": 10,
+        "p50": 14,
+        "p95": 16,
+        "max": 19
+      },
+      "lookup_batches": {
+        "min": 4,
+        "p50": 6,
+        "p95": 6,
+        "max": 7
+      },
+      "lookup_ms": {
+        "min": 43.37,
+        "p50": 63.29,
+        "p95": 96.83,
+        "max": 105.42
+      },
+      "sequential_rounds_seconds": 7.53
+    }
   }
 }

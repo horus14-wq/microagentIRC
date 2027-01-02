@@ -142,6 +142,46 @@ the same record and served it after the donor left. The signature and
 expiry were unchanged. An out-of-scope reader failed and the authorized
 client had no listener.
 
+## Published rc14 binaries
+
+We repeated the largest live trials on 2 January 2027 using
+`mairc-net` from the [rc14 Linux x86-64 archive](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc14).
+The archive and binary hashes are in the
+[aggregate results](results/directory-scale.json). These runs used the same
+loopback setup and resource limits as above. The rosters, build targets and
+other workloads differed. Each rate describes one run.
+
+**4,096 active v2 hubs.** All hubs were ready in 307.1 seconds and used
+13.02 GiB of resident anonymous memory in total at that point. All 8,192
+updates reached all five replicas. Independent readback verified all
+40,960 copies. A deliberately incorrect digest matched none. Publication
+and readback together averaged 15.20 verified updates per second. All 64
+repeated lookups returned fresh contacts, with a p95 of 299.62 ms. All
+32 lookups after the publisher stopped also returned fresh contacts.
+
+**Upgrades and recovery.** With the same 128-member roster we switched
+from rc13 to rc14, rolled back to rc13 and upgraded again. Four successive
+publications kept revisions 1 through 4. Each publisher verified five
+matching copies before shutdown. A separate reader found the expected
+revision after each shutdown. With a new 129-member group, rc13 refused
+the roster. The rc14 publisher refused to start when
+one of its two checkpoint parts was missing. After we restored the part,
+it continued at revision 2 and all five replicas matched.
+
+**2,048 live v3 servers.** Startup and two refresh passes took 475.1
+seconds. All 32 publications selected the exact five nearest servers and
+received five acknowledgments. Each new reader started after the publisher
+exited and used a different seed. All 32 readers found all five copies and
+verified the original signed bytes. The median counts were 14 queries and
+six batches. Median lookup time was 63.29 ms and p95 was 96.83 ms.
+The host also ran other workloads. These local timings do not predict
+latency between machines on the internet.
+
+For the same workload, use the commands under [Reproduce](#reproduce)
+with the unpacked archive as `STAGE`, `N=4096` and `--servers 2048`.
+Use smaller groups first to check the available memory, ports and
+process limits.
+
 ## Search simulation
 
 The [in-memory study](../../crates/mairc-net/src/directory/v3/tests/scale.rs)

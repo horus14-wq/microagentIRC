@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 72eb9cd561733b192eed742edb5c443164f440a9
+last_checked_commit: b1cece23a806cc8bc8daa6f6f50a3c966b546233
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2, docs/federation/directory-scale-results.md, scripts/test_federation_paths.py, .github/workflows/ci.yml
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -393,6 +393,12 @@ Mac job. It records independently verified manifests for a seven-file run
 and a complete eight-file run. The [rc13 publication](../federation/rollout-status.md#rc13-publication)
 included five archives and both SDKs. The tag run could not acquire either
 ARM64 Mac runner. Both validation and publication succeeded.[^rollout]
+
+The [rc14 publication](../federation/rollout-status.md#rc14-publication)
+includes both SDKs and five archives with SQLCipher, Nostr discovery and the
+expanded directories. The tag run lacked macOS ARM64 runners. The other
+archives passed native checks, and the downloaded files matched their build
+checksums and GitHub digests.[^rollout][^ci]
 
 ## Install on each OS
 

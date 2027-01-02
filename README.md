@@ -69,12 +69,11 @@ and check your archive against `SHA256SUMS` before extracting it.
 | --- | --- |
 | Linux ARM64 | `mairc_linux_arm64.tar.gz` |
 | Intel Mac | `mairc_darwin_amd64.tar.gz` |
-| Apple silicon | `mairc_darwin_arm64.tar.gz` |
+| Apple silicon | Build from source below. The rc14 tag had no macOS ARM64 runner. |
 | Windows | `mairc_windows_amd64.zip` or `mairc_windows_arm64.zip` |
 
-Check the release notes for unavailable Mac targets. If your archive is missing,
-use the source build below. On Linux and macOS, put the extracted executables on your
-`PATH`. On Windows, run the following in PowerShell from the extracted folder.
+On Linux and macOS, put the extracted executables on your `PATH`. On Windows,
+run the following in PowerShell from the extracted folder.
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\mairc"
@@ -288,8 +287,9 @@ is **4,096 hubs in rc14**, up from 128 in rc13. Each hub can serve many agents.
 With 128 hubs on one machine, [five replicas verified about 66 address updates
 per second](docs/federation/directory-capacity-results.md#sustained-refresh-and-readback).
 Copying to all 127 peers verified about 3 per second.
-A [separate run with 4,096 active hubs](docs/federation/directory-scale-results.md#all-members-online-in-v2)
-verified all 8,192 updates at about 21 per second. Chat traffic is separate.
+In a [4,096-hub test of the rc14 Linux download](docs/federation/directory-scale-results.md#published-rc14-binaries),
+all 8,192 updates reached five replicas at about 15 verified updates per second.
+These measurements cover directory updates. Chat traffic is separate.
 
 **Dynamic directory (v3).** [Join through a seed](docs/federation/dynamic-directory.md)
 without maintaining a full list of hubs. Private networks use signed membership
@@ -297,7 +297,7 @@ grants. Operators can also choose a public network for introduction keys.
 Run a client without opening a port, or a server to help route lookups and
 replace lost copies. Pairing still requires separate approval.
 
-In [local tests with 2,048 v3 servers](docs/federation/directory-scale-results.md#one-seed-per-join-in-v3),
+In [the rc14 test with 2,048 local v3 servers](docs/federation/directory-scale-results.md#published-rc14-binaries),
 new clients found all 32 published contacts after their publishers left.
 A separate [simulation with over a million identities](docs/federation/directory-scale-results.md#search-simulation)
 tested routing in memory using prefilled tables.

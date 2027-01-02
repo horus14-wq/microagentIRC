@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: d0a6ed32e8acca5cdf41fdd8233e444522755294
+last_checked_commit: b1cece23a806cc8bc8daa6f6f50a3c966b546233
 last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v3/maintenance.rs, docs/federation/directory-scale-results.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -134,7 +134,10 @@ a pairing or route a message.[^dynamic]
 The [scale trials](../federation/directory-scale-results.md) count each
 server process separately. The million-identity study tests routing in
 memory with populated tables. Use the live trials to compare readback,
-routing and resource use.[^scale]
+routing and resource use. In the [rc14 release trial](../federation/directory-scale-results.md#published-rc14-binaries),
+4,096 v2 hubs verified 8,192 updates and all 40,960 copies. With 2,048
+v3 servers, new readers found all 32 contacts after the publishers
+stopped.[^scale]
 
 The [Nostr helper](../federation/nostr.md) ships in the rc14 archives.
 Only the operator starts it. A relay stores signed listings and answers
