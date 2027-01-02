@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::super::INVALID;
 use crate::contact::{lowercase_hex, peer};
 
-pub(super) const MAX_MEMBERS: usize = 128;
+pub(super) const MAX_MEMBERS: usize = 4096;
 pub(super) const MAX_REPLICAS: usize = 7;
 
 #[derive(Deserialize)]
@@ -118,28 +118,7 @@ impl Roster {
         ))
         .map_err(|_| INVALID)?;
         let scope = digest(&scope_bytes);
-        let placements = members
-            .keys()
-            .map(|subject| {
-                let record_key = format!("mairc/directory/key/v2\0{scope}{subject}");
-                let key = KBucketKey::new(record_key.as_bytes());
-                let mut remote: Vec<_> = members
-                    .iter()
-                    .filter(|(hub, _)| *hub != subject)
-                    .map(|(hub, member)| {
-                        let peer_key = KBucketKey::new(member.peer_id.to_bytes());
-                        (key.distance(&peer_key), hub)
-                    })
-                    .collect();
-                remote.sort_unstable();
-                let selected = remote
-                    .into_iter()
-                    .take(config.replicas)
-                    .map(|(_, hub)| hub.clone())
-                    .collect();
-                (subject.clone(), selected)
-            })
-            .collect();
+        let placements = super::placement::build(&scope, &members, config.replicas);
         Ok(Self {
             group: config.group,
             scope,

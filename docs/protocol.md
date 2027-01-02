@@ -977,6 +977,12 @@ Count a transport acknowledgment separately from an independent validation
 of a stored copy. A partial read cannot establish absence. The
 [placement vector](../testdata/vectors/federation/directory-v2.json)
 covers three, five and seven replicas at the boundary above v1.
+Current source accepts 2–4,096 members and a 1 MiB configuration line
+including LF. The rc13 limits are 128 and 64 KiB. The signed format,
+placement order, 2,048-byte command and packet limits and existing
+checkpoints remain compatible for groups within both sets of limits.
+The [scale vectors](../testdata/vectors/federation/directory-v2-scale.json)
+give reproducible frame lengths, scopes and destinations through 4,096 hubs.
 
 #### Optional public listing
 

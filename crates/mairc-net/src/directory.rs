@@ -1,5 +1,6 @@
 //! Operator-only, fixed-membership contact directory. No access to hub state.
 
+mod files;
 mod network;
 mod store;
 #[cfg(test)]

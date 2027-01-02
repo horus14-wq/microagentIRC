@@ -102,32 +102,64 @@ fn scope_uses_policy_and_roster_and_refuses_ambiguous_configuration() {
     assert!(Roster::parse(ambiguous.as_bytes(), key(1).public().to_peer_id()).is_err());
 }
 
+fn large_member(n: u32) -> (PeerId, Value) {
+    let mut seed = [0; 32];
+    seed[..4].copy_from_slice(&n.to_be_bytes());
+    let id = Keypair::ed25519_from_bytes(seed)
+        .unwrap()
+        .public()
+        .to_peer_id();
+    (
+        id,
+        json!({
+            "hub_id": format!("{n:032x}"),
+            "peer_id": id,
+            "address":format!("127.0.0.1:{}", 15_450 + n)
+        }),
+    )
+}
+
+fn large_config(size: u32) -> Value {
+    let members: Vec<_> = (1..=size).map(|n| large_member(n).1).collect();
+    json!({
+        "version":2, "group":"a".repeat(32), "replicas":5, "confirmations":3,
+        "members":members
+    })
+}
+
 #[tokio::test]
 async fn explicit_v2_rosters_have_separate_bounded_input() {
-    let members: Vec<_> = (1..=129)
-        .map(|n| {
-            json!({
-                "hub_id":hub(n),
-                "peer_id":key(n).public().to_peer_id(),
-                "address":format!("127.0.0.1:{}", 15_450 + u16::from(n))
-            })
-        })
-        .collect();
-    for size in [2, 16, 17, 128, 129] {
+    let vector: Value = serde_json::from_str(include_str!(
+        "../../../../../testdata/vectors/federation/directory-v2-scale.json"
+    ))
+    .unwrap();
+    assert_eq!(vector["max_frame"], ROSTER_LIMIT);
+    assert_eq!(vector["max_members"], roster::MAX_MEMBERS);
+    let rows = large_config(4097);
+    let own = large_member(1).0;
+    for size in [2, 16, 17, 128, 129, 256, 512, 1024, 4096, 4097] {
         let configuration = json!({
             "version":2, "group":"a".repeat(32), "replicas":1, "confirmations":1,
-            "members":members[..size]
+            "members":rows["members"].as_array().unwrap()[..size]
         });
         let mut frame = serde_json::to_vec(&configuration).unwrap();
         frame.push(b'\n');
-        let own = key(1).public().to_peer_id();
-        if size > 128 {
+        if size > 4096 {
             assert!(Roster::parse(&frame, own).is_err());
             continue;
         }
         let roster = Roster::parse(&frame, own).unwrap();
         assert_eq!(roster.members.len(), size);
-        if size == 128 {
+        if size >= 128 {
+            let case = vector["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["members"] == size)
+                .unwrap();
+            assert_eq!(case["scope"], roster.scope);
+            assert_eq!(case["frame_bytes"], frame.len());
+            assert_eq!(case["first_replica"], roster.replicas(&hub(1))[0]);
             assert!(super::super::line(&mut frame.as_slice()).await.is_err());
             assert_eq!(
                 line(&mut frame.as_slice(), ROSTER_LIMIT).await.unwrap(),
@@ -135,6 +167,87 @@ async fn explicit_v2_rosters_have_separate_bounded_input() {
             );
         }
     }
+    let mut oversized = vec![b' '; ROSTER_LIMIT];
+    oversized.push(b'\n');
+    assert_eq!(
+        line(&mut oversized.as_slice(), ROSTER_LIMIT).await,
+        Err(INVALID)
+    );
+}
+
+#[test]
+fn indexed_placement_matches_full_rank_for_every_subject() {
+    use libp2p::kad::KBucketKey;
+
+    let mut rows = large_config(257);
+    rows["members"].as_array_mut().unwrap().reverse();
+    rows["replicas"] = json!(7);
+    let roster = Roster::parse(&serde_json::to_vec(&rows).unwrap(), large_member(15).0).unwrap();
+    let candidates: Vec<_> = roster
+        .members
+        .iter()
+        .map(|(hub, member)| (hub.as_str(), KBucketKey::new(member.peer_id.to_bytes())))
+        .collect();
+    for subject in roster.members.keys() {
+        let key = KBucketKey::new(
+            format!("mairc/directory/key/v2\0{}{subject}", roster.scope).into_bytes(),
+        );
+        let mut all: Vec<_> = candidates
+            .iter()
+            .filter(|(hub, _)| hub != subject)
+            .map(|(hub, peer)| (key.distance(peer), *hub))
+            .collect();
+        all.sort_unstable();
+        let expected: Vec<_> = all.into_iter().take(7).map(|(_, hub)| hub).collect();
+        assert_eq!(roster.replicas(subject), expected);
+    }
+}
+
+#[test]
+fn large_checkpoint_is_incremental_and_refuses_missing_or_swapped_parts() {
+    let roster = Roster::parse(
+        &serde_json::to_vec(&large_config(257)).unwrap(),
+        large_member(1).0,
+    )
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().canonicalize().unwrap().join("parts");
+    crate::identity::init(&profile).unwrap();
+    let part = |i: usize| profile.join(format!("directory-v2-{}-{i}.json", roster.group));
+    let root = profile.join(format!("directory-v2-{}.json", roster.group));
+    let mut replay = Replay::open(&profile, &roster).unwrap();
+    let floor = Floor {
+        revision: u64::MAX,
+        digest: "c".repeat(64),
+    };
+    for hub in roster.members.keys() {
+        replay.advance(hub, floor.clone()).unwrap();
+    }
+    assert!((0..3).all(|i| std::fs::metadata(part(i)).unwrap().len() < 32 * 1024));
+    assert_eq!(
+        replay.advance("absent", floor.clone()),
+        Err(replay::STATE_ERROR)
+    );
+    drop(replay);
+    let replay = Replay::open(&profile, &roster).unwrap();
+    assert!(
+        roster
+            .members
+            .keys()
+            .all(|h| replay.floor(h) == Some(&floor))
+    );
+    drop(replay);
+    let saved = std::fs::read(part(1)).unwrap();
+    std::fs::write(part(1), std::fs::read(part(0)).unwrap()).unwrap();
+    assert!(Replay::open(&profile, &roster).is_err());
+    std::fs::write(part(1), b"{}").unwrap();
+    assert!(Replay::open(&profile, &roster).is_err());
+    std::fs::write(part(1), saved).unwrap();
+    std::fs::rename(&root, profile.join("saved-index")).unwrap();
+    assert!(Replay::open(&profile, &roster).is_err());
+    std::fs::rename(profile.join("saved-index"), &root).unwrap();
+    std::fs::rename(part(1), profile.join("saved-part")).unwrap();
+    assert!(Replay::open(&profile, &roster).is_err());
 }
 
 #[test]

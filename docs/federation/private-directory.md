@@ -1,13 +1,14 @@
 # Private contact directory
 
 The private directory lets operators share fresh contact details with a
-group they approve. The standard rc13 downloads include both versions
-in `mairc-net`. Choose one version for the whole group.
+group they approve. Both versions run in `mairc-net`. Choose one version for the whole group.
+The rc13 downloads limit v2 to 128 hubs. For larger groups, build
+`mairc-net` from current source on **every** member before creating the group.
 
 | Version | Hubs per group | Where each hub sends its address |
 | --- | --- | --- |
 | [v1](#start-a-group) | 2–16 | Every other hub, using Kademlia |
-| [v2](#bounded-directory-v2) | 2–128 | A fixed number of peers selected from the group, up to seven |
+| [v2](#bounded-directory-v2) | 2–4,096 | A fixed number of peers selected from the group, up to seven |
 
 All operators must agree to share their hub and peer pins with one another.
 In either version, **every member** can look up the published onion endpoint,
@@ -196,12 +197,14 @@ publish while the remaining members exchange a new contact.
 
 ## Bounded directory v2
 
-### Why the limit is 128 hubs
+### Group size and replication
 
-Each member is one hub, regardless of how many agents it serves. The
-[rc13 roster validator](../../crates/mairc-net/src/directory/v2/roster.rs)
-accepts 2–128 hubs, including the local hub. The [boundary test](../../crates/mairc-net/src/directory/v2/tests.rs)
-accepts 128 and rejects 129. This is a mairc limit, independent of Kademlia.
+Each member is one hub, including the local hub. The current
+[roster validator](../../crates/mairc-net/src/directory/v2/roster.rs)
+accepts 2–4,096 hubs. The [boundary tests](../../crates/mairc-net/src/directory/v2/tests.rs)
+exercise 4,096 and reject 4,097. This is a configuration limit.
+The [rc13 validator](https://github.com/horus14-wq/microagentIRC/blob/v0.1.0-rc13/crates/mairc-net/src/directory/v2/roster.rs)
+stops at 128. Neither number is a Kademlia protocol limit.
 
 Separate [hub capacity tests](capacity-results.md#repeat-after-the-stream-and-recovery-changes)
 used up to 10,000 registered agents per hub. Those tests counted registrations
@@ -219,10 +222,12 @@ Full replication delivered **3.02**. Both required three confirmations.
 The 21.91× gain applies to directory updates on a single machine. Chat
 throughput and performance across the internet need separate measurements.
 
-The **membership list** still grows with the group. Each hub loads the full
-list and computes which peers will hold each member’s records. The largest
-group tested had 128 hubs. Supporting larger groups would require testing
-configuration size, startup cost, memory use and recovery at those sizes.
+Every hub still loads the complete list. At startup it builds one
+[prefix tree](../../crates/mairc-net/src/directory/v2/placement.rs) of the
+hashed peer IDs. A search visits the branch with the closest XOR distance
+first and stops after filling the replica set. For the same group, the
+result is identical to ranking all peers by distance and then hub ID.
+Memory grows with group size. Every change of members requires a new group.
 
 ### Configure a group
 
@@ -240,7 +245,8 @@ Stop the previous processes and withdraw network access for removed members
 before starting the new scope. Obtain fresh consent and republish in the new
 scope. To roll back to v1, use a fresh group ID and a roster of at most 16.
 
-Supply a configuration JSON line of up to 65,536 bytes including LF. The
+Supply a configuration JSON line of up to 1,048,576 bytes including LF
+(65,536 bytes for rc13). The
 separate command limit is 2,048 bytes including LF. Both reject positional
 objects, unknown fields and duplicate fields. This example uses one replica
 in a minimal trial. For the tested sizes of 17, 32, 64 and 128 members,
@@ -250,7 +256,7 @@ start with five replicas and three confirmations.
 {"version":2,"group":"<fresh 32 lowercase hex digits>","replicas":1,"confirmations":1,"members":[{"hub_id":"<local hub ID>","peer_id":"<local Ed25519 Peer ID>","address":"127.0.0.1:15451"},{"hub_id":"<other hub ID>","peer_id":"<other Ed25519 Peer ID>","address":"127.0.0.1:15452"}]}
 ```
 
-The trial accepts 2–128 members and an explicit replica count of 1–7,
+The trial accepts 2–4,096 members and an explicit replica count of 1–7,
 limited to the number of other members. Confirmations must be between 1
 and the replica count. Hub IDs, Peer IDs and endpoints must each be unique.
 Use numeric loopback, RFC 1918 IPv4 or IPv6 unique-local addresses, with a
@@ -352,9 +358,17 @@ Lookup rechecks time before scheduling a reply and again before writing
 an operator contact to stdout. The service sweeps expired memory every
 200 milliseconds.
 
-Each group's replay file lives in the private profile. It stores the scope
-and one highest accepted revision and digest per subject. The profile is
-locked while v2 runs and advances are committed atomically before admission.
+Keep the entire private profile together. The replay checkpoint stores the
+scope and one highest accepted revision and digest per subject. Up to 128
+hubs, it uses the original single file `directory-v2-GROUP.json`. Larger
+groups use that name for an index and split the sorted roster into parts of
+up to 128 subjects. Only the affected part changes per update. Back up the
+index and every `directory-v2-GROUP-N.json` file together with writers stopped.
+Missing or mismatched parts block startup. Returning to rc13 with a larger
+group requires a new group ID, a roster of at most 128 and renewed consent.
+
+While v2 runs it locks the profile and commits each new revision atomically
+before accepting the update.
 An exact live retry can restore a copy. An older revision or a different
 value at the same accepted revision is refused. A corrupt, mismatched or
 inaccessible checkpoint stops the service. Preserve old checkpoints while

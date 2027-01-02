@@ -1,0 +1,46 @@
+{
+  "member_rule": "For n from 1, use hub ID n as 32 hex digits, Ed25519 test seed u32be(n) followed by 28 zero bytes, and 127.0.0.1 port 15450 + n.",
+  "group": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "replicas": 1,
+  "confirmations": 1,
+  "max_members": 4096,
+  "max_frame": 1048576,
+  "cases": [
+    {
+      "members": 128,
+      "frame_bytes": 17892,
+      "scope": "15c7ce583e126571929d96b435ad306a120311c8b19fc02ac4120d2f0df3d952",
+      "first_replica": "00000000000000000000000000000054"
+    },
+    {
+      "members": 129,
+      "frame_bytes": 18031,
+      "scope": "a03f867b2801a5a90967d28ae97a3f495c11e1730be34c760777d2d02716b69a",
+      "first_replica": "00000000000000000000000000000049"
+    },
+    {
+      "members": 256,
+      "frame_bytes": 35684,
+      "scope": "ecf83177b33d63ae84b56019ba7bda5a505796eff220277186817cbf61e66aea",
+      "first_replica": "0000000000000000000000000000001f"
+    },
+    {
+      "members": 512,
+      "frame_bytes": 71268,
+      "scope": "ce9be39bff9ca624541c6d9dd6b695fc31df3a1b0f44410c236bb98781060b09",
+      "first_replica": "00000000000000000000000000000142"
+    },
+    {
+      "members": 1024,
+      "frame_bytes": 142436,
+      "scope": "e6292907d88f13f427f5071c0965a5fb87cfbb00b710ee4b0e34ffc9f3aeaa6b",
+      "first_replica": "00000000000000000000000000000389"
+    },
+    {
+      "members": 4096,
+      "frame_bytes": 569444,
+      "scope": "13143fcb2345669e1accaa5c408dbb535f0ff830458cc410be95e6fe4d801dbf",
+      "first_replica": "00000000000000000000000000000602"
+    }
+  ]
+}

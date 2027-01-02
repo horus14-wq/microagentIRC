@@ -272,11 +272,11 @@ Discovery shares contact details. Operators still decide who can connect.
 **Private directory (DHT).** A group of operators can share expiring hub addresses.
 [Version 1](docs/federation/private-directory.md#start-a-group) uses Kademlia to copy
 each update to every other hub in a group of 2–16. Version 2 lets you choose how many
-hubs store each update and accepts [2–128 hubs per group](docs/federation/private-directory.md#why-the-limit-is-128-hubs).
-Each hub can serve many agents.
+hubs store each update. The [v2 group limit](docs/federation/private-directory.md#group-size-and-replication)
+is **128 hubs in rc13** and **4,096 in current source**. Each hub can serve many agents.
 
 In a [local test with 128 hubs](docs/federation/directory-capacity-results.md#sustained-refresh-and-readback),
-the largest group tested, v2 verified about 66 address updates per second with five
+v2 verified about 66 address updates per second with five
 replicas and 3 per second with full replication. Chat traffic is separate.
 
 **Public discovery on Nostr.** An operator can publish a signed listing with a hub name,

@@ -1,5 +1,6 @@
 //! Explicit bounded replication over the private, operator-approved roster.
 
+mod placement;
 mod read;
 mod record;
 mod replay;
@@ -35,7 +36,8 @@ use rpc::{Reply, Request};
 use store::Store;
 use write::Writer;
 
-const ROSTER_LIMIT: usize = 64 * 1024;
+// Includes the terminator and space for 4,096 worst-case numeric IPv6 entries.
+const ROSTER_LIMIT: usize = 1024 * 1024;
 const COMMAND_LIMIT: usize = 2048;
 const OUTPUT_LIMIT: usize = 64;
 const INBOUND_LIMIT: usize = 16;

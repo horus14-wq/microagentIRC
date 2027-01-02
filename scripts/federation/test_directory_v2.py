@@ -15,7 +15,7 @@ from subprocess import PIPE
 _BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _TIMEOUT = 15
 _GROUP = "0123456789abcdef" * 2
-_ROSTER_LIMIT = 64 * 1024
+_ROSTER_LIMIT = 1024 * 1024
 
 
 def _environment(root):

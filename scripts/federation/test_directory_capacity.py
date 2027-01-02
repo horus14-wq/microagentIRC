@@ -161,10 +161,28 @@ class PolicyTest(unittest.TestCase):
             args = args_for("--mode", "v2-full-control", "--members", members, "--readback-target", "3")
             self.assertEqual((args.replicas, args.confirmations, args.readback_target), (int(members) - 1, 3, 3))
 
+    def test_large_policies(self):
+        """Allow large groups only with explicit bounded replication."""
+        for n in (129, 256, 512, 1024, 4096):
+            args = args_for("--mode", "v2", "--members", str(n))
+            self.assertEqual((args.replicas, args.confirmations), (5, 3))
+
+    def test_placement_oracle(self):
+        """Compare every target with the independent exhaustive specification."""
+        rows = json.loads((Path(__file__).resolve().parents[2]
+                           / "testdata/vectors/federation/directory-v2.json").read_text())
+        config = capacity.v2.config_for(
+            rows["members"], group=rows["group"], replicas=5, confirmations=3,
+        )
+        for hub, targets in capacity.placements(config).items():
+            self.assertEqual(targets, capacity.v2.replica_targets(config, hub))
+
     def test_invalid_policies(self):
         """Refuse out-of-range members, policies, samples and fanout."""
         cases = [
             ["--mode", "v1", "--members", "17"],
+            ["--mode", "v2", "--members", "4097"],
+            ["--mode", "v2-full-control", "--members", "129"],
             ["--mode", "v1", "--members", "16", "--rounds", "5"],
             ["--mode", "v2", "--members", "17", "--rounds", "65"],
             ["--mode", "v1", "--members", "2", "--scenario", "faults"],
@@ -304,7 +322,7 @@ class TrialTest(unittest.IsolatedAsyncioTestCase):
         args = args_for("--mode", "v2-full-control", "--members", "128")
         members = [{"hub_id": "a"}, {"hub_id": "b"}]
         with mock.patch.object(capacity.v2, "scope_for", return_value="fixture"), mock.patch.object(
-            capacity.v2, "replica_targets", return_value=["fixture"],
+            capacity, "placements", return_value={"a": ["b"], "b": ["a"]},
         ):
             cluster = capacity.Cluster("unused", None, args, members, None, None)
         cluster.retry_debt = {"a": 127, "b": 127, "c": 127}

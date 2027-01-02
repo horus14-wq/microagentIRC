@@ -189,7 +189,11 @@ The following describes the intended deployment. It does not change the existing
   An explicit `directory-v2` trial ranks a bounded subset of an independently
   approved roster for each contact. A new group ID, fresh consent and an
   explicit replication policy are required. A failed lookup never expands
-  into a roster-wide search. Capacity trials count independently read copies.
+  into a roster-wide search. Current v2 accepts up to 4,096 members with a
+  1 MiB configuration line and indexed XOR placement. The original single
+  replay checkpoint remains valid through 128 hubs. Larger groups update
+  one part of up to 128 subjects at a time. Capacity trials count
+  independently read copies.
 - An optional [Nostr helper](docs/federation/nostr.md) lets an operator
   preview, approve, renew and withdraw a public introduction. Browsing
   needs a separate relay selection. Discovery never changes access or

@@ -1,23 +1,30 @@
-//! Private, crash-safe high-water marks. Contact bodies never enter this file.
+//! Persist the latest verified revision per subject. Never persist contact bodies.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::path::Path;
-#[cfg(windows)]
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use super::record::Floor;
 use super::roster::Roster;
 use crate::contact::lowercase_hex;
+use crate::directory::files::Files;
+pub(super) use crate::directory::files::STATE_ERROR;
 
-pub(super) const STATE_ERROR: &str = "directory replay state unavailable";
+// Even 128 maximal u64 revisions fit in one rc13 checkpoint. Keep its exact
+// format for existing groups so an older binary can still resume safely.
+const PER_PART: usize = 128;
 const LIMIT: usize = 32 * 1024;
 const LOCK: &str = "directory-v2.lock";
 
 pub(super) struct Replay {
-    file: Checkpoint,
+    files: Files,
+    parts: Vec<Part>,
+    positions: BTreeMap<String, usize>,
+}
+
+struct Part {
+    name: String,
     state: State,
 }
 
@@ -26,130 +33,101 @@ pub(super) struct Replay {
 struct State {
     scope: String,
     floors: BTreeMap<String, Floor>,
-}
-
-struct Checkpoint {
-    _lock: File,
-    #[cfg(unix)]
-    dir: File,
-    #[cfg(windows)]
-    dir: PathBuf,
-    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part: Option<usize>,
 }
 
 impl Replay {
     pub(super) fn open(profile: &Path, roster: &Roster) -> Result<Self, &'static str> {
-        let file = Checkpoint::open(profile, format!("directory-v2-{}.json", roster.group))?;
-        let state = if let Some(bytes) = file.read()? {
-            let state: State = serde_json::from_slice(&bytes).map_err(|_| STATE_ERROR)?;
-            if state.scope != roster.scope
-                || state.floors.iter().any(|(hub, floor)| {
-                    !roster.members.contains_key(hub)
-                        || floor.revision == 0
-                        || !lowercase_hex(&floor.digest, 64)
-                })
-                || serde_json::to_vec(&state).map_err(|_| STATE_ERROR)? != bytes
-            {
-                return Err(STATE_ERROR);
+        let files = Files::open(profile, LOCK)?;
+        let base = format!("directory-v2-{}", roster.group);
+        let root = format!("{base}.json");
+        let count = roster.members.len().div_ceil(PER_PART);
+        let positions: BTreeMap<_, _> = roster
+            .members
+            .keys()
+            .enumerate()
+            .map(|(i, hub)| (hub.clone(), i / PER_PART))
+            .collect();
+        let mut parts = Vec::with_capacity(count);
+        let manifest = serde_json::to_vec(&(&roster.scope, count)).map_err(|_| STATE_ERROR)?;
+        let creating = if count > 1 {
+            match files.read(&root, LIMIT)? {
+                Some(data) if data != manifest => return Err(STATE_ERROR),
+                Some(_) => false,
+                None => true,
             }
-            state
         } else {
-            let state = State {
-                scope: roster.scope.clone(),
-                floors: BTreeMap::new(),
-            };
-            file.write(&state)?;
-            state
+            false
         };
-        Ok(Self { file, state })
+
+        for index in 0..count {
+            let part = (count > 1).then_some(index);
+            let name = if part.is_some() {
+                format!("{base}-{index}.json")
+            } else {
+                root.clone()
+            };
+            let state = if let Some(bytes) = files.read(&name, LIMIT)? {
+                let state: State = serde_json::from_slice(&bytes).map_err(|_| STATE_ERROR)?;
+                if state.scope != roster.scope
+                    || state.part != part
+                    || (creating && !state.floors.is_empty())
+                    || state.floors.iter().any(|(hub, floor)| {
+                        positions.get(hub) != Some(&index)
+                            || floor.revision == 0
+                            || !lowercase_hex(&floor.digest, 64)
+                    })
+                    || serde_json::to_vec(&state).map_err(|_| STATE_ERROR)? != bytes
+                {
+                    return Err(STATE_ERROR);
+                }
+                state
+            } else {
+                if count > 1 && !creating {
+                    return Err(STATE_ERROR);
+                }
+                let state = State {
+                    scope: roster.scope.clone(),
+                    floors: BTreeMap::new(),
+                    part,
+                };
+                state.write(&files, &name)?;
+                state
+            };
+            parts.push(Part { name, state });
+        }
+        // Publish the index last. Interrupted first creation may leave only
+        // empty parts. Once committed, a missing part must stop the directory.
+        if creating {
+            files.write(&root, &manifest)?;
+        }
+        Ok(Self {
+            files,
+            parts,
+            positions,
+        })
     }
 
     pub(super) fn floor(&self, hub: &str) -> Option<&Floor> {
-        self.state.floors.get(hub)
+        self.parts[*self.positions.get(hub)?].state.floors.get(hub)
     }
 
     pub(super) fn advance(&mut self, hub: &str, floor: Floor) -> Result<(), &'static str> {
-        // The caller stops the service on any write failure. Once rename starts,
+        // The caller stops the service on write failure. Once rename starts,
         // a failed sync leaves the durable state uncertain until restart.
-        self.state.floors.insert(hub.to_owned(), floor);
-        self.file.write(&self.state)
+        let part = &mut self.parts[*self.positions.get(hub).ok_or(STATE_ERROR)?];
+        part.state.floors.insert(hub.to_owned(), floor);
+        part.state.write(&self.files, &part.name)
     }
 }
 
-impl Checkpoint {
-    #[cfg(unix)]
-    fn open(profile: &Path, name: String) -> Result<Self, &'static str> {
-        use rustix::fs::{FlockOperation, Mode, OFlags, flock, openat};
-        use rustix::process::geteuid;
-        use std::os::unix::fs::MetadataExt;
-
-        let dir = crate::identity::open_private_profile(profile).map_err(|_| STATE_ERROR)?;
-        let lock = File::from(
-            openat(
-                &dir,
-                LOCK,
-                OFlags::CREATE
-                    | OFlags::RDWR
-                    | OFlags::NOFOLLOW
-                    | OFlags::CLOEXEC
-                    | OFlags::NONBLOCK,
-                Mode::from_raw_mode(0o600),
-            )
-            .map_err(|_| STATE_ERROR)?,
-        );
-        let metadata = lock.metadata().map_err(|_| STATE_ERROR)?;
-        if !metadata.is_file()
-            || metadata.mode() & 0o7777 != 0o600
-            || metadata.uid() != geteuid().as_raw()
-            || metadata.nlink() != 1
-        {
-            return Err(STATE_ERROR);
-        }
-        flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(|_| STATE_ERROR)?;
-        Ok(Self {
-            _lock: lock,
-            dir,
-            name,
-        })
-    }
-
-    #[cfg(windows)]
-    fn open(profile: &Path, name: String) -> Result<Self, &'static str> {
-        let lock = crate::windows_store::lock_named(profile, LOCK).map_err(|_| STATE_ERROR)?;
-        Ok(Self {
-            _lock: lock,
-            dir: profile.to_owned(),
-            name,
-        })
-    }
-
-    fn read(&self) -> Result<Option<Vec<u8>>, &'static str> {
-        #[cfg(unix)]
-        {
-            use crate::identity::{private_file, read_private_at};
-            if private_file::absent(&self.dir, &self.name).map_err(|_| STATE_ERROR)? {
-                return Ok(None);
-            }
-            read_private_at(&self.dir, &self.name, LIMIT)
-                .map(Some)
-                .map_err(|_| STATE_ERROR)
-        }
-        #[cfg(windows)]
-        {
-            crate::windows_store::read_optional(&self.dir, &self.name, LIMIT)
-                .map_err(|_| STATE_ERROR)
-        }
-    }
-
-    fn write(&self, state: &State) -> Result<(), &'static str> {
-        let bytes = serde_json::to_vec(state).map_err(|_| STATE_ERROR)?;
+impl State {
+    fn write(&self, files: &Files, name: &str) -> Result<(), &'static str> {
+        let bytes = serde_json::to_vec(self).map_err(|_| STATE_ERROR)?;
         if bytes.len() > LIMIT {
             return Err(STATE_ERROR);
         }
-        #[cfg(unix)]
-        let result = crate::identity::private_file::replace(&self.dir, &self.name, &bytes);
-        #[cfg(windows)]
-        let result = crate::windows_store::replace(&self.dir, &self.name, &bytes);
-        result.map_err(|_| STATE_ERROR)
+        files.write(name, &bytes)
     }
 }

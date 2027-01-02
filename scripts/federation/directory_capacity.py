@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import collections
 import hashlib
+import heapq
 import json
 import os
 import platform
@@ -34,6 +35,27 @@ class TrialBudget(Exception):
     """Indicate a trial cutoff with potentially incomplete results."""
 
 
+def placements(config):
+    """Independently rank each subject by scanning the prehashed peer IDs."""
+    scope = v2.scope_for(config).encode("ascii")
+    peers = {
+        member["hub_id"]: int.from_bytes(
+            hashlib.sha256(v2._peer_bytes(member["peer_id"])).digest(), "big"
+        )
+        for member in config["members"]
+    }
+    targets = {}
+    for hub in peers:
+        key = b"mairc/directory/key/v2\0" + scope + hub.encode("ascii")
+        subject = int.from_bytes(hashlib.sha256(key).digest(), "big")
+        nearest = heapq.nsmallest(
+            config["replicas"],
+            ((subject ^ peer, other) for other, peer in peers.items() if other != hub),
+        )
+        targets[hub] = [other for _, other in nearest]
+    return targets
+
+
 class Cluster:
     """Own one disposable roster, process lifetimes and operation limits."""
 
@@ -50,11 +72,10 @@ class Cluster:
                           confirmations=args.confirmations)
         )
         self.scope = None if self.legacy else v2.scope_for(self.config)
-        self.targets = {
-            hub: [other for other in self.hubs if other != hub] if self.legacy else
-            v2.replica_targets(self.config, hub)
-            for hub in self.hubs
-        }
+        self.targets = (
+            {hub: [other for other in self.hubs if other != hub] for hub in self.hubs}
+            if self.legacy else placements(self.config)
+        )
         self.nodes = {}
         self.contexts = {}
         self.retry_debt = {}
@@ -382,7 +403,7 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     legacy = args.mode == "v1"
     control = args.mode == "v2-full-control"
-    if not 2 <= args.members <= (16 if legacy else 128):
+    if not 2 <= args.members <= (16 if legacy else 128 if control else 4096):
         parser.error("member count outside mode bounds")
     if legacy and (args.replicas is not None or args.confirmations is not None):
         parser.error("v1 always uses all remote members and all acknowledgments")

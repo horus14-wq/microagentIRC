@@ -27,6 +27,12 @@ a failed fault check. Preserve these reports in the comparison.
 Fresh synthetic keys and assigned loopback ports can change v2 placement
 between runs.
 
+The v2 controller accepts up to 4,096 members. It starts one real process
+per hub and distributes the entire roster to each process. For a large
+run, allow enough memory, descriptors, TCP ports and process slots.
+Check a smaller run before increasing the count. The full-replication
+control remains limited to 128 and v1 to 16.
+
 ## Compare matching workloads
 
 Run v1 on both rc12 and the candidate at 2 and 16 members. A two-member
