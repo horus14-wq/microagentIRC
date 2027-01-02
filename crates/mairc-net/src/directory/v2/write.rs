@@ -82,7 +82,7 @@ impl Writer {
         self.retry = None;
         self.repairs = Jobs::new();
         self.id = Some(id);
-        let targets = network.roster.replicas(&network.roster.local).to_vec();
+        let targets = network.roster.replicas(&network.roster.local);
         let batch = network.batch(
             targets,
             Request::Put {

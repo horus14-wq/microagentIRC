@@ -300,6 +300,7 @@ pub(crate) async fn run(profile: &Path) -> Result<(), &'static str> {
     let configuration = line(&mut input, ROSTER_LIMIT).await?.ok_or(INVALID)?;
     let key = Rc::new(crate::identity::load(profile)?);
     let roster = Rc::new(Roster::parse(&configuration, key.public().to_peer_id())?);
+    drop(configuration);
     let listener = TcpListener::bind(roster.members[&roster.local].address)
         .await
         .map_err(|_| UNAVAILABLE)?;

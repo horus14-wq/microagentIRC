@@ -12,6 +12,11 @@ registry package or a network transport to discovery. The
 [dependency check](../../scripts/check-dependencies.py) enforces the feature
 allowlist. Generate current notices for optional archives.
 
+The network package enables `raw_value` in the already locked `serde_json`.
+The v2 roster parser borrows each original row, requires object syntax and
+checks its typed fields without allocating a second full JSON tree. This is
+the same feature used by the main package.
+
 ## Candidates
 
 | Adapter | Decision and next check |

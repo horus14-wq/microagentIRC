@@ -102,6 +102,38 @@ fn scope_uses_policy_and_roster_and_refuses_ambiguous_configuration() {
     assert!(Roster::parse(ambiguous.as_bytes(), key(1).public().to_peer_id()).is_err());
 }
 
+#[test]
+fn borrowed_roster_rows_require_objects_and_unique_fields() {
+    let value = configuration(&fixture(), 5, 3);
+    let own = key(1).public().to_peer_id();
+    let pretty = serde_json::to_string_pretty(&value).unwrap();
+    let canonical = Roster::parse(pretty.as_bytes(), own).unwrap();
+    let whitespace = format!(" \n {pretty}\n");
+    assert_eq!(
+        Roster::parse(whitespace.as_bytes(), own).unwrap().scope,
+        canonical.scope
+    );
+    let positional = json!([2, value["group"], 5, 3, value["members"]]);
+    assert!(Roster::parse(&serde_json::to_vec(&positional).unwrap(), own).is_err());
+    let first = &value["members"][0];
+    for bad in [
+        json!([first["hub_id"], first["peer_id"], first["address"]]),
+        json!(null),
+        json!(first.to_string()),
+        json!({"hub_id":first["hub_id"],"peer_id":first["peer_id"],"address":first["address"],"extra":0}),
+    ] {
+        let mut input = value.clone();
+        input["members"][0] = bad;
+        assert!(Roster::parse(&serde_json::to_vec(&input).unwrap(), own).is_err());
+    }
+    let duplicate = pretty.replacen("\"hub_id\":", "\"hub_id\":\"duplicate\",\"hub_id\":", 1);
+    assert_ne!(pretty, duplicate);
+    assert!(Roster::parse(duplicate.as_bytes(), own).is_err());
+    let ordered = canonical.ordered_hubs();
+    assert!(ordered.is_sorted());
+    assert!(!canonical.is_replica("unknown"));
+}
+
 fn large_member(n: u32) -> (PeerId, Value) {
     let mut seed = [0; 32];
     seed[..4].copy_from_slice(&n.to_be_bytes());

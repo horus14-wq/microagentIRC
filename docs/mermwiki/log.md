@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 319c430db023b1af94844ff6204877a9bed4f2f2
+last_checked_commit: b0e63188031103c0ca19f639c5b4395bcb11ab79
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,12 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — Compact v2 rosters (mairc-v2c3)
+
+Checked the [build and test guide](40-build-test-deploy.md) against the
+compact roster changes on `b0e6318`. Compared allocation samples, canonical
+placement and legacy replay behavior using local profiles.[^validator]
 
 ## 2027-01-02 — Optional public bootstrap (mairc-nl8j)
 

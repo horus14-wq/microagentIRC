@@ -93,9 +93,8 @@ impl Readers {
         let targets = network
             .roster
             .replicas(&hub)
-            .iter()
-            .filter(|target| **target != network.roster.local)
-            .cloned()
+            .into_iter()
+            .filter(|target| *target != network.roster.local)
             .collect();
         let batch = network.batch(targets, request);
         let subject = hub.clone();

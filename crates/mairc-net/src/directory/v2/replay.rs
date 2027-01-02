@@ -20,7 +20,7 @@ const LOCK: &str = "directory-v2.lock";
 pub(super) struct Replay {
     files: Files,
     parts: Vec<Part>,
-    positions: BTreeMap<String, usize>,
+    hubs: std::rc::Rc<[String]>,
 }
 
 struct Part {
@@ -37,18 +37,19 @@ struct State {
     part: Option<usize>,
 }
 
+fn partition(hubs: &[String], hub: &str) -> Option<usize> {
+    hubs.binary_search_by(|id| id.as_str().cmp(hub))
+        .ok()
+        .map(|index| index / PER_PART)
+}
+
 impl Replay {
     pub(super) fn open(profile: &Path, roster: &Roster) -> Result<Self, &'static str> {
         let files = Files::open(profile, LOCK)?;
         let base = format!("directory-v2-{}", roster.group);
         let root = format!("{base}.json");
         let count = roster.members.len().div_ceil(PER_PART);
-        let positions: BTreeMap<_, _> = roster
-            .members
-            .keys()
-            .enumerate()
-            .map(|(i, hub)| (hub.clone(), i / PER_PART))
-            .collect();
+        let hubs = roster.ordered_hubs();
         let mut parts = Vec::with_capacity(count);
         let manifest = serde_json::to_vec(&(&roster.scope, count)).map_err(|_| STATE_ERROR)?;
         let creating = if count > 1 {
@@ -74,7 +75,7 @@ impl Replay {
                     || state.part != part
                     || (creating && !state.floors.is_empty())
                     || state.floors.iter().any(|(hub, floor)| {
-                        positions.get(hub) != Some(&index)
+                        partition(&hubs, hub) != Some(index)
                             || floor.revision == 0
                             || !lowercase_hex(&floor.digest, 64)
                     })
@@ -102,21 +103,20 @@ impl Replay {
         if creating {
             files.write(&root, &manifest)?;
         }
-        Ok(Self {
-            files,
-            parts,
-            positions,
-        })
+        Ok(Self { files, parts, hubs })
     }
 
     pub(super) fn floor(&self, hub: &str) -> Option<&Floor> {
-        self.parts[*self.positions.get(hub)?].state.floors.get(hub)
+        self.parts[partition(&self.hubs, hub)?]
+            .state
+            .floors
+            .get(hub)
     }
 
     pub(super) fn advance(&mut self, hub: &str, floor: Floor) -> Result<(), &'static str> {
         // The caller stops the service on write failure. Once rename starts,
         // a failed sync leaves the durable state uncertain until restart.
-        let part = &mut self.parts[*self.positions.get(hub).ok_or(STATE_ERROR)?];
+        let part = &mut self.parts[partition(&self.hubs, hub).ok_or(STATE_ERROR)?];
         part.state.floors.insert(hub.to_owned(), floor);
         part.state.write(&self.files, &part.name)
     }

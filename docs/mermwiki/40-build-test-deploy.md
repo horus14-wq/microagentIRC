@@ -4,8 +4,8 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 319c430db023b1af94844ff6204877a9bed4f2f2
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md
+last_checked_commit: b0e63188031103c0ca19f639c5b4395bcb11ab79
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
@@ -116,7 +116,8 @@ profiles for each network.[^dynamic][^ci]
 
 Run [the private v2 harness](../../scripts/federation/test_directory_v2.py)
 with a staged network binary. Verify its independent placement vector,
-partial coverage, repair, expiry and membership changes. Keep v1 small-group
+partial coverage, repair, expiry and membership changes. Include reordered
+rosters and invalid positional rows when checking the compact index. Keep v1 small-group
 results separate from v2 readback counts. Include members holding no copies
 when reporting [load by member](../federation/directory-capacity.md#interpret-the-report).
 The [Linux results](../federation/directory-capacity-results.md) show verified

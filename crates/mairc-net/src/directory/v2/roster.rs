@@ -15,12 +15,13 @@ pub(super) const MAX_REPLICAS: usize = 7;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
+struct Config<'a> {
     version: u8,
     group: String,
     replicas: usize,
     confirmations: usize,
-    members: Vec<InputMember>,
+    #[serde(borrow)]
+    members: Vec<&'a serde_json::value::RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -44,7 +45,7 @@ pub(super) struct Roster {
     pub(super) confirmations: usize,
     pub(super) members: BTreeMap<String, Member>,
     peers: HashSet<PeerId>,
-    placements: BTreeMap<String, Vec<String>>,
+    placements: super::placement::Placements,
 }
 
 pub(super) fn digest(bytes: &[u8]) -> String {
@@ -53,16 +54,13 @@ pub(super) fn digest(bytes: &[u8]) -> String {
 
 impl Roster {
     pub(super) fn parse(bytes: &[u8], local: PeerId) -> Result<Self, &'static str> {
-        let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        if !value.as_object().is_some_and(|object| {
-            object
-                .get("members")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|members| members.iter().all(serde_json::Value::is_object))
-        }) {
+        // Serde accepts positional structs unless we require an object.
+        // Borrow each raw row to enforce that shape without retaining a
+        // second, general-purpose JSON tree for the entire roster.
+        if bytes.trim_ascii_start().first() != Some(&b'{') {
             return Err(INVALID);
         }
-        let config: Config = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        let config: Config<'_> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
         let size = config.members.len();
         if config.version != 2
             || !lowercase_hex(&config.group, 32)
@@ -76,7 +74,11 @@ impl Roster {
         let mut peers = HashSet::new();
         let mut addresses = HashSet::new();
         let mut own = None;
-        for member in config.members {
+        for raw in config.members {
+            if !raw.get().starts_with('{') {
+                return Err(INVALID);
+            }
+            let member: InputMember = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
             let id = peer(&member.peer_id).map_err(|_| INVALID)?;
             public_key(id)?;
             let address = member.address;
@@ -109,6 +111,7 @@ impl Roster {
             }
         }
 
+        drop(addresses);
         let scope_bytes = serde_json::to_vec(&(
             config.version,
             &config.group,
@@ -118,6 +121,7 @@ impl Roster {
         ))
         .map_err(|_| INVALID)?;
         let scope = digest(&scope_bytes);
+        drop(scope_bytes);
         let placements = super::placement::build(&scope, &members, config.replicas);
         Ok(Self {
             group: config.group,
@@ -130,8 +134,12 @@ impl Roster {
         })
     }
 
-    pub(super) fn replicas(&self, subject: &str) -> &[String] {
-        &self.placements[subject]
+    pub(super) fn replicas(&self, subject: &str) -> Vec<String> {
+        self.placements.replicas(subject)
+    }
+
+    pub(super) fn ordered_hubs(&self) -> std::rc::Rc<[String]> {
+        self.placements.hubs.clone()
     }
 
     pub(super) fn allows(&self, peer: PeerId) -> bool {
@@ -150,9 +158,7 @@ impl Roster {
     }
 
     pub(super) fn is_replica(&self, subject: &str) -> bool {
-        self.placements
-            .get(subject)
-            .is_some_and(|targets| targets.contains(&self.local))
+        self.placements.includes(subject, &self.local)
     }
 }
 

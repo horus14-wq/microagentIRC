@@ -232,7 +232,10 @@ Every hub still loads the complete list. At startup it builds one
 hashed peer IDs. A search visits the branch with the closest XOR distance
 first and stops after filling the replica set. For the same group, the
 result is identical to ranking all peers by distance and then hub ID.
-Memory grows with group size. Every change of members requires a new group.
+The parser validates one borrowed JSON row at a time. The routing table
+stores positions in the sorted roster. Replica selection and replay storage
+share that ordering. Memory still grows with group size. Every membership
+change requires a new group.
 
 ### Configure a group
 
