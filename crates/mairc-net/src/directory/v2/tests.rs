@@ -283,6 +283,62 @@ fn large_checkpoint_is_incremental_and_refuses_missing_or_swapped_parts() {
 }
 
 #[test]
+fn maintenance_sleeps_until_the_earliest_real_deadline() {
+    let now = Instant::now();
+    let retry = now + Duration::from_secs(1);
+    assert_eq!(maintenance_deadline(None, None, 500, now), None);
+    assert!(maintenance_timer(None).now_or_never().is_none());
+    assert_eq!(
+        maintenance_deadline(None, Some(retry), 500, now),
+        Some(retry)
+    );
+    assert_eq!(
+        maintenance_deadline(Some(2_500), Some(retry), 500, now),
+        Some(retry)
+    );
+    assert_eq!(
+        maintenance_deadline(Some(750), Some(retry), 500, now),
+        Some(now + Duration::from_millis(250))
+    );
+    assert_eq!(maintenance_deadline(Some(499), None, 500, now), Some(now));
+}
+
+#[tokio::test]
+async fn empty_directory_resumes_input_when_output_drains() {
+    let (config, mut listeners) = listening_roster(4, 2).await;
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path().canonicalize().unwrap();
+    let clock = Arc::new(Clock(Mutex::new((now_ms().unwrap(), Instant::now()))));
+    let origin = test_peer(&config, 1, &base.join("idle"), &clock);
+    let (output, mut replies) = mpsc::channel(2);
+    send(&output, json!("first")).unwrap();
+    let mut writer = tokio::spawn(std::future::pending());
+    let mut input = b"{}\n".as_slice();
+    {
+        let task = run_loop(
+            &mut input,
+            listeners.remove(0),
+            origin,
+            &output,
+            &mut writer,
+        );
+        tokio::pin!(task);
+        assert!(task.as_mut().now_or_never().is_none());
+        let drain = async {
+            assert_eq!(replies.recv().await.unwrap(), json!("first"));
+            assert_eq!(replies.recv().await.unwrap()["status"], "refused");
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(biased; task, drain)
+        })
+        .await
+        .expect("output capacity must wake the input loop");
+        result.unwrap();
+    }
+    writer.abort();
+}
+
+#[test]
 fn replay_floor_survives_restart_and_distinguishes_repair_from_conflict() {
     let rows = fixture();
     let config = configuration(&rows, 5, 3);
@@ -316,6 +372,7 @@ fn replay_floor_survives_restart_and_distinguishes_repair_from_conflict() {
     assert!(!contents.contains("signature"));
 
     let mut store = Store::new(Replay::open(&profile, &roster).unwrap());
+    assert_eq!(store.next_sweep(), None);
     assert_eq!(store.next_revision(&hub(1)).unwrap(), 3);
     assert!(store.replica(&hub(1), 102).is_none());
     assert_eq!(store.accept(old, old_floor, true, 102), Err(INVALID));
@@ -325,8 +382,18 @@ fn replay_floor_survives_restart_and_distinguishes_repair_from_conflict() {
     );
     store.accept(new, new_floor, true, 102).unwrap();
     assert!(store.replica(&hub(1), 102).is_some());
+    assert_eq!(store.next_sweep(), Some(1_100));
+    let other = record::Signed::issue(&self::roster(&config, 2), &key(2), 1, endpoint("d"), 3, 100)
+        .unwrap();
+    let other_floor = other.verify(&roster, 102).unwrap();
+    store.accept(other, other_floor, true, 102).unwrap();
+    store.sweep(1_099);
+    assert_eq!(store.next_sweep(), Some(1_100));
     store.sweep(1_100);
     assert!(store.replica(&hub(1), 1_100).is_none());
+    assert_eq!(store.next_sweep(), Some(3_100));
+    store.sweep(3_100);
+    assert_eq!(store.next_sweep(), None);
 }
 
 #[test]
@@ -523,15 +590,20 @@ async fn lost_authenticated_put_reply_retries_only_uncertain_replica() {
     assert_eq!(state["floors"].as_object().unwrap().len(), 1);
     assert_eq!(state["floors"][subject.as_str()], json!(floor));
 
+    let due = writer.next_retry().unwrap();
     writer
-        .tick(&origin, Instant::now() + Duration::from_secs(1))
+        .tick(&origin, due - Duration::from_millis(1))
         .unwrap();
+    assert!(writer.repairs.is_empty());
+    writer.tick(&origin, due).unwrap();
+    assert_eq!(writer.next_retry(), None);
     let serve_uncertain = async { uncertain.accept(accept_one(uncertain_listener).await).await };
     let (repair, ()) = tokio::join!(writer.repairs.select_next_some(), serve_uncertain);
     assert_eq!(repair.1.len(), 1);
     assert_eq!(repair.1[0].0, targets[1]);
     assert!(matches!(&repair.1[0].1, Ok(Reply::Stored { floor: got }) if *got == floor));
     writer.repaired(repair);
+    assert_eq!(writer.next_retry(), None);
     writer
         .tick(&origin, Instant::now() + Duration::from_secs(30))
         .unwrap();

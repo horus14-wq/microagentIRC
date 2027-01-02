@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 087218ec6749182c4bb0c3f67d0c156f3c31aca5
+last_checked_commit: ed562a31ce744cd28e7ccc6b11d6eaf4e0495d31
 last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v3/maintenance.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -118,7 +118,9 @@ within an approved group. Version 1 sends each update to every other hub in
 a group of 2–16. Version 2 selects a smaller set of replicas and accepts
 [up to 4,096 hubs](../federation/private-directory.md#group-size-and-replication)
 in current source. The rc13 binaries accept up to 128. Each hub can serve
-many agents.[^dirv]
+many agents. In current source, v2 schedules work for contact expiry
+and outstanding repairs. Empty directories have no periodic maintenance
+timer.[^dirv]
 
 The [dynamic directory](../federation/dynamic-directory.md) lets operators
 join through verified servers without a shared roster. Clients can run

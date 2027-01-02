@@ -327,6 +327,23 @@ pub(crate) async fn run(profile: &Path) -> Result<(), &'static str> {
     result
 }
 
+fn maintenance_deadline(
+    sweep_ms: Option<u64>,
+    retry: Option<Instant>,
+    now_ms: u64,
+    now: Instant,
+) -> Option<Instant> {
+    let sweep = sweep_ms.map(|when| now + Duration::from_millis(when.saturating_sub(now_ms)));
+    sweep.into_iter().chain(retry).min()
+}
+
+async fn maintenance_timer(deadline: Option<Instant>) {
+    match deadline {
+        Some(when) => tokio::time::sleep_until(when.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn run_loop(
     input: &mut (impl AsyncBufRead + Unpin),
     listener: TcpListener,
@@ -337,7 +354,6 @@ async fn run_loop(
     let mut inbound = Jobs::new();
     let mut read = Readers::default();
     let mut write = Writer::default();
-    let mut sweep = tokio::time::interval(Duration::from_millis(200));
     let mut eof = false;
     loop {
         // Do not discard a partially read command when a network event wins.
@@ -348,8 +364,21 @@ async fn run_loop(
             if eof && read.len() == 0 && write.id.is_none() {
                 return Ok(());
             }
+            let deadline = maintenance_deadline(
+                network.store.borrow().next_sweep(),
+                write.next_retry(),
+                network.clock.now()?,
+                Instant::now(),
+            );
+            // Account for outstanding replies and both receipts for a cancel.
+            // Re-arm stdin as soon as stdout drains, even on an empty directory.
+            let needed = read.len() + usize::from(write.id.is_some()) + 2;
+            let readable = output.capacity() >= needed;
             tokio::select! {
-                result = &mut next, if !eof && output.capacity() > read.len() + usize::from(write.id.is_some()) + 1 => {
+                space = output.reserve_many(needed), if !eof && !readable => {
+                    drop(space.map_err(|_| "output failed")?);
+                }
+                result = &mut next, if !eof && readable => {
                     match result? {
                         Some(bytes) => command(&bytes, &network, &mut read, &mut write, output)?,
                         None => eof = true,
@@ -373,7 +402,7 @@ async fn run_loop(
                 result = write.repairs.select_next_some(), if !write.repairs.is_empty() => {
                     write.repaired(result);
                 }
-                _ = sweep.tick() => {
+                _ = maintenance_timer(deadline) => {
                     network.store.borrow_mut().sweep(network.clock.now()?);
                     write.tick(&network, Instant::now())?;
                 }

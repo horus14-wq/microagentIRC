@@ -363,8 +363,10 @@ exponential backoff, starting at one second and capped at 30 seconds.
 Retries use the same signature, revision and expiry. A newer publication
 supersedes the pending repairs. Publication and repair stop at expiry.
 Lookup rechecks time before scheduling a reply and again before writing
-an operator contact to stdout. The service sweeps expired memory every
-200 milliseconds.
+an operator contact to stdout. The service schedules cleanup for the
+earliest known expiry and wakes separately for retries. An empty,
+idle directory has no periodic maintenance timer. Draining stdout
+resumes command processing independently of these timers.
 
 Keep the entire private profile together. The replay checkpoint stores the
 scope and one highest accepted revision and digest per subject. Up to 128

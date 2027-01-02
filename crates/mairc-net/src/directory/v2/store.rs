@@ -9,6 +9,9 @@ use super::replay::{Replay, STATE_ERROR};
 pub(super) struct Store {
     replay: Replay,
     values: HashMap<String, Value>,
+    // A replacement can leave an earlier deadline. One early sweep is cheaper
+    // than scanning the full cache after every request.
+    next_sweep: Option<u64>,
     failed: bool,
 }
 
@@ -23,6 +26,7 @@ impl Store {
         Self {
             replay,
             values: HashMap::new(),
+            next_sweep: None,
             failed: false,
         }
     }
@@ -65,6 +69,8 @@ impl Store {
             self.failed = true;
             return Err(STATE_ERROR);
         }
+        let expires = record.contact.expires_ms;
+        self.next_sweep = Some(self.next_sweep.map_or(expires, |old| old.min(expires)));
         self.values.insert(
             hub.clone(),
             Value {
@@ -107,8 +113,23 @@ impl Store {
             .map(|value| value.record.clone())
     }
 
+    pub(super) fn next_sweep(&self) -> Option<u64> {
+        self.next_sweep
+    }
+
     pub(super) fn sweep(&mut self, now: u64) {
-        self.values
-            .retain(|_, value| value.record.contact.live(now));
+        if self.next_sweep.is_none_or(|due| due > now) {
+            return;
+        }
+        self.next_sweep = None;
+        self.values.retain(|_, value| {
+            let contact = &value.record.contact;
+            if !contact.live(now) {
+                return false;
+            }
+            let expires = contact.expires_ms;
+            self.next_sweep = Some(self.next_sweep.map_or(expires, |old| old.min(expires)));
+            true
+        });
     }
 }

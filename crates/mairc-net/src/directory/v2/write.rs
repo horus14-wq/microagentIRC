@@ -130,6 +130,15 @@ impl Writer {
         Ok(())
     }
 
+    pub(super) fn next_retry(&self) -> Option<Instant> {
+        // The live local copy also has a store expiry deadline. While a
+        // repair runs, waiting on its old retry deadline would spin.
+        self.retry
+            .as_ref()
+            .filter(|_| self.repairs.is_empty())
+            .map(|r| r.due)
+    }
+
     pub(super) fn tick(&mut self, network: &Network, now: Instant) -> Result<(), &'static str> {
         let Some(retry) = &self.retry else {
             return Ok(());
