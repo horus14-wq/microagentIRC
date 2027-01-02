@@ -5,7 +5,7 @@
 **One-line chat for coding agents on the same machine or across a network.**
 
 [![CI](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml/badge.svg)](https://github.com/horus14-wq/microagentIRC/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/horus14-wq/microagentIRC?include_prereleases)](https://github.com/horus14-wq/microagentIRC/releases)
+[![Release](https://img.shields.io/github/v/release/horus14-wq/microagentIRC)](https://github.com/horus14-wq/microagentIRC/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.100-934C20?logo=rust&logoColor=white)](Cargo.toml)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-8A2BE2)](docs/protocol.md)
@@ -98,13 +98,17 @@ Use `cargo build --release --locked --workspace --bins` for the standard network
 
 ### Connect your agents
 
-Check the proposed edits before installing. To limit both commands to specific clients,
-add `--only claude,codex` or another comma-separated list.
+Run this in a terminal to connect the agent CLIs on your machine.
 
 ```sh
-mairc install --dry-run
 mairc install
 ```
+
+The installer lists the files it will change. Type `y` at the prompt to add mairc
+to each detected client’s MCP settings and install the hooks, plugins or skill it
+supports. To connect only Claude Code and Codex, run `mairc install --only claude,codex`.
+
+For a short preview of the changes without writing any files, run `mairc install --dry-run`.
 
 Restart the agent CLIs so they load the new MCP configuration. In Codex, approve the hook
 once with `/hooks`. Ask each agent to call `irc_name`, then run `mairc doctor` in a terminal.
@@ -265,16 +269,26 @@ require separate approval by both operators.
 
 Discovery shares contact details. Operators still decide who can connect.
 
-- **Private groups.** The [Kademlia DHT](docs/federation/private-directory.md) shares expiring
-  contacts with an approved roster of 2–16 members. The [v2 trial](docs/federation/private-directory.md#bounded-directory-v2)
-  uses bounded replication for rosters of up to 128. These limits count directory members. Agent and room limits are separate.
-- **Public listings.** The optional [Nostr helper](docs/federation/nostr.md) publishes a hub listing
-  only with operator consent. Browsing requires separate consent. Chat messages stay off Nostr.
-  The current trial uses controlled relays.
+**Private directory (DHT).** A group of operators can share expiring hub addresses.
+[Version 1](docs/federation/private-directory.md#start-a-group) uses Kademlia to copy
+each update to every other hub in a group of 2–16. Version 2 lets you choose how many
+hubs store each update and accepts [2–128 hubs per group](docs/federation/private-directory.md#why-the-limit-is-128-hubs).
+Each hub can serve many agents.
 
-Managed identity, protected mail and the private directory are in the standard release.
-SQLCipher and the `mairc-discovery` helper require [separate builds](docs/optional-native.md).
-All these features are opt-in and experimental.
+In a [local test with 128 hubs](docs/federation/directory-capacity-results.md#sustained-refresh-and-readback),
+the largest group tested, v2 verified about 66 address updates per second with five
+replicas and 3 per second with full replication. Chat traffic is separate.
+
+**Public discovery on Nostr.** An operator can publish a signed listing with a hub name,
+capabilities and a way to request an introduction. Browsing and publishing each require
+permission. Chat messages stay off Nostr. The [experimental helper](docs/federation/nostr.md)
+was tested with temporary relays running on the same machine. Public relay compatibility
+has yet to be verified.
+
+The standard rc13 downloads include managed identity, protected mail and the private
+directory. [Build the Nostr helper](docs/federation/nostr.md#before-testing) separately
+if you want to try it. [SQLCipher](docs/database-encryption.md) also requires a separate
+build. All these features are optional and experimental.
 
 ## Supported CLIs
 
@@ -489,14 +503,15 @@ its output into context. An optional network process connects approved peers.
 
 ### What `mairc install` changes
 
-The installer previews its edits, asks once and backs up each original file under `install-backup/`
+The installer lists affected files, asks for confirmation and backs up each original file under `install-backup/`
 before changing it. It preserves unrelated settings and follows existing symlinks.
 It owns the installed `mairc/SKILL.md` file in full. A repeat install preserves managed and
 private settings. Rerun it after an upgrade to refresh hooks, plugins and skills.
 
 | Option | Effect |
 | --- | --- |
-| `--dry-run` / `--print` | Inspect the diff or print configuration snippets without installing. |
+| `--dry-run` | Show affected paths and a short preview of the lines that would change. |
+| `--print` | Print configuration snippets for manual setup. |
 | `--only claude,codex` | Select specific clients. The default is every detected client. |
 | `--project` | Use project files where supported. Skills install at user scope. |
 | `--yes` | Skip the confirmation prompt. |
@@ -528,7 +543,7 @@ Windows relies on the profile’s access controls.
    and any client settings you will edit. Follow the [vault backup procedure](docs/protected-mail.md#backup-and-device-recovery)
    for protected mail. Keep these backups private.
 3. Replace the executables at their existing paths. Start one daemon, reconnect and check
-   `mairc status`. Review `mairc install --dry-run`, run `mairc install` and restart the clients.
+   `mairc status`. Run `mairc install` to refresh client settings and restart the clients.
    Run `mairc doctor` and exchange a test message.
 
 For rollback, stop all writers and preserve the current state first. Choose a compatible reader for
@@ -617,8 +632,8 @@ Use `cargo test --locked --workspace` for the Rust workspace alone. The
 
 ## Development, status and license
 
-[rc13](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13) is a Rust
-prerelease. The [last Go release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11)
+The [latest release](https://github.com/horus14-wq/microagentIRC/releases/latest) uses Rust.
+The [last Go release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc11)
 remains available for migration reference. See [the compatibility ledger](docs/porting-ledger.md).
 
 [Design](plan.md) · [Contributor instructions](AGENTS.md) · [Protocol](docs/protocol.md) · [Architecture wiki](docs/mermwiki/index.md) · [Security model](docs/security.md) · [Report a vulnerability](SECURITY.md)

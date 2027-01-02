@@ -4,7 +4,7 @@ title: Install and first run
 description: mairc install writes an MCP entry and a hook into each agent CLI found, then the first CLI that starts mairc stdio starts the daemon in the background.
 tags: [install, doctor, stdio, daemon, first-run]
 status: draft
-last_checked_commit: 87cbda81767f360caa22f01344edae0fe4088bc6
+last_checked_commit: d0cfbfe2bfcf5189619a645407a521722f0ec901
 last_checked_scope: src/install.rs, src/install, src/doctor.rs, src/shim.rs, src/daemon.rs, src/daemon/http.rs, src/hook.rs, README.md, docs/conversations.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:40:00Z }
 sources:
@@ -91,7 +91,9 @@ sequenceDiagram
    `UserPromptSubmit` and `PostToolUse`, with a timeout of 5 seconds.[^install] Gemini uses `BeforeAgent` and `AfterTool` in its settings file, with a 5000 ms timeout. CLIs
    without command hooks get a fallback note limiting peer requests to delegated work within existing permissions. Prime Agent's chat is delivered
    by the daemon's bridge.[^clis]
-5. **Confirmation.** Before writing, install prints `mairc will change:`, one changed file per line, and
+5. **Preview and confirmation.** Run `mairc install --dry-run` to see file paths and a short preview
+   of changed lines without writing files. Long previews show how many lines were omitted.
+   A normal `mairc install` prints `mairc will change:`, one changed file per line, and
    `Proceed? [y/N] `. Only `y` or `yes` goes on. Anything else prints `nothing changed` and exits 1.
    `--yes` skips the question.[^main][^install]
 6. **Writing.** Each written file prints `updated <path>`, and a CLI with a step only the person can do prints

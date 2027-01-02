@@ -79,12 +79,12 @@ in [the performance plan](../plan.md#11-performance-targets-each-has-a-test-or-b
 
 ## Handler checks
 
-Use a clean commit on the shared worker for the [offline timing probes](../src/daemon/http/tests/performance.rs).
+Run the [offline timing probes](../src/daemon/http/tests/performance.rs)
+from a clean checkout on a quiet development machine.
 Run the probes serially and record the machine, build profile and revision.
 
 ```sh
-scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- \
-  test --locked --release --lib daemon::http::tests::performance:: -- \
+cargo test --locked --release --lib daemon::http::tests::performance:: -- \
   --ignored --nocapture --test-threads=1
 ```
 

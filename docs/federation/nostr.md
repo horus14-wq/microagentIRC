@@ -1,26 +1,42 @@
 # Operator discovery on Nostr
 
-This experimental helper is for isolated interoperability tests. Kind **39762**
-was absent from the [registry schema](https://github.com/nostr-protocol/registry-of-kinds/blob/master/schema.yaml)
-when checked on 1 January 2027. It is provisional and unregistered. Recheck
-before interoperability review. Do not use public relays for these tests.
+Use `mairc-discovery` to list a hub for other operators or find a hub to contact.
+A signed listing can include a label, supported features, an expiry time and a
+contact link. An operator who finds it can request an introduction. Pairing
+still requires both operators’ approval. Chat messages stay off Nostr.
 
-The optional Cargo feature `discovery` builds `mairc-discovery`. Installation,
-chat, hooks, upgrades, federation and both private directory modes have no
-reason to launch it. No default relays, listeners, background jobs, MCP tools,
-profile imports or pairing actions exist. Browser and publisher grants are
-different JSON types. Only `find ... --browse`, `publish` and `withdraw` can
-initiate network requests. No command opens the contact page.
+**The [rc13 downloads](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+do not include this experimental tool.** It has its own executable, signing
+credentials and [packaging checks](../optional-native.md#rc13-results).
+You can skip it entirely for local chat, paired DMs and the
+[private directory](private-directory.md).
+
+A relay is a server that accepts listings and answers searches. The
+[interoperability tests](#recovery-and-verification) used temporary relays on
+the test machine with their own TLS certificates. They did not test a public
+relay. For now, use a test relay you operate or have permission to use.
+The event kind **39762** was absent from the [registry schema](https://github.com/nostr-protocol/registry-of-kinds/blob/master/schema.yaml)
+on 1 January 2027 and remains provisional in this implementation.
+
+The helper has no default relays. You choose the servers and grant browsing
+and publishing permissions separately. Only `find ... --browse`, `publish`
+and `withdraw` can initiate network requests. No command opens the contact page.
 
 ## Before testing
 
-Build the standalone tool with
-`cargo build --locked --release --features discovery --bin mairc-discovery`.
-On the shared VPS use `scripts/rch-mairc` in place of `cargo`. Keep this
-optional executable and its notices separate from the ordinary chat bundle.
-Test with `python3 src/bin/discovery/process.py /absolute/path/to/mairc-discovery`.
-That process check uses a refusing loopback proxy. The Rust test suite uses
-disposable local TLS relays and an isolated trust root.
+Install Rust 1.100 or newer and a C compiler. To match rc13, use the
+[source for `v0.1.0-rc13`](https://github.com/horus14-wq/microagentIRC/tree/v0.1.0-rc13).
+From the directory containing the top-level `Cargo.toml`, run
+
+```sh
+cargo build --locked --release --features discovery --bin mairc-discovery
+```
+
+The executable is `target/release/mairc-discovery` on Linux and macOS or
+`target\release\mairc-discovery.exe` on Windows. Use its full path or put
+it on your `PATH`. Building the helper leaves your installed hub unchanged.
+See [verification](#recovery-and-verification) for local tests and
+[packaging](#optional-archive-trial) for the separate license notices.
 
 Use a new private directory for each publisher identity and a separate one for
 each browser. The helper requires an existing directory. On Unix it checks
@@ -214,9 +230,9 @@ and [withdrawn](../../testdata/vectors/federation/nostr/withdrawn.json)
 fixtures use Python compact JSON, SHA-256 and coincurve 21 Schnorr signing.
 The disposable key was discarded. The Rust helper uses the MIT-licensed
 `nostr` 0.45.12 primitives with std and OS randomness and a bounded
-tokio-tungstenite transport instead of a background SDK relay pool. Run
-`cargo test --locked --features discovery --bin mairc-discovery` through
-the project wrapper. The Linux Rust test
+tokio-tungstenite transport. From the repository root, run
+`cargo test --locked --features discovery --bin mairc-discovery`.
+The Linux Rust test
 `separate_installations_publish_find_retry_withdraw` uses OpenSSL, an
 ephemeral certificate and a test-only root on a loopback SOCKS5 listener.
 It checks actual relay acceptance and query responses.

@@ -6,10 +6,16 @@ build. This is an opt-in, local owner operation. It is independent of conversati
 keys and message encryption. Use a compatible SQLCipher build on every restart
 after enabling it. An ordinary build refuses an encrypted home.
 
-Build a matching pair with `cargo build --release --locked --features sqlcipher
---bin mairc --bin maircd`. Follow the [shared VPS build rules](rust-migration.md#rust-workflow-on-the-shared-vps)
-on a shared worker. An encrypted hub also requires compatible maintenance
-commands. The feature does not switch ordinary installations automatically.
+The standard rc13 downloads use ordinary SQLite. To build a matching client
+and daemon with SQLCipher, run this from the repository root.
+
+```sh
+cargo build --release --locked --features sqlcipher --bin mairc --bin maircd
+```
+
+Use the resulting binaries from `target/release` for maintenance as well.
+Building them leaves existing databases unchanged. See the [native build
+requirements](optional-native.md) for each platform.
 
 ## Provisioning
 

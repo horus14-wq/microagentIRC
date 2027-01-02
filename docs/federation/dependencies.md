@@ -99,9 +99,9 @@ cargo audit
 cargo fetch --locked
 cargo about generate --workspace --locked --offline --fail scripts/licenses.hbs --output-file target/workspace-notices.txt
 cargo fmt --all --check
-scripts/clippy-mairc
-scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- test --locked --workspace
-scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- build --locked --release -p mairc-net --bin mairc-net
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --release -p mairc-net --bin mairc-net
 ```
 
 For runtime comparisons, omit the first line of each `cargo tree` listing

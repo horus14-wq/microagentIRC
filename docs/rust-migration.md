@@ -33,9 +33,9 @@ Mappings record test intent. They do not prove that every input was tried on eve
 
 ## Acceptance
 
-The owner chose disposable acceptance tests for the single-user installation on
-29 December 2026. There is no timed live pilot. Preserve the last release and
-exercise the following checks before a new version tag.
+The Rust migration used disposable profiles to test the single-user installation
+on 29 December 2026. The checks below describe that migration. For current
+packaging requirements, see [Releases](#releases).
 
 | Surface | Check |
 | --- | --- |
@@ -141,26 +141,25 @@ to rename the synthetic hook into place and reran the full comparison
 from a clean checkout. The installer already used this replacement method.
 This rehearsal left the published Go release and running daemon in place.
 
-## Rust workflow on the shared VPS
+## Build and test from source
 
-Check `rch check` and `rch queue` before long builds. Run one command at a time. Keep
-Cargo build and test work on the remote worker. The shared host allows local Clippy
-only through its managed slots. On an ordinary development machine use the
-[Taskfile](../Taskfile.yml) or run the Cargo commands directly.
+Use Rust 1.100 or newer, rustfmt, Clippy and a C compiler for bundled SQLite.
+The repository selects stable Rust and CI pins Rust 1.100.1. From a clean
+checkout, run the following commands to test the workspace and build the
+local chat executable.
 
 ```sh
-cargo fmt --check
-scripts/clippy-mairc
-scripts/rch-mairc test --locked --workspace
-scripts/rch-mairc test --locked --lib daemon::http::tests::private_delivery_and_hook_binding_survive_restart -- --exact
-scripts/rch-mairc --base HEAD --clean-overlay --no-overlay -- build --locked --release --bin mairc
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo test --locked --lib daemon::http::tests::private_delivery_and_hook_binding_survive_restart -- --exact
+cargo build --locked --release --bin mairc
 ```
 
-The committed `rust-toolchain.toml` selects the stable compiler for clean RCH builds.
-CI pins Rust 1.100.1. Use remote Clippy when local slots are unavailable. For a working-tree check against a
-Git base, include every changed input with `--overlay-path`, including deletions and new
-fixtures. Use a committed SHA and no overlay for release evidence. Keep the queue wait
-settings and leave accepted jobs running. The worker wrappers are optional outside the VPS.
+For the client, daemon and networking helper together, use
+`cargo build --locked --release --workspace --bins`. The [Taskfile](../Taskfile.yml)
+also provides `task check` for the [full set of contributor checks](../README.md#testing).
+Record the Git commit, toolchain and target when comparing builds.
 
 ## Releases
 

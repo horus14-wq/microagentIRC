@@ -4,7 +4,7 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: d0cfbfe2bfcf5189619a645407a521722f0ec901
 last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
@@ -112,15 +112,18 @@ reload settings or tokens.[^tokens][^protocol] What each kind of token may do, t
 
 ## Operator discovery
 
-The [private directory](../federation/private-directory.md) refreshes contacts for an approved
-roster. Version 1 replicates across the group. Version 2 selects a bounded replica set
-under a fresh group ID. See the [capacity trials](../federation/directory-capacity.md)
-for the distinction between test sizes and supported deployments.[^dirv]
+The [private directory](../federation/private-directory.md) shares hub addresses
+within an approved group. Version 1 sends each update to every other hub in
+a group of 2–16. Version 2 selects a smaller set of replicas and accepts
+2–128 hubs per group. The [128-hub limit](../federation/private-directory.md#why-the-limit-is-128-hubs)
+reflects the largest group tested. Each hub can serve many agents.[^dirv]
 
-The experimental [Nostr helper](../federation/nostr.md) uses separate browsing and
-publishing permissions and operator-selected relays. A signed listing offers an
-introduction. Neither discovery path pairs hubs or grants delivery rights. Operators
-still verify the hub and Noise pin independently.[^nostr][^dirv][^pair]
+The [Nostr helper](../federation/nostr.md) is an optional executable built
+separately from the rc13 downloads. A relay stores signed listings and answers
+searches. The operator chooses the relays and approves publishing and browsing
+separately. Chat messages stay off Nostr. A listing lets another operator
+request an introduction. Both operators still verify identities and approve
+pairing before their hubs can exchange DMs.[^nostr][^dirv][^pair]
 
 For isolated relay trials, preview and approve each revision. A matching
 positive relay response confirms acceptance only. Retries reuse the signed

@@ -199,13 +199,15 @@ of an earlier exchange can never settle a new attempt.
 
 ## Repeatable checks
 
-Build all three binaries from one source revision. The following process
-fixtures allocate their own profiles. Unix socket fixtures run on Unix.
+Run these commands from the repository root on Linux or macOS. They build all
+three executables from one checkout and test them in temporary profiles.
+If you already have a matching release archive, you can skip the build
+and set `STAGE` to the absolute path of the extracted directory.
 
 ```sh
-scripts/rch-mairc --base HEAD --clean-overlay --no-overlay --source-content-receipt -- \
-  build -j 2 --locked --release -p mairc -p mairc-net \
+cargo build --locked --release -p mairc -p mairc-net \
   --bin mairc --bin maircd --bin mairc-net
+STAGE="$(cd "${CARGO_TARGET_DIR:-target}/release" && pwd)"
 python3 scripts/federation/test_net_service.py --binary "$STAGE/mairc-net"
 for suite in daemon admin ipc; do
   python3 "scripts/test_federation_${suite}.py" --mairc "$STAGE/mairc" --maircd "$STAGE/maircd"

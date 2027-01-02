@@ -1,6 +1,14 @@
 # Staged upgrade and rollback rehearsal
 
-This procedure rehearses an upgrade on disposable data. It does not migrate a deployment or authorize rollout. Run only on an isolated, authorized host with a candidate and a known prior release archive. The helper creates its own temporary root and controls only children and loopback listeners beneath it. It never accepts an existing profile path.
+To upgrade an existing installation, follow the [hub upgrade instructions](../../README.md#upgrade-an-existing-hub).
+This rehearsal is for release maintainers who want to test an upgrade and
+rollback with disposable data. It requires a build record from Remote
+Compilation Helper (RCH). Ordinary installation and upgrades do not need RCH.
+
+Run the rehearsal on an isolated host you control with a candidate and a
+known prior release archive. The helper creates a temporary root, starts
+its own processes and uses loopback listeners. It never accepts an existing
+profile path or authorizes a rollout.
 
 Keep that root private and stop all writers before inspecting a profile.
 The helper requires the extracted executables, profiles and restore
@@ -10,11 +18,23 @@ rejects symbolic links and files with more than one hard link, including
 WAL, shared memory and journal files. On refusal, investigate the inputs
 and repeat in a new temporary directory.
 
-Build the candidate from a committed SHA using the release evidence settings `--base <SHA> --clean-overlay --no-overlay` and retain the original RCH stderr containing both the clean-overlay and source-content receipt lines. The source repository must still contain that commit. The rehearsal compares the receipt base and tree to that commit, then compares every file's path, byte count, executable bit and SHA-256 with the Git tree using one `git cat-file --batch`. The candidate archive must contain distinct regular `mairc`, `maircd`, and `mairc-net` members. The prior archive must contain one regular `mairc` member. The rehearsal rejects symlinks, traversal, duplicate members and missing binaries. Match the candidate archive and binary hashes to independently trusted release provenance. The RCH receipt establishes which source files the build received. It does not attest which archive the rehearsal received.
+Build the candidate from a committed revision with the RCH options
+`--base <SHA> --clean-overlay --no-overlay --source-content-receipt`.
+Keep the original RCH stderr log containing both the clean-overlay and
+source-content receipts. The source repository must still contain that
+commit. The rehearsal compares the receipt base and tree to that commit,
+then checks each file’s path, byte count, executable bit and SHA-256 against
+the Git tree using `git cat-file --batch`.
+
+The candidate archive must contain distinct regular `mairc`, `maircd` and
+`mairc-net` files. The prior archive must contain one regular `mairc` file.
+The rehearsal rejects symlinks, traversal, duplicate members and missing
+binaries. The RCH receipt identifies the source files the build received.
+Verify the archive and binary hashes separately against trusted release records.
 
 Obtain the prior archive's SHA-256 from an independently verified release manifest or approved artifact record. Pass that expected digest even if the prior executable reports the expected version. The helper verifies a private copy of the compressed archive before extraction and reports the archive and executable digests in `prior`. The same procedure supports future releases with their own verified digests.
 
-With all integrated helper scripts present, the command is:
+Run the rehearsal from the repository root.
 
 ```sh
 python3 scripts/federation/rehearse.py \

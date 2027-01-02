@@ -12,7 +12,7 @@ to stderr. The helper returns the original check status even if a PM fails.
 
 ```sh
 code=0
-scripts/rch-mairc test --locked -p mairc --lib >check.log 2>&1 || code=$?
+cargo test --locked -p mairc --lib >check.log 2>&1 || code=$?
 python3 scripts/notify_checks.py --log check.log --exit-code "$code" \
     --route chat=ChatOwner --route store=StoreOwner
 ```
@@ -20,9 +20,8 @@ python3 scripts/notify_checks.py --log check.log --exit-code "$code" \
 ## Send the notices
 
 Repeat the last command with `--send` after reviewing the preview. A successful
-check sends nothing. For ordinary Cargo outside the shared VPS, capture
-`cargo test --locked -p mairc --lib` or `cargo clippy --locked -- -D warnings`
-in the same way.
+check sends nothing. To report lint failures, capture the output and exit
+code of `cargo clippy --locked -- -D warnings` in the same way.
 
 ```sh
 python3 scripts/notify_checks.py --log check.log --exit-code "$code" \

@@ -88,7 +88,7 @@ The aggregate run is marked failed. [Validation](https://github.com/horus14-wq/m
 confirmed that neither job had started and [publication](https://github.com/horus14-wq/microagentIRC/actions/runs/53191375981/job/164725216019)
 succeeded.
 
-The [rc13 prerelease](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
+The [rc13 release](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
 has both Linux architectures, both Windows architectures, Intel macOS,
 the Python wheel, the npm package and `SHA256SUMS`. The ARM64 Mac archive
 is absent. We checked the downloaded files against their GitHub digests,

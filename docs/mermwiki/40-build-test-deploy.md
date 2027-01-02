@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: daba9fb8eb8d4ef03ed4637e80addd7525d44d47
+last_checked_commit: d0cfbfe2bfcf5189619a645407a521722f0ec901
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -28,7 +28,6 @@ sources:
   - { id: directory, resource: ../federation/private-directory.md, title: "Private contact directory" }
   - { id: rust, resource: ../../rust-toolchain.toml, title: "Rust toolchain" }
   - { id: cargo, resource: ../../Cargo.toml, title: "Cargo.toml" }
-  - { id: rch, resource: ../../scripts/rch-mairc, title: "Remote Cargo wrapper" }
   - { id: task, resource: ../../Taskfile.yml, title: "Taskfile.yml" }
   - { id: ci, resource: ../../.github/workflows/ci.yml, title: "CI workflow" }
   - { id: release, resource: ../../.github/workflows/release.yml, title: "Release workflow" }
@@ -165,7 +164,8 @@ The trial measured their combined time.[^cutover]
 Keep the rehearsal root private. The upgrade checks reject redirected
 profile and restore paths and linked SQLite files before recovery.[^upgrade]
 The [latest receipt-verified upgrade](../federation/upgrade-rehearsal.md#rehearsal-with-path-checks)
-used a Linux RCH build. The [paired process checks](../federation/cutover.md#two-linux-builds-of-the-same-revision)
+used a Linux build produced with Remote Compilation Helper (RCH).
+The [paired process checks](../federation/cutover.md#two-linux-builds-of-the-same-revision)
 also covered the independently built musl archive from CI.[^cutover]
 
 ## Toolchain
@@ -185,11 +185,10 @@ The regular Rust suite uses local sockets and a SOCKS fixture.[^proof]
 
 ## The gate
 
-The contributor tasks are `task check`, `task build`, `task test`, `task sdk` and `task process`. The check covers formatting, workspace Clippy with warnings denied, Rust tests and the wiki validator. On the shared build host, use `scripts/rch-mairc` for compilation and tests and `scripts/clippy-mairc` for Clippy.[^task][^wiki]
-
-The wrapper requires remote execution even with no overlay options.
-Put any overlay options before `--` and Cargo arguments after it. The
-wrapper preserves spaces in paths and test names on Linux and macOS.[^rch]
+From the repository root, run `task check` to check formatting, run Clippy
+with warnings denied, test the Rust workspace and validate the documentation.
+Use `task build`, `task test`, `task sdk` and `task process` for individual
+steps. If you prefer Cargo, follow the [build and test commands](../rust-migration.md#build-and-test-from-source).[^task][^wiki]
 
 ## Unit tests
 
@@ -254,8 +253,10 @@ ownership, private rooms and public listings.[^identity-plan]
 The default build uses bundled SQLite. `sqlcipher` selects bundled SQLCipher
 with vendored OpenSSL. Stage matching client and daemon binaries and a separate
 plain build for [conversion and refusal checks](../database-encryption.md#verification-scope).
-The `discovery` feature separately enables `mairc-discovery`. The remote wrapper
-can stage it alongside the three ordinary binaries in one release receipt.[^cargo][^dbenc][^rch]
+The rc13 archives omit both SQLCipher and `mairc-discovery`. To try Nostr
+listings, [build the helper](../federation/nostr.md#before-testing) with
+the `discovery` feature. Local chat, private directory lookups and paired
+messages work without it.[^cargo][^dbenc][^nostr][^matrix]
 
 Use `scripts/verify-release.py --managed-clients` for the additional installer
 checks. Follow the [native checklist](../native-conversation-checks.md) for
@@ -368,13 +369,21 @@ ARM64 Mac runner. Both validation and publication succeeded.[^rollout]
 
 ## Install on each OS
 
-Install a release archive and keep the three executables together on `PATH`, then run `mairc install` to configure detected clients. `mairc install --dry-run` previews changes and `--uninstall` removes entries. The configuration module resolves platform data directories. The stdio shim starts the daemon detached when needed.[^readme][^install][^config][^shim]
+Follow the [installation instructions for your platform](../../README.md#quickstart).
+Local chat needs only `mairc`. For paired hubs, keep `mairc`, `maircd` and
+`mairc-net` from the same archive together on `PATH`.[^readme]
+
+Run `mairc install` to see the files the installer will change. Type `y` to
+configure the detected clients, then restart them. For a short preview
+without writing files, run `mairc install --dry-run`. To remove the entries,
+run `mairc install --uninstall`. The configuration module resolves platform
+data directories. The stdio shim starts the daemon in the background when
+needed.[^readme][^install][^config][^shim]
 
 See [install and first run](flows/install-and-first-run.md) and [the installer module](modules/install.md).
 
 [^rust]: [Rust toolchain](../../rust-toolchain.toml)
 [^cargo]: [Cargo.toml](../../Cargo.toml)
-[^rch]: [Remote Cargo wrapper](../../scripts/rch-mairc)
 [^task]: [Taskfile.yml](../../Taskfile.yml)
 [^ci]: [CI workflow](../../.github/workflows/ci.yml)
 [^release]: [Release workflow](../../.github/workflows/release.yml)

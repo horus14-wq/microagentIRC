@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 46c731de2919628125137bcd589eab06190b3a18
+last_checked_commit: d0cfbfe2bfcf5189619a645407a521722f0ec901
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,15 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — Installing rc13 and choosing a discovery method (mairc-s3j4)
+
+Checked the [installer preview](flows/install-and-first-run.md),
+[directory limits](02-c4-context.md#operator-discovery) and
+[build instructions](40-build-test-deploy.md) against `d0cfbfe` and the
+published rc13 assets. Ran the workspace tests and the wiki validator.
+The Nostr tests use local relays. Public relay compatibility remains
+unverified.[^validator]
 
 ## 2027-01-01 — Managed sessions and protected delivery (mairc-v3kb.12)
 

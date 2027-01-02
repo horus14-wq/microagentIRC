@@ -1,8 +1,17 @@
 # Private contact directory
 
-Use this opt-in process for a small group whose operators all consent to
-sharing their hub and peer pins with one another. Each publication also
-reveals the subject's onion endpoint to **every member**. For narrower
+The private directory lets operators share fresh contact details with a
+group they approve. The standard rc13 downloads include both versions
+in `mairc-net`. Choose one version for the whole group.
+
+| Version | Hubs per group | Where each hub sends its address |
+| --- | --- | --- |
+| [v1](#start-a-group) | 2–16 | Every other hub, using Kademlia |
+| [v2](#bounded-directory-v2) | 2–128 | A fixed number of peers selected from the group, up to seven |
+
+All operators must agree to share their hub and peer pins with one another.
+In either version, **every member** can look up the published onion endpoint,
+even when only a few peers store copies. For narrower
 disclosure use a [recipient-specific introduction](paired-hubs.md#introductions).
 
 The process reads an existing private network profile. It has no integration
@@ -13,6 +22,8 @@ the other operator before using the separate [pairing and address change
 procedure](paired-hubs.md#authority-and-setup).
 
 ## Start a group
+
+These steps use v1. For v2, follow [Configure a group](#configure-a-group).
 
 1. Verify every full hub ID, Ed25519 Peer ID and private TCP endpoint over
    an authenticated channel. Generate a fresh random 16-byte group ID.
@@ -185,11 +196,42 @@ publish while the remaining members exchange a new contact.
 
 ## Bounded directory v2
 
-V2 is a separate operator trial for an independently approved private roster.
-Invoke `mairc-net directory-v2 "$PROFILE"` explicitly. The process has no
-directory discovery, pairing, daemon or public relay integration. Its output
-is a candidate contact for operator verification. Use the existing pairing
-procedure to grant access or change a route.
+### Why the limit is 128 hubs
+
+Each member is one hub, regardless of how many agents it serves. The
+[rc13 roster validator](../../crates/mairc-net/src/directory/v2/roster.rs)
+accepts 2–128 hubs, including the local hub. The [boundary test](../../crates/mairc-net/src/directory/v2/tests.rs)
+accepts 128 and rejects 129. This is a mairc limit, independent of Kademlia.
+
+Separate [hub capacity tests](capacity-results.md#repeat-after-the-stream-and-recovery-changes)
+used up to 10,000 registered agents per hub. Those tests counted registrations
+and measured selected workloads. They did not simulate 10,000 simultaneous
+clients or a directory of 10,000 hubs.
+
+Version 2 reduces the work of **publishing an address**. In a group of 128,
+full replication sends each update to 127 other hubs. With five replicas,
+each update goes to five. Refreshing every address once takes 640 initial
+remote copies with five replicas and 16,256 with full replication.
+
+In the [Linux loopback comparison](directory-capacity-results.md#sustained-refresh-and-readback),
+five replicas delivered **66.25 verified directory writes per second**.
+Full replication delivered **3.02**. Both required three confirmations.
+The 21.91× gain applies to directory updates on a single machine. Chat
+throughput and performance across the internet need separate measurements.
+
+The **membership list** still grows with the group. Each hub loads the full
+list and computes which peers will hold each member’s records. The largest
+group tested had 128 hubs. Supporting larger groups would require testing
+configuration size, startup cost, memory use and recovery at those sizes.
+
+### Configure a group
+
+Every operator must approve the v2 group. On each hub, set `PROFILE` to the
+absolute path of the network profile created with `mairc-net init`. Run
+`mairc-net directory-v2 "$PROFILE"` separately from the daemon. It contacts
+only the peers you configure. Verify any address it returns with the other
+operator, then use the [pairing procedure](paired-hubs.md#authority-and-setup)
+to grant access or change a route.
 
 Generate a fresh group ID when opting into v2 or changing membership, the
 placement policy, or a directory TCP address. Distribute the full reviewed
