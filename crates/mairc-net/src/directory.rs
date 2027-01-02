@@ -1,11 +1,13 @@
-//! Operator-only, fixed-membership contact directory. No access to hub state.
+//! Operator-only fixed and dynamic contact directories. No access to hub state.
 
 mod files;
+mod frame;
 mod network;
 mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod v2;
+pub(crate) mod v3;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};

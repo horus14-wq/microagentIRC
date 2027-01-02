@@ -6,14 +6,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use libp2p_core::muxing::StreamMuxerExt;
 use libp2p_identity::{Keypair, PeerId};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use super::super::{INVALID, UNAVAILABLE};
+use super::super::{
+    INVALID, UNAVAILABLE,
+    frame::{receive, send},
+};
 use super::Clock;
 use super::record::{Floor, Signed};
 use super::roster::{Member, Roster};
@@ -39,13 +41,6 @@ pub(super) enum Reply {
     Refused,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Packet<T> {
-    scope: String,
-    message: T,
-}
-
 pub(super) async fn call(
     member: &Member,
     key: &Keypair,
@@ -68,8 +63,8 @@ pub(super) async fn call(
                 .await
                 .map_err(|_| UNAVAILABLE)?;
             request.budget(clock)?;
-            send(&mut stream, scope, request).await?;
-            receive(&mut stream, scope).await
+            send(&mut stream, scope, PACKET_LIMIT, request).await?;
+            receive(&mut stream, scope, PACKET_LIMIT).await
         })
         .await?;
         // The reply was read through FIN. Closing the transport is best effort.
@@ -122,7 +117,7 @@ pub(super) async fn serve_with_reply(
             let (_, mut stream) = transport::negotiate(stream, Role::Accept, [PROTOCOL])
                 .await
                 .map_err(|_| UNAVAILABLE)?;
-            let request = receive(&mut stream, &roster.scope).await?;
+            let request = receive(&mut stream, &roster.scope, PACKET_LIMIT).await?;
             let now = clock.now()?;
             let reply = match handle(request, peer, &roster, &mut store.borrow_mut(), now) {
                 Ok(reply) => reply,
@@ -132,6 +127,7 @@ pub(super) async fn serve_with_reply(
             send(
                 &mut stream,
                 &roster.scope,
+                PACKET_LIMIT,
                 reply_to_send(reply).ok_or(UNAVAILABLE)?,
             )
             .await
@@ -169,55 +165,4 @@ fn handle(
             })
         }
     }
-}
-
-async fn send<S, T>(stream: &mut S, scope: &str, message: T) -> Result<(), &'static str>
-where
-    S: AsyncWrite + Unpin,
-    T: Serialize,
-{
-    let bytes = serde_json::to_vec(&Packet {
-        scope: scope.to_owned(),
-        message,
-    })
-    .map_err(|_| INVALID)?;
-    if bytes.len() > PACKET_LIMIT {
-        return Err(INVALID);
-    }
-    let size = u16::try_from(bytes.len()).map_err(|_| INVALID)?;
-    stream
-        .write_all(&size.to_be_bytes())
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    stream.write_all(&bytes).await.map_err(|_| UNAVAILABLE)?;
-    stream.close().await.map_err(|_| UNAVAILABLE)
-}
-
-async fn receive<S, T>(stream: &mut S, scope: &str) -> Result<T, &'static str>
-where
-    S: AsyncRead + Unpin,
-    T: DeserializeOwned + Serialize,
-{
-    let mut header = [0; 2];
-    stream
-        .read_exact(&mut header)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    let size = usize::from(u16::from_be_bytes(header));
-    if !(1..=PACKET_LIMIT).contains(&size) {
-        return Err(INVALID);
-    }
-    let mut bytes = vec![0; size];
-    stream
-        .read_exact(&mut bytes)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    if stream.read(&mut [0]).await.map_err(|_| UNAVAILABLE)? != 0 {
-        return Err(INVALID);
-    }
-    let packet: Packet<T> = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    if packet.scope != scope || serde_json::to_vec(&packet).map_err(|_| INVALID)? != bytes {
-        return Err(INVALID);
-    }
-    Ok(packet.message)
 }

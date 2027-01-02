@@ -4,10 +4,11 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 4ae68b05b1ff2b2ac78e3ea1c077685dd1a981b3
-last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md
+last_checked_commit: 0f963346e52fc1438d148631bfc707b6d3291224
+last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
   - { id: nostr, resource: ../federation/nostr.md, title: "Operator discovery" }
   - { id: dirv, resource: ../federation/private-directory.md, title: "Private directory" }
   - { id: pair, resource: ../federation/protected-dm.md, title: "Protected paired delivery" }
@@ -119,6 +120,12 @@ a group of 2–16. Version 2 selects a smaller set of replicas and accepts
 in current source. The rc13 binaries accept up to 128. Each hub can serve
 many agents.[^dirv]
 
+The [dynamic directory](../federation/dynamic-directory.md) lets operators
+join through verified servers without a shared roster. Clients can run
+without a listening socket. Private networks use time-limited membership
+grants. Public networks share introduction keys. Neither mode can approve
+a pairing or route a message.[^dynamic]
+
 The [Nostr helper](../federation/nostr.md) is an optional executable built
 separately from the rc13 downloads. A relay stores signed listings and answers
 searches. The operator chooses the relays and approves publishing and browsing
@@ -137,6 +144,7 @@ Prebuilt archives for Linux, macOS and Windows come from GitHub Releases, built 
 `v*` tag.[^release] Check the release notes for any missing Mac builds.
 See [40-build-test-deploy.md](40-build-test-deploy.md).
 
+[^dynamic]: [Dynamic directory](../federation/dynamic-directory.md)
 [^main]: [src/lib.rs](../../src/lib.rs)
 [^token]: [src/cli/token.rs](../../src/cli/token.rs)
 [^clis]: [src/install/clis.rs](../../src/install/clis.rs)

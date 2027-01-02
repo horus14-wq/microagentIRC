@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 4ae68b05b1ff2b2ac78e3ea1c077685dd1a981b3
+last_checked_commit: 0f963346e52fc1438d148631bfc707b6d3291224
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,13 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — Dynamic directory (mairc-3f07)
+
+Checked [network roles](02-c4-context.md#operator-discovery) and the
+[process test](40-build-test-deploy.md) against v3 on `0f96334`. Verified
+the signed fixture and local recovery with the original servers offline.
+This run used no public servers.[^validator]
 
 ## 2027-01-02 — Larger private rosters (mairc-0djs)
 

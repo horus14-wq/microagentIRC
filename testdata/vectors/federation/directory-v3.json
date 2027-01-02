@@ -1,0 +1,91 @@
+{
+  "key_rule": "Synthetic Ed25519 seed u32be(n) followed by 28 zero bytes. Authority 1, client 2, server 3.",
+  "now_ms": 1798848000000,
+  "scope": "e8f3dde73dbc49d5ed2ab60f53641df7e6b91492209a008cffaa693d42b93660",
+  "client_config": {
+    "version": 3,
+    "network": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "access": {
+      "mode": "private",
+      "authority": "12D3KooWMo5gRbZQ4vRn2bkAA8T5BG1XXwF2pTsedRDBCuBhJQN2"
+    },
+    "role": "client",
+    "member": {
+      "peer_id": "12D3KooWGxP1yRrtBDFYZ2uzxEhAxew8C2zUcLhdBGYZp93fJ7Tm",
+      "grant": {
+        "body": {
+          "network": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "peer_id": "12D3KooWGxP1yRrtBDFYZ2uzxEhAxew8C2zUcLhdBGYZp93fJ7Tm",
+          "address": null,
+          "issued_ms": 1798848000000,
+          "expires_ms": 1798851600000
+        },
+        "signature": "a0a9eab9e4e6d7ee64b4db725673480c2176e67abc953a2ee8f7de7a6c13019d53b8184198a78da595a0574408ee1855e071601dc924863ee56ef81c8600b00b"
+      }
+    },
+    "seeds": [
+      {
+        "peer_id": "12D3KooWMMCTprdAZocxAYQ4y7gduJSWvK3gxppEk8upnhVdw1An",
+        "address": "127.0.0.1:18523",
+        "grant": {
+          "body": {
+            "network": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "peer_id": "12D3KooWMMCTprdAZocxAYQ4y7gduJSWvK3gxppEk8upnhVdw1An",
+            "address": "127.0.0.1:18523",
+            "issued_ms": 1798848000000,
+            "expires_ms": 1798851600000
+          },
+          "signature": "164ea7c183adef9a54f951eeba737e520130211f6045861deda84e1e3ee21591ac081867060211d095b0787e20845c617b7e9137b50128fe5089d2268b948605"
+        }
+      }
+    ]
+  },
+  "seed_advert": {
+    "body": {
+      "scope": "e8f3dde73dbc49d5ed2ab60f53641df7e6b91492209a008cffaa693d42b93660",
+      "member": {
+        "peer_id": "12D3KooWMMCTprdAZocxAYQ4y7gduJSWvK3gxppEk8upnhVdw1An",
+        "address": "127.0.0.1:18523",
+        "grant": {
+          "body": {
+            "network": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "peer_id": "12D3KooWMMCTprdAZocxAYQ4y7gduJSWvK3gxppEk8upnhVdw1An",
+            "address": "127.0.0.1:18523",
+            "issued_ms": 1798848000000,
+            "expires_ms": 1798851600000
+          },
+          "signature": "164ea7c183adef9a54f951eeba737e520130211f6045861deda84e1e3ee21591ac081867060211d095b0787e20845c617b7e9137b50128fe5089d2268b948605"
+        }
+      },
+      "expires_ms": 1798849800000
+    },
+    "signature": "88ddc927deeed4bbc26fe6f6d19d094919ffb2a73874aa663c09ff2c1267d91c9ef07faffec1efbe7cba58c484182cd12c2b0711193301f3ce516cad3b2f2f0c"
+  },
+  "record": {
+    "body": {
+      "scope": "e8f3dde73dbc49d5ed2ab60f53641df7e6b91492209a008cffaa693d42b93660",
+      "owner": {
+        "peer_id": "12D3KooWGxP1yRrtBDFYZ2uzxEhAxew8C2zUcLhdBGYZp93fJ7Tm",
+        "grant": {
+          "body": {
+            "network": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "peer_id": "12D3KooWGxP1yRrtBDFYZ2uzxEhAxew8C2zUcLhdBGYZp93fJ7Tm",
+            "address": null,
+            "issued_ms": 1798848000000,
+            "expires_ms": 1798851600000
+          },
+          "signature": "a0a9eab9e4e6d7ee64b4db725673480c2176e67abc953a2ee8f7de7a6c13019d53b8184198a78da595a0574408ee1855e071601dc924863ee56ef81c8600b00b"
+        }
+      },
+      "issued_ms": 1798848000000,
+      "expires_ms": 1798848060000,
+      "contact": {
+        "type": "onion",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion:9451"
+      }
+    },
+    "signature": "57a23f2e1a2fb8841fc12ca098c8a00371a7b0e568ab52f5d88c8093c14ad47bac1c67922dde54d5df99ac2e25e94b267140c5dc823ed1d46a1bb6654cccd20f"
+  },
+  "digest": "e310477e5ad842d6115a59f2bf193b28663df581244922de6af07847a46e7b32",
+  "record_key": "9d9eb634b6faec92494938bc9a20cd6d537382c136fcacab7fd6d8b2f60d8463"
+}

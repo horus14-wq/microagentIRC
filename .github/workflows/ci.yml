@@ -100,7 +100,7 @@ jobs:
           done
           python scripts/test_federation_end_to_end.py "${bundle[@]}"
           python scripts/test_federation_paths.py "${bundle[@]}"
-          for check in relay iroh directory directory_v2; do
+          for check in relay iroh directory directory_v2 directory_v3; do
             python "scripts/federation/test_$check.py" --binary "$stage/mairc-net"
           done
           python scripts/test_spoke_end_to_end.py "${bundle[@]}"

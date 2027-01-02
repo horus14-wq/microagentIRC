@@ -4,10 +4,11 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: d0cfbfe2bfcf5189619a645407a521722f0ec901
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md
+last_checked_commit: 0f963346e52fc1438d148631bfc707b6d3291224
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
   - { id: identity-plan, resource: ../../mairc-identity-encryption-plan.md, title: "Identity and encryption implementation index" }
   - { id: matrix, resource: ../optional-native.md, title: "Optional native checks" }
   - { id: psdk, resource: ../../scripts/test_protected_sdks.py, title: "SDK process tests" }
@@ -106,6 +107,12 @@ separately with an explicit roster. Take the publisher offline, verify
 the replica and check the first lookup after each reader restart.
 Directory membership grants no DM access. The regular CI checks require
 no public relay or DHT.[^paths][^directory][^ci]
+
+The [v3 process test](../../scripts/federation/test_directory_v3.py)
+runs signed private grants, a client without a listener and one seed per
+join. Verify that an out-of-scope lookup fails and a new replica serves the
+original contact with all original servers offline. Use separate disposable
+profiles for each network.[^dynamic][^ci]
 
 Run [the private v2 harness](../../scripts/federation/test_directory_v2.py)
 with a staged network binary. Verify its independent placement vector,
@@ -382,6 +389,7 @@ needed.[^readme][^install][^config][^shim]
 
 See [install and first run](flows/install-and-first-run.md) and [the installer module](modules/install.md).
 
+[^dynamic]: [Dynamic directory](../federation/dynamic-directory.md)
 [^rust]: [Rust toolchain](../../rust-toolchain.toml)
 [^cargo]: [Cargo.toml](../../Cargo.toml)
 [^task]: [Taskfile.yml](../../Taskfile.yml)

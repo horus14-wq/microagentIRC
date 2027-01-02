@@ -82,8 +82,15 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
         [command, profile] if command == "iroh-init" => {
             output(format_args!("{}", iroh_path::init(Path::new(profile))?))
         }
+        [command, profile] if command == "directory-v3-grant" => output(format_args!(
+            "{}",
+            directory::v3::grant(Path::new(profile), io::stdin().lock())?
+        )),
         [command, profile]
-            if matches!(command.as_str(), "relay" | "directory" | "directory-v2") =>
+            if matches!(
+                command.as_str(),
+                "relay" | "directory" | "directory-v2" | "directory-v3"
+            ) =>
         {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -93,6 +100,7 @@ fn execute(args: &[String]) -> Result<(), &'static str> {
             let result = match command.as_str() {
                 "relay" => runtime.block_on(relay::serve(profile)),
                 "directory-v2" => runtime.block_on(directory::v2::run(profile)),
+                "directory-v3" => runtime.block_on(directory::v3::run(profile)),
                 _ => runtime.block_on(directory::run(profile)),
             };
             runtime.shutdown_background();

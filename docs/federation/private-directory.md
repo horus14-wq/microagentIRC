@@ -1,7 +1,7 @@
 # Private contact directory
 
 The private directory lets operators share fresh contact details with a
-group they approve. Both versions run in `mairc-net`. Choose one version for the whole group.
+group they approve. Both fixed-roster versions run in `mairc-net`. Choose one version for the whole group.
 The rc13 downloads limit v2 to 128 hubs. For larger groups, build
 `mairc-net` from current source on **every** member before creating the group.
 
@@ -10,7 +10,12 @@ The rc13 downloads limit v2 to 128 hubs. For larger groups, build
 | [v1](#start-a-group) | 2–16 | Every other hub, using Kademlia |
 | [v2](#bounded-directory-v2) | 2–4,096 | A fixed number of peers selected from the group, up to seven |
 
-All operators must agree to share their hub and peer pins with one another.
+For changing membership, see the [dynamic v3 directory](dynamic-directory.md).
+In a private v3 network an authority grants membership, servers learn about
+each other and a client can join without opening a port. V3 has its own
+configuration and profiles.
+
+All operators in a fixed group must agree to share their hub and peer pins with one another.
 In either version, **every member** can look up the published onion endpoint,
 even when only a few peers store copies. For narrower
 disclosure use a [recipient-specific introduction](paired-hubs.md#introductions).

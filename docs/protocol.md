@@ -984,6 +984,62 @@ checkpoints remain compatible for groups within both sets of limits.
 The [scale vectors](../testdata/vectors/federation/directory-v2-scale.json)
 give reproducible frame lengths, scopes and destinations through 4,096 hubs.
 
+#### Dynamic directory v3
+
+The [v3 process](federation/dynamic-directory.md) runs independently of both
+fixed groups. It has no default seeds, fallback, pairing or delivery method.
+The [v3 vector](../testdata/vectors/federation/directory-v3.json) supplies
+a private client, server, signed advertisement, record and digest. JSON for
+hashes, signatures and RPCs is compact UTF-8 in the field order below, with
+no duplicate or unknown fields. Use decimal integers, Unix milliseconds,
+full Ed25519 Peer IDs, numeric sockets and lowercase hex hashes and signatures.
+
+- Scope is hex SHA-256 of `[3,network,access]`. Network is 32 lowercase
+  hex digits. Access is `{"mode":"private","authority":"<Peer ID>"}`,
+  `{"mode":"public"}` or `{"mode":"loopback"}`.
+- A member orders `peer_id`, optional server `address` and private
+  `grant`. A signed object orders `body`, `signature`. Sign the ASCII
+  domain below, a single zero byte and the compact body with Ed25519.
+- `mairc/directory/grant/v3` covers `network,peer_id,address,issued_ms,expires_ms`.
+  The authority signs the precise endpoint, or null for an outbound client.
+  Authority and member differ. Check the full interval (at most seven days)
+  and never extend it for clock differences.
+- `mairc/directory/advert/v3` covers `scope,member,expires_ms`. The
+  member signs. The deadline is at most 30 minutes ahead at issue and
+  cannot outlive the grant. Only servers are eligible for referrals.
+- `mairc/directory/contact/v3` covers `scope,owner,issued_ms,expires_ms,contact`.
+  Owner is the signing member. Contact orders `type,value`. Private uses
+  `onion`, public uses `public_key` (32 bytes encoded as lowercase hex).
+  Require 1–3,600 seconds within the grant. Allow five seconds of forward
+  skew for new contacts and advertisement lifetime checks. Never extend
+  expiry. Digest is hex SHA-256 of the whole canonical signed record.
+  Reject rollback and equal-time conflicting digests.
+- A routing key is SHA-256 of the binary Peer ID. The lookup key is SHA-256
+  of ASCII `mairc/directory/key/v3`, one zero byte, the scope hex and the
+  owner's base58 Peer ID. Compare 256-bit XOR distances as unsigned big-endian
+  integers with Peer ID as tie breaker.
+
+Negotiate `/mairc/directory/rpc/3` on a single Yamux stream over authenticated
+Noise TCP. Each direction sends one unsigned big-endian 16-bit length,
+1–16,384 bytes of canonical JSON, then FIN. The packet orders `scope,message`
+and its message orders `sender,message`. The sender signs an advertisement
+matching the Noise identity, scope and current grant. Authenticate the
+outbound endpoint before using a referral. One request and reply have
+a three-second budget.
+
+| Request `op` and remaining fields | Reply `status` and remaining fields |
+| --- | --- |
+| `ping` | `alive` |
+| `find`, `target` (32 integer bytes) | `neighbors`, `nodes` (up to eight advertisements), `record` (null) |
+| `get`, `subject` (Peer ID) | `neighbors`, `nodes`, `record` (signed value or null) |
+| `put`, `record` | `stored`, `digest` or `refused` |
+
+Only servers accept requests. Clients originate their own records. Servers
+may forward another owner's live signed record unchanged. Readers follow
+referrals with parallelism three, up to 32 calls or eight seconds. Writers
+target up to five responsive remote servers and require three matching
+acknowledgments for `published`. Discovery never approves a chat peer.
+
 #### Optional public listing
 
 The [discovery helper](federation/nostr.md#version-1-wire-contract-and-limits)

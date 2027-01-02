@@ -194,6 +194,12 @@ The following describes the intended deployment. It does not change the existing
   replay checkpoint remains valid through 128 hubs. Larger groups update
   one part of up to 128 subjects at a time. Capacity trials count
   independently read copies.
+- The separate [dynamic directory](docs/federation/dynamic-directory.md)
+  uses scoped Kademlia queries and verified server referrals. Private
+  participants need an expiring authority grant. Public participation
+  requires explicit selection and accepts only public introduction keys.
+  Clients can operate without a listener. Servers repair replicas while
+  preserving the signature and expiry. No discovery result approves a DM.
 - An optional [Nostr helper](docs/federation/nostr.md) lets an operator
   preview, approve, renew and withdraw a public introduction. Browsing
   needs a separate relay selection. Discovery never changes access or

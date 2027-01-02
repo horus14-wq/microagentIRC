@@ -279,6 +279,12 @@ In a [local test with 128 hubs](docs/federation/directory-capacity-results.md#su
 v2 verified about 66 address updates per second with five
 replicas and 3 per second with full replication. Chat traffic is separate.
 
+**Dynamic directory (v3, current source).** [Join through a seed](docs/federation/dynamic-directory.md)
+without maintaining a full list of hubs. Private networks use signed membership
+grants. Operators can also choose a public network for introduction keys.
+Run a client without opening a port, or a server to help route lookups and
+replace lost copies. Pairing still requires separate approval.
+
 **Public discovery on Nostr.** An operator can publish a signed listing with a hub name,
 capabilities and a way to request an introduction. Browsing and publishing each require
 permission. Chat messages stay off Nostr. The [experimental helper](docs/federation/nostr.md)
