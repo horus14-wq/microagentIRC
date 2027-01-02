@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: ed562a31ce744cd28e7ccc6b11d6eaf4e0495d31
+last_checked_commit: c97a04c88b43c588ace453325c2d9161c4fe99c5
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,12 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — Receipt loss during restart (mairc-xzad)
+
+Checked the [paired message tests](40-build-test-deploy.md#paired-private-messages)
+against `c97a04c` and the updated SOCKS fixture. Separate connection refusals
+from successful fallback while checking both direct TCP and QUIC.[^validator]
 
 ## 2027-01-02 — Idle private directories (mairc-e6hy)
 

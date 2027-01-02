@@ -29,6 +29,9 @@ class _Proxy:
         self.targets = {}
         self.seen = []
 
+    async def _connect(self, host):
+        return await asyncio.open_connection("127.0.0.1", self.targets[host])
+
     async def forward(self, reader, writer):
         """Decode only a hostname CONNECT and map it to an explicit loopback port."""
         try:
@@ -39,9 +42,13 @@ class _Proxy:
             host = (await reader.readexactly(62)).decode("ascii")
             assert int.from_bytes(await reader.readexactly(2), "big") == 4278
             self.seen.append(host)
-            upstream, target = await asyncio.open_connection(
-                "127.0.0.1", self.targets[host]
-            )
+            try:
+                upstream, target = await self._connect(host)
+            except ConnectionRefusedError:
+                # The supervised receiver can still be restarting during CONNECT.
+                writer.write(bytes([5, 5, 0, 1, 127, 0, 0, 1, 0, 0]))
+                await writer.drain()
+                return
             writer.write(bytes([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]))
             await writer.drain()
             await asyncio.gather(_copy(reader, target), _copy(upstream, writer))

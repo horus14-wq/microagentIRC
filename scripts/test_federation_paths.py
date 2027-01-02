@@ -175,6 +175,45 @@ async def _wrong_pin(net, root, port, sender, receiver, alice):
             await child.wait()
 
 
+class _RestartProxy(_Proxy):
+    """Account for refused connections separately from successful fallbacks."""
+
+    def __init__(self):
+        super().__init__()
+        self.marker = None
+        self.outcomes = []
+
+    async def _connect(self, host):
+        if self.marker is None:
+            return await super()._connect(host)
+        after_commit = self.marker.is_file()
+        try:
+            # Always exercise the race seen on macOS. More refusals can happen
+            # naturally while the real receiver is starting its replacement.
+            if not self.outcomes:
+                raise ConnectionRefusedError
+            connection = await super()._connect(host)
+        except ConnectionRefusedError:
+            self.outcomes.append((host, after_commit, False))
+            raise
+        self.outcomes.append((host, after_commit, True))
+        return connection
+
+
+async def _lost_receipt(alice, b, a, body, proxy, marker, host):
+    assert not proxy.seen and not marker.exists()
+    proxy.marker = marker
+    proxy.outcomes.clear()
+    await _delivery(alice, b, a, body, attempts=2)
+    proxy.marker = None
+    # A failed CONNECT never opens a DM stream or spends a send attempt.
+    refused = len(proxy.seen) - 1
+    assert marker.is_file() and refused >= 1
+    assert proxy.seen == [host] * (refused + 1)
+    assert proxy.outcomes == [(host, True, False)] * refused + [(host, True, True)]
+    proxy.seen.clear()
+
+
 async def _direct(root, net, a, b, ab, ba, proxy, port):
     offer = json.loads(
         await _operator(
@@ -231,10 +270,8 @@ async def _direct(root, net, a, b, ab, ba, proxy, port):
     await b.start()
     await wait_for(lambda: _listening(port), bool, "restarted direct listener")
     await b.agent("bob", "Bob")
-    await _delivery(alice, b, a, "lost direct receipt", attempts=2)
-    assert marker.is_file() and proxy.seen == [_host("b")]
+    await _lost_receipt(alice, b, a, "lost direct receipt", proxy, marker, _host("b"))
     b.net = net
-    proxy.seen.clear()
 
     # Keep the listener, discard any sender cooldown, then change just the
     # local pairing generation. A stale file must not authorize a new pair.
@@ -285,9 +322,7 @@ async def _quic(net, a, b, ab, ba, proxy):
     await _delivery(alice, b, a, "pinned QUIC")
     assert not proxy.seen
     marker.unlink()
-    await _delivery(alice, b, a, "lost QUIC receipt", attempts=2)
-    assert marker.is_file() and proxy.seen == [_host("c")]
-    proxy.seen.clear()
+    await _lost_receipt(alice, b, a, "lost QUIC receipt", proxy, marker, _host("c"))
     b.net = net
     await a.stop()
     await _paths(net, a)
@@ -304,7 +339,7 @@ async def _quic(net, a, b, ab, ba, proxy):
 
 async def scenario(root, mairc, maircd, net):
     """Check the active pair intersection and a lost receipt across route changes."""
-    proxy = _Proxy()
+    proxy = _RestartProxy()
     server = await asyncio.start_server(proxy.forward, "127.0.0.1", 0)
     address = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
     ports = set()

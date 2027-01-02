@@ -4,7 +4,7 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: b0e63188031103c0ca19f639c5b4395bcb11ab79
+last_checked_commit: c97a04c88b43c588ace453325c2d9161c4fe99c5
 last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -101,7 +101,10 @@ For [optional connections](../federation/optional-paths.md) test direct
 TCP, the live relay and Iroh in disposable profiles. The process checks
 exercise disclosure choices and revocation. After a lost TCP or QUIC
 acknowledgment, check for two attempts with the same ID, one receipt and
-one delivery. The second attempt uses a loopback SOCKS forwarder.
+one delivery. The second attempt uses a loopback SOCKS forwarder. The
+test refuses the first SOCKS connection after the receiver commits.
+A refused connection spends no send attempt. Exactly one fallback must
+connect to the expected destination after the receipt is lost.
 Test the [private directory](../federation/private-directory.md)
 separately with an explicit roster. Take the publisher offline, verify
 the replica and check the first lookup after each reader restart.
