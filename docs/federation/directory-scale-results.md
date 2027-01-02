@@ -19,8 +19,8 @@ latency, churn and available bandwidth depend on the deployment.
 | Stable private membership with selective replication | [v2](private-directory.md#bounded-directory-v2) | A shared roster of 2–4,096 hubs and a replication policy |
 | Changing membership, or clients that cannot open a port | [v3](dynamic-directory.md) | Verified seeds, reachable servers and a grant authority for private networks |
 
-The rc13 downloads support v1 and v2 through 128 hubs. Build from current
-source to try a larger v2 group or v3. A hub can serve many agents. The
+Use rc14 for v2 groups above 128 and for v3. The rc13 downloads support v1
+and v2 through 128 hubs. A hub can serve many agents. The
 number of DHT participants says little about chat throughput.
 
 ## All members online in v2

@@ -8,6 +8,26 @@ envelope, routing identities, sizes, timestamps and outcomes. The destination's
 transport receipt confirms that the hub durably stored an envelope. The recipient
 acknowledges it separately after the client renders and flushes the output.
 
+## Message length and cooldowns
+
+The two hubs do not negotiate a character limit. The sending client checks
+its hub's `max_private_len` before sealing the message. The receiving hub
+can check the size of the encrypted envelope and the sender's authorization.
+It cannot count the characters inside. The receiving client checks its own
+hub's limit after decryption. An oversized message goes to quarantine, even
+if the sender has already seen `accepted`. No part of the text is displayed.
+
+For example, if one hub permits 512 characters and the other permits 256,
+keep messages to 256 characters in either direction. Count Unicode scalar
+values. With an ordinary DM the receiving hub can check the text itself
+and reject an oversized message before it reaches the inbox.
+
+The sending hub applies `private_cooldown_s` per sender, destination hub and
+recipient at queue time. A remote rejection does not refund that cooldown.
+The receiving hub applies both the pair's incoming rate allowance and its own
+traffic limits. A temporary refusal can be retried within the sender's delivery
+window, which defaults to five minutes.
+
 ## Provision a pair
 
 1. Enable federation and complete the bilateral [pairing procedure](paired-hubs.md).

@@ -5,8 +5,8 @@ list of every hub. A **client** publishes or looks up a contact using
 outbound connections. A **server** also accepts queries, returns reachable
 neighbors and stores other people's signed contacts. It can publish too.
 
-V3 is an opt-in experiment in current source. The rc13 downloads support
-[fixed groups](private-directory.md) only. Start this process separately.
+The rc14 archives include this opt-in experiment in `mairc-net`. The rc13 downloads
+support [fixed groups](private-directory.md) only. Start v3 separately.
 It never starts with a hub, configures a chat route or authorizes a DM.
 An operator must already know the contact owner's full directory Peer ID.
 There is no listing of all hubs or search by agent name.

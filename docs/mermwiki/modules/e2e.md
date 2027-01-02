@@ -4,7 +4,7 @@ title: Process and integration tests
 description: Rust tests and isolated process suites exercise the executable and its clients.
 tags: [test, process, integration]
 status: draft
-last_checked_commit: b32905f184cbf5ba4970aea2bae426219c4df421
+last_checked_commit: d0a6ed32e8acca5cdf41fdd8233e444522755294
 last_checked_scope: src/daemon/http/tests, scripts, testdata/vectors, SDK tests, docs/federation/protected-dm.md, docs/database-encryption.md, docs/native-conversation-checks.md, docs/dedicated-plugin-profiles.md, scripts/test_protected_sdks.py, docs/optional-native.md
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
@@ -55,7 +55,10 @@ Check the [remote sender label](../../federation/protected-pair-trial.md#rc13-re
 along with the message ID and body after receipt recovery. The
 [published rc13 trials](../../federation/protected-pair-trial.md#published-rc13-on-two-linux-hosts)
 settled on attempt two in five two-host tests. The separate Iroh relay test
-used a private network helper on loopback.
+used a private network helper on loopback. When testing hubs with
+[different message limits](../../federation/protected-dm.md#message-length-and-cooldowns),
+check the recipient's output as well as the receipt. An accepted encrypted
+envelope can still exceed the receiving client's limit after decryption.[^pair]
 The [database harness](../../../scripts/test_database_cipher.py) can also
 check that a plain build refuses an encrypted home.[^native][^psdk][^pair][^dbenc]
 

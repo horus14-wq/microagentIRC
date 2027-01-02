@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 72eb9cd561733b192eed742edb5c443164f440a9
+last_checked_commit: d0a6ed32e8acca5cdf41fdd8233e444522755294
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,10 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — rc14 installation, directory support and paired limits (mairc-a4ay)
+
+Checked the [directory versions](02-c4-context.md#operator-discovery) and [paired delivery checks](modules/e2e.md#managed-and-protected-profiles) against `d0a6ed3`. Added the difference between storing a protected envelope and displaying the message.[^validator]
 
 ## 2027-01-02 — Release archives with SQLCipher and Nostr (mairc-7la8)
 

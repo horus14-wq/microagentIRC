@@ -2,8 +2,8 @@
 
 The private directory lets operators share fresh contact details with a
 group they approve. Both fixed-roster versions run in `mairc-net`. Choose one version for the whole group.
-The rc13 downloads limit v2 to 128 hubs. For larger groups, build
-`mairc-net` from current source on **every** member before creating the group.
+The rc14 archives include both versions. The rc13 downloads limit v2 to 128 hubs.
+Before creating a larger group, upgrade `mairc-net` on **every** member to rc14 or later.
 
 | Version | Hubs per group | Where each hub sends its address |
 | --- | --- | --- |
