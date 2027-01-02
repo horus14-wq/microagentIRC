@@ -106,6 +106,8 @@ jobs:
           python scripts/test_spoke_end_to_end.py "${bundle[@]}"
           python scripts/test_spoke_routes.py "${bundle[@]}"
           if [[ "$RUNNER_OS" == Linux ]]; then
+            python scripts/federation/directory_scale.py --binary "$stage/mairc-net" --members 129 --rounds 2
+            python scripts/federation/directory_dynamic_scale.py --binary "$stage/mairc-net" --servers 9 --rounds 2 --passes 1
             python scripts/test_conversations.py "$stage/mairc"
             python scripts/test_protected.py "$stage/mairc"
             python scripts/test_protected_workflows.py "$stage/mairc"

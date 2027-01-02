@@ -31,7 +31,7 @@ class Node:
         if self.pending:
             raise AssertionError("directory pipe already has a pending command")
         self.pending = True
-        self.child.stdin.write(v2._compact(body) + b"\n")
+        self.child.stdin.write(body if isinstance(body, bytes) else v2._compact(body) + b"\n")
         await asyncio.wait_for(self.child.stdin.drain(), TIMEOUT)
         raw = await asyncio.wait_for(self.child.stdout.readline(), TIMEOUT)
         if not raw.endswith(b"\n") or len(raw) > self.limit:
@@ -57,7 +57,7 @@ class Node:
 
 
 @asynccontextmanager
-async def start_node(binary, root, member, config, mode, sampler):
+async def start_node(binary, root, member, config, mode, sampler, prepared=None):
     """Start one directory child with disposable environment paths and reap it."""
     legacy = mode == "v1"
     process = await asyncio.create_subprocess_exec(
@@ -68,9 +68,13 @@ async def start_node(binary, root, member, config, mode, sampler):
     try:
         node = Node(process, legacy=legacy, control=mode == "v2-full-control")
         expected = {"status": "ready"}
+        if prepared is None:
+            frame, scope = config, None if legacy else v2.scope_for(config)
+        else:
+            frame, scope = prepared
         if not legacy:
-            expected["scope"] = v2.scope_for(config)
-        if await node.exchange(config) != expected:
+            expected["scope"] = scope
+        if await node.exchange(frame) != expected:
             raise AssertionError("unexpected directory readiness receipt")
         yield node
         sampler.sample_child(process.pid)

@@ -72,6 +72,9 @@ class Cluster:
                           confirmations=args.confirmations)
         )
         self.scope = None if self.legacy else v2.scope_for(self.config)
+        # Reuse the independently encoded roster and expected scope. Preparing
+        # both per process would allocate a full roster once for every hub.
+        self.prepared = (v2._compact(self.config) + b"\n", self.scope)
         self.targets = (
             {hub: [other for other in self.hubs if other != hub] for hub in self.hubs}
             if self.legacy else placements(self.config)
@@ -87,7 +90,8 @@ class Cluster:
         context = await self.stack.enter_async_context(AsyncExitStack())
         node = await context.enter_async_context(
             start_node(self.binary, self.root, self.members[hub],
-                       self.config if config is None else config, self.args.mode, self.sampler)
+                       self.config if config is None else config, self.args.mode, self.sampler,
+                       self.prepared if config is None else None)
         )
         self.contexts[hub], self.nodes[hub] = context, node
         return node
@@ -286,8 +290,17 @@ async def refresh(cluster, sequence, report, samples):
 
 async def baseline(cluster, report):
     """Run identical clustered refresh/lookup waves, then restart an empty reader."""
-    for hub in cluster.hubs:
-        await cluster.start(hub)
+    batch = cluster.args.start_parallelism
+    start = time.monotonic()
+    for offset in range(0, len(cluster.hubs), batch):
+        async with asyncio.TaskGroup() as group:
+            for hub in cluster.hubs[offset:offset + batch]:
+                group.create_task(cluster.start(hub))
+    report["startup"] = {
+        "seconds": round(time.monotonic() - start, 4),
+        "parallelism": batch, "ready": len(cluster.nodes),
+        "sum_anonymous_bytes": cluster.sampler.anonymous_bytes(),
+    }
     cluster.sampler.sample()
     samples = collections.defaultdict(list)
     started = time.monotonic()
@@ -396,6 +409,7 @@ def parse_args(argv=None):
     parser.add_argument("--reads", type=int, default=10)
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--parallelism", type=int, default=2)
+    parser.add_argument("--start-parallelism", type=int, default=1)
     parser.add_argument("--scenario", choices=("baseline", "faults"), default="baseline")
     parser.add_argument("--convergence-window", type=float, default=12)
     parser.add_argument("--deadline", type=float, default=900)
@@ -419,6 +433,8 @@ def parse_args(argv=None):
         parser.error("invalid readback target, read count or round count")
     if not 1 <= args.rounds <= (4 if legacy else 64):
         parser.error("invalid round count")
+    if not 1 <= args.start_parallelism <= 8 or (args.scenario == "faults" and args.start_parallelism != 1):
+        parser.error("startup parallelism must be 1..8 for a baseline, 1 for fault trials")
     if not 1 <= args.parallelism <= 16 or args.parallelism * args.replicas > RPC_BUDGET:
         parser.error("parallelism outside the finite wave budget")
     if not 1 <= args.convergence_window <= 30 or not 30 <= args.deadline <= 1500:

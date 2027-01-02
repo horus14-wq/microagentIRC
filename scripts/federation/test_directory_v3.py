@@ -182,7 +182,8 @@ async def exercise(binary, root):
         # Lose one of five replicas, then join a more distant replacement.
         # No publisher or reader is running during redistribution.
         await services[0][1].aclose()
-        replacement = await all_nodes.enter_async_context(launch(servers[5], servers[1]))
+        replacement_life = await all_nodes.enter_async_context(AsyncExitStack())
+        replacement = await replacement_life.enter_async_context(launch(servers[5], servers[1]))
         await _routes(replacement, 4)
         for _ in range(4):
             for service, _ in services[1:]:
@@ -196,9 +197,32 @@ async def exercise(binary, root):
             after = await verify.command("lookup", peer_id=publisher["peer_id"])
             if after["status"] != "found" or after["record"] != found["record"] or after["copies"] != 1:
                 raise AssertionError("replacement changed or lost the original signed contact")
+        # The closer server renews its grant after restart. Its profile has
+        # a replay guard, but its previous live copy did not survive process
+        # exit. It must recover the same signed value before the donor leaves.
+        returning = servers[0]
+        renewed = await _invoke(
+            binary, root, root / authority["hub_id"], "directory-v3-grant",
+            {"network": _NETWORK, "peer_id": returning["peer_id"],
+             "address": returning["address"], "lifetime_secs": 3600},
+        )
+        if renewed["grant"] == grants[returning["peer_id"]]["grant"]:
+            raise AssertionError("renewal did not replace the earlier grant")
+        grants[returning["peer_id"]] = renewed
+        restored = await all_nodes.enter_async_context(launch(returning, servers[5]))
+        await _routes(restored, 1)
+        async with asyncio.timeout(_TIMEOUT):
+            while not (await restored.command("status"))["records"]:
+                await replacement.command("refresh")
+        await replacement_life.aclose()
+        async with launch(final, returning) as verify:
+            rejoined = await verify.command("lookup", peer_id=publisher["peer_id"])
+            if (rejoined["status"] != "found" or rejoined["record"] != found["record"]
+                    or rejoined["copies"] != 1):
+                raise AssertionError("renewed server did not restore the signed value")
         return {"initial_servers": 5, "seeds_per_join": 1, "verified_copies": found["copies"],
                 "client_listener": False, "cross_scope_refused": True,
-                "replacement_only": after["status"]}
+                "replacement_only": after["status"], "renewed_only": rejoined["status"]}
 
 
 def main():

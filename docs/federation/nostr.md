@@ -333,13 +333,14 @@ Run `python src/bin/discovery/process.py PATH_TO_STAGED_HELPER` from the
 repository root with a trusted build. The CLI smoke creates a second copy
 for a reader with its own profile. Only the publisher gets a disposable
 signing key. Both use a reserved invalid relay domain and a loopback
-proxy that explicitly refuses SOCKS5 authentication. It counts all seven
-greetings. This keeps the refusal deterministic even if the OS silently
+proxy that explicitly refuses SOCKS5 authentication. It counts all eight
+greetings, including the public seed publishing attempt. This keeps the refusal deterministic even if the OS silently
 drops traffic to unopened ports. The harness checks refusal, restart and retry, then
 compares the signed event in the journal with the approved preview.
 Between CLI invocations the harness seeds the disposable reader cache with
 that event and a synthetic source. It checks tamper rejection, filtered search,
-offline inspection and suppression after seeding the signed withdrawal.
+offline inspection, selection of a specific seed and suppression after
+seeding the signed withdrawal.
 The reader verifies signatures on display. This exercise does not establish
 network delivery or merge order. Keep the Rust relay tests as a separate gate.
 

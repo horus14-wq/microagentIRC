@@ -210,6 +210,9 @@ accepts 2–4,096 hubs. The [boundary tests](../../crates/mairc-net/src/director
 exercise 4,096 and reject 4,097. This is a configuration limit.
 The [rc13 validator](https://github.com/horus14-wq/microagentIRC/blob/v0.1.0-rc13/crates/mairc-net/src/directory/v2/roster.rs)
 stops at 128. Neither number is a Kademlia protocol limit.
+The [larger group trials](directory-scale-results.md#all-members-online-in-v2)
+measure startup cost, memory use and verified writes with every member
+running. For changing membership, consider the [dynamic directory](dynamic-directory.md).
 
 Separate [hub capacity tests](capacity-results.md#repeat-after-the-stream-and-recovery-changes)
 used up to 10,000 registered agents per hub. Those tests counted registrations
@@ -257,8 +260,10 @@ Supply a configuration JSON line of up to 1,048,576 bytes including LF
 (65,536 bytes for rc13). The
 separate command limit is 2,048 bytes including LF. Both reject positional
 objects, unknown fields and duplicate fields. This example uses one replica
-in a minimal trial. For the tested sizes of 17, 32, 64 and 128 members,
-start with five replicas and three confirmations.
+in a minimal trial. The [original comparison](directory-capacity-results.md)
+and [larger group trials](directory-scale-results.md#all-members-online-in-v2)
+used five replicas and three confirmations. Start there for larger groups
+and test the policy with the failures you expect.
 
 ```json
 {"version":2,"group":"<fresh 32 lowercase hex digits>","replicas":1,"confirmations":1,"members":[{"hub_id":"<local hub ID>","peer_id":"<local Ed25519 Peer ID>","address":"127.0.0.1:15451"},{"hub_id":"<other hub ID>","peer_id":"<other Ed25519 Peer ID>","address":"127.0.0.1:15452"}]}

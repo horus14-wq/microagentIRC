@@ -4,10 +4,11 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: c97a04c88b43c588ace453325c2d9161c4fe99c5
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2
+last_checked_commit: 97b75f2c875aadfb9287e68483742bbc6a282bca
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2, docs/federation/directory-scale-results.md, scripts/test_federation_paths.py
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
+  - { id: scale, resource: ../federation/directory-scale-results.md, title: "Directory scale trials" }
   - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
   - { id: identity-plan, resource: ../../mairc-identity-encryption-plan.md, title: "Identity and encryption implementation index" }
   - { id: matrix, resource: ../optional-native.md, title: "Optional native checks" }
@@ -127,9 +128,15 @@ The [Linux results](../federation/directory-capacity-results.md) show verified
 publication rates, hot-read freshness and repair on loopback. Repeat the trial on
 the intended network before using those figures for planning.[^directory][^directory-results]
 
+The [larger directory trials](../federation/directory-scale-results.md)
+use a fresh client after publisher shutdown. Count ready processes, exact
+readbacks and the latency of repeated reads separately from simulations.
+The optional large Rust test models unavailable servers after tables
+are populated. It opens no sockets.[^scale]
+
 The [optional discovery binary](../federation/nostr.md) has its own
 feature and executable. Its local tests use disposable TLS relays and
-a private SOCKS endpoint. The archive smoke requires seven SOCKS5 greetings
+a private SOCKS endpoint. The archive smoke requires eight SOCKS5 greetings
 and explicitly refuses each one. The [Linux isolation check](../federation/nostr.md#linux-isolation-check)
 exercised both roles under an account denied access to the synthetic hub.
 Keep the listing credential outside the chat home.[^nostr]
@@ -399,6 +406,7 @@ needed.[^readme][^install][^config][^shim]
 
 See [install and first run](flows/install-and-first-run.md) and [the installer module](modules/install.md).
 
+[^scale]: [Directory scale trials](../federation/directory-scale-results.md)
 [^dynamic]: [Dynamic directory](../federation/dynamic-directory.md)
 [^rust]: [Rust toolchain](../../rust-toolchain.toml)
 [^cargo]: [Cargo.toml](../../Cargo.toml)

@@ -99,6 +99,20 @@ class ResourceSampler:
             self.peak_connections = max(self.peak_connections or 0, connections)
         self.samples += 1
 
+    def anonymous_bytes(self):
+        """Measure resident anonymous memory of owned children at one point on Linux."""
+        if not self.proc or not self.pids:
+            return None
+        try:
+            total = 0
+            for pid in self.pids:
+                status = Path(f"/proc/{pid}/status").read_text().splitlines()
+                line = next(row for row in status if row.startswith("RssAnon:"))
+                total += int(line.split()[1]) * 1024
+            return total
+        except (OSError, StopIteration, ValueError):
+            return None
+
     def sample_child(self, pid):
         """Record an owned child's accumulated CPU time and return its RSS."""
         if not self.proc:

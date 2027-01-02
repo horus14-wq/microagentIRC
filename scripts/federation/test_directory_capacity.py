@@ -30,6 +30,21 @@ def args_for(*args):
 class MetricsTest(unittest.TestCase):
     """Verify aggregation without a network or clock."""
 
+    def test_anonymous_bytes_require_every_live_child(self):
+        """Sum only anonymous KiB and never report a partial or unavailable total."""
+        sampler = ResourceSampler([], False)
+        sampler.proc = True
+        self.assertIsNone(sampler.anonymous_bytes())
+        sampler.pids.update([101, 102])
+        one = "VmRSS: 99999 kB\nRssAnon:\t4096 kB\n"
+        with mock.patch.object(Path, "read_text", side_effect=[one, "RssAnon: 12 kB\n"]):
+            self.assertEqual(sampler.anonymous_bytes(), 4108 * 1024)
+        for missing in (FileNotFoundError(), "VmRSS: 99999 kB\n", "RssAnon: bad kB\n"):
+            with mock.patch.object(Path, "read_text", side_effect=[one, missing]):
+                self.assertIsNone(sampler.anonymous_bytes())
+        sampler.proc = False
+        self.assertIsNone(sampler.anonymous_bytes())
+
     def test_replica_distribution_counts_idle_members(self):
         """Keep zeros in the load range and reject impossible readbacks."""
         roster = ["a", "b", "c"]
@@ -182,6 +197,8 @@ class PolicyTest(unittest.TestCase):
         cases = [
             ["--mode", "v1", "--members", "17"],
             ["--mode", "v2", "--members", "4097"],
+            ["--mode", "v2", "--members", "16", "--start-parallelism", "9"],
+            ["--mode", "v2", "--members", "16", "--scenario", "faults", "--start-parallelism", "2"],
             ["--mode", "v2-full-control", "--members", "129"],
             ["--mode", "v1", "--members", "16", "--rounds", "5"],
             ["--mode", "v2", "--members", "17", "--rounds", "65"],
@@ -274,11 +291,13 @@ class TrialTest(unittest.IsolatedAsyncioTestCase):
         publications = {}
 
         @asynccontextmanager
-        async def node(_binary, _root, member, config, _mode, _sampler):
+        async def node(_binary, _root, member, config, _mode, _sampler, prepared):
+            self.assertEqual(prepared, (capacity.v2._compact(config) + b"\n", capacity.v2.scope_for(config)))
             yield FakeNode(member["hub_id"], config, indexed_members, publications)
 
         args = args_for("--mode", "v2", "--members", "3", "--replicas", "2",
-                        "--confirmations", "1", "--readback-target", "2", "--reads", "2")
+                        "--confirmations", "1", "--readback-target", "2", "--reads", "2",
+                        "--start-parallelism", "2")
         with (
             tempfile.TemporaryDirectory() as root,
             mock.patch.object(capacity.v2, "make_roster", return_value=members),
@@ -288,6 +307,9 @@ class TrialTest(unittest.IsolatedAsyncioTestCase):
         ):
             report = await capacity.trial("unused", Path(root), args)
         self.assertTrue(report["complete"])
+        self.assertEqual(report["startup"]["ready"], 3)
+        self.assertEqual(report["startup"]["parallelism"], 2)
+        self.assertIsNone(report["startup"]["sum_anonymous_bytes"])
         self.assertEqual(report["wrong_digest_readback_copies"], 0)
         workload = report["refresh_workload"]
         phases = workload["phases"]

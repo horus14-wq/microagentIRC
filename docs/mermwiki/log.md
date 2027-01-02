@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: c97a04c88b43c588ace453325c2d9161c4fe99c5
+last_checked_commit: 97b75f2c875aadfb9287e68483742bbc6a282bca
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,15 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — Directory scale evidence (mairc-92rf)
+
+Checked the [index](index.md), [context](02-c4-context.md#operator-discovery)
+and [test guide](40-build-test-deploy.md) against the release-mode runtime
+at `ed562a3` for v3 and `c97a04c` for v2, with the current test scripts.
+Checked 4,096 live v2 members, 2,048 v3 servers, the separate in-memory
+routing study, replica recovery and the updated discovery process test.
+Public networks and WAN capacity remain outside these trials.[^validator]
 
 ## 2027-01-02 — Receipt loss during restart (mairc-xzad)
 

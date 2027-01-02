@@ -4,10 +4,11 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: ed562a31ce744cd28e7ccc6b11d6eaf4e0495d31
-last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v3/maintenance.rs
+last_checked_commit: 97b75f2c875aadfb9287e68483742bbc6a282bca
+last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v3/maintenance.rs, docs/federation/directory-scale-results.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
+  - { id: scale, resource: ../federation/directory-scale-results.md, title: "Directory scale trials" }
   - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
   - { id: nostr, resource: ../federation/nostr.md, title: "Operator discovery" }
   - { id: dirv, resource: ../federation/private-directory.md, title: "Private directory" }
@@ -130,6 +131,11 @@ failed probe or on a slower schedule. Private networks use time-limited membersh
 grants. Public networks share introduction keys. Neither mode can approve
 a pairing or route a message.[^dynamic]
 
+The [scale trials](../federation/directory-scale-results.md) count each
+server process separately. The million-identity study tests routing in
+memory with populated tables. Use the live trials to compare readback,
+routing and resource use.[^scale]
+
 The [Nostr helper](../federation/nostr.md) is an optional executable built
 separately from the rc13 downloads. A relay stores signed listings and answers
 searches. The operator chooses the relays and approves publishing and browsing
@@ -154,6 +160,7 @@ Prebuilt archives for Linux, macOS and Windows come from GitHub Releases, built 
 `v*` tag.[^release] Check the release notes for any missing Mac builds.
 See [40-build-test-deploy.md](40-build-test-deploy.md).
 
+[^scale]: [Directory scale trials](../federation/directory-scale-results.md)
 [^dynamic]: [Dynamic directory](../federation/dynamic-directory.md)
 [^main]: [src/lib.rs](../../src/lib.rs)
 [^token]: [src/cli/token.rs](../../src/cli/token.rs)

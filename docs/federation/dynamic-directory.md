@@ -22,6 +22,11 @@ and a random 16-byte network ID for each experiment. Network ID, mode and
 private authority determine which participants can exchange records. The
 network ID is a namespace and offers no access control. Keep clocks synchronized.
 
+The [scale trials](directory-scale-results.md#one-seed-per-join-in-v3)
+use 512, 1,024 and 2,048 live server processes. They measure how many servers a
+fresh reader actually asks and whether it finds a contact after the
+publisher leaves. The larger routing study runs in memory.
+
 ## A private example
 
 Build from a checkout with the [project toolchain](../../AGENTS.md#toolchain).

@@ -33,6 +33,42 @@ run, allow enough memory, descriptors, TCP ports and process slots.
 Check a smaller run before increasing the count. The full-replication
 control remains limited to 128 and v1 to 16.
 
+## Larger groups and dynamic lookups
+
+The [scale report](directory-scale-results.md) separates three experiments.
+
+- `directory_capacity.py --mode v2` starts every member. The optional
+  `--start-parallelism` sets a baseline startup batch of 1–8 (default 1).
+  Each process checks the same serialized roster against an independently
+  computed scope. The `startup` object reports actual ready processes and
+  time from the first launch to the last ready receipt. On Linux it also
+  gives the sum of child `RssAnon` at that point, or null if unavailable.
+  This excludes shared executable pages, file cache, controller and kernel
+  memory. It differs from the separately sampled sum of RSS. Neither is
+  a per-host sizing guarantee. Fault runs keep sequential startup.
+- `directory_scale.py` creates a full v2 roster but starts only a publisher,
+  its five designated replicas and one other reader. It tests all five
+  copies, a fresh reader with the owner offline and the owner's next
+  revision on restart. Use it to check one key with limited resources.
+- `directory_dynamic_scale.py` starts 5–2,048 server processes. This
+  limit keeps a local test bounded. V3 has no network-wide roster limit.
+  The trial uses a private authority and one seed per join,
+  followed by a new publisher and a separate client per
+  round. It computes the five nearest servers independently. It compares
+  each returned signed digest after stopping the publisher. The routing
+  processes never receive a full roster.
+
+Use only staged binaries. Start small, monitor available memory and stop
+before reaching process or port limits. Run the large cases on an isolated
+host with explicit CPU, task and memory limits.
+
+```sh
+python3 scripts/federation/directory_scale.py \
+  --binary "$STAGE/mairc-net" --members 4096 --rounds 32
+python3 scripts/federation/directory_dynamic_scale.py \
+  --binary "$STAGE/mairc-net" --servers 32 --rounds 8 --passes 2
+```
+
 ## Compare matching workloads
 
 Run v1 on both rc12 and the candidate at 2 and 16 members. A two-member

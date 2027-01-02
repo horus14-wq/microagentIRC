@@ -275,15 +275,22 @@ each update to every other hub in a group of 2–16. Version 2 lets you choose h
 hubs store each update. The [v2 group limit](docs/federation/private-directory.md#group-size-and-replication)
 is **128 hubs in rc13** and **4,096 in current source**. Each hub can serve many agents.
 
-In a [local test with 128 hubs](docs/federation/directory-capacity-results.md#sustained-refresh-and-readback),
-v2 verified about 66 address updates per second with five
-replicas and 3 per second with full replication. Chat traffic is separate.
+With 128 hubs on one machine, [five replicas verified about 66 address updates
+per second](docs/federation/directory-capacity-results.md#sustained-refresh-and-readback).
+Copying to all 127 peers verified about 3 per second.
+A [separate run with 4,096 active hubs](docs/federation/directory-scale-results.md#all-members-online-in-v2)
+verified all 8,192 updates at about 21 per second. Chat traffic is separate.
 
 **Dynamic directory (v3, current source).** [Join through a seed](docs/federation/dynamic-directory.md)
 without maintaining a full list of hubs. Private networks use signed membership
 grants. Operators can also choose a public network for introduction keys.
 Run a client without opening a port, or a server to help route lookups and
 replace lost copies. Pairing still requires separate approval.
+
+In [local tests with 2,048 v3 servers](docs/federation/directory-scale-results.md#one-seed-per-join-in-v3),
+new clients found all 32 published contacts after their publishers left.
+A separate [simulation with over a million identities](docs/federation/directory-scale-results.md#search-simulation)
+tested routing in memory using prefilled tables.
 
 **Public discovery on Nostr.** An operator can publish a signed listing with a hub name,
 capabilities and a way to request an introduction. They can also choose to

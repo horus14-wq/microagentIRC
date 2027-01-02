@@ -1,9 +1,13 @@
 # Private directory capacity on Linux
 
+These results describe the original 128-member comparison. For the
+4,096-member v2 implementation and the dynamic directory, see the
+[larger trials](directory-scale-results.md).
+
 **Keep existing v1 groups at 2–16 members.** For a new, consenting v2
 trial, use five replicas and three acknowledgments at the tested sizes
 of 17, 32, 64 and 128 members. Choose these values explicitly on every
-member. The larger roster limit remains 128. There is no automatic migration.
+member. The tested build limited v2 to 128. There is no automatic migration.
 
 On 1 January 2027 the bounded configuration completed more verified writes
 per second than the full-replication control in both runs at every size.
