@@ -13,7 +13,7 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARIES = ("mairc", "maircd", "mairc-net")
+BINARIES = ("mairc", "maircd", "mairc-net", "mairc-discovery")
 ARCHIVE_NAME = re.compile(r"mairc_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)")
 DOCUMENTS = {"LICENSE", "NOTICE", "THIRD-PARTY.txt", "skills/mairc/SKILL.md"}
 
@@ -81,7 +81,7 @@ def _darwin_machine(archive, member, arch):
 
 
 def check_darwin_linkage(path):
-    """Validate an otool -L listing for one executable and require bundled SQLite."""
+    """Validate an otool -L listing for one executable and reject external database or OpenSSL libraries."""
     lines = path.read_text(encoding="utf-8").splitlines()
     if not lines or not lines[0].endswith(":"):
         raise ValueError("invalid macOS linkage listing")
@@ -91,12 +91,15 @@ def check_darwin_linkage(path):
         if (not dependency.startswith(("/usr/lib/", "/System/Library/"))
                 or ".." in dependency.split("/")):
             raise ValueError(f"non-system macOS dependency {dependency} in {executable}")
-        if "sqlite" in dependency.rsplit("/", 1)[-1].casefold():
+        library = dependency.rsplit("/", 1)[-1].casefold()
+        if "sqlite" in library:
             raise ValueError(f"dynamic SQLite dependency {dependency} in {executable}")
+        if any(name in library for name in ("sqlcipher", "libcrypto", "libssl")):
+            raise ValueError(f"dynamic codec dependency {dependency} in {executable}")
 
 
 def check_archive(path):
-    """Require exactly the named regular files and all three nonempty executables."""
+    """Require exactly the named regular files and all four nonempty executables."""
     match = ARCHIVE_NAME.fullmatch(path.name)
     if not match or (match[1] == "windows") != (match[3] == "zip"):
         raise ValueError(f"unexpected archive name {path.name}")
@@ -137,7 +140,11 @@ def check_archive(path):
                     notices = source.read()
     if len(names) != len(expected) or set(names) != expected:
         raise ValueError(f"missing, duplicate or unexpected member in {path.name}")
-    if not all(marker in notices for marker in (b"* rusqlite ", b"* libp2p-noise ")):
+    required = (
+        b"* rusqlite ", b"* libp2p-noise ", b"* nostr ", b"* sqlcipher-src ", b"* openssl-src ",
+        b"sqlcipher/LICENSE-sqlcipher", b"sqlcipher/LICENSE-libtomcrypt",
+    )
+    if not all(marker in notices for marker in required):
         raise ValueError(f"incomplete cargo-about notices in {path.name}")
 
 

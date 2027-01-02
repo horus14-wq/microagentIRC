@@ -6,9 +6,8 @@ contact link. A separate [public seed listing](#public-directory-seeds) can
 help people join a dynamic directory. An operator who finds it can request an introduction. Pairing
 still requires both operators’ approval. Chat messages stay off Nostr.
 
-**The [rc13 downloads](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
-do not include this experimental tool.** It has its own executable, signing
-credentials and [packaging checks](../optional-native.md#rc13-results).
+**The rc14 archives include `mairc-discovery`** alongside the chat and
+network tools. It uses its own signing credentials. The hub never starts it.
 You can skip it entirely for local chat, paired DMs and the
 [private directory](private-directory.md).
 
@@ -25,19 +24,21 @@ and `withdraw` can initiate network requests. No command opens the contact page.
 
 ## Before testing
 
-Install Rust 1.100 or newer and a C compiler. To match rc13, use the
-[source for `v0.1.0-rc13`](https://github.com/horus14-wq/microagentIRC/tree/v0.1.0-rc13).
-From the directory containing the top-level `Cargo.toml`, run
+Extract the [rc14 archive](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc14)
+for your platform and verify it against `SHA256SUMS`. Put `mairc-discovery`
+on your `PATH` or use its full path. Windows uses `mairc-discovery.exe`.
+Run `mairc-discovery version` to confirm the build. No compiler is needed
+when using a release archive.
+
+For a source build of just the helper, run this from a checkout with
+Rust 1.100 or newer and a C compiler.
 
 ```sh
 cargo build --locked --release --features discovery --bin mairc-discovery
 ```
 
-The executable is `target/release/mairc-discovery` on Linux and macOS or
-`target\release\mairc-discovery.exe` on Windows. Use its full path or put
-it on your `PATH`. Building the helper leaves your installed hub unchanged.
-See [verification](#recovery-and-verification) for local tests and
-[packaging](#optional-archive-trial) for the separate license notices.
+The executable is in `target/release`. See [verification](#recovery-and-verification)
+for local tests and [packaging](#optional-archive-trial) for a helper-only test.
 
 Use a new private directory for each publisher identity and a separate one for
 each browser. The helper requires an existing directory. On Unix it checks
@@ -368,6 +369,9 @@ publisher-to-reader relay exchange is covered by the independent Rust
 fixture above. No public listing or public network was used in these tests.
 
 ## Optional archive trial
+
+The standard archive includes the helper. This separate test checks a
+helper-only archive for operators who distribute it independently.
 
 Use the same revision for the staged discovery helper and the reviewed
 `THIRD-PARTY.txt` from the CI notices job. That job uses cargo-about 0.9.3,

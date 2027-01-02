@@ -66,7 +66,7 @@ def _run(binary, env, action, *, success=True):
     return result.stdout.strip()
 
 
-def _exercise(binary, root, plain=None):
+def _exercise(binary, root, plain=None, daemon=None):
     home, credentials = root / "hub", root / "credentials"
     if os.name == "nt":
         _windows_private(root)
@@ -119,7 +119,7 @@ def _exercise(binary, root, plain=None):
     service.write_bytes(saved)
     assert "key version 3" in _run(binary, env, "restore")
     assert "SQLCipher" in _run(binary, env, "status")
-    with _daemon(binary, env, port):
+    with _daemon(daemon or binary, env, port, standalone=daemon is not None):
         pass
     assert "verified encrypted export" in _run(binary, env, "export")
     for file in root.rglob("*"):
@@ -132,6 +132,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--plain", type=Path)
+    parser.add_argument("--daemon", type=Path, help="standalone maircd for encrypted restart")
     parser.add_argument("--disposable-windows-runner", action="store_true")
     args = parser.parse_args()
     if not args.binary.is_absolute():
@@ -140,11 +141,14 @@ def main():
     if args.plain and not args.plain.is_absolute():
         parser.error("--plain must be an absolute staged executable path")
     plain = args.plain.resolve(strict=True) if args.plain else None
+    if args.daemon and not args.daemon.is_absolute():
+        parser.error("--daemon must be an absolute staged executable path")
+    daemon = args.daemon.resolve(strict=True) if args.daemon else None
     if os.name == "nt" and not args.disposable_windows_runner:
         parser.error("Windows requires --disposable-windows-runner")
     with tempfile.TemporaryDirectory(prefix="mairc-native-cipher-") as temp:
         root = Path(temp).resolve()
-        _exercise(binary, root, plain)
+        _exercise(binary, root, plain, daemon)
     print("native SQLCipher conversion, rotation, recovery and export smoke passed")
 
 

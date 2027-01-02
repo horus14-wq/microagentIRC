@@ -1,13 +1,14 @@
 # Encrypting a stopped hub
 
-The ordinary build creates plaintext SQLite databases. The optional Cargo feature
-`sqlcipher` selects the pinned rusqlite bundled SQLCipher and vendored OpenSSL
-build. This is an opt-in, local owner operation. It is independent of conversation
-keys and message encryption. Use a compatible SQLCipher build on every restart
-after enabling it. An ordinary build refuses an encrypted home.
+The [rc14 archives](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc14)
+include SQLCipher support in both `mairc` and `maircd`. New and existing
+databases remain plaintext until the owner explicitly enables encryption.
+Conversion is a local, offline operation independent of conversation keys
+and protected messages. After enabling it, use compatible binaries on every
+restart. The rc13 release executables cannot open an encrypted database.
 
-The standard rc13 downloads use ordinary SQLite. To build a matching client
-and daemon with SQLCipher, run this from the repository root.
+For a source build, the optional `sqlcipher` feature selects bundled
+SQLCipher and vendored OpenSSL. Build the client and daemon together.
 
 ```sh
 cargo build --release --locked --features sqlcipher --bin mairc --bin maircd

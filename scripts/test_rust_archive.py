@@ -1,4 +1,4 @@
-"""Exercise three-executable archives and exact staging with synthetic files."""
+"""Exercise four-executable archives and exact staging with synthetic files."""
 
 from contextlib import redirect_stderr
 import hashlib
@@ -20,11 +20,15 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
-PROGRAMS = {"mairc", "maircd", "mairc-net"}
+PROGRAMS = {"mairc", "maircd", "mairc-net", "mairc-discovery"}
 DOCUMENTS = {"LICENSE", "NOTICE", "THIRD-PARTY.txt", "skills/mairc/SKILL.md"}
 TARGETS = [(platform, arch) for platform in ("linux", "darwin", "windows")
            for arch in ("amd64", "arm64")]
-NOTICES = b"* rusqlite 0.43.0\n* libp2p-noise 0.46.1\n"
+NOTICES = (
+    b"* rusqlite 0.43.0\n* libp2p-noise 0.47.0\n* nostr 0.45.12\n"
+    b"* sqlcipher-src 420.0.0\n* openssl-src 400.1.1\n"
+    b"sqlcipher/LICENSE-sqlcipher\nsqlcipher/LICENSE-libtomcrypt\n"
+)
 
 
 def _pe(arch):
@@ -209,7 +213,49 @@ class RustArchive(unittest.TestCase):
         manifest.write_bytes(b"".join(sorted(entries)))
         return manifest
 
-    def test_every_target_contains_three_named_executables(self):
+    def test_version_checks_both_workspace_members(self):
+        """Stop before building when a sibling manifest or locked version is stale."""
+        main = runpy.run_path(str(SCRIPTS / "check-release-version.py"))["main"]
+        version, stale = "1.2.3-rc1", "1.2.2"
+        (self.root / "plugin.json").write_text(json.dumps({"version": version}))
+        net = self.root / "crates/mairc-net"
+        net.mkdir(parents=True)
+        for changed in ("none", "mairc manifest", "mairc lock", "mairc-net manifest", "mairc-net lock"):
+            with self.subTest(changed=changed), patch.dict(main.__globals__, {"ROOT": self.root}), \
+                    patch.object(sys, "argv", ["check-release-version.py", "v" + version]):
+                entries = []
+                for name, root in [("mairc", self.root), ("mairc-net", net)]:
+                    cargo = stale if changed == name + " manifest" else version
+                    locked = stale if changed == name + " lock" else version
+                    (root / "Cargo.toml").write_text(f'[package]\nname="{name}"\nversion="{cargo}"\n')
+                    entries.append(f'[[package]]\nname="{name}"\nversion="{locked}"\n')
+                (self.root / "Cargo.lock").write_text("".join(entries))
+                if changed == "none":
+                    with patch("builtins.print"):
+                        main()
+                else:
+                    with self.assertRaisesRegex(SystemExit, "versions differ"):
+                        main()
+
+    def test_native_feature_checks_require_both_programs(self):
+        """Exercise the daemon with SQLCipher and run the discovery CLI in isolation."""
+        exercise = runpy.run_path(str(SCRIPTS / "verify-release.py"))["_exercise_features"]
+        binary = self.root / "mairc"
+        daemon = self.root / "maircd"
+        helper = self.root / "mairc-discovery"
+        with patch("subprocess.run") as run:
+            exercise(binary, daemon, helper, True)
+            self.assertEqual(run.call_count, 2)
+            first, second = run.call_args_list
+            self.assertEqual(first.args[0][-5:], ["--binary", binary, "--daemon", daemon,
+                                                 "--disposable-windows-runner"])
+            self.assertEqual(second.args[0][-2:], [ROOT / "src/bin/discovery/process.py", helper])
+            self.assertTrue(first.kwargs["check"] and second.kwargs["check"])
+        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "fixture")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                exercise(binary, daemon, helper, False)
+
+    def test_every_target_contains_four_named_executables(self):
         """All target layouts and their checksum shards are staged exactly."""
         for platform, arch in TARGETS:
             with self.subTest(platform=platform, arch=arch):
@@ -299,6 +345,9 @@ class RustArchive(unittest.TestCase):
                              ("/usr/lib/libsqlite3.dylib", "dynamic SQLite dependency"),
                              ("/System/Library/Frameworks/SQLite.framework/SQLite",
                               "dynamic SQLite dependency"),
+                             ("/usr/lib/libsqlcipher.dylib", "dynamic codec dependency"),
+                             ("/usr/lib/libssl.3.dylib", "dynamic codec dependency"),
+                             ("/usr/lib/libcrypto.3.dylib", "dynamic codec dependency"),
                              ("@rpath/libexample.dylib", "non-system macOS dependency"),
                              ("/usr/lib/../../opt/local/lib/libexample.dylib", "non-system macOS dependency"),
                              ("/System/Library/SDK (archived)/../../../opt/local/lib/libexample.dylib",
@@ -367,9 +416,18 @@ class RustArchive(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid tar member mairc", result.stderr)
 
+    def test_missing_discovery_or_database_notices_blocks_packaging(self):
+        """Refuse a bundle with stale notices from a smaller build."""
+        for name in (b"nostr", b"sqlcipher-src", b"openssl-src", b"LICENSE-sqlcipher", b"LICENSE-libtomcrypt"):
+            with self.subTest(license=name):
+                self.notices.write_bytes(NOTICES.replace(name, b"omitted"))
+                result = self._archive("linux", "amd64")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("incomplete cargo-about notices", result.stderr)
+
     def test_missing_executable_blocks_packaging(self):
-        """Neither a daemon-only nor a network-only omission produces a package."""
-        for missing in ("maircd", "mairc-net"):
+        """Every sibling executable must be present before packaging."""
+        for missing in ("maircd", "mairc-net", "mairc-discovery"):
             with self.subTest(program=missing):
                 binary = self._build_outputs("linux")
                 binary.with_name(missing).unlink()

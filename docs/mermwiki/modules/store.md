@@ -4,7 +4,7 @@ title: SQLite store
 description: The SQLite store for chat, room membership, retry receipts, private notices and peer reviews.
 tags: [store, sqlite, persistence, retention]
 status: draft
-last_checked_commit: be8ac41084a695883ddd3f87c9db1b9012b56c5b
+last_checked_commit: 72eb9cd561733b192eed742edb5c443164f440a9
 last_checked_scope: src/store.rs, src/coord/store.rs, src/core.rs, assets/sql, docs/protected-mail.md, docs/database-encryption.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T07:45:00Z }
 sources:
@@ -29,6 +29,10 @@ sources:
 # SQLite store
 
 ## Database open and conversion
+
+The rc14 client and daemon include SQLCipher. A new hub still creates a
+plaintext database. The owner enables encryption separately while the
+hub is stopped.[^dbenc]
 
 The [format gate](../../../src/database.rs) runs before normal WAL configuration.
 The macOS opener checks the expected system mapping for `/var` and `/tmp`

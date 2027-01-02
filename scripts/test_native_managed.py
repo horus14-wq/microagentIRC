@@ -113,10 +113,11 @@ def _await_ready(process, ready, label):
 
 
 @contextlib.contextmanager
-def _daemon(binary, env, port):
+def _daemon(binary, env, port, *, standalone=False):
     pidfile = Path(env["MAIRC_HOME"]) / "daemon.pid"
 
-    with _process(binary, env, "daemon") as process:
+    args = () if standalone else ("daemon",)
+    with _process(binary, env, *args) as process:
         def ready():
             try:
                 if pidfile.read_text(encoding="ascii").strip() != str(process.pid):

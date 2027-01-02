@@ -4,8 +4,8 @@ title: Build, test and deploy
 description: Rust contributor tasks, process and SDK tests, CI and releases.
 tags: [build, test, deploy]
 status: draft
-last_checked_commit: 97b75f2c875aadfb9287e68483742bbc6a282bca
-last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2, docs/federation/directory-scale-results.md, scripts/test_federation_paths.py
+last_checked_commit: 72eb9cd561733b192eed742edb5c443164f440a9
+last_checked_scope: rust-toolchain.toml, Cargo.toml, Taskfile.yml, scripts, CI and release workflows, src/doctor/smoke.rs, docs/compat.md, docs/database-encryption.md, docs/federation/nostr.md, docs/measure-protected.md, docs/measure-protected-results.md, docs/porting-ledger-baseline.md, docs/native-conversation-checks.md, scripts/test_protected_sdks.py, docs/optional-native.md, mairc-identity-encryption-plan.md, docs/federation/directory-capacity-results.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v2, docs/federation/directory-scale-results.md, scripts/test_federation_paths.py, .github/workflows/ci.yml
 generated: { by: codex, at: 2026-12-29T06:00:00Z }
 sources:
   - { id: scale, resource: ../federation/directory-scale-results.md, title: "Directory scale trials" }
@@ -271,10 +271,10 @@ ownership, private rooms and public listings.[^identity-plan]
 The default build uses bundled SQLite. `sqlcipher` selects bundled SQLCipher
 with vendored OpenSSL. Stage matching client and daemon binaries and a separate
 plain build for [conversion and refusal checks](../database-encryption.md#verification-scope).
-The rc13 archives omit both SQLCipher and `mairc-discovery`. To try Nostr
-listings, [build the helper](../federation/nostr.md#before-testing) with
-the `discovery` feature. Local chat, private directory lookups and paired
-messages work without it.[^cargo][^dbenc][^nostr][^matrix]
+The rc14 archives include both features. Encryption requires an explicit
+offline conversion. The [Nostr helper](../federation/nostr.md#before-testing)
+runs independently. Local chat, private directory lookups and paired
+messages work without starting it.[^cargo][^dbenc][^nostr][^matrix]
 
 Run the [discovery tests](../federation/nostr.md#recovery-and-verification)
 and the directory tests separately. The Linux TLS fixture checks an
@@ -337,8 +337,8 @@ SQLCipher conversion and exercises discovery offline. The packaged SDK job
 also checks managed installation and repeats the protected round trip
 using the installed wheel and npm package.
 The [notices collector](../../scripts/collect_notices.py) covers all workspace
-features. [Discovery packaging](../../scripts/discovery-archive.py) stays separate
-from the three-executable archives.[^ci][^nostr]
+features. The [helper-only packaging test](../../scripts/discovery-archive.py)
+also exercises a standalone distribution of the Nostr helper.[^ci][^nostr]
 
 The manual [optional native workflow](../optional-native.md) checks each of
 the six release targets on a matching runner. It measures executable sizes
@@ -350,13 +350,13 @@ It keeps the trial files local to the job. Publication never depends on this
 workflow. Record unavailable checks as unverified. All six targets passed
 the [rc13 native matrix](../optional-native.md#rc13-results).[^matrix]
 
-The archive validator checks the target CPU of all three executables in
+The archive validator checks the target CPU of all four executables in
 the Linux ELF, Windows PE and Mac Mach-O headers. Linux accepts executable
 and position-independent images with a nonzero entry address. Windows and
 macOS require the 64-bit image format for the selected CPU.
 The ZIP member names must survive decoding unchanged. On macOS CI
-rejects import paths with parent components and dynamic SQLite imports,
-including those under system directories. Native execution
+rejects import paths with parent components and dynamic SQLite, SQLCipher or
+OpenSSL imports, including those under system directories. Native execution
 alone cannot prove the target architecture when emulation is available.[^ci]
 
 ## Releases
@@ -364,14 +364,17 @@ alone cannot prove the target architecture when emulation is available.[^ci]
 CI installs `cargo-about` with the `cli` feature to generate dependency notices.
 It normally stages six archives, a Python wheel, an npm package and one checksum file. It tests
 the archives on Linux, macOS and Windows, each on amd64 and arm64. Each archive
-stages sibling executables for the client, daemon and network service.
-The release notes distinguish the standard Rust archives from the optional
-SQLCipher build and Nostr helper. They explain that local chat can use
-`mairc` alone. Federation
-testers need all three executables from the same archive. Before publication
-the gate verifies every archive member and checksum shard. The Windows arm64
-binary is built on x64 and checked on an arm64 runner. Each native smoke test compares
-CLI output, daemon status and MCP discovery with the release version.[^ci][^verify]
+contains `mairc`, `maircd`, `mairc-net` and `mairc-discovery`. The workflow
+builds the workspace binaries with `mairc/sqlcipher,mairc/discovery` on
+matching native runners. Local chat uses just `mairc`. Paired hubs also
+need `maircd` and `mairc-net`. Only Nostr discovery needs `mairc-discovery`.
+
+Native checks compare all four versions, daemon status and MCP discovery
+with the release version. They run the offline Nostr fixture and open a
+converted disposable database with the standalone daemon. Windows checks
+require a disposable runner and a local NTFS profile. The release gate
+requires the SQLCipher and discovery tests, checks every archive member
+and verifies the checksums before publication.[^ci][^verify]
 Each platform builds its archives independently. The SDK tests use the
 Linux amd64 archive and check typed callers against both installed packages.
 The native Windows arm64 check waits for Windows packaging. Neither test

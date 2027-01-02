@@ -51,6 +51,16 @@ job. The matrix covers native vault recovery, database migration and offline
 discovery packaging. Broader recovery, interoperability and rollout evidence comes from the
 [implementation plan](../mairc-identity-encryption-plan.md) and the existing suites.
 
+## Release archives from rc14
+
+The release workflow builds all four executables together with
+`mairc/sqlcipher` and `mairc/discovery`. A native smoke test checks each
+version, runs the offline discovery CLI and converts a disposable plaintext
+hub. It rotates the key, recovers from a missing service credential, starts
+the standalone daemon on the encrypted profile and verifies an export.
+The separate manual workflow also builds a plaintext control. Neither
+workflow reads an operator's hub or publishes a public listing.
+
 ## rc13 results
 
 The [native workflow](https://github.com/horus14-wq/microagentIRC/actions/runs/53188373890)
@@ -70,7 +80,7 @@ bytes for each build. Each target links to its log.
 
 The [published archives](https://github.com/horus14-wq/microagentIRC/releases/tag/v0.1.0-rc13)
 use default SQLite and include the ordinary networking executables.
-The optional runs build their own copies. Enabling SQLCipher or the Nostr
-helper still requires a separate build. GitHub could not start the macOS
+For that release, SQLCipher and the Nostr helper required separate builds.
+GitHub could not start the macOS
 ARM64 jobs for the tag. The [publication record](federation/rollout-status.md#rc13-publication)
 explains the missing ARM64 Mac archive.

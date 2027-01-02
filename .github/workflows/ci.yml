@@ -137,7 +137,7 @@ jobs:
             --mairc "$GITHUB_WORKSPACE/target/debug/mairc" --transport https
 
   discovery:
-    name: Optional storage and offline discovery
+    name: SQLCipher and offline discovery
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -189,11 +189,13 @@ jobs:
           - {os: ubuntu-latest, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl}
           - {os: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 65
     env: &archive-env
       TARGET: ${{ matrix.target }}
       PLATFORM: ${{ matrix.platform }}
       ARCH: ${{ matrix.arch }}
+      OPENSSL_NO_VENDOR: '0'
+      OPENSSL_STATIC: '1'
     steps: &archive-steps
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
@@ -201,27 +203,61 @@ jobs:
           name: rust-notices
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
-          python-version: '3.12'
-      - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
-      - name: Install native musl compiler
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Link the Windows C runtime statically
-        if: runner.os == 'Windows'
+          python-version: '3.13'
+          architecture: ${{ matrix.arch == 'amd64' && 'x64' || 'arm64' }}
+      - name: Select the native Rust host for the archive
         shell: bash
-        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked --target ${{ matrix.target }} --workspace --bins
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS/$RUNNER_ARCH:$PLATFORM/$ARCH" in
+            Linux/X64:linux/amd64|Linux/ARM64:linux/arm64|\
+            macOS/X64:darwin/amd64|macOS/ARM64:darwin/arm64|\
+            Windows/X64:windows/amd64|Windows/ARM64:windows/arm64) ;;
+            *) echo "Cannot build $TARGET natively on $RUNNER_OS/$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          host="${TARGET/%-unknown-linux-musl/-unknown-linux-gnu}"
+          toolchain="$RUSTUP_TOOLCHAIN-$host"
+          rustup toolchain install "$toolchain" --profile minimal --target "$TARGET"
+          actual=$(rustc "+$toolchain" -vV | tr -d '\r' | sed -n 's/^host: //p')
+          test "$actual" = "$host"
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - name: Install the native musl C compiler and linker
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          cc_target=${TARGET//-/_}
+          echo "CC_$cc_target=musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_${cc_target^^}_LINKER=musl-gcc" >> "$GITHUB_ENV"
+      - name: Select Windows Perl, static C runtime and local private fixtures
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a disposable hosted runner' }
+          $perl = (Get-Command perl.exe -ErrorAction Stop).Source
+          & $perl -e 'exit($^O ne q(MSWin32))'
+          if ($LASTEXITCODE) { throw 'Vendored OpenSSL requires Windows Perl with MSVC' }
+          "OPENSSL_SRC_PERL=$perl" >> $env:GITHUB_ENV
+          "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+          $profileTemp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "TEMP=$profileTemp" >> $env:GITHUB_ENV
+          "TMP=$profileTemp" >> $env:GITHUB_ENV
+          "TMPDIR=$profileTemp" >> $env:GITHUB_ENV
+      - name: Build all four release executables with bundled SQLCipher
+        run: cargo build --release --locked --target ${{ matrix.target }} --workspace --bins --features mairc/sqlcipher,mairc/discovery
       - name: Check Windows imports
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
-          foreach ($binary in @('mairc', 'maircd', 'mairc-net')) {
+          $hostBin = if ($env:RUNNER_ARCH -eq 'ARM64') { 'Hostarm64\arm64' } else { 'Hostx64\x64' }
+          $dump = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\$hostBin\dumpbin.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $dump) { throw 'Cannot inspect Windows imports' }
+          foreach ($binary in @('mairc', 'maircd', 'mairc-net', 'mairc-discovery')) {
             $imports = & $dump.FullName /dependents "target\$env:TARGET\release\$binary.exe"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $imports
-            if ($imports -match '(?i)(vcruntime|msvcp[0-9]|sqlite3|libssl|libcrypto).*\.dll') {
+            if ($imports -match '(?i)(vcruntime|msvcp[0-9]|sqlite3|sqlcipher|libssl|libcrypto).*\.dll') {
               throw "Unexpected runtime dependency in $binary.exe"
             }
           }
@@ -233,9 +269,11 @@ jobs:
           smoke=(--native)
           if [[ "$PLATFORM" == windows ]]; then
             suffix=.exe
-            if [[ "$ARCH" == arm64 ]]; then smoke=(); fi
+            smoke+=(--disposable-windows-runner)
+          elif [[ "$PLATFORM" == darwin ]]; then
+            export TMPDIR=/private/tmp
           fi
-          for binary in mairc maircd mairc-net; do
+          for binary in mairc maircd mairc-net mairc-discovery; do
             case "$PLATFORM" in
               linux)
                 readelf -l -d "$release/$binary" > linkage.txt
@@ -263,9 +301,9 @@ jobs:
       matrix:
         include:
           - {os: windows-latest, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc}
-          - {os: windows-latest, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc}
+          - {os: windows-11-arm, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 65
     env: *archive-env
     steps: *archive-steps
 
@@ -279,7 +317,7 @@ jobs:
           - {os: macos-26-intel, platform: darwin, arch: amd64, target: x86_64-apple-darwin}
           - {os: macos-15, platform: darwin, arch: arm64, target: aarch64-apple-darwin}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 65
     env: *archive-env
     steps: *archive-steps
 
@@ -293,7 +331,16 @@ jobs:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
-          python-version: '3.12'
+          python-version: '3.13'
+          architecture: arm64
+      - name: Use a disposable local NTFS profile for the database check
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a disposable hosted runner' }
+          $profileTemp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "TEMP=$profileTemp" >> $env:GITHUB_ENV
+          "TMP=$profileTemp" >> $env:GITHUB_ENV
+          "TMPDIR=$profileTemp" >> $env:GITHUB_ENV
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           name: dist-windows-arm64
@@ -306,7 +353,7 @@ jobs:
           python ../scripts/check-release-assets.py --archive mairc_windows_arm64.zip
           python -m zipfile -e mairc_windows_arm64.zip pkg
           version=$(python -c "import json; print(json.load(open('../plugin.json'))['version'])" | tr -d '\r')
-          python ../scripts/verify-release.py pkg/mairc.exe "$version" --bundle
+          python ../scripts/verify-release.py pkg/mairc.exe "$version" --bundle --disposable-windows-runner
 
   sdk:
     name: SDK tests and installed packages
@@ -382,11 +429,12 @@ jobs:
 
   stage:
     name: Validate release assets
-    needs: [notices, check, archive-linux, archive-windows, archive-mac, verify-windows-arm, sdk]
+    needs: [notices, check, discovery, archive-linux, archive-windows, archive-mac, verify-windows-arm, sdk]
     # Check each matrix job separately below, including jobs skipped before startup.
     if: >-
       ${{ !cancelled() && needs.notices.result == 'success' &&
-          needs.verify-windows-arm.result == 'success' && needs.sdk.result == 'success' }}
+          needs.discovery.result == 'success' && needs.verify-windows-arm.result == 'success' &&
+          needs.sdk.result == 'success' }}
     permissions:
       actions: read
       checks: read
@@ -472,11 +520,13 @@ jobs:
           test "${#assets[@]}" -eq "$(wc -l < SHA256SUMS)"
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
-          notes='The Rust release bundles SQLite. Local chat still needs only `mairc`. For federation testing, keep `mairc`, `maircd` and `mairc-net` together from the same archive. Windows uses the `.exe` suffix.'
+          notes='This Rust release candidate ships four executables. Local chat needs only `mairc`. For federation keep `mairc`, `maircd` and `mairc-net` from the same archive. Windows uses the `.exe` suffix.'
           notes+=$'\n\n'
-          notes+='This candidate adds opt-in conversation recovery, client-encrypted private messages, protected workflows and paired delivery, and a larger private directory. Existing chat defaults stay unchanged. Verify peer fingerprints independently. Public rooms and ordinary PMs remain readable by the hub. The SQLCipher build and voluntary Nostr listing helper are separate from these archives. See the README for setup and limits.'
+          notes+='The private v2 directory supports up to 4,096 hubs. The new v3 directory uses verified seeds, signed private membership grants or voluntary public introductions. Clients can join without a listening port. Discovery never approves a pairing. See the [live trials and separate routing simulation](https://github.com/horus14-wq/microagentIRC/blob/'"$GITHUB_REF_NAME"'/docs/federation/directory-scale-results.md).'
           notes+=$'\n\n'
-          notes+='Verify the archive against SHA256SUMS. Stop writers and back up the full profile and installed executables before replacing them. Restart one daemon, preview changes with `mairc install --dry-run` and run `mairc doctor`. The README covers local upgrades and rollback to v0.1.0-rc11. Keep existing spoke connections and credentials until the checks in `docs/federation/rollout-status.md` pass and the operator approves the change.'
+          notes+='SQLCipher support is built in. Existing databases stay plaintext until an owner explicitly converts a stopped hub. Back up your profile and keep the recovery credential offline. After conversion use a SQLCipher-capable build. The `mairc-discovery` helper offers opt-in Nostr listings and public directory seeds. No listing, relay contact or database conversion happens automatically.'
+          notes+=$'\n\n'
+          notes+='Verify downloads against SHA256SUMS. Stop writers, save the whole profile and matching binaries, then install the new files. Restart one daemon, check `mairc status` and run `mairc doctor`. Review the [setup and rollback instructions](https://github.com/horus14-wq/microagentIRC/blob/'"$GITHUB_REF_NAME"'/README.md#upgrade-an-existing-hub) before migrating.'
           if [[ -n "$OMITTED_MAC" ]]; then
             notes="Mac archives unavailable for $OMITTED_MAC because the packaging jobs did not start."$'\n\n'"$notes"
           fi

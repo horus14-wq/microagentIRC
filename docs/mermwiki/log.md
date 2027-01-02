@@ -4,7 +4,7 @@ title: Wiki log
 description: When the wiki was written or checked, against which commit, how it was checked, and what was left undone.
 tags: [log, wiki]
 status: draft
-last_checked_commit: 97b75f2c875aadfb9287e68483742bbc6a282bca
+last_checked_commit: 72eb9cd561733b192eed742edb5c443164f440a9
 last_checked_scope: docs/mermwiki/**/*.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T10:00:00Z }
 sources:
@@ -17,6 +17,14 @@ sources:
 
 Entries below the Rust cutover describe historical checks and terminology. Newest first. Each entry names the commit the pages were checked against, how they were checked, and what was not
 done. A bead that changes the subject of a page adds a line here when it updates that page.[^agents]
+
+## 2027-01-02 — Release archives with SQLCipher and Nostr (mairc-7la8)
+
+Checked the [build and release guide](40-build-test-deploy.md#releases),
+[store](modules/store.md), [context](02-c4-context.md) and [index](index.md)
+against `72eb9cd` and the new archive workflow. Added checks for all four
+versions, the codec, helper, native imports and notices. Native job results
+are verified per release.[^validator]
 
 ## 2027-01-02 — Directory scale evidence (mairc-92rf)
 

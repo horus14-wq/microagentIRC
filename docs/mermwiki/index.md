@@ -4,7 +4,7 @@ title: mairc architecture wiki
 description: The entry page. What each page covers, the order to read them in, and how the wiki is kept true to the code.
 tags: [index, wiki]
 status: draft
-last_checked_commit: 97b75f2c875aadfb9287e68483742bbc6a282bca
+last_checked_commit: 72eb9cd561733b192eed742edb5c443164f440a9
 last_checked_scope: docs/mermwiki, AGENTS.md, scripts/check_wiki.py, docs/conversations.md, docs/protected-mail.md, docs/protected-workflows.md, docs/federation/protected-dm.md, docs/database-encryption.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/native-conversation-checks.md, docs/federation/dynamic-directory.md, docs/federation/directory-scale-results.md
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T09:30:00Z }
 sources:
@@ -46,7 +46,7 @@ the builder's.
 - [Database encryption and recovery](../database-encryption.md)[^dbenc]
 - [Directory capacity and routing tests](../federation/directory-scale-results.md) with reproduction steps[^scale]
 - [Dynamic directory](../federation/dynamic-directory.md) and [optional public seed listings](../federation/nostr.md#public-directory-seeds) in current source[^dynamic][^nostr]
-- [Private directory](../federation/private-directory.md) (included in rc13) and [experimental Nostr discovery](../federation/nostr.md) (separate build)[^dirv][^nostr]
+- [Private directory](../federation/private-directory.md) and [experimental Nostr discovery](../federation/nostr.md), both included in rc14[^dirv][^nostr]
 
 ## Reference
 

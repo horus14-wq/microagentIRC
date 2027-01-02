@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and check one three-executable Rust archive without publishing it."""
+"""Build and check one four-executable Rust archive without publishing it."""
 
 import argparse
 import hashlib
@@ -14,7 +14,7 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARIES = ("mairc", "maircd", "mairc-net")
+BINARIES = ("mairc", "maircd", "mairc-net", "mairc-discovery")
 
 
 def _digest(path):
@@ -22,7 +22,7 @@ def _digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def archive(binary, platform, architecture, licenses, output, native):
+def archive(binary, platform, architecture, licenses, output, native, disposable_windows=False):
     """Stage sibling build outputs at archive root, then validate and optionally smoke test."""
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     if version != json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))["version"]:
@@ -74,8 +74,9 @@ def archive(binary, platform, architecture, licenses, output, native):
             if _digest(unpacked / member) != _digest(path):
                 raise SystemExit(f"archive mismatch in {member}")
         if native:
+            extra = ["--disposable-windows-runner"] if disposable_windows else []
             subprocess.run([sys.executable, ROOT / "scripts/verify-release.py",
-                            unpacked / name, version, "--bundle"], check=True)
+                            unpacked / name, version, "--bundle", *extra], check=True)
         digest = _digest(candidate)
         candidate.replace(dest)
     (output / f"SHA256SUMS.{stem}").write_bytes(f"{digest}  {dest.name}\n".encode())
@@ -85,15 +86,18 @@ def archive(binary, platform, architecture, licenses, output, native):
 def main():
     """Package every executable from the configured target release directory."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="path to mairc alongside maircd and mairc-net")
+    parser.add_argument("binary", type=Path, help="path to mairc alongside maircd, mairc-net and mairc-discovery")
     parser.add_argument("platform", choices=("linux", "darwin", "windows"))
     parser.add_argument("architecture", choices=("amd64", "arm64"))
     parser.add_argument("--licenses", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=ROOT / "dist/rust")
     parser.add_argument("--native", action="store_true", help="smoke-test unpacked binaries on this host")
+    parser.add_argument("--disposable-windows-runner", action="store_true")
     args = parser.parse_args()
+    if args.disposable_windows_runner and (not args.native or args.platform != "windows"):
+        parser.error("--disposable-windows-runner requires a native Windows smoke test")
     archive(args.binary.resolve(strict=True), args.platform, args.architecture,
-            args.licenses, args.out, args.native)
+            args.licenses, args.out, args.native, args.disposable_windows_runner)
 
 
 if __name__ == "__main__":

@@ -113,11 +113,25 @@ def _verify_shutdown(daemon, pid):
         raise
 
 
-def verify(binary, expected, bundle=False, managed_clients=False):
+def _exercise_features(binary, daemon, discovery, disposable_windows):
+    # Each fixture uses private, temporary profiles. Neither publishes a
+    # listing nor touches the database or credentials of an installed hub.
+    root = Path(__file__).resolve().parents[1]
+    extra = ["--disposable-windows-runner"] if disposable_windows else []
+    subprocess.run([sys.executable, "-B", root / "scripts/test_native_database.py",
+                    "--binary", binary, "--daemon", daemon, *extra], check=True, timeout=180)
+    subprocess.run([sys.executable, "-B", root / "src/bin/discovery/process.py", discovery],
+                   check=True, timeout=180)
+
+
+def verify(binary, expected, bundle=False, managed_clients=False, disposable_windows=False):
     """Test the version, daemon, isolated installer setup and optional bundled networking."""
     suffix = binary.suffix if binary.suffix.lower() == ".exe" else ""
     daemon_binary = binary.with_name("maircd" + suffix)
     network_binary = binary.with_name("mairc-net" + suffix)
+    discovery_binary = binary.with_name("mairc-discovery" + suffix)
+    if bundle and os.name == "nt" and not disposable_windows:
+        raise ValueError("Windows bundle checks require --disposable-windows-runner")
     with tempfile.TemporaryDirectory(prefix="mairc-verify-") as temp:
         home = Path(temp).resolve()
         hub = home / "hub"
@@ -144,11 +158,12 @@ def verify(binary, expected, bundle=False, managed_clients=False):
                 raise ValueError(f"{args[0]} unexpectedly succeeded")
             return result.stdout
 
-        executables = (binary, daemon_binary, network_binary) if bundle else (binary,)
+        executables = (binary, daemon_binary, network_binary, discovery_binary) if bundle else (binary,)
         for executable in executables:
             if run(executable, "version").strip() != expected:
                 raise ValueError(f"{executable.name} version differs from tag")
         if bundle:
+            _exercise_features(binary, daemon_binary, discovery_binary, disposable_windows)
             _exercise_network(network_binary, home, env)
             if os.name == "nt":
                 from test_windows_federation import verify as verify_windows_federation
@@ -213,8 +228,10 @@ def main():
     parser.add_argument("expected")
     parser.add_argument("--bundle", action="store_true")
     parser.add_argument("--managed-clients", action="store_true")
+    parser.add_argument("--disposable-windows-runner", action="store_true")
     args = parser.parse_args()
-    verify(args.binary.resolve(strict=True), args.expected, args.bundle, args.managed_clients)
+    verify(args.binary.resolve(strict=True), args.expected, args.bundle, args.managed_clients,
+           args.disposable_windows_runner)
 
 
 if __name__ == "__main__":

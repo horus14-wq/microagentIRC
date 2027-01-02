@@ -39,7 +39,7 @@ use wire::{Credential, Wire};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-const USAGE: &str = "mairc-discovery [--service-key] fingerprint | preview GRANT | publish DIR GRANT APPROVAL | withdraw DIR GRANT APPROVAL | status DIR | find DIR QUERY --browse | inspect DIR AUTHOR | seed DIR AUTHOR EVENT_ID NETWORK\nSee docs/federation/nostr.md. Use a dedicated credential on redirected stdin or --service-key for signing. No automatic renewal.";
+const USAGE: &str = "mairc-discovery version | [--service-key] fingerprint | preview GRANT | publish DIR GRANT APPROVAL | withdraw DIR GRANT APPROVAL | status DIR | find DIR QUERY --browse | inspect DIR AUTHOR | seed DIR AUTHOR EVENT_ID NETWORK\nSee docs/federation/nostr.md. Use a dedicated credential on redirected stdin or --service-key for signing. No automatic renewal.";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -409,6 +409,7 @@ async fn run(args: &[String]) -> Result<()> {
                 None,
             )?;
         }
+        ["version"] => println!("{}", env!("CARGO_PKG_VERSION")),
         ["--help"] => println!("{USAGE}"),
         _ => return Err(USAGE),
     }
