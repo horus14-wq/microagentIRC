@@ -19,9 +19,47 @@ pub(super) const PERIOD: Duration = Duration::from_secs(15);
 const RECHECK_MS: u64 = 2 * 60_000;
 const MAX_REPAIRS: usize = 8;
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub(super) enum Trigger {
+    Timer,
+    Operator,
+}
+
+#[derive(Default)]
+struct Schedule {
+    probes: usize,
+    walks: usize,
+    next_ms: u64,
+}
+
+impl Schedule {
+    // An idle client has no responsibility to maintain the routing fabric.
+    // Its own record still receives repair checks on every tick.
+    fn probe(&mut self, trigger: Trigger, server: bool) -> Option<usize> {
+        if !server && trigger == Trigger::Timer {
+            return None;
+        }
+        let index = self.probes;
+        self.probes = self.probes.wrapping_add(1);
+        Some(index)
+    }
+
+    fn walk(&mut self, trigger: Trigger, now: u64, healthy: bool, slot: u8) -> Option<usize> {
+        if trigger == Trigger::Timer && healthy && now < self.next_ms {
+            return None;
+        }
+        // Spread full walks across the next six to nine ticks by identity.
+        // A failed probe or an empty table bypasses the normal schedule.
+        self.next_ms = now.saturating_add(90_000 + u64::from(slot % 4) * 15_000);
+        let index = self.walks;
+        self.walks = self.walks.wrapping_add(1);
+        Some(index)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Maintenance {
-    cycle: usize,
+    schedule: Schedule,
     cursor: usize,
     sent: BTreeMap<PeerId, Delivery>,
 }
@@ -33,33 +71,43 @@ struct Delivery {
 }
 
 impl Node {
-    pub(super) async fn refresh(&self) -> Result<Value> {
+    pub(super) async fn refresh(&self, trigger: Trigger) -> Result<Value> {
         // One maintenance pass at a time, shared by the timer and manual repair.
         let mut state = self.maintenance.lock().await;
         let until = Instant::now() + PERIOD;
-        let cycle = state.cycle;
-        state.cycle = cycle.wrapping_add(1);
+        self.routes.borrow_mut().prune(self.now()?);
+        let queries = self.refresh_routes(&mut state.schedule, trigger).await?;
+        let (checked, acked) = self.redistribute(&mut state, until).await?;
+        Ok(
+            json!({"status":"refreshed", "routes":self.routes.borrow().len(),
+                  "queries":queries, "checked":checked,"acked":acked}),
+        )
+    }
+
+    async fn refresh_routes(&self, schedule: &mut Schedule, trigger: Trigger) -> Result<usize> {
+        let Some(index) = schedule.probe(trigger, self.config.bind.is_some()) else {
+            return Ok(0);
+        };
+        let oldest = self.routes.borrow().probe(index);
+        let healthy = match oldest {
+            Some(peer) => self.call(&peer, Request::Ping).await.is_ok(),
+            None => false,
+        };
         let now = self.now()?;
-        self.routes.borrow_mut().prune(now);
-        let oldest = self.routes.borrow().probe(cycle);
-        if let Some(peer) = oldest {
-            let _ = self.call(&peer, Request::Ping).await;
-        }
+        let key = node_key(self.local());
+        let Some(cycle) = schedule.walk(trigger, now, healthy, key[0]) else {
+            return Ok(0);
+        };
         // Alternate a neighborhood search with exploration of other prefixes.
         let target = if cycle.is_multiple_of(2) {
-            node_key(self.local())
+            key
         } else {
             let entropy = hash(
                 format!("mairc/directory/refresh/v3\0{}{now}/{cycle}", self.local()).as_bytes(),
             );
             self.routes.borrow().refresh_target(cycle / 2, entropy)
         };
-        let discovered = self.walk(target, None).await?;
-        let (checked, acked) = self.redistribute(&mut state, until).await?;
-        Ok(
-            json!({"status":"refreshed", "routes":self.routes.borrow().len(),
-            "queries":discovered.queries, "checked":checked,"acked":acked}),
-        )
+        Ok(self.walk(target, None).await?.queries)
     }
 
     async fn redistribute(
@@ -147,5 +195,41 @@ impl Node {
             }
         }
         Ok((checked, acked))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Schedule,
+        Trigger::{Operator, Timer},
+    };
+
+    #[test]
+    fn idle_clients_wait_for_use_and_manual_walks_always_run() {
+        let mut state = Schedule::default();
+        assert_eq!(state.probe(Timer, false), None);
+        assert_eq!(state.probe(Operator, false), Some(0));
+        assert_eq!(state.walk(Operator, 100, true, 0), Some(0));
+        assert_eq!(state.walk(Operator, 101, true, 0), Some(1));
+        assert_eq!(state.probe(Timer, false), None);
+    }
+
+    #[test]
+    fn probes_continue_between_walks_and_route_loss_triggers_discovery() {
+        for slot in 0..4 {
+            let mut schedule = Schedule::default();
+            let ticks = 6 + usize::from(slot);
+            assert_eq!(schedule.probe(Timer, true), Some(0));
+            assert_eq!(schedule.walk(Timer, 0, true, slot), Some(0));
+            for i in 1..ticks {
+                assert_eq!(schedule.probe(Timer, true), Some(i));
+                assert_eq!(schedule.walk(Timer, i as u64 * 15_000, true, slot), None);
+            }
+            let due = ticks as u64 * 15_000;
+            assert_eq!(schedule.walk(Timer, due, true, slot), Some(1));
+            assert_eq!(schedule.walk(Timer, due + 1, false, slot), Some(2));
+            assert_eq!(schedule.walk(Timer, due + 2, true, slot), None);
+        }
     }
 }

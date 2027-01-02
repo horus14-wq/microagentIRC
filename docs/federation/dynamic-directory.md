@@ -173,10 +173,16 @@ buckets. In public mode a bucket allows at most two routes per IPv4 /24
 or IPv6 /48. A failed peer leaves after two failed calls. Advertisements
 expire after 30 minutes at most on the signer's clock.
 
-Every 15 seconds the process probes a route and alternates between its
-own neighborhood and another distance bucket. It checks up to eight
-stored contacts per pass, resending unchanged signed values to missing
-replicas after route changes or a periodic recheck. A server can keep an
+A server probes one route every 15 seconds. It searches immediately on
+startup, after a failed probe or with an empty table. When healthy it
+schedules a full search every six to nine ticks (90–135 seconds, subject
+to scheduling), alternating between its neighborhood and another bucket.
+A client makes no periodic routing searches while idle. The `refresh`
+command forces a search on either role.
+
+The 15-second maintenance pass checks up to eight stored contacts for
+repair, resending unchanged signed values to missing replicas after route
+changes or a periodic recheck. A server can keep an
 extra copy until expiry. Repair needs at least one surviving copy and
 a path to new servers. There is no promise of exactly five live copies.
 A client can maintain its own publication and never hosts other contacts.

@@ -4,8 +4,8 @@ title: C4 context
 description: The C4 system context. mairc with the owner, the agent CLIs it supports, code-mode scripts, and the other machines and proxy of a hub setup.
 tags: [c4, context, hub, clis]
 status: draft
-last_checked_commit: 319c430db023b1af94844ff6204877a9bed4f2f2
-last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md
+last_checked_commit: 087218ec6749182c4bb0c3f67d0c156f3c31aca5
+last_checked_scope: src/lib.rs, src/cli, src/install, src/daemon, src/config, src/hook.rs, src/doctor.rs, plugin.json, mcp.json, docs, release workflow, docs/federation/protected-dm.md, docs/federation/private-directory.md, docs/federation/nostr.md, docs/federation/dynamic-directory.md, crates/mairc-net/src/directory/v3/maintenance.rs
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T06:38:00Z }
 sources:
   - { id: dynamic, resource: ../federation/dynamic-directory.md, title: "Dynamic directory" }
@@ -122,7 +122,9 @@ many agents.[^dirv]
 
 The [dynamic directory](../federation/dynamic-directory.md) lets operators
 join through verified servers without a shared roster. Clients can run
-without a listening socket. Private networks use time-limited membership
+without a listening socket. Idle clients skip scheduled route searches.
+Servers probe a peer every 15 seconds and run a wider search after a
+failed probe or on a slower schedule. Private networks use time-limited membership
 grants. Public networks share introduction keys. Neither mode can approve
 a pairing or route a message.[^dynamic]
 

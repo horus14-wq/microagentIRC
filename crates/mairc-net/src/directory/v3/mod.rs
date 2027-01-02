@@ -31,7 +31,7 @@ use tokio::time::{Instant, MissedTickBehavior, timeout};
 use super::{INVALID, UNAVAILABLE, store::now_ms};
 use auth::{Advert, Issue, Result, check};
 use config::Config;
-use maintenance::Maintenance;
+use maintenance::{Maintenance, Trigger};
 use record::{Contact, Record};
 use routing::Table;
 use store::Store;
@@ -139,7 +139,7 @@ impl Node {
                 json!({"status":"ok","routes":self.routes.borrow().len(),
                     "records":self.store.borrow().len(),"listening":self.config.bind.is_some()})
             }
-            Command::Refresh { .. } => self.refresh().await?,
+            Command::Refresh { .. } => self.refresh(Trigger::Operator).await?,
             Command::Lookup { peer_id, .. } => self.lookup(peer_id).await?,
             Command::Publish {
                 contact,
@@ -209,7 +209,7 @@ impl Node {
                         }
                     }
                     _=inbound.select_next_some(),if !inbound.is_empty()=>{}
-                    _=interval.tick(), if background.is_empty()=>background.push(self.refresh()),
+                    _=interval.tick(), if background.is_empty()=>background.push(self.refresh(Trigger::Timer)),
                     result=background.select_next_some(),if !background.is_empty()=>{result?;}
                     _=sweep.tick()=>{
                         budget=64;

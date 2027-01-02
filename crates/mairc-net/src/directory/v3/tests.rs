@@ -1,5 +1,7 @@
 //! Dynamic directory configuration, routing and recovery fixtures.
 
+mod scale;
+
 use std::net::SocketAddr;
 
 use super::*;
